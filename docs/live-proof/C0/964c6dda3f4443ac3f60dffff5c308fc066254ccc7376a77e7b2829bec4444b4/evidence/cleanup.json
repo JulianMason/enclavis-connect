@@ -1,0 +1,94 @@
+{
+  "browser_preserve": true,
+  "browser_remove": true,
+  "tauri_preserve": true,
+  "tauri_remove": true,
+  "browser_preserve_facts": {
+    "launch_agent_loaded": false,
+    "launch_agent_observation": {
+      "status": "expected_absence",
+      "stdout": "",
+      "loaded": false
+    },
+    "launch_agent_plist_exists": false,
+    "configured_socket_exists": false,
+    "data_directory_exists": true,
+    "connect_database_exists": true,
+    "connect_database_valid": true,
+    "connect_database_observation": {
+      "status": "observed",
+      "connect_database_valid": true
+    },
+    "lifecycle_handoff": {
+      "schema": "C0LifecycleHandoffV1",
+      "status": "completed",
+      "action": "uninstall-preserve",
+      "label": "com.enclavis.connect.test.c0-2064.handoff-3970-1789272143863",
+      "observed_at": "2026-09-13T04:02:24.152Z"
+    }
+  },
+  "browser_remove_facts": {
+    "launch_agent_loaded": false,
+    "launch_agent_observation": {
+      "status": "expected_absence",
+      "stdout": "",
+      "loaded": false
+    },
+    "launch_agent_plist_exists": false,
+    "configured_socket_exists": false,
+    "data_directory_exists": false,
+    "lifecycle_handoff": {
+      "status": "absent"
+    }
+  },
+  "tauri_preserve_facts": {
+    "launch_agent_loaded": false,
+    "launch_agent_observation": {
+      "status": "expected_absence",
+      "stdout": "",
+      "loaded": false
+    },
+    "launch_agent_plist_exists": false,
+    "configured_socket_exists": false,
+    "data_directory_exists": true,
+    "connect_database_exists": true,
+    "connect_database_valid": true,
+    "connect_database_observation": {
+      "status": "observed",
+      "connect_database_valid": true
+    },
+    "lifecycle_handoff": {
+      "status": "absent"
+    }
+  },
+  "tauri_remove_facts": {
+    "launch_agent_loaded": false,
+    "launch_agent_observation": {
+      "status": "expected_absence",
+      "stdout": "",
+      "loaded": false
+    },
+    "launch_agent_plist_exists": false,
+    "configured_socket_exists": false,
+    "data_directory_exists": false,
+    "lifecycle_handoff": {
+      "status": "absent"
+    }
+  },
+  "terminal_facts": {
+    "launch_agent_loaded": false,
+    "launch_agent_observation": {
+      "status": "expected_absence",
+      "stdout": "",
+      "loaded": false
+    },
+    "launch_agent_plist_exists": false,
+    "configured_socket_exists": false,
+    "data_directory_exists": false,
+    "lifecycle_handoff": {
+      "status": "absent"
+    }
+  },
+  "state_preserved_then_removed": true,
+  "public_ui_actions_completed": true
+}

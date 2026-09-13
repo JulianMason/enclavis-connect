@@ -1,0 +1,1894 @@
+{
+  "host": "browser",
+  "status": "pass",
+  "observer": "Chrome CDP",
+  "public_command": "installed enclavis-connect open",
+  "public_handoff": {
+    "schema": "BrowserOpenReceiptV1",
+    "status": "pass",
+    "mechanism": "macos-open-command",
+    "open_exit_status": 0,
+    "target_origin": "http://127.0.0.1:52545",
+    "target_fragment": "#ticket=<redacted>",
+    "ticket_sha256": "596a2f6f139d0b6f8a4bdb5e4fec614bf588288838a5b3dd440f427271936f42",
+    "issued_at": "2026-09-13T04:00:06.770Z",
+    "open_returned_at": "2026-09-13T04:00:06.853Z",
+    "redeemed_at": "2026-09-13T04:00:07.578Z",
+    "session_issued": true,
+    "raw_capability_persisted": false
+  },
+  "owned_render_observation": {
+    "status": "pass",
+    "browser": "Chrome",
+    "ticket_sha256": "c291dc9f22cce645ace85a11034ef1638b12cbeb5a66b36716e9fb505f1c17bf",
+    "isolated_profile": true,
+    "owned_child": true,
+    "child_pid": 2230,
+    "child_start_identity": "Sun Sep 13 05:00:07 2026",
+    "rendered_projection": {
+      "daemon": "connectd is healthy",
+      "indicator": "healthy",
+      "indicator_color": "rgb(136, 213, 167)",
+      "connections": "0 models · 0 tool sources",
+      "catalogue": "0 models · 0 tools",
+      "agents": "0 attached agents",
+      "transport": "unix-domain · database owner connectd"
+    },
+    "rendered_text": "ENCLAVIS CONNECT\n\nOne local connection point.\n\nConnect models and tools once, then make them available to the agents you choose.\n\nAdd models\nAttach agents\nWorkbench\nManage Toolkits\nEnable Skills\nConnect apps & data\nInstall Packages\nconnectd is healthy\nunix-domain · database owner connectd\nBuild identity unavailable · unconfigured\n01\nConnections\n\n0 models · 0 tool sources\n\n02\nCatalogue\n\n0 models · 0 tools\n\n03\nAgents\n\n0 attached agents\n\nYour connections\n\nWhat your agents reach through Connect. Ending a connection takes it back from every agent and removes the key you gave for it from the macOS keychain. Connect shows you the exact change first.\n\nNothing is connected yet.\n\nApprovals\n\nConnect pauses a non-read tool before it reaches the source. Approving continues the same request once; denying sends nothing.\n\nNo approvals are waiting.\n\nShare this Connect surface\n\nClicking “Share for 10 minutes” allows an explicitly authorized local caller to reveal the panel you are already viewing. Sharing is temporary and can be revoked here.\n\nShare for 10 minutes\n\nStop connectd\nRemove connectd, keep data\nRemove connectd and its data\n\nDeveloper Preview. One local connectd owns this product projection; no fixture connections or agent configuration is shown.",
+    "status_snapshot": {
+      "schema": "ControlStatusV1",
+      "product": {
+        "schema": "ProductProjectionV1",
+        "daemon": {
+          "status": "healthy",
+          "mode": "empty",
+          "socketTransport": "unix-domain"
+        },
+        "connections": {
+          "schema": "ConnectionSnapshotV1",
+          "authorityId": "local",
+          "status": "empty",
+          "models": [],
+          "toolSources": [],
+          "generation": 0
+        },
+        "catalogue": {
+          "schema": "CatalogueSnapshotV1",
+          "status": "empty",
+          "authorityRevision": 0,
+          "models": [],
+          "tools": [],
+          "modelCount": 0,
+          "toolCount": 0
+        },
+        "agentAccess": {
+          "schema": "AgentSnapshotV1",
+          "status": "ready",
+          "agents": [
+            {
+              "agentId": "codex",
+              "displayName": "Codex",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0,
+              "acquisitionAvailable": true
+            },
+            {
+              "agentId": "claude-code",
+              "displayName": "Claude Code",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "pi",
+              "displayName": "Pi",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "opencode",
+              "displayName": "OpenCode",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "hermes",
+              "displayName": "Hermes",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "openclaw",
+              "displayName": "OpenClaw",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "grok-build",
+              "displayName": "Grok Build",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "kimi-code",
+              "displayName": "Kimi Code",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0,
+              "acquisitionAvailable": true
+            },
+            {
+              "agentId": "kilo-code",
+              "displayName": "Kilo Code",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "droid",
+              "displayName": "Droid",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "deepseek-harness",
+              "displayName": "DeepSeek Harness",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            },
+            {
+              "agentId": "cursor-cli",
+              "displayName": "Cursor CLI",
+              "certified": false,
+              "installed": false,
+              "attached": false,
+              "generation": 0,
+              "lastGeneration": 0
+            }
+          ]
+        },
+        "packages": {
+          "schema": "PackageSnapshotV1",
+          "packages": []
+        },
+        "workbench": {
+          "schema": "WorkbenchSnapshotV1",
+          "status": "unchecked",
+          "reason": "open_to_check",
+          "desktopOnly": true
+        },
+        "toolkits": {
+          "schema": "ToolkitSnapshotV1",
+          "toolkits": [
+            {
+              "toolkitId": "default",
+              "slug": "default",
+              "label": "Default",
+              "generation": 1,
+              "defaultAction": "allow",
+              "capabilities": [],
+              "rules": [],
+              "lifecycleState": "active"
+            }
+          ]
+        },
+        "channels": {
+          "schema": "ChannelDeliverySnapshotV1",
+          "status": "empty",
+          "deliveries": []
+        }
+      },
+      "database": {
+        "owner": "connectd",
+        "schemaVersion": 54
+      },
+      "credentialStore": {
+        "mode": "os-credential-store",
+        "available": true,
+        "secretMaterialRead": false
+      },
+      "browser": {
+        "origin": "http://127.0.0.1:52545",
+        "transport": "authenticated-same-origin"
+      },
+      "runtimeIdentity": {
+        "status": "unavailable",
+        "reason": "unconfigured"
+      },
+      "agent": {
+        "modelOrigin": "http://127.0.0.1:52544",
+        "transport": "loopback-grant"
+      },
+      "pendingApprovals": []
+    },
+    "owner": "connectd"
+  },
+  "rendered_projection": {
+    "daemon": "connectd is healthy",
+    "indicator": "healthy",
+    "indicator_color": "rgb(136, 213, 167)",
+    "connections": "0 models · 0 tool sources",
+    "catalogue": "0 models · 0 tools",
+    "agents": "0 attached agents",
+    "transport": "unix-domain · database owner connectd"
+  },
+  "foreground_rendered_projection": {
+    "daemon": "connectd is healthy",
+    "indicator": "healthy",
+    "indicator_color": "rgb(136, 213, 167)",
+    "connections": "0 models · 0 tool sources",
+    "catalogue": "0 models · 0 tools",
+    "agents": "0 attached agents",
+    "transport": "unix-domain · database owner connectd"
+  },
+  "rendered_text": "ENCLAVIS CONNECT\n\nOne local connection point.\n\nConnect models and tools once, then make them available to the agents you choose.\n\nAdd models\nAttach agents\nWorkbench\nManage Toolkits\nEnable Skills\nConnect apps & data\nInstall Packages\nconnectd is healthy\nunix-domain · database owner connectd\nBuild identity unavailable · unconfigured\n01\nConnections\n\n0 models · 0 tool sources\n\n02\nCatalogue\n\n0 models · 0 tools\n\n03\nAgents\n\n0 attached agents\n\nYour connections\n\nWhat your agents reach through Connect. Ending a connection takes it back from every agent and removes the key you gave for it from the macOS keychain. Connect shows you the exact change first.\n\nNothing is connected yet.\n\nApprovals\n\nConnect pauses a non-read tool before it reaches the source. Approving continues the same request once; denying sends nothing.\n\nNo approvals are waiting.\n\nShare this Connect surface\n\nClicking “Share for 10 minutes” allows an explicitly authorized local caller to reveal the panel you are already viewing. Sharing is temporary and can be revoked here.\n\nShare for 10 minutes\n\nStop connectd\nRemove connectd, keep data\nRemove connectd and its data\n\nDeveloper Preview. One local connectd owns this product projection; no fixture connections or agent configuration is shown.",
+  "browser_status_snapshot": {
+    "schema": "ControlStatusV1",
+    "product": {
+      "schema": "ProductProjectionV1",
+      "daemon": {
+        "status": "healthy",
+        "mode": "empty",
+        "socketTransport": "unix-domain"
+      },
+      "connections": {
+        "schema": "ConnectionSnapshotV1",
+        "authorityId": "local",
+        "status": "empty",
+        "models": [],
+        "toolSources": [],
+        "generation": 0
+      },
+      "catalogue": {
+        "schema": "CatalogueSnapshotV1",
+        "status": "empty",
+        "authorityRevision": 0,
+        "models": [],
+        "tools": [],
+        "modelCount": 0,
+        "toolCount": 0
+      },
+      "agentAccess": {
+        "schema": "AgentSnapshotV1",
+        "status": "ready",
+        "agents": [
+          {
+            "agentId": "codex",
+            "displayName": "Codex",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0,
+            "acquisitionAvailable": true
+          },
+          {
+            "agentId": "claude-code",
+            "displayName": "Claude Code",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "pi",
+            "displayName": "Pi",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "opencode",
+            "displayName": "OpenCode",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "hermes",
+            "displayName": "Hermes",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "openclaw",
+            "displayName": "OpenClaw",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "grok-build",
+            "displayName": "Grok Build",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "kimi-code",
+            "displayName": "Kimi Code",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0,
+            "acquisitionAvailable": true
+          },
+          {
+            "agentId": "kilo-code",
+            "displayName": "Kilo Code",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "droid",
+            "displayName": "Droid",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "deepseek-harness",
+            "displayName": "DeepSeek Harness",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "cursor-cli",
+            "displayName": "Cursor CLI",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          }
+        ]
+      },
+      "packages": {
+        "schema": "PackageSnapshotV1",
+        "packages": []
+      },
+      "workbench": {
+        "schema": "WorkbenchSnapshotV1",
+        "status": "unchecked",
+        "reason": "open_to_check",
+        "desktopOnly": true
+      },
+      "toolkits": {
+        "schema": "ToolkitSnapshotV1",
+        "toolkits": [
+          {
+            "toolkitId": "default",
+            "slug": "default",
+            "label": "Default",
+            "generation": 1,
+            "defaultAction": "allow",
+            "capabilities": [],
+            "rules": [],
+            "lifecycleState": "active"
+          }
+        ]
+      },
+      "channels": {
+        "schema": "ChannelDeliverySnapshotV1",
+        "status": "empty",
+        "deliveries": []
+      }
+    },
+    "database": {
+      "owner": "connectd",
+      "schemaVersion": 54
+    },
+    "credentialStore": {
+      "mode": "os-credential-store",
+      "available": true,
+      "secretMaterialRead": false
+    },
+    "browser": {
+      "origin": "http://127.0.0.1:52545",
+      "transport": "authenticated-same-origin"
+    },
+    "runtimeIdentity": {
+      "status": "unavailable",
+      "reason": "unconfigured"
+    },
+    "agent": {
+      "modelOrigin": "http://127.0.0.1:52544",
+      "transport": "loopback-grant"
+    },
+    "pendingApprovals": []
+  },
+  "browser_status_snapshot_digest": "f987b7587867aa41aa42bb44380e342c4175ec4b0a832cf5c541b8a5ab5aecea",
+  "foreground_status_snapshot": {
+    "schema": "ControlStatusV1",
+    "product": {
+      "schema": "ProductProjectionV1",
+      "daemon": {
+        "status": "healthy",
+        "mode": "empty",
+        "socketTransport": "unix-domain"
+      },
+      "connections": {
+        "schema": "ConnectionSnapshotV1",
+        "authorityId": "local",
+        "status": "empty",
+        "models": [],
+        "toolSources": [],
+        "generation": 0
+      },
+      "catalogue": {
+        "schema": "CatalogueSnapshotV1",
+        "status": "empty",
+        "authorityRevision": 0,
+        "models": [],
+        "tools": [],
+        "modelCount": 0,
+        "toolCount": 0
+      },
+      "agentAccess": {
+        "schema": "AgentSnapshotV1",
+        "status": "ready",
+        "agents": [
+          {
+            "agentId": "codex",
+            "displayName": "Codex",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0,
+            "acquisitionAvailable": true
+          },
+          {
+            "agentId": "claude-code",
+            "displayName": "Claude Code",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "pi",
+            "displayName": "Pi",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "opencode",
+            "displayName": "OpenCode",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "hermes",
+            "displayName": "Hermes",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "openclaw",
+            "displayName": "OpenClaw",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "grok-build",
+            "displayName": "Grok Build",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "kimi-code",
+            "displayName": "Kimi Code",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0,
+            "acquisitionAvailable": true
+          },
+          {
+            "agentId": "kilo-code",
+            "displayName": "Kilo Code",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "droid",
+            "displayName": "Droid",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "deepseek-harness",
+            "displayName": "DeepSeek Harness",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          },
+          {
+            "agentId": "cursor-cli",
+            "displayName": "Cursor CLI",
+            "certified": false,
+            "installed": false,
+            "attached": false,
+            "generation": 0,
+            "lastGeneration": 0
+          }
+        ]
+      },
+      "packages": {
+        "schema": "PackageSnapshotV1",
+        "packages": []
+      },
+      "workbench": {
+        "schema": "WorkbenchSnapshotV1",
+        "status": "unchecked",
+        "reason": "open_to_check",
+        "desktopOnly": true
+      },
+      "toolkits": {
+        "schema": "ToolkitSnapshotV1",
+        "toolkits": [
+          {
+            "toolkitId": "default",
+            "slug": "default",
+            "label": "Default",
+            "generation": 1,
+            "defaultAction": "allow",
+            "capabilities": [],
+            "rules": [],
+            "lifecycleState": "active"
+          }
+        ]
+      },
+      "channels": {
+        "schema": "ChannelDeliverySnapshotV1",
+        "status": "empty",
+        "deliveries": []
+      }
+    },
+    "database": {
+      "owner": "connectd",
+      "schemaVersion": 54
+    },
+    "credentialStore": {
+      "mode": "os-credential-store",
+      "available": true,
+      "secretMaterialRead": false
+    },
+    "browser": {
+      "origin": "http://127.0.0.1:52545",
+      "transport": "authenticated-same-origin"
+    },
+    "runtimeIdentity": {
+      "status": "unavailable",
+      "reason": "unconfigured"
+    },
+    "agent": {
+      "modelOrigin": "http://127.0.0.1:52544",
+      "transport": "loopback-grant"
+    },
+    "pendingApprovals": []
+  },
+  "foreground_status_snapshot_digest": "f987b7587867aa41aa42bb44380e342c4175ec4b0a832cf5c541b8a5ab5aecea",
+  "browser_status_owner": "connectd",
+  "browser_request_trace": {
+    "status": 6,
+    "inFlight": 0,
+    "maxInFlight": 1,
+    "completedRequestCount": 6,
+    "completedGeneration": 6,
+    "requests": [
+      {
+        "request_id": "2243.12",
+        "generation": 1,
+        "outcome": "finished",
+        "http_status": 200,
+        "body": {
+          "schema": "ControlStatusV1",
+          "product": {
+            "schema": "ProductProjectionV1",
+            "daemon": {
+              "status": "healthy",
+              "mode": "empty",
+              "socketTransport": "unix-domain"
+            },
+            "connections": {
+              "schema": "ConnectionSnapshotV1",
+              "authorityId": "local",
+              "status": "empty",
+              "models": [],
+              "toolSources": [],
+              "generation": 0
+            },
+            "catalogue": {
+              "schema": "CatalogueSnapshotV1",
+              "status": "empty",
+              "authorityRevision": 0,
+              "models": [],
+              "tools": [],
+              "modelCount": 0,
+              "toolCount": 0
+            },
+            "agentAccess": {
+              "schema": "AgentSnapshotV1",
+              "status": "ready",
+              "agents": [
+                {
+                  "agentId": "codex",
+                  "displayName": "Codex",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "claude-code",
+                  "displayName": "Claude Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "pi",
+                  "displayName": "Pi",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "opencode",
+                  "displayName": "OpenCode",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "hermes",
+                  "displayName": "Hermes",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "openclaw",
+                  "displayName": "OpenClaw",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "grok-build",
+                  "displayName": "Grok Build",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "kimi-code",
+                  "displayName": "Kimi Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "kilo-code",
+                  "displayName": "Kilo Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "droid",
+                  "displayName": "Droid",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "deepseek-harness",
+                  "displayName": "DeepSeek Harness",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "cursor-cli",
+                  "displayName": "Cursor CLI",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                }
+              ]
+            },
+            "packages": {
+              "schema": "PackageSnapshotV1",
+              "packages": []
+            },
+            "workbench": {
+              "schema": "WorkbenchSnapshotV1",
+              "status": "unchecked",
+              "reason": "open_to_check",
+              "desktopOnly": true
+            },
+            "toolkits": {
+              "schema": "ToolkitSnapshotV1",
+              "toolkits": [
+                {
+                  "toolkitId": "default",
+                  "slug": "default",
+                  "label": "Default",
+                  "generation": 1,
+                  "defaultAction": "allow",
+                  "capabilities": [],
+                  "rules": [],
+                  "lifecycleState": "active"
+                }
+              ]
+            },
+            "channels": {
+              "schema": "ChannelDeliverySnapshotV1",
+              "status": "empty",
+              "deliveries": []
+            }
+          },
+          "database": {
+            "owner": "connectd",
+            "schemaVersion": 54
+          },
+          "credentialStore": {
+            "mode": "os-credential-store",
+            "available": true,
+            "secretMaterialRead": false
+          },
+          "browser": {
+            "origin": "http://127.0.0.1:52545",
+            "transport": "authenticated-same-origin"
+          },
+          "runtimeIdentity": {
+            "status": "unavailable",
+            "reason": "unconfigured"
+          },
+          "agent": {
+            "modelOrigin": "http://127.0.0.1:52544",
+            "transport": "loopback-grant"
+          },
+          "pendingApprovals": []
+        }
+      },
+      {
+        "request_id": "2243.22",
+        "generation": 2,
+        "outcome": "finished",
+        "http_status": 200,
+        "body": {
+          "schema": "ControlStatusV1",
+          "product": {
+            "schema": "ProductProjectionV1",
+            "daemon": {
+              "status": "healthy",
+              "mode": "empty",
+              "socketTransport": "unix-domain"
+            },
+            "connections": {
+              "schema": "ConnectionSnapshotV1",
+              "authorityId": "local",
+              "status": "empty",
+              "models": [],
+              "toolSources": [],
+              "generation": 0
+            },
+            "catalogue": {
+              "schema": "CatalogueSnapshotV1",
+              "status": "empty",
+              "authorityRevision": 0,
+              "models": [],
+              "tools": [],
+              "modelCount": 0,
+              "toolCount": 0
+            },
+            "agentAccess": {
+              "schema": "AgentSnapshotV1",
+              "status": "ready",
+              "agents": [
+                {
+                  "agentId": "codex",
+                  "displayName": "Codex",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "claude-code",
+                  "displayName": "Claude Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "pi",
+                  "displayName": "Pi",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "opencode",
+                  "displayName": "OpenCode",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "hermes",
+                  "displayName": "Hermes",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "openclaw",
+                  "displayName": "OpenClaw",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "grok-build",
+                  "displayName": "Grok Build",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "kimi-code",
+                  "displayName": "Kimi Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "kilo-code",
+                  "displayName": "Kilo Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "droid",
+                  "displayName": "Droid",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "deepseek-harness",
+                  "displayName": "DeepSeek Harness",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "cursor-cli",
+                  "displayName": "Cursor CLI",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                }
+              ]
+            },
+            "packages": {
+              "schema": "PackageSnapshotV1",
+              "packages": []
+            },
+            "workbench": {
+              "schema": "WorkbenchSnapshotV1",
+              "status": "unchecked",
+              "reason": "open_to_check",
+              "desktopOnly": true
+            },
+            "toolkits": {
+              "schema": "ToolkitSnapshotV1",
+              "toolkits": [
+                {
+                  "toolkitId": "default",
+                  "slug": "default",
+                  "label": "Default",
+                  "generation": 1,
+                  "defaultAction": "allow",
+                  "capabilities": [],
+                  "rules": [],
+                  "lifecycleState": "active"
+                }
+              ]
+            },
+            "channels": {
+              "schema": "ChannelDeliverySnapshotV1",
+              "status": "empty",
+              "deliveries": []
+            }
+          },
+          "database": {
+            "owner": "connectd",
+            "schemaVersion": 54
+          },
+          "credentialStore": {
+            "mode": "os-credential-store",
+            "available": true,
+            "secretMaterialRead": false
+          },
+          "browser": {
+            "origin": "http://127.0.0.1:52545",
+            "transport": "authenticated-same-origin"
+          },
+          "runtimeIdentity": {
+            "status": "unavailable",
+            "reason": "unconfigured"
+          },
+          "agent": {
+            "modelOrigin": "http://127.0.0.1:52544",
+            "transport": "loopback-grant"
+          },
+          "pendingApprovals": []
+        }
+      },
+      {
+        "request_id": "2243.24",
+        "generation": 3,
+        "outcome": "finished",
+        "http_status": 200,
+        "body": {
+          "schema": "ControlStatusV1",
+          "product": {
+            "schema": "ProductProjectionV1",
+            "daemon": {
+              "status": "healthy",
+              "mode": "empty",
+              "socketTransport": "unix-domain"
+            },
+            "connections": {
+              "schema": "ConnectionSnapshotV1",
+              "authorityId": "local",
+              "status": "empty",
+              "models": [],
+              "toolSources": [],
+              "generation": 0
+            },
+            "catalogue": {
+              "schema": "CatalogueSnapshotV1",
+              "status": "empty",
+              "authorityRevision": 0,
+              "models": [],
+              "tools": [],
+              "modelCount": 0,
+              "toolCount": 0
+            },
+            "agentAccess": {
+              "schema": "AgentSnapshotV1",
+              "status": "ready",
+              "agents": [
+                {
+                  "agentId": "codex",
+                  "displayName": "Codex",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "claude-code",
+                  "displayName": "Claude Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "pi",
+                  "displayName": "Pi",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "opencode",
+                  "displayName": "OpenCode",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "hermes",
+                  "displayName": "Hermes",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "openclaw",
+                  "displayName": "OpenClaw",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "grok-build",
+                  "displayName": "Grok Build",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "kimi-code",
+                  "displayName": "Kimi Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "kilo-code",
+                  "displayName": "Kilo Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "droid",
+                  "displayName": "Droid",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "deepseek-harness",
+                  "displayName": "DeepSeek Harness",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "cursor-cli",
+                  "displayName": "Cursor CLI",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                }
+              ]
+            },
+            "packages": {
+              "schema": "PackageSnapshotV1",
+              "packages": []
+            },
+            "workbench": {
+              "schema": "WorkbenchSnapshotV1",
+              "status": "unchecked",
+              "reason": "open_to_check",
+              "desktopOnly": true
+            },
+            "toolkits": {
+              "schema": "ToolkitSnapshotV1",
+              "toolkits": [
+                {
+                  "toolkitId": "default",
+                  "slug": "default",
+                  "label": "Default",
+                  "generation": 1,
+                  "defaultAction": "allow",
+                  "capabilities": [],
+                  "rules": [],
+                  "lifecycleState": "active"
+                }
+              ]
+            },
+            "channels": {
+              "schema": "ChannelDeliverySnapshotV1",
+              "status": "empty",
+              "deliveries": []
+            }
+          },
+          "database": {
+            "owner": "connectd",
+            "schemaVersion": 54
+          },
+          "credentialStore": {
+            "mode": "os-credential-store",
+            "available": true,
+            "secretMaterialRead": false
+          },
+          "browser": {
+            "origin": "http://127.0.0.1:52545",
+            "transport": "authenticated-same-origin"
+          },
+          "runtimeIdentity": {
+            "status": "unavailable",
+            "reason": "unconfigured"
+          },
+          "agent": {
+            "modelOrigin": "http://127.0.0.1:52544",
+            "transport": "loopback-grant"
+          },
+          "pendingApprovals": []
+        }
+      },
+      {
+        "request_id": "2243.26",
+        "generation": 4,
+        "outcome": "finished",
+        "http_status": 200,
+        "body": {
+          "schema": "ControlStatusV1",
+          "product": {
+            "schema": "ProductProjectionV1",
+            "daemon": {
+              "status": "healthy",
+              "mode": "empty",
+              "socketTransport": "unix-domain"
+            },
+            "connections": {
+              "schema": "ConnectionSnapshotV1",
+              "authorityId": "local",
+              "status": "empty",
+              "models": [],
+              "toolSources": [],
+              "generation": 0
+            },
+            "catalogue": {
+              "schema": "CatalogueSnapshotV1",
+              "status": "empty",
+              "authorityRevision": 0,
+              "models": [],
+              "tools": [],
+              "modelCount": 0,
+              "toolCount": 0
+            },
+            "agentAccess": {
+              "schema": "AgentSnapshotV1",
+              "status": "ready",
+              "agents": [
+                {
+                  "agentId": "codex",
+                  "displayName": "Codex",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "claude-code",
+                  "displayName": "Claude Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "pi",
+                  "displayName": "Pi",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "opencode",
+                  "displayName": "OpenCode",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "hermes",
+                  "displayName": "Hermes",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "openclaw",
+                  "displayName": "OpenClaw",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "grok-build",
+                  "displayName": "Grok Build",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "kimi-code",
+                  "displayName": "Kimi Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "kilo-code",
+                  "displayName": "Kilo Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "droid",
+                  "displayName": "Droid",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "deepseek-harness",
+                  "displayName": "DeepSeek Harness",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "cursor-cli",
+                  "displayName": "Cursor CLI",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                }
+              ]
+            },
+            "packages": {
+              "schema": "PackageSnapshotV1",
+              "packages": []
+            },
+            "workbench": {
+              "schema": "WorkbenchSnapshotV1",
+              "status": "unchecked",
+              "reason": "open_to_check",
+              "desktopOnly": true
+            },
+            "toolkits": {
+              "schema": "ToolkitSnapshotV1",
+              "toolkits": [
+                {
+                  "toolkitId": "default",
+                  "slug": "default",
+                  "label": "Default",
+                  "generation": 1,
+                  "defaultAction": "allow",
+                  "capabilities": [],
+                  "rules": [],
+                  "lifecycleState": "active"
+                }
+              ]
+            },
+            "channels": {
+              "schema": "ChannelDeliverySnapshotV1",
+              "status": "empty",
+              "deliveries": []
+            }
+          },
+          "database": {
+            "owner": "connectd",
+            "schemaVersion": 54
+          },
+          "credentialStore": {
+            "mode": "os-credential-store",
+            "available": true,
+            "secretMaterialRead": false
+          },
+          "browser": {
+            "origin": "http://127.0.0.1:52545",
+            "transport": "authenticated-same-origin"
+          },
+          "runtimeIdentity": {
+            "status": "unavailable",
+            "reason": "unconfigured"
+          },
+          "agent": {
+            "modelOrigin": "http://127.0.0.1:52544",
+            "transport": "loopback-grant"
+          },
+          "pendingApprovals": []
+        }
+      },
+      {
+        "request_id": "2243.28",
+        "generation": 5,
+        "outcome": "finished",
+        "http_status": 200,
+        "body": {
+          "schema": "ControlStatusV1",
+          "product": {
+            "schema": "ProductProjectionV1",
+            "daemon": {
+              "status": "healthy",
+              "mode": "empty",
+              "socketTransport": "unix-domain"
+            },
+            "connections": {
+              "schema": "ConnectionSnapshotV1",
+              "authorityId": "local",
+              "status": "empty",
+              "models": [],
+              "toolSources": [],
+              "generation": 0
+            },
+            "catalogue": {
+              "schema": "CatalogueSnapshotV1",
+              "status": "empty",
+              "authorityRevision": 0,
+              "models": [],
+              "tools": [],
+              "modelCount": 0,
+              "toolCount": 0
+            },
+            "agentAccess": {
+              "schema": "AgentSnapshotV1",
+              "status": "ready",
+              "agents": [
+                {
+                  "agentId": "codex",
+                  "displayName": "Codex",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "claude-code",
+                  "displayName": "Claude Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "pi",
+                  "displayName": "Pi",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "opencode",
+                  "displayName": "OpenCode",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "hermes",
+                  "displayName": "Hermes",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "openclaw",
+                  "displayName": "OpenClaw",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "grok-build",
+                  "displayName": "Grok Build",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "kimi-code",
+                  "displayName": "Kimi Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "kilo-code",
+                  "displayName": "Kilo Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "droid",
+                  "displayName": "Droid",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "deepseek-harness",
+                  "displayName": "DeepSeek Harness",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "cursor-cli",
+                  "displayName": "Cursor CLI",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                }
+              ]
+            },
+            "packages": {
+              "schema": "PackageSnapshotV1",
+              "packages": []
+            },
+            "workbench": {
+              "schema": "WorkbenchSnapshotV1",
+              "status": "unchecked",
+              "reason": "open_to_check",
+              "desktopOnly": true
+            },
+            "toolkits": {
+              "schema": "ToolkitSnapshotV1",
+              "toolkits": [
+                {
+                  "toolkitId": "default",
+                  "slug": "default",
+                  "label": "Default",
+                  "generation": 1,
+                  "defaultAction": "allow",
+                  "capabilities": [],
+                  "rules": [],
+                  "lifecycleState": "active"
+                }
+              ]
+            },
+            "channels": {
+              "schema": "ChannelDeliverySnapshotV1",
+              "status": "empty",
+              "deliveries": []
+            }
+          },
+          "database": {
+            "owner": "connectd",
+            "schemaVersion": 54
+          },
+          "credentialStore": {
+            "mode": "os-credential-store",
+            "available": true,
+            "secretMaterialRead": false
+          },
+          "browser": {
+            "origin": "http://127.0.0.1:52545",
+            "transport": "authenticated-same-origin"
+          },
+          "runtimeIdentity": {
+            "status": "unavailable",
+            "reason": "unconfigured"
+          },
+          "agent": {
+            "modelOrigin": "http://127.0.0.1:52544",
+            "transport": "loopback-grant"
+          },
+          "pendingApprovals": []
+        }
+      },
+      {
+        "request_id": "2243.30",
+        "generation": 6,
+        "outcome": "finished",
+        "http_status": 200,
+        "body": {
+          "schema": "ControlStatusV1",
+          "product": {
+            "schema": "ProductProjectionV1",
+            "daemon": {
+              "status": "healthy",
+              "mode": "empty",
+              "socketTransport": "unix-domain"
+            },
+            "connections": {
+              "schema": "ConnectionSnapshotV1",
+              "authorityId": "local",
+              "status": "empty",
+              "models": [],
+              "toolSources": [],
+              "generation": 0
+            },
+            "catalogue": {
+              "schema": "CatalogueSnapshotV1",
+              "status": "empty",
+              "authorityRevision": 0,
+              "models": [],
+              "tools": [],
+              "modelCount": 0,
+              "toolCount": 0
+            },
+            "agentAccess": {
+              "schema": "AgentSnapshotV1",
+              "status": "ready",
+              "agents": [
+                {
+                  "agentId": "codex",
+                  "displayName": "Codex",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "claude-code",
+                  "displayName": "Claude Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "pi",
+                  "displayName": "Pi",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "opencode",
+                  "displayName": "OpenCode",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "hermes",
+                  "displayName": "Hermes",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "openclaw",
+                  "displayName": "OpenClaw",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "grok-build",
+                  "displayName": "Grok Build",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "kimi-code",
+                  "displayName": "Kimi Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0,
+                  "acquisitionAvailable": true
+                },
+                {
+                  "agentId": "kilo-code",
+                  "displayName": "Kilo Code",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "droid",
+                  "displayName": "Droid",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "deepseek-harness",
+                  "displayName": "DeepSeek Harness",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                },
+                {
+                  "agentId": "cursor-cli",
+                  "displayName": "Cursor CLI",
+                  "certified": false,
+                  "installed": false,
+                  "attached": false,
+                  "generation": 0,
+                  "lastGeneration": 0
+                }
+              ]
+            },
+            "packages": {
+              "schema": "PackageSnapshotV1",
+              "packages": []
+            },
+            "workbench": {
+              "schema": "WorkbenchSnapshotV1",
+              "status": "unchecked",
+              "reason": "open_to_check",
+              "desktopOnly": true
+            },
+            "toolkits": {
+              "schema": "ToolkitSnapshotV1",
+              "toolkits": [
+                {
+                  "toolkitId": "default",
+                  "slug": "default",
+                  "label": "Default",
+                  "generation": 1,
+                  "defaultAction": "allow",
+                  "capabilities": [],
+                  "rules": [],
+                  "lifecycleState": "active"
+                }
+              ]
+            },
+            "channels": {
+              "schema": "ChannelDeliverySnapshotV1",
+              "status": "empty",
+              "deliveries": []
+            }
+          },
+          "database": {
+            "owner": "connectd",
+            "schemaVersion": 54
+          },
+          "credentialStore": {
+            "mode": "os-credential-store",
+            "available": true,
+            "secretMaterialRead": false
+          },
+          "browser": {
+            "origin": "http://127.0.0.1:52545",
+            "transport": "authenticated-same-origin"
+          },
+          "runtimeIdentity": {
+            "status": "unavailable",
+            "reason": "unconfigured"
+          },
+          "agent": {
+            "modelOrigin": "http://127.0.0.1:52544",
+            "transport": "loopback-grant"
+          },
+          "pendingApprovals": []
+        }
+      }
+    ]
+  },
+  "initial_status_requests": 1,
+  "initial_status_generation": 1,
+  "initial_completed_request_count": 1,
+  "visible_cadence_baseline_status_requests": 1,
+  "before_hidden_status_requests": 5,
+  "hidden_status_requests": 5,
+  "after_foreground_status_requests": 6,
+  "foreground_baseline_status_requests": 5,
+  "foreground_baseline_status_generation": 5,
+  "foreground_baseline_completed_request_count": 5,
+  "foreground_status_generation": 6,
+  "foreground_completed_request_count": 6,
+  "exact_ui_build_sha256": "42dc7e3e8abe48196c7908715041a50b2ec50c8c36d17dbd2f0f762d4d2db794",
+  "unavailable_status_snapshot": null,
+  "unavailable_rendered_projection": {
+    "daemon": "connectd is unavailable",
+    "indicator": "unavailable",
+    "indicator_color": "rgb(224, 122, 122)",
+    "connections": "Unavailable while connectd is stopped",
+    "catalogue": "Unavailable while connectd is stopped",
+    "agents": "Unavailable while connectd is stopped",
+    "transport": "Waiting for the one local owner"
+  }
+}

@@ -1,0 +1,126 @@
+{
+  "preflight": {
+    "production": {
+      "label_loaded": false,
+      "plist_exists": false,
+      "control_socket_exists": false,
+      "data_directory_exists": false,
+      "launch_agent_plist_path": "<private-redacted><absolute-path-redacted>",
+      "control_socket_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect/connectd.sock",
+      "data_directory_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect",
+      "install_destination": {
+        "path": "<absolute-path-redacted> Connect.app",
+        "exists": false
+      }
+    },
+    "sandbox": {
+      "label_loaded": false,
+      "plist_exists": false,
+      "control_socket_exists": false,
+      "data_directory_exists": false,
+      "install_destination": {
+        "path": "<private-redacted><absolute-path-redacted> Connect.app",
+        "exists": false
+      }
+    }
+  },
+  "lock_probes": {
+    "initial": "contended",
+    "recovery": "contended",
+    "terminal": "acquired"
+  },
+  "listener_observations": {
+    "initial": {
+      "daemon_pid": 2169,
+      "available": true,
+      "count": 0,
+      "observed_count": 4,
+      "allowed_loopback_count": 4,
+      "connections": [
+        "pid=2169 loopback=true listening=true",
+        "pid=2169 loopback=true listening=true",
+        "pid=2169 loopback=true listening=true",
+        "pid=2169 loopback=true listening=true"
+      ],
+      "observations": [
+        {
+          "pid": 2169,
+          "loopback": true,
+          "listening": true
+        },
+        {
+          "pid": 2169,
+          "loopback": true,
+          "listening": true
+        },
+        {
+          "pid": 2169,
+          "loopback": true,
+          "listening": true
+        },
+        {
+          "pid": 2169,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    },
+    "recovery": {
+      "daemon_pid": 3778,
+      "available": true,
+      "count": 0,
+      "observed_count": 4,
+      "allowed_loopback_count": 4,
+      "connections": [
+        "pid=3778 loopback=true listening=true",
+        "pid=3778 loopback=true listening=true",
+        "pid=3778 loopback=true listening=true",
+        "pid=3778 loopback=true listening=true"
+      ],
+      "observations": [
+        {
+          "pid": 3778,
+          "loopback": true,
+          "listening": true
+        },
+        {
+          "pid": 3778,
+          "loopback": true,
+          "listening": true
+        },
+        {
+          "pid": 3778,
+          "loopback": true,
+          "listening": true
+        },
+        {
+          "pid": 3778,
+          "loopback": true,
+          "listening": true
+        }
+      ]
+    }
+  },
+  "process_executable_hashes": {
+    "initial": {
+      "tauri": {
+        "pid": 2998,
+        "sha256": "93bd783f81c755212e841a80b1463a7d925b7680a30e7f48c477937382d54e7b"
+      },
+      "daemon": {
+        "pid": 2169,
+        "sha256": "a0e2ca8eef4bb66d2a463c820c35c0e6433a108543c16c232273f98c265cd74d"
+      }
+    },
+    "recovery": {
+      "tauri": {
+        "pid": 3820,
+        "sha256": "93bd783f81c755212e841a80b1463a7d925b7680a30e7f48c477937382d54e7b"
+      },
+      "daemon": {
+        "pid": 3778,
+        "sha256": "a0e2ca8eef4bb66d2a463c820c35c0e6433a108543c16c232273f98c265cd74d"
+      }
+    }
+  }
+}

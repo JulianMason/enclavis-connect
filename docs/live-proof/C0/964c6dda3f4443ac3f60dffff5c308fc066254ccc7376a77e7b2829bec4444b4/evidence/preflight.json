@@ -1,0 +1,25 @@
+{
+  "production": {
+    "label_loaded": false,
+    "plist_exists": false,
+    "control_socket_exists": false,
+    "data_directory_exists": false,
+    "launch_agent_plist_path": "<private-redacted><absolute-path-redacted>",
+    "control_socket_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect/connectd.sock",
+    "data_directory_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect",
+    "install_destination": {
+      "path": "<absolute-path-redacted> Connect.app",
+      "exists": false
+    }
+  },
+  "sandbox": {
+    "label_loaded": false,
+    "plist_exists": false,
+    "control_socket_exists": false,
+    "data_directory_exists": false,
+    "install_destination": {
+      "path": "<private-redacted><absolute-path-redacted> Connect.app",
+      "exists": false
+    }
+  }
+}
