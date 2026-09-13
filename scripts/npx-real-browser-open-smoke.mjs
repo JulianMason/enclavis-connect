@@ -20,6 +20,7 @@ const socket = join(acceptance, "connectd.sock");
 mkdirSync(home, { recursive: true });
 mkdirSync(install, { recursive: true });
 const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.npx-${process.pid}`, ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH: join(data, "c0-lifecycle-handoff.json") };
+const npmEnvironment = Object.fromEntries(Object.entries(env).filter(([key]) => !key.toLowerCase().startsWith("npm_config_")));
 const cli = join(install, "node_modules/.bin/enclavis-connect");
 const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 15_000, gracefulMs: 1_000, hardMs: 1_000, label: `npx smoke command ${file} ${args.join(" ")}`, ...options });
 let observer;
@@ -27,7 +28,7 @@ let primaryError;
 try {
   await run("npm", ["install", "--ignore-scripts", "--prefix", install, artifact], { stdio: "pipe" });
   if (!existsSync(cli) || !lstatSync(cli).isSymbolicLink()) throw new Error("exact tarball did not install its public CLI");
-  const publicHandoff = await observePublicBrowserHandoff({ open: () => run("npx", ["--yes", "--package", artifact, "--", "enclavis-connect", "open"], { env: { ...env, npm_config_cache: join(acceptance, "npx-cache") } }) });
+  const publicHandoff = await observePublicBrowserHandoff({ open: () => run("npx", ["--yes", "--package", artifact, "--", "enclavis-connect", "open"], { env: { ...npmEnvironment, npm_config_cache: join(acceptance, "npx-cache") } }) });
   const issueOwnedTicket = async () => {
     const response = await requestText({ label: "npx issue owned browser projection ticket", timeoutMs: 2_000, requestOptions: { socketPath: socket, path: "/v1/control/browser-ticket", method: "POST" } });
     if (response.status !== 200) throw new Error(`connectd returned HTTP ${response.status}`);
