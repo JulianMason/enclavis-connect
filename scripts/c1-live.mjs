@@ -62,6 +62,13 @@ const useBrowserObserver = async (act, { route, marker } = {}) => {
     return await act(observer);
   } finally { await observer.close(); }
 };
+const openProviderAuthorization = (value) => {
+  let url;
+  try { url = new URL(value); } catch { fail("Desktop returned an invalid subscription authorization URL"); }
+  if (url.protocol !== "https:") fail("Desktop gave the subscription journey a non-HTTPS authorization URL");
+  try { execFileSync("open", ["-a", process.env.C1_LIVE_BROWSER ?? "Safari", url.toString()], { stdio: "ignore", timeout: 15_000 }); }
+  catch { fail("could not open the provider authorization in the selected browser"); }
+};
 const typeIn = async (observer, id, value) => {
   await observer.cdp.evaluate(`(() => { const field = document.getElementById(${JSON.stringify(id)}); field?.focus(); field?.select?.(); })()`);
   await observer.cdp.send("Input.insertText", { text: value });
@@ -244,12 +251,16 @@ const modelConnection = async () => {
       if (modelAuth === "oauth") {
         const kind = await observer.cdp.evaluate('document.getElementById("model-credential-kind")?.value');
         if (kind !== "oauth") fail("selected subscription provider did not select OAuth authorization");
+        await observer.cdp.evaluate('window.__enclavisC1AuthorizationUrl = undefined; window.open = (url) => { window.__enclavisC1AuthorizationUrl = typeof url === "string" ? url : undefined; return { closed: false }; }');
       }
       await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
       await until("Desktop model review", () => connectionPage(observer).then((page) => page.modelPlan ? page : undefined));
       await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
       if (modelAuth === "oauth") {
         await until("Desktop model authorization surface", () => connectionPage(observer).then((page) => page.modelAuthorization ? page : undefined), 90_000);
+        const authorizationUrl = await observer.cdp.evaluate("window.__enclavisC1AuthorizationUrl");
+        if (typeof authorizationUrl !== "string") fail("Desktop did not provide a subscription authorization URL");
+        openProviderAuthorization(authorizationUrl);
         const pendingAuthorization = await until("Canonical pending model authorization", async () => {
           const status = await jsonStatus(state.paths.socket);
           return status.product?.connections?.pendingAuthorizations?.find((entry) => entry.state === "authorization_pending");
