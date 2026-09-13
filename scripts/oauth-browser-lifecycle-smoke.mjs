@@ -13,6 +13,7 @@ import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./observe-public-ui.mjs";
 import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthFailureBoundary, oauthLifecycleExitCode, settleOAuthFailure, textValue } from "./oauth-browser-lifecycle-support.mjs";
 import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
+import { observeMicrosoftGraphRefresh } from "./oauth-refresh-probe-diagnostic.mjs";
 const main = async () => {
 const cleanupMs = Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000);
 const scopeBudget = settlementBudgetFromEnvironment(process.env, { label: "OAuth browser lifecycle", fallbackMs: process.env.C2_LIVE_EXTERNAL_OAUTH === "1" ? 130 * 60 * 1_000 : 45 * 60 * 1_000, cleanupMs });
@@ -100,6 +101,7 @@ const externalOAuthAuthorizationEndpoint = process.env.C2_LIVE_OAUTH_AUTHORIZATI
 const externalOAuthTokenEndpoint = process.env.C2_LIVE_OAUTH_TOKEN_ENDPOINT;
 const externalRefreshInitialDelayMs = Number(process.env.C2_LIVE_OAUTH_REFRESH_INITIAL_MS ?? 50 * 60 * 1_000);
 const externalRefreshPollMs = Number(process.env.C2_LIVE_OAUTH_REFRESH_POLL_MS ?? 5 * 60 * 1_000);
+const externalRefreshDiagnosticOnce = process.env.C2_LIVE_OAUTH_REFRESH_DIAGNOSTIC_ONCE === "1";
 const externalOAuthProfile = externalOAuthProvider === "google-oauth-v2"
   ? { provider: "Google", protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/oauth2/v2/rest", authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent", tokenEndpoint: "https://oauth2.googleapis.com/token", scopes: "openid email profile", deliveryAudience: "https://www.googleapis.com", profile: "google-oauth-v2" }
   : externalOAuthProvider === "microsoft-graph-v1"
@@ -114,6 +116,7 @@ if (externalOAuth && externalOAuthScopes !== undefined && externalOAuthScopes.tr
 if (externalOAuth && configuredExternalSource !== externalOAuthProfile.source) throw new Error("external OAuth live path requires the pinned provider source");
 if (externalOAuth && (new URL(configuredExternalAuthorizationEndpoint).origin !== new URL(externalOAuthProfile.authorizationEndpoint).origin || new URL(configuredExternalTokenEndpoint).origin !== new URL(externalOAuthProfile.tokenEndpoint).origin)) throw new Error("external OAuth endpoint origins must match the declared provider profile");
 if (externalOAuth && (!Number.isSafeInteger(externalRefreshInitialDelayMs) || externalRefreshInitialDelayMs < 0 || !Number.isSafeInteger(externalRefreshPollMs) || externalRefreshPollMs < 1_000)) throw new Error("external OAuth refresh observation intervals are invalid");
+if (externalRefreshDiagnosticOnce && (!externalOAuth || externalRefreshInitialDelayMs !== 0)) throw new Error("C2_LIVE_OAUTH_REFRESH_DIAGNOSTIC_ONCE requires external OAuth and an immediate first probe");
 // These adapters are deliberately exercised through the same visible Desktop
 // attachment transaction. Their adapters own the actual child model and MCP
 // canaries, so a successful attachment is a real agent exchange, not merely a
@@ -181,6 +184,7 @@ if (localModelAuth !== "api_key" && localModelAuth !== "oauth") throw new Error(
 const localModelEndpoint = process.env.C2_LIVE_MODEL_ENDPOINT;
 let localModelProvider = process.env.C2_LIVE_MODEL_PROVIDER;
 let localModelName = process.env.C2_LIVE_MODEL_NAME;
+let localModelConnection;
 if (exerciseModelAgents && localModelAuth === "api_key" && (localModelEndpoint === undefined || localModelProvider === undefined || localModelName === undefined)) throw new Error("model-attached live proof requires C2_LIVE_MODEL_ENDPOINT, C2_LIVE_MODEL_PROVIDER, and C2_LIVE_MODEL_NAME");
 if (exerciseModelAgents && localModelAuth === "api_key" && localModelProvider === "ollama") throw new Error("attached-agent live proof does not permit Ollama; use an explicit direct provider");
 // The live journey takes an optional path rather than a secret environment
@@ -243,6 +247,7 @@ const boundedCollector = (limit) => {
       if (value.length > limit) { value = value.slice(-limit); truncated = true; }
     },
     text: () => value,
+    clear: () => { value = ""; truncated = false; },
     wasTruncated: () => truncated,
   };
 };
@@ -505,6 +510,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     const connectedModel = await connectC2LiveModel({ observer, config: { auth: localModelAuth, endpoint: localModelEndpoint, provider: localModelProvider, name: localModelName, key: localModelKey, oauthProfile: process.env.C2_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription" }, status: statusValue, eventually, browser: process.env.C2_LIVE_BROWSER ?? "Safari" });
     localModelProvider = connectedModel.provider;
     localModelName = connectedModel.modelName;
+    if (connectedModel.connectionId !== undefined && connectedModel.connectionGeneration !== undefined) localModelConnection = { connectionId: connectedModel.connectionId, connectionGeneration: connectedModel.connectionGeneration };
     support = createOAuthBrowserLifecycleSupport({ control, staging, releaseRoot, localModelName, scope });
     liveStage = "model_connection";
   }
@@ -880,55 +886,10 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   let externalRefreshOperations = 0;
   if (externalOAuth && exerciseAgents) {
     liveStage = "oauth_graph_witness";
-    const externalWitness = () => {
-      const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
-      try {
-        const candidates = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, operation_key, delivery_recipe, tool_connections.revision AS catalogue_revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.source = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1").all(externalOAuthProfile.provider, configuredExternalSource);
-        const graphGetMe = candidates.map((candidate) => { try { return { connectionId: textValue(candidate.connection_id), connectionGeneration: numberValue(candidate.connection_generation), operationKey: textValue(candidate.operation_key), catalogueRevision: numberValue(candidate.catalogue_revision), recipe: JSON.parse(candidate.delivery_recipe) }; } catch { return undefined; } }).find((candidate) => candidate?.recipe?.method === "GET" && candidate.recipe.path === "/me" && candidate.recipe.server === "https://graph.microsoft.com/v1.0");
-        const row = graphGetMe?.connectionId === undefined ? undefined : database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get(graphGetMe.connectionId);
-        const refreshOperations = Number.isSafeInteger(row?.count) ? row.count : 0;
-        const invocation = graphGetMe?.operationKey === undefined || graphGetMe.connectionId === undefined || graphGetMe.connectionGeneration === undefined ? undefined : database.prepare("SELECT COUNT(*) AS count FROM invocations WHERE json_extract(resource_address, '$.connectionId') = ? AND CAST(json_extract(resource_address, '$.connectionGeneration') AS INTEGER) = ? AND json_extract(resource_address, '$.operationKey') = ? AND lifecycle_state = 'succeeded'").get(graphGetMe.connectionId, graphGetMe.connectionGeneration, graphGetMe.operationKey);
-        const succeededInvocationCount = Number.isSafeInteger(invocation?.count) ? invocation.count : 0;
-        const authorization = graphGetMe?.connectionId === undefined ? undefined : database.prepare("SELECT updated_at FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' AND lifecycle_state = 'succeeded' ORDER BY updated_at DESC LIMIT 1").get(graphGetMe.connectionId);
-        return { refreshOperations, graphGetMe, succeededInvocationCount, authorizedAt: textValue(authorization?.updated_at) };
-      } finally { database.close(); }
-    };
-    let witness = externalWitness();
-    externalRefreshOperations = witness.refreshOperations;
     if (externalOAuthProfile.profile !== "microsoft-graph-v1") {
-        evidence?.record({ leg: "oauth_external_witness", source: "upstream", command: "Attached agent used the configured external OAuth source", stdout: { provider: externalOAuthProfile.provider, configured_source: configuredExternalSource, invocation: "observed" } });
+      evidence?.record({ leg: "oauth_external_witness", source: "upstream", command: "Attached agent used the configured external OAuth source", stdout: { provider: externalOAuthProfile.provider, configured_source: configuredExternalSource, invocation: "observed" } });
     } else {
-      if (witness.graphGetMe === undefined || witness.graphGetMe.connectionId !== externalRefreshConnectionId || witness.succeededInvocationCount < 1) throw new Error("external Microsoft Graph did not produce a completed harmless GET /me invocation witness");
-      evidence?.record({ leg: "oauth_graph_witness", source: "upstream", command: "Attached agent invoked Microsoft Graph GET /me through the durable catalogue", stdout: { provider: externalOAuthProfile.provider, method: witness.graphGetMe.recipe.method, path: witness.graphGetMe.recipe.path, endpoint: witness.graphGetMe.recipe.server, connection_generation: witness.graphGetMe.connectionGeneration, invocation: "succeeded" } });
-      if (exercisePi && externalRefreshOperations <= externalRefreshBaseline) {
-        const authorizedAt = Date.parse(witness.authorizedAt ?? "");
-        if (!Number.isFinite(authorizedAt)) throw new Error("external OAuth authorization completion time was unavailable");
-        liveStage = "oauth_refresh_wait";
-        await waitWithinScope(Math.max(0, authorizedAt + externalRefreshInitialDelayMs - Date.now()), "external OAuth refresh observation wait");
-        let attempt = 0;
-        while (externalRefreshOperations <= externalRefreshBaseline) {
-          attempt += 1;
-          liveStage = "oauth_refresh_invoke";
-          witness = externalWitness();
-          const graph = witness.graphGetMe;
-          if (graph?.connectionId === undefined || graph.connectionGeneration === undefined || graph.operationKey === undefined || graph.catalogueRevision === undefined) throw new Error("external Microsoft Graph GET /me disappeared before refresh observation");
-          const beforeInvocationCount = witness.succeededInvocationCount;
-          const target = { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: graph.connectionId, connectionGeneration: graph.connectionGeneration, resourceKind: "tool", operationKey: graph.operationKey }, catalogueRevision: graph.catalogueRevision, input: {} };
-          await piCatalogueCommand("enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`);
-          witness = await eventually(() => {
-            const observed = externalWitness();
-            const sameTarget = observed.graphGetMe?.connectionId === graph.connectionId && observed.graphGetMe?.connectionGeneration === graph.connectionGeneration && observed.graphGetMe?.operationKey === graph.operationKey;
-            return sameTarget && observed.succeededInvocationCount > beforeInvocationCount ? observed : undefined;
-          }, "Pi did not produce a new succeeded Microsoft Graph GET /me invocation row", 30_000);
-          externalRefreshOperations = witness.refreshOperations;
-          evidence?.record({ leg: "oauth_refresh_probe", source: "agent", command: "Pi invoked Microsoft Graph GET /me after the packaged daemon restart", stdout: { attempt, invocation: "succeeded", invocation_count: witness.succeededInvocationCount, refresh: externalRefreshOperations > externalRefreshBaseline ? "observed" : "not_due" } });
-          if (externalRefreshOperations <= externalRefreshBaseline) {
-            liveStage = "oauth_refresh_wait";
-            await waitWithinScope(externalRefreshPollMs, "external OAuth refresh observation poll");
-          }
-        }
-        evidence?.record({ leg: "oauth_lifecycle", source: "upstream", command: "Connect refreshed the durable external OAuth grant after packaged daemon restart", stdout: { provider: externalOAuthProfile.provider, refresh_operations: externalRefreshOperations, refresh: "observed" } });
-      }
+      externalRefreshOperations = await observeMicrosoftGraphRefresh({ databasePath: join(data, "connect.sqlite"), provider: externalOAuthProfile.provider, source: configuredExternalSource, modelConnection: localModelConnection, connectionId: externalRefreshConnectionId, refreshBaseline: externalRefreshBaseline, initialDelayMs: externalRefreshInitialDelayMs, pollMs: externalRefreshPollMs, diagnosticOnce: externalRefreshDiagnosticOnce, exercisePi, evidence, clearDaemonErrors: () => daemonError.clear(), daemonErrors: () => daemonError.text(), piCatalogueCommand, eventually, waitWithinScope, setStage: (stage) => { liveStage = stage; } });
     }
   } else if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
   const oauthSourceLabel = directSource?.label ?? (externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source");
@@ -966,6 +927,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     result.refreshed = externalRefreshOperations > externalRefreshBaseline ? "observed" : "not_due_within_window";
     result.disconnected = true;
     result.agents_reauthorized = false;
+    if (externalRefreshDiagnosticOnce) { result.status = "blocked"; result.reason = "REFRESH_DIAGNOSTIC_COMPLETE"; }
   } else if (directSource === undefined) {
     result.authorization = "real-browser-redirect";
     result.token_exchange = "passed";
@@ -1019,7 +981,7 @@ if (primaryFailure === undefined && scope.reason !== undefined) {
   result = { schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE", failure: { live_stage: liveStage, reason: "SMOKE_BOUNDARY_FAILURE" } };
 }
 if (primaryFailure === undefined && teardownFailures.length === 0) {
-  const evidenceResult = finalizeEvidence({ runnerStatus: "pass", summary: result });
+  const evidenceResult = finalizeEvidence({ runnerStatus: result.status === "pass" ? "pass" : "fail", summary: result });
   if (evidenceResult !== undefined) result.partial_raw_evidence = evidenceResult;
   return result;
 }

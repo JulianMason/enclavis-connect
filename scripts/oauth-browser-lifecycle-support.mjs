@@ -5,7 +5,64 @@ import { runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } fro
 import { z } from "zod";
 
 const textSchema = z.string();
+const bufferSchema = z.instanceof(Buffer);
+const objectSchema = z.record(z.string(), z.unknown());
 export const textValue = (value) => textSchema.safeParse(value).data;
+const commandText = (value) => textValue(value) ?? bufferSchema.safeParse(value).data?.toString("utf8") ?? "";
+const visitStrings = (value, visit, depth = 0) => {
+  if (depth > 5) return;
+  const text = textValue(value);
+  if (text !== undefined) { visit(text); return; }
+  if (Array.isArray(value)) { for (const entry of value.slice(0, 64)) visitStrings(entry, visit, depth + 1); return; }
+  const object = objectSchema.safeParse(value).data;
+  if (object === undefined) return;
+  for (const entry of Object.values(object).slice(0, 64)) visitStrings(entry, visit, depth + 1);
+};
+export const classifyPiCommandSettlement = ({ output, error, tool }) => {
+  const stdout = commandText(output ?? error?.stdout).slice(-72 * 1024);
+  const stderr = commandText(error?.stderr).slice(-72 * 1024);
+  let parsedEvents = 0;
+  let errorEvent = false;
+  let modelOutput = false;
+  let toolCalled = false;
+  let toolCompleted = false;
+  let toolFailed = false;
+  for (const line of stdout.split("\n").slice(-512)) {
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (objectSchema.safeParse(event).success !== true) continue;
+    parsedEvents += 1;
+    const values = [];
+    visitStrings(event, (value) => { if (values.length < 256) values.push(value); });
+    if (values.includes(tool)) toolCalled = true;
+    if (values.some((value) => /(?:^|[._-])error(?:$|[._-])|(?:^|[._-])fail(?:ed|ure)?(?:$|[._-])/i.test(value))) errorEvent = true;
+    if (values.some((value) => /assistant|message|text|content/i.test(value))) modelOutput = true;
+    if (toolCalled && values.some((value) => /tool.*(?:result|complete|end)|(?:result|complete|end).*tool/i.test(value))) toolCompleted = true;
+    if (toolCalled && values.some((value) => /tool.*(?:error|fail)|(?:error|fail).*tool/i.test(value))) toolFailed = true;
+  }
+  const combined = `${stdout}\n${stderr}`;
+  const status = Number.isSafeInteger(error?.status) ? error.status : error === undefined ? 0 : 1;
+  const signal = textValue(error?.signal);
+  const providerRefusal = /\b(?:401|402|403|429)\b|unauthori[sz]ed|forbidden|quota|credit|rate.?limit/i.test(combined);
+  const providerFailure = /provider|upstream|oauth|access.?token|refresh.?token/i.test(combined);
+  return {
+    child_exit_code: Math.max(0, status),
+    child_signal: signal === undefined ? "none" : ["SIGINT", "SIGTERM", "SIGKILL"].includes(signal) ? signal : "other",
+    pi_event_class: parsedEvents === 0 ? "none" : errorEvent ? "error" : toolCalled ? "tool" : modelOutput ? "model" : "other",
+    model_terminal_class: status === 0 ? "success" : providerRefusal ? "provider_refusal" : providerFailure ? "provider_failure" : "local_failure",
+    tool_called: toolCalled,
+    tool_outcome: toolFailed ? "failed" : toolCompleted ? "completed" : toolCalled ? "started" : "not_observed",
+  };
+};
+export const classifyDaemonError = (value) => {
+  const text = commandText(value);
+  if (text.length === 0) return "none";
+  if (/codex_subscription|chatgpt|model.*oauth|oauth.*model/i.test(text)) return "model_oauth";
+  if (/microsoft graph|graph\.microsoft|tool.*oauth|oauth.*tool/i.test(text)) return "tool_oauth";
+  if (/upstream.*model|model.*upstream|provider.*model/i.test(text)) return "model_upstream";
+  if (/invocation|catalogue|tool.*dispatch|dispatch.*tool/i.test(text)) return "tool_invocation";
+  return "unknown";
+};
 export const settleOAuthFailure = ({ result, liveStage, primaryFailure, teardownFailures, evidence, evidenceFinalized, finalizeEvidence }) => {
   const failures = primaryFailure === undefined ? [...teardownFailures] : [primaryFailure, ...teardownFailures];
   const failureStage = primaryFailure === undefined ? liveStage : result?.failure?.live_stage ?? result?.live_stage ?? liveStage;
@@ -37,7 +94,7 @@ export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBindin
     daemon_binding_verified: releaseBinding.error === undefined,
     diagnostics,
   };
-  if (latestPrepareEvidence !== undefined) failure.prepare = latestPrepareEvidence;
+  if (latestPrepareEvidence !== undefined && !liveStage.startsWith("oauth_refresh_")) failure.prepare = latestPrepareEvidence;
   return {
     primaryFailure: error,
     result: {
@@ -49,7 +106,7 @@ export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBindin
     },
   };
 };
-export const oauthLifecycleExitCode = (result) => result?.status === "failed" ? 1 : 0;
+export const oauthLifecycleExitCode = (result) => result?.status === "pass" ? 0 : 1;
 export const acquireOAuthListeningServer = async ({ scope, server, host = "127.0.0.1", port = 0, label = "OAuth listening server", beforeReady = () => undefined, close }) => {
   if (scope === undefined || server === undefined) throw new TypeError(`${label} requires a lifecycle scope and server`);
   const closeServer = close ?? (() => new Promise((resolve, reject) => server.listening !== true ? resolve() : server.close((error) => error === undefined || error.code === "ERR_SERVER_NOT_RUNNING" ? resolve() : reject(error))));

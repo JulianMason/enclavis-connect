@@ -2,12 +2,24 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { openC2RawEvidence } from "../../scripts/c2-raw-evidence.mjs";
+import { classifyDaemonError, classifyPiCommandSettlement, oauthFailureBoundary, oauthLifecycleExitCode } from "../../scripts/oauth-browser-lifecycle-support.mjs";
+import { readRefreshProbeDiagnostic } from "../../scripts/oauth-refresh-probe-diagnostic.mjs";
 
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
 describe("C2 raw evidence recorder", () => {
+  it("classifies a failed Pi refresh probe without retaining child output", () => {
+    const error = Object.assign(new Error("child failed"), { status: 1, signal: null, stdout: `${JSON.stringify({ type: "tool_execution_start", toolName: "enclavis_connect_invoke" })}\n${JSON.stringify({ type: "error", status: "failed", message: "private value" })}\n`, stderr: "provider returned 429 with private account data" });
+    expect(classifyPiCommandSettlement({ error, tool: "enclavis_connect_invoke" })).toEqual({ child_exit_code: 1, child_signal: "none", pi_event_class: "error", model_terminal_class: "provider_refusal", tool_called: true, tool_outcome: "started" });
+    expect(JSON.stringify(classifyPiCommandSettlement({ error, tool: "enclavis_connect_invoke" }))).not.toContain("private");
+    expect(classifyDaemonError("codex_subscription refresh failed with private data")).toBe("model_oauth");
+    expect(oauthLifecycleExitCode({ status: "blocked" })).toBe(1);
+    expect(oauthFailureBoundary({ error, observer: undefined, liveStage: "oauth_refresh_invoke", releaseBinding: {}, latestPrepareEvidence: { actionId: "agents.attach" } }).result.failure).not.toHaveProperty("prepare");
+  });
+
   it("seals independent raw transcript and witness files without claiming C2-LIVE", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-c2-evidence-"));
     try {
@@ -60,6 +72,31 @@ describe("C2 raw evidence recorder", () => {
       expect(raw.stdout).toBe(JSON.stringify({ provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, token_sha256: "a".repeat(64) }));
       expect(JSON.stringify(raw)).not.toContain("secret");
     } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("retains only allowlisted refresh-probe diagnostics", () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-c2-refresh-diagnostic-"));
+    try {
+      const evidence = openC2RawEvidence({ root });
+      evidence.record({ leg: "oauth_refresh_probe_diagnostic", source: "agent", command: "private command", stdout: { attempt: 1, probe_phase: "pi_command", child_exit_code: 1, child_signal: "SIGTERM", pi_event_class: "error", model_terminal_class: "provider_failure", tool_called: false, tool_outcome: "not_observed", model_connection_state: "connected", model_invocation_count: 2, model_invocation_delta: 1, model_refresh_operation_count: 1, model_refresh_lifecycle_state: "failed", model_refresh_failure_code: "exchange_failed", graph_connection_state: "connected", graph_invocation_count: 1, graph_invocation_delta: 0, graph_invocation_lifecycle_state: "succeeded", graph_invocation_failure_code: "none", graph_refresh_operation_count: 0, graph_refresh_operation_delta: 0, graph_refresh_lifecycle_state: "none", graph_refresh_failure_code: "none", daemon_error_class: "model_oauth", refresh: "not_due", transcript: "private transcript" } });
+      const result = evidence.finish({ runnerStatus: "fail", summary: { status: "blocked", reason: "REFRESH_DIAGNOSTIC_COMPLETE" } });
+      const raw = JSON.parse(readFileSync(join(result.path, "raw/000-oauth_refresh_probe_diagnostic.json"), "utf8"));
+      const projected = JSON.parse(raw.stdout);
+      expect(projected).toMatchObject({ attempt: 1, child_exit_code: 1, pi_event_class: "error", model_invocation_delta: 1, graph_invocation_delta: 0, daemon_error_class: "model_oauth", refresh: "not_due" });
+      expect(JSON.stringify(projected)).not.toContain("private");
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  it("binds refresh diagnostics to exact model and Graph generations", () => {
+    const root = mkdtempSync(join(tmpdir(), "enclavis-c2-refresh-ledger-"));
+    const databasePath = join(root, "connect.sqlite");
+    const database = new DatabaseSync(databasePath);
+    try {
+      database.exec("CREATE TABLE model_connections (connection_id TEXT, generation INTEGER, lifecycle_state TEXT); CREATE TABLE tool_connections (connection_id TEXT, generation INTEGER, lifecycle_state TEXT); CREATE TABLE oauth_operations (connection_id TEXT, operation_kind TEXT, lifecycle_state TEXT, failure_code TEXT, created_at TEXT); CREATE TABLE invocations (selected_connection_id TEXT, selected_connection_generation INTEGER, resource_address TEXT, lifecycle_state TEXT, failure_reason TEXT, created_at TEXT)");
+      database.exec("INSERT INTO model_connections VALUES ('model', 2, 'connected'); INSERT INTO tool_connections VALUES ('graph', 2, 'connected'); INSERT INTO invocations VALUES ('model', 1, '{}', 'failed', 'dispatch_failed', '1'); INSERT INTO invocations VALUES ('model', 2, '{}', 'succeeded', NULL, '2'); INSERT INTO invocations VALUES (NULL, NULL, '{\"connectionId\":\"graph\",\"connectionGeneration\":1,\"operationKey\":\"me\"}', 'failed', 'dispatch_failed', '1'); INSERT INTO invocations VALUES (NULL, NULL, '{\"connectionId\":\"graph\",\"connectionGeneration\":2,\"operationKey\":\"me\"}', 'succeeded', NULL, '2')");
+      const result = readRefreshProbeDiagnostic({ databasePath, modelConnection: { connectionId: "model", connectionGeneration: 2 }, graph: { connectionId: "graph", connectionGeneration: 2, operationKey: "me" } });
+      expect(result).toMatchObject({ model_connection_state: "connected", model_invocation_count: 1, model_invocation_lifecycle_state: "succeeded", graph_connection_state: "connected", graph_invocation_count: 1, graph_invocation_lifecycle_state: "succeeded", graph_invocation_failure_code: "none" });
+    } finally { database.close(); rmSync(root, { recursive: true, force: true }); }
   });
 
   it("fails closed when the witness budget is exhausted", () => {

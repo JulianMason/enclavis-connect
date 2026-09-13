@@ -24,8 +24,8 @@ const assertNoSymlinkDescendant = (base, target) => {
   }
 };
 const digestName = /(?:sha256|digest)$/i;
-const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "canary_failure", "command_kind", "credential", "daemon_restarted", "disconnected", "invocation", "lifecycle_state", "live_stage", "method", "model_canary_state", "model_delivery_state", "model_terminal_class", "plan_status", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "tool_canary_state", "token_exchange", "restart", "disconnect"]);
-const countNames = /(?:count|calls|operations|version|size|generation|revision|exit_code|provider_status|expected_operation_count|operation_count|tombstone_version)$/i;
+const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "canary_failure", "child_signal", "command_kind", "credential", "daemon_error_class", "daemon_restarted", "disconnected", "graph_connection_state", "graph_invocation_failure_code", "graph_invocation_lifecycle_state", "graph_refresh_failure_code", "graph_refresh_lifecycle_state", "invocation", "lifecycle_state", "live_stage", "method", "model_canary_state", "model_connection_state", "model_delivery_state", "model_invocation_lifecycle_state", "model_refresh_failure_code", "model_refresh_lifecycle_state", "model_terminal_class", "pi_event_class", "plan_status", "probe_phase", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "tool_canary_state", "tool_outcome", "token_exchange", "restart", "disconnect"]);
+const countNames = /(?:attempt|count|calls|operations|version|size|generation|revision|exit_code|delta|provider_status|expected_operation_count|operation_count|tombstone_version)$/i;
 const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|model_exchange|tool_invocation|tool_called|model_delivery_observed|model_attempt_output_started|status_completed|plan_observed|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
 const forbiddenNames = /(?:reason|message|error|stderr|stdout|transcript|source$|url|endpoint|path|command$|label|prompt|config|request|response|text|diagnostic|cause|stack)/i;
 const enumPatterns = {
@@ -34,10 +34,24 @@ const enumPatterns = {
   ambient_network: /^(?:allowed|blocked)$/,
   ambient_storage: /^(?:allowed|blocked)$/,
   browser: /^(?:Chrome|Brave|Chrome CDP)$/,
+  child_signal: /^(?:none|SIGINT|SIGTERM|SIGKILL|other)$/,
   canary_failure: /^(?:timeout|agent_exit|agent_start|proxy_refusal|missing_api_key|provider_configuration|extension_load|unknown)$/,
   model_canary_state: /^(?:pending|pass|fail|skipped|unknown)$/,
   model_delivery_state: /^(?:not_observed|accepted|dispatching|completed|failed|effect_unknown|unknown)$/,
   model_terminal_class: /^(?:not_observed|pending|success|provider_refusal|provider_failure|local_failure|partial_stream|effect_unknown|unknown)$/,
+  pi_event_class: /^(?:none|model|tool|error|other)$/,
+  tool_outcome: /^(?:not_observed|started|completed|failed)$/,
+  probe_phase: /^(?:pi_command|ledger_assertion)$/,
+  daemon_error_class: /^(?:none|model_oauth|tool_oauth|model_upstream|tool_invocation|unknown)$/,
+  model_connection_state: /^(?:staging|connected|disabled|verification_required|disconnected|missing)$/,
+  graph_connection_state: /^(?:staging|connected|disabled|verification_required|disconnected|missing)$/,
+  model_invocation_lifecycle_state: /^(?:accepted|approval_pending|dispatching|succeeded|failed|effect_unknown|none)$/,
+  graph_invocation_lifecycle_state: /^(?:accepted|approval_pending|dispatching|succeeded|failed|effect_unknown|none)$/,
+  model_refresh_lifecycle_state: /^(?:staging|pending_callback|dispatching|succeeded|failed|effect_unknown|expired|none)$/,
+  graph_refresh_lifecycle_state: /^(?:staging|pending_callback|dispatching|succeeded|failed|effect_unknown|expired|none)$/,
+  model_refresh_failure_code: /^(?:provider_denied|exchange_failed|effect_unknown|expired|none)$/,
+  graph_refresh_failure_code: /^(?:provider_denied|exchange_failed|effect_unknown|expired|none)$/,
+  graph_invocation_failure_code: /^(?:invalid_request|stale_address|dispatch_failed|permission_denied|policy_changed|unsupported_in_c0|none)$/,
   tool_canary_state: /^(?:pending|pass|fail|skipped|unknown)$/,
   command_kind: /^[a-z][a-z0-9_-]{0,63}$/,
   credential: /^(?:none|api_key|oauth)$/,
@@ -48,7 +62,7 @@ const enumPatterns = {
   protocol: /^(?:mcp|openapi|openapi31|graphql|discovery|website|custom)$/,
   provider: /^(?:Google|Microsoft Graph|Smoke provider)$/,
   provider_profile: /^(?:google-oauth-v2|microsoft-graph-v1)$/,
-  refresh: /^(?:observed|not_due_within_window)$/,
+  refresh: /^(?:observed|not_due|not_due_within_window|awaiting_post_restart_increment)$/,
   schema: /^[A-Z][A-Za-z0-9]{0,95}$/,
   status: /^(?:pass|fail|passed|failed|blocked|completed|ready|connected|disconnected)$/,
   version: /^[A-Za-z0-9._+ -]{1,128}$/,
@@ -62,11 +76,11 @@ const enumPatterns = {
 const enumValue = (name, value) => isString(value) && value.length > 0 && value.length <= 96 && !/[\r\n]/.test(value) && enumPatterns[name]?.test(value) ? value : undefined;
 const projectedValue = (name, value) => {
   if (name === "reason") return isString(value) && /^[A-Z0-9_]+$/.test(value) ? value : undefined;
+  if (enumNames.has(name)) return enumValue(name, value);
   if (forbiddenNames.test(name) || name === "producer" || name === "run_id") return undefined;
   if (digestName.test(name)) return isString(value) && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
   if (booleanNames.test(name)) return typeof value === "boolean" ? value : undefined;
   if (countNames.test(name)) return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
-  if (enumNames.has(name)) return enumValue(name, value);
   if (Array.isArray(value)) return value.slice(0, 32).map((entry) => projectedValue(name, entry)).filter((entry) => entry !== undefined);
   if (Object.prototype.toString.call(value) === "[object Object]") return projectProof(value);
   return undefined;

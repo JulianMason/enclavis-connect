@@ -43,18 +43,20 @@ const selectDiscoveredModel = async ({ observer, eventually, status, provider })
     })()`);
     if (selected !== true) fail("could not select the discovered subscription model");
   }
-  await eventually(async () => {
+  const connected = await eventually(async () => {
     const current = await status();
-    return current.product?.connections?.models?.some((connection) => connection.connectionId === selection.connectionId && connection.modelKey === modelName) ? true : undefined;
+    return current.product?.connections?.models?.find((connection) => connection.connectionId === selection.connectionId && connection.modelKey === modelName);
   }, "canonical model selection did not settle", 90_000);
-  return modelName;
+  return { modelName, connectionId: selection.connectionId, connectionGeneration: connected.generation };
 };
 
 export const connectC2LiveModel = async ({ observer, config, status, eventually, browser = "Safari" }) => {
   if (!observer?.cdp || !callable(status) || !callable(eventually)) fail("requires the Desktop observer, status reader, and bounded waiter");
   if (config?.auth !== "api_key" && config?.auth !== "oauth") fail("requires auth=api_key or auth=oauth");
   const before = await status();
-  const modelsBefore = Array.isArray(before.product?.connections?.models) ? before.product.connections.models.length : 0;
+  const beforeModels = Array.isArray(before.product?.connections?.models) ? before.product.connections.models : [];
+  const modelsBefore = beforeModels.length;
+  const connectionIdsBefore = new Set(beforeModels.map((connection) => connection.connectionId));
   let provider = text(config.provider);
   if (config.auth === "oauth") {
     const profile = config.oauthProfile ?? "codex_subscription";
@@ -85,7 +87,12 @@ export const connectC2LiveModel = async ({ observer, config, status, eventually,
       if (text(page.modelMessage) !== undefined && !page.modelMessage.startsWith("Saving")) fail(`Desktop refused the direct model: ${page.modelMessage.slice(0, 256)}`);
       return undefined;
     }, "Desktop could not connect the direct model", 90_000);
-    return { provider, modelName: config.name };
+    const connected = await eventually(async () => {
+      const current = await status();
+      const candidates = current.product?.connections?.models?.filter((connection) => !connectionIdsBefore.has(connection.connectionId) && connection.provider === provider && connection.modelKey === config.name) ?? [];
+      return candidates.length === 1 ? candidates[0] : undefined;
+    }, "canonical direct model identity did not settle", 90_000);
+    return { provider, modelName: config.name, connectionId: connected.connectionId, connectionGeneration: connected.generation };
   }
   await eventually(async () => (await pageState(observer)).modelAuthorization === true ? true : undefined, "Desktop did not render the subscription authorization handoff", 90_000);
   const authorizationUrl = await observer.cdp.evaluate("window.__enclavisC2AuthorizationUrl");
@@ -105,5 +112,5 @@ export const connectC2LiveModel = async ({ observer, config, status, eventually,
     const count = Array.isArray(current.product?.connections?.models) ? current.product.connections.models.length : 0;
     return count > modelsBefore ? true : undefined;
   }, "subscription model catalogue did not populate", 90_000);
-  return { provider, modelName: await selectDiscoveredModel({ observer, eventually, status, provider }) };
+  return { provider, ...await selectDiscoveredModel({ observer, eventually, status, provider }) };
 };
