@@ -31,7 +31,7 @@ export const c0SandboxEnvironment = ({ inherited = process.env, productionHome, 
     PI_CODING_AGENT_DIR: join(data, "agent-homes", "pi"),
     OPENCODE_CONFIG: join(data, "agent-homes", "opencode", "opencode.json"),
   };
-  return { ...inherited, HOME: productionHome, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot, ENCLAVIS_CONNECT_LAUNCH_LABEL: registrationName, ENCLAVIS_CONNECT_TEST_AGENT_PATH: "/usr/bin:/bin", ...agentHomes };
+  return { ...inherited, HOME: productionHome, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT: npxAcceptanceRoot, ENCLAVIS_CONNECT_LAUNCH_LABEL: registrationName, ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH: join(data, "c0-lifecycle-handoff.json"), ENCLAVIS_CONNECT_TEST_AGENT_PATH: "/usr/bin:/bin", ...agentHomes };
 };
 export const writeProof = ({ activeProofRoot, inventoryPath, evidence, manifest, sanitize = (value) => value, now = () => new Date().toISOString(), fileSha = (path) => createHash("sha256").update(readFileSync(path)).digest("hex") }) => {
   mkdirSync(activeProofRoot, { recursive: true });
@@ -210,17 +210,23 @@ const launchAgentObservation = async (environment, target, label) => { const obs
 const launchAgentLoaded = async () => launchAgentObservation(env, testRegistrationLabel, "C0 observe test LaunchAgent state");
 const productionLaunchAgentLoaded = async () => launchAgentObservation(productionEnv, productionLaunchLabel, "C0 observe production LaunchAgent state");
 const databasePath = () => join(data, "connect.sqlite");
+const handoffResultPath = join(data, "c0-lifecycle-handoff.json");
+const handoffResult = () => {
+  if (!existsSync(handoffResultPath)) return { status: "absent" };
+  try { return JSON.parse(readFileSync(handoffResultPath, "utf8")); }
+  catch (error) { return { status: "malformed", error: diagnosticError(error) }; }
+};
 const preservedDatabaseObservation = async () => observePreservedDatabase({ database: databasePath(), sqlite3Path: sqlite3, sanitize, execute: (file, args, options) => runOwnedCommand(file, args, { cwd: root, env, ...options }) });
 const preserveCleanupFacts = async () => {
   const launchAgent = await launchAgentLoaded();
   const databaseObservation = existsSync(databasePath()) ? await preservedDatabaseObservation() : { status: "expected_absence", connect_database_valid: false };
-  const facts = { launch_agent_loaded: launchAgent.loaded, launch_agent_observation: launchAgent, launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), connect_database_exists: existsSync(databasePath()), connect_database_valid: databaseObservation.connect_database_valid, connect_database_observation: databaseObservation };
+  const facts = { launch_agent_loaded: launchAgent.loaded, launch_agent_observation: launchAgent, launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), connect_database_exists: existsSync(databasePath()), connect_database_valid: databaseObservation.connect_database_valid, connect_database_observation: databaseObservation, lifecycle_handoff: handoffResult() };
   lastCleanupFacts = facts;
   return facts;
 };
 const removeCleanupFacts = async () => {
   const launchAgent = await launchAgentLoaded();
-  const facts = { launch_agent_loaded: launchAgent.loaded, launch_agent_observation: launchAgent, launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data) };
+  const facts = { launch_agent_loaded: launchAgent.loaded, launch_agent_observation: launchAgent, launch_agent_plist_exists: existsSync(launchAgentPlist), configured_socket_exists: existsSync(socket), data_directory_exists: existsSync(data), lifecycle_handoff: handoffResult() };
   lastCleanupFacts = facts;
   return facts;
 };

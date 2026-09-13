@@ -60,6 +60,13 @@ const testAgentHome = (name: "CODEX_HOME" | "CLAUDE_CONFIG_DIR" | "PI_CODING_AGE
   if (!isAbsolute(candidate) || fromData === ".." || fromData.startsWith("../") || isAbsolute(fromData)) throw new Error(`${name} for a test launch agent must stay under its owned data directory`);
   return candidate;
 };
+const c0HandoffResultPath = (): string | undefined => {
+  if (launchAgentLabel === productionLaunchAgentLabel) return undefined;
+  const candidate = process.env.ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH;
+  if (candidate === undefined) return undefined;
+  if (candidate !== join(dataDirectory(), "c0-lifecycle-handoff.json")) throw new Error("C0 lifecycle handoff result must stay at the owned diagnostic path");
+  return candidate;
+};
 const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
 const installedSidecarPath = () => join(runtimeDirectory(), "connectd-macos-arm64");
 const installedConductorRuntimePath = () => join(runtimeDirectory(), "conductor-runtime.cjs");
@@ -92,7 +99,8 @@ export const launchAgentPlist = (): string => {
   const runtimeBinding = process.env.ENCLAVIS_CONNECT_RUNTIME_BINDING;
   const browserPort = process.env.ENCLAVIS_CONNECT_BROWSER_PORT;
   const isolatedAgentPath = testAgentPath();
-  const runtimeInputs = `${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}${isolatedAgentPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>${xml(isolatedAgentPath)}</string>`}`;
+  const handoffResult = c0HandoffResultPath();
+  const runtimeInputs = `${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}${isolatedAgentPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>${xml(isolatedAgentPath)}</string>`}${handoffResult === undefined ? "" : `<key>ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH</key><string>${xml(handoffResult)}</string>`}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -363,6 +371,12 @@ const lifecycleAction = (action: string): "stop" | "uninstall-preserve" | "unins
   throw new Error("usage: connectd lifecycle schedule stop|uninstall-preserve|uninstall-remove");
 };
 
+const writeC0HandoffResult = (value: Record<string, unknown>): void => {
+  const path = c0HandoffResultPath();
+  if (path === undefined) return;
+  writeFileSync(path, `${JSON.stringify({ schema: "C0LifecycleHandoffV1", ...value, observed_at: new Date().toISOString() })}\n`, { mode: 0o600 });
+};
+
 const handoffPlist = (label: string, action: ReturnType<typeof lifecycleAction>): string => {
   const path = handoffLaunchAgentPath(label);
   const environment = {
@@ -375,6 +389,8 @@ const handoffPlist = (label: string, action: ReturnType<typeof lifecycleAction>)
     HOME: homedir(),
     PATH: agentSearchPath(),
   };
+  const resultPath = c0HandoffResultPath();
+  if (resultPath !== undefined) environment.ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH = resultPath;
   const variables = Object.entries(environment).map(([key, value]) => `<key>${xml(key)}</key><string>${xml(value)}</string>`).join("");
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -391,9 +407,11 @@ const handoffPlist = (label: string, action: ReturnType<typeof lifecycleAction>)
 const scheduleLifecycleAction = async (action: ReturnType<typeof lifecycleAction>): Promise<void> => {
   const label = `${launchAgentLabel}.handoff-${process.pid}-${Date.now()}`;
   const path = handoffLaunchAgentPath(label);
+  writeC0HandoffResult({ status: "scheduled", action, label });
   await writeValidatedPlist(path, handoffPlist(label, action));
   try {
     await launchctl(["bootstrap", launchDomain(), path]);
+    writeC0HandoffResult({ status: "bootstrapped", action, label });
   } catch (error) {
     removePath(path);
     throw error;
@@ -464,7 +482,12 @@ const performScheduledLifecycleAction = async (rawAction: string): Promise<void>
   const path = process.env.ENCLAVIS_CONNECT_HANDOFF_PLIST;
   if (!label || !path || !handoffLabelPattern().test(label) || path !== handoffLaunchAgentPath(label)) throw new Error("scheduled lifecycle handoff identity is invalid");
   try {
+    writeC0HandoffResult({ status: "performing", action, label });
     await executeLifecycleAction(action);
+    writeC0HandoffResult({ status: "completed", action, label });
+  } catch (error) {
+    writeC0HandoffResult({ status: "failed", action, label, error: error instanceof Error ? error.message.slice(0, 500) : String(error).slice(0, 500) });
+    throw error;
   } finally {
     // The one-shot job unregisters its file before it unloads itself. This is
     // deliberately independent of the Connect service it just stopped.

@@ -28,6 +28,7 @@ const exactOwnedNames = new Set([
   "connectd-lifecycle.sqlite-journal",
   "connectd.log",
   "connectd.error.log",
+  "c0-lifecycle-handoff.json",
 ]);
 
 const relativePath = (base: string, candidate: string): string | undefined => {
