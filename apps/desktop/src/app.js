@@ -284,6 +284,10 @@ const refresh = async () => {
     renderApprovals(value.pendingApprovals);
     policyExplanationPanel.setAgents(value.product?.agentAccess?.agents ?? []);
     policyExplanationPanel.setCatalogueRevision(value.product?.catalogue?.authorityRevision);
+    // render() replaces the agent rows whenever their projection changes.
+    // Rebind after that replacement so a newly rendered Connect button still
+    // opens its reviewed plan instead of looking clickable but doing nothing.
+    agentPanel.bind();
     if (value.product?.toolkits?.toolkits !== undefined) {
       toolkitPanel.render(value.product.toolkits.toolkits);
       agentPanel.setToolkits(value.product.toolkits.toolkits);
