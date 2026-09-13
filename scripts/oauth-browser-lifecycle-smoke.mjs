@@ -11,7 +11,7 @@ import { productStatus } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
 import { resolveC2AdmittedRelease } from "./c2-admitted-release.mjs";
 import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./observe-public-ui.mjs";
-import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthFailureBoundary, oauthLifecycleExitCode, settleOAuthFailure, textValue } from "./oauth-browser-lifecycle-support.mjs";
+import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthFailureBoundary, oauthLifecycleExitCode, reopenDesktopBrowserSession, settleOAuthFailure, textValue } from "./oauth-browser-lifecycle-support.mjs";
 import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 import { observeMicrosoftGraphRefresh } from "./oauth-refresh-probe-diagnostic.mjs";
 const main = async () => {
@@ -894,6 +894,11 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   } else if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
   const oauthSourceLabel = directSource?.label ?? (externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source");
   const oauthSourceButton = `#connection-list button[data-connection-name=${JSON.stringify(oauthSourceLabel)}]`;
+  // External providers can keep this proof waiting longer than the Desktop's
+  // deliberately short browser-control session. Redeem a fresh one-time
+  // ticket immediately before the final visible owner action.
+  liveStage = "oauth_disconnect_browser_session";
+  await reopenDesktopBrowserSession({ control, observer, navigate: navigateAndObserve, scope });
   liveStage = "oauth_disconnect_prepare";
   await eventually(async () => await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)}) !== null`) === true, "Desktop did not render the persisted OAuth source for disconnect");
   await observer.cdp.evaluate(`document.querySelector(${JSON.stringify(oauthSourceButton)})?.click()`);

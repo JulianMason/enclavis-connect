@@ -144,6 +144,17 @@ export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBindin
   };
 };
 export const oauthLifecycleExitCode = (result) => result?.status === "pass" ? 0 : 1;
+export const reopenDesktopBrowserSession = async ({ control, observer, navigate, scope }) => {
+  const response = await control("/v1/control/browser-ticket", "POST");
+  let issued;
+  try { issued = JSON.parse(response.body); } catch { throw new Error("Connect returned an invalid Desktop browser ticket"); }
+  const origin = textValue(issued?.origin);
+  const ticket = textValue(issued?.ticket);
+  if (response.status !== 200 || origin === undefined || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin) || ticket === undefined || !/^[A-Za-z0-9_-]{43}$/.test(ticket)) {
+    throw new Error("Connect returned an invalid Desktop browser ticket");
+  }
+  await navigate(observer, `${origin}/#ticket=${ticket}`, ["One local connection point."], scope);
+};
 export const acquireOAuthListeningServer = async ({ scope, server, host = "127.0.0.1", port = 0, label = "OAuth listening server", beforeReady = () => undefined, close }) => {
   if (scope === undefined || server === undefined) throw new TypeError(`${label} requires a lifecycle scope and server`);
   const closeServer = close ?? (() => new Promise((resolve, reject) => server.listening !== true ? resolve() : server.close((error) => error === undefined || error.code === "ERR_SERVER_NOT_RUNNING" ? resolve() : reject(error))));

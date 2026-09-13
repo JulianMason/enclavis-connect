@@ -5,12 +5,34 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { openC2RawEvidence } from "../../scripts/c2-raw-evidence.mjs";
-import { classifyDaemonError, classifyDaemonModelStreamSettlement, classifyPiCommandSettlement, oauthFailureBoundary, oauthLifecycleExitCode } from "../../scripts/oauth-browser-lifecycle-support.mjs";
+import { classifyDaemonError, classifyDaemonModelStreamSettlement, classifyPiCommandSettlement, oauthFailureBoundary, oauthLifecycleExitCode, reopenDesktopBrowserSession } from "../../scripts/oauth-browser-lifecycle-support.mjs";
 import { readRefreshProbeDiagnostic } from "../../scripts/oauth-refresh-probe-diagnostic.mjs";
 
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
 
 describe("C2 raw evidence recorder", () => {
+  it("redeems a fresh bounded Desktop session before a post-refresh owner action", async () => {
+    const calls: unknown[] = [];
+    const observer = { name: "observer" };
+    const scope = { name: "scope" };
+    await reopenDesktopBrowserSession({
+      control: async (path: string, method: string) => { calls.push({ path, method }); return { status: 200, body: JSON.stringify({ origin: "http://127.0.0.1:4321", ticket: "a".repeat(43) }) }; },
+      observer,
+      navigate: async (...args: unknown[]) => { calls.push(args); },
+      scope,
+    });
+    expect(calls).toEqual([
+      { path: "/v1/control/browser-ticket", method: "POST" },
+      [observer, `http://127.0.0.1:4321/#ticket=${"a".repeat(43)}`, ["One local connection point."], scope],
+    ]);
+    await expect(reopenDesktopBrowserSession({
+      control: async () => ({ status: 200, body: JSON.stringify({ origin: "https://example.com", ticket: "private" }) }),
+      observer,
+      navigate: async () => undefined,
+      scope,
+    })).rejects.toThrow("Connect returned an invalid Desktop browser ticket");
+  });
+
   it("classifies a failed Pi refresh probe without retaining child output", () => {
     const error = Object.assign(new Error("child failed"), { status: 1, signal: null, stdout: `${JSON.stringify({ type: "tool_execution_start", toolName: "enclavis_connect_invoke" })}\n${JSON.stringify({ type: "error", status: "failed", message: "private value" })}\n`, stderr: "provider returned 429 with private account data" });
     expect(classifyPiCommandSettlement({ error, tool: "enclavis_connect_invoke" })).toEqual({ child_exit_code: 1, child_signal: "none", pi_event_class: "error", model_terminal_class: "provider_refusal", pi_error_class: "other", tool_called: true, tool_outcome: "started" });
