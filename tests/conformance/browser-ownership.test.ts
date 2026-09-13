@@ -1,8 +1,47 @@
 import { describe, expect, it } from "vitest";
 import { observePublicBrowserHandoff, openOwnedBrowserProjection } from "../../scripts/c0-live.mjs";
 import { parseBrowserOpenReceiptOutput } from "../../packages/connect/src/contracts/validation.ts";
+import { navigateAndObserve } from "../../scripts/observe-public-ui.mjs";
 
 describe("observed browser ownership", () => {
+  it("reloads a same-document ticket navigation before observing the page", async () => {
+    const methods: string[] = [];
+    const documents = [
+      1,
+      JSON.stringify({ url: "http://127.0.0.1:1/", ready: "complete", document_time_origin: 1, text: "One local connection point.", projection: {} }),
+      JSON.stringify({ url: "http://127.0.0.1:1/", ready: "loading", document_time_origin: 2, text: "One local connection point.", projection: {} }),
+      JSON.stringify({ url: "http://127.0.0.1:1/", ready: "complete", document_time_origin: 2, text: "One local connection point.", projection: {} }),
+    ];
+    const observer = {
+      requestTrace: { status: 0 },
+      cdp: {
+        send: async (method: string) => { methods.push(method); return method === "Page.navigate" ? { frameId: "frame" } : {}; },
+        evaluate: async () => documents.shift(),
+      },
+    };
+    const observation = await navigateAndObserve(observer, "http://127.0.0.1:1/#ticket=private", ["One local connection point."]);
+    expect(methods).toEqual(["Page.navigate", "Page.reload"]);
+    expect(observation.document_time_origin).toBe(2);
+    expect(documents).toHaveLength(0);
+  });
+
+  it("does not reload a navigation that created a new document", async () => {
+    const methods: string[] = [];
+    const documents = [
+      1,
+      JSON.stringify({ url: "http://127.0.0.1:1/", ready: "complete", document_time_origin: 2, text: "One local connection point.", projection: {} }),
+    ];
+    const observer = {
+      requestTrace: { status: 0 },
+      cdp: {
+        send: async (method: string) => { methods.push(method); return method === "Page.navigate" ? { frameId: "frame", loaderId: "loader" } : {}; },
+        evaluate: async () => documents.shift(),
+      },
+    };
+    await navigateAndObserve(observer, "http://127.0.0.1:1/#ticket=private", ["One local connection point."]);
+    expect(methods).toEqual(["Page.navigate"]);
+  });
+
   it("closes a launched browser while preserving the observation failure", async () => {
     const original = new Error("forced observation failure");
     let closed = false;

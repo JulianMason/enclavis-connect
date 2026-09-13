@@ -297,8 +297,14 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
 };
 
 export const navigateAndObserve = async (observer, url, expectedText = [], scope) => {
-  await observer.cdp.send("Page.navigate", { url });
-  const observation = await waitFor(() => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); const indicator = dot?.dataset.indicatorState ?? ""; const indicatorColor = dot ? getComputedStyle(dot).backgroundColor : ""; return JSON.stringify({url:location.href,ready:document.readyState,text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator,indicator_color:indicatorColor,connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""}}); })()`).then((value) => { const parsed = JSON.parse(value); return expectedText.every((text) => parsed.text.includes(text)) ? { ...parsed, statusRequests: observer.requestTrace.status } : undefined; }), 20_000, 100, scope?.signal);
+  const previousDocumentTimeOrigin = await observer.cdp.evaluate("performance.timeOrigin");
+  const navigation = await observer.cdp.send("Page.navigate", { url });
+  if (textValue(navigation?.errorText) !== undefined) throw new Error("Chrome observer navigation failed");
+  // Chromium treats a new one-time ticket in the fragment as a same-document
+  // navigation when the observer is already at this origin and path. Reload
+  // that URL so the application starts again and redeems the new ticket.
+  if (textValue(navigation?.loaderId) === undefined) await observer.cdp.send("Page.reload");
+  const observation = await waitFor(() => observer.cdp.evaluate(`(() => { const dot = document.querySelector(".dot"); const indicator = dot?.dataset.indicatorState ?? ""; const indicatorColor = dot ? getComputedStyle(dot).backgroundColor : ""; return JSON.stringify({url:location.href,ready:document.readyState,document_time_origin:performance.timeOrigin,text:document.body?.innerText ?? "",projection:{daemon:document.querySelector("#daemon-status")?.textContent ?? "",indicator,indicator_color:indicatorColor,connections:document.querySelector("#connections")?.textContent ?? "",catalogue:document.querySelector("#catalogue")?.textContent ?? "",agents:document.querySelector("#agents")?.textContent ?? "",transport:document.querySelector("#transport")?.textContent ?? ""}}); })()`).then((value) => { const parsed = JSON.parse(value); return parsed.ready === "complete" && parsed.document_time_origin !== previousDocumentTimeOrigin && expectedText.every((text) => parsed.text.includes(text)) ? { ...parsed, statusRequests: observer.requestTrace.status } : undefined; }), 20_000, 100, scope?.signal);
   return observation;
 };
 
