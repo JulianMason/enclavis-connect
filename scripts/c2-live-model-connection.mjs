@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 
 const tag = (value) => Object.prototype.toString.call(value);
 const text = (value) => tag(value) === "[object String]" && value.trim().length > 0 ? value.trim() : undefined;
+const callable = (value) => ["[object Function]", "[object AsyncFunction]"].includes(tag(value));
 const fail = (message) => { throw new Error(`C2 live model connection ${message}`); };
 
 const pageState = async (observer) => JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
@@ -50,7 +51,7 @@ const selectDiscoveredModel = async ({ observer, eventually, status, provider })
 };
 
 export const connectC2LiveModel = async ({ observer, config, status, eventually, browser = "Safari" }) => {
-  if (!observer?.cdp || tag(status) !== "[object Function]" || tag(eventually) !== "[object Function]") fail("requires the Desktop observer, status reader, and bounded waiter");
+  if (!observer?.cdp || !callable(status) || !callable(eventually)) fail("requires the Desktop observer, status reader, and bounded waiter");
   if (config?.auth !== "api_key" && config?.auth !== "oauth") fail("requires auth=api_key or auth=oauth");
   const before = await status();
   const modelsBefore = Array.isArray(before.product?.connections?.models) ? before.product.connections.models.length : 0;
