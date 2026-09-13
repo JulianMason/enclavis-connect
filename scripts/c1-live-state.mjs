@@ -42,7 +42,7 @@ export const runPaths = (directory) => {
   // Darwin's Unix-domain socket limit is much shorter than the durable data
   // path below. Keep the private socket at the owned run root, while all
   // product data still remains under the disposable application-support home.
-  return { run_root: directory, home: join(directory, "home"), data, socket: join(directory, "c.sock"), codex_home: join(data, "agent-homes", "codex"), claude_config: join(data, "agent-homes", "claude"), npm_install: join(directory, "npm-install"), applications: join(directory, "Applications"), evidence: join(directory, "evidence") };
+  return { run_root: directory, home: join(directory, "home"), data, socket: join(directory, "c.sock"), pi_agent_dir: join(data, "agent-homes", "pi"), opencode_config: join(data, "agent-homes", "opencode", "opencode.json"), npm_install: join(directory, "npm-install"), applications: join(directory, "Applications"), evidence: join(directory, "evidence") };
 };
 
 export const assertNoSymlinkWithin = (base, path, label) => {

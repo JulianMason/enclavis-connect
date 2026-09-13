@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { request } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { runOwnedCommand } from "./bounded-io.mjs";
+import { ensureC1LiveWitnessSources, stopC1LiveWitnessSources } from "./c1-live-witness-sources.mjs";
 import { c1RunnerLegs, digest, inventoryArtifactPath, loadOrCreateState, readInventory, recordLeg, recoverRecordedLegs } from "./c1-live-state.mjs";
 import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./observe-public-ui.mjs";
 
@@ -25,12 +26,12 @@ const configuredModelName = process.env.C1_LIVE_MODEL_NAME;
 const modelAuth = process.env.C1_LIVE_MODEL_AUTH ?? "api_key";
 const modelOAuthProfile = process.env.C1_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription";
 let modelProviderForAssertion = modelProvider;
-const toolSource = process.env.C1_LIVE_TOOL_SOURCE ?? "http://127.0.0.1:9500/mcp";
-const secondToolSource = process.env.C1_LIVE_SECOND_TOOL_SOURCE ?? "http://127.0.0.1:9501/mcp";
+const configuredToolSource = process.env.C1_LIVE_TOOL_SOURCE;
+const configuredSecondToolSource = process.env.C1_LIVE_SECOND_TOOL_SOURCE;
+const toolSource = configuredToolSource ?? "http://127.0.0.1:9500/mcp";
+const secondToolSource = configuredSecondToolSource ?? "http://127.0.0.1:9501/mcp";
 const secondToolName = process.env.C1_LIVE_SECOND_TOOL_NAME ?? "second_witness_word";
-// The witness is outside Connect. It mints a fresh word only for a real MCP
-// tool call, so an agent's answer can be checked against the source's own log.
-const toolWitnessLog = process.env.C1_LIVE_TOOL_WITNESS_LOG ?? join(homedir(), ".cache", "enclavis-work", "live-c1", "tool-witness.jsonl");
+const configuredToolWitnessLog = process.env.C1_LIVE_TOOL_WITNESS_LOG;
 const jsonStatus = async (socket) => controlJson(socket, "/v1/control/action", "POST", { schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} });
 const controlJson = async (socket, path, method = "POST", value) => new Promise((resolve, reject) => {
   const body = value === undefined ? undefined : JSON.stringify(value);
@@ -119,6 +120,8 @@ if (!runId) fail("requires --run-id <lowercase-id>");
 if (!["preflight", "install", "daemon", "model_connection", "tool_source", "agent_attachment", "native_exchange", "second_source", "restart", "mid_attach_recovery", "detach"].includes(through)) fail(`does not implement --through ${through} yet`);
 let state = loadOrCreateState({ stateRoot, runId, commitSha, inventory });
 state = recoverRecordedLegs({ stateRoot, runId });
+const recordedModelProvider = state.legs.model_connection.fact?.upstream;
+if (modelProviderForAssertion === undefined && typeof recordedModelProvider === "string" && recordedModelProvider.trim().length > 0) modelProviderForAssertion = recordedModelProvider;
 const artifact = (suffix) => {
   try { return inventoryArtifactPath({ root, inventory, suffix }); } catch (error) { fail(error instanceof Error ? error.message.replace(/^C1 runner /, "") : String(error)); }
 };
@@ -126,21 +129,30 @@ const artifact = (suffix) => {
 // fabricated HOME. Connect data and both native-agent configurations remain
 // under this run's disposable root; HOME is only the session identity needed
 // by the unique, temporary packaged service and OS credential store.
-const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: state.paths.data, ENCLAVIS_CONNECT_SOCKET: state.paths.socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: state.launch_label, CODEX_HOME: state.paths.codex_home, CLAUDE_CONFIG_DIR: state.paths.claude_config, PI_CODING_AGENT_DIR: join(state.paths.data, "agent-homes", "pi"), OPENCODE_CONFIG: join(state.paths.data, "agent-homes", "opencode", "opencode.json") };
+const environment = { ...process.env, HOME: homedir(), ENCLAVIS_CONNECT_DATA_DIR: state.paths.data, ENCLAVIS_CONNECT_SOCKET: state.paths.socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: state.launch_label, ENCLAVIS_CONNECT_TEST_AGENT_ALLOWLIST: "pi,opencode", PI_CODING_AGENT_DIR: state.paths.pi_agent_dir, OPENCODE_CONFIG: state.paths.opencode_config };
+// The witness stays outside Connect. It mints a fresh word only for a real MCP
+// call. The default fixture is owned by this disposable run, never the user’s home.
+const toolWitnessLog = configuredToolWitnessLog ?? join(state.paths.evidence, "tool-witness.jsonl");
+const witnessDirectory = join(state.paths.evidence, "witness-sources");
+const defaultWitnessSources = [
+  ...(configuredToolSource === undefined ? [{ port: 9500, source: toolSource, toolName: "witness_word" }] : []),
+  ...(configuredSecondToolSource === undefined ? [{ port: 9501, source: secondToolSource, toolName: secondToolName }] : []),
+];
+const ensureDefaultWitnessSources = async () => {
+  if (defaultWitnessSources.length === 0) return undefined;
+  return await ensureC1LiveWitnessSources({ directory: witnessDirectory, log: toolWitnessLog, sources: defaultWitnessSources });
+};
 // A C1 native-agent run must be a new human-like session, not a child of this
-// delivery orchestration conversation.  The installed CLI supplies Connect's
-// short-lived grant itself; these inherited control-plane variables would
-// instead make Codex resume the orchestrator's tool-heavy conversation.
+// delivery orchestration conversation. The installed CLI supplies Connect's
+// short-lived grant itself, and all agent configuration remains inside the run.
 const nativeEnvironment = Object.fromEntries(Object.entries(environment).filter(([name]) => !name.startsWith("CODEX_") && name !== "OPENAI_API_KEY"));
-// The launcher itself needs the one disposable configuration home that this
-// run owns. No other Codex process/session flag may cross into the native
-// agent: those flags can make a human-like proof invocation inherit this
-// orchestrator's tools instead of reading the attached configuration.
-nativeEnvironment.CODEX_HOME = state.paths.codex_home;
-// Subscription proof must use the invoking user's login session so the native
-// CLI can reach the macOS Keychain authorization established by the browser.
-// API-key proof remains isolated from the user's agent/session metadata.
-nativeEnvironment.HOME = modelAuth === "oauth" ? homedir() : state.paths.home;
+// Browser OAuth belongs to the daemon's logged-in Keychain session. Native
+// Pi/OpenCode turns use no browser credential and stay within this run's home.
+nativeEnvironment.HOME = state.paths.home;
+nativeEnvironment.XDG_CONFIG_HOME = join(state.paths.home, ".config");
+nativeEnvironment.XDG_DATA_HOME = join(state.paths.home, ".local", "share");
+nativeEnvironment.XDG_CACHE_HOME = join(state.paths.home, ".cache");
+const opencodeProject = () => join(state.paths.run_root, "opencode-project");
 
 // Codex changes its MCP behaviour when it is made a detached process-group
 // leader: its ordinary `exec` turn still completes, but it declines the MCP
@@ -168,9 +180,12 @@ const runNativeAgent = (file, args, { cwd, env, timeoutMs, label }) => new Promi
 });
 
 const preflight = async () => {
-  for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
+  for (const path of [state.paths.home, state.paths.data, state.paths.npm_install, state.paths.applications, opencodeProject()]) if (existsSync(path)) fail(`fresh run path already exists: ${path}`);
   mkdirSync(state.paths.home, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.npm_install, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.applications, { recursive: true, mode: 0o700 });
-  return { existing_state: false, source_checkout_present: false, disposable_data_and_agent_homes: true };
+  // OpenCode discovers remote MCP servers only from a project. Keep that
+  // project separate from, but inside, C1's disposable run root.
+  await runOwnedCommand("git", ["init", "--quiet", opencodeProject()], { cwd: state.paths.home, env: nativeEnvironment, timeoutMs: 15_000, label: "C1 initialize isolated OpenCode project" });
+  return { existing_state: false, source_checkout_present: false, disposable_data_and_agent_homes: true, opencode_project: true };
 };
 
 const install = async () => {
@@ -188,7 +203,7 @@ const install = async () => {
   await runOwnedCommand(cli, ["start"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 start installed daemon" });
   // The daemon establishes the ownership marker first.  Only then do we make
   // its disposable agent homes beneath that owned data directory.
-  mkdirSync(state.paths.codex_home, { recursive: true, mode: 0o700 }); mkdirSync(state.paths.claude_config, { recursive: true, mode: 0o700 });
+  mkdirSync(state.paths.pi_agent_dir, { recursive: true, mode: 0o700 }); mkdirSync(join(state.paths.opencode_config, ".."), { recursive: true, mode: 0o700 });
   // Agent discovery is deliberately asynchronous so a native CLI cannot make
   // the daemon look dead.  Do not turn that short, truthful stale projection
   // into a failed install: wait for the settled healthy projection instead.
@@ -283,12 +298,16 @@ const toolSourceConnection = async () => useBrowserObserver(async (observer) => 
 
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 const sourceDigest = (paths) => sha(paths.map((path) => existsSync(path) ? `present:${readFileSync(path)}` : "absent").join("\n"));
-const nativeAgent = (name, command, paths) => {
+const nativeAgent = (id, command, paths) => {
   const binary = execFileSync("which", [command], { encoding: "utf8", env: environment }).trim();
   const version = execFileSync(binary, ["--version"], { encoding: "utf8", env: environment, timeout: 15_000 }).match(/\d+\.\d+\.\d+/)?.[0];
-  if (!binary || !version) fail(`${name} did not report a version`);
-  return { name, version, executable_sha256: digest(binary), before_digest: sourceDigest(paths), paths };
+  if (!binary || !version) fail(`${id} did not report a version`);
+  return { id, name: id, version, executable_sha256: digest(binary), before_digest: sourceDigest(paths), paths };
 };
+const c1Agents = () => [
+  nativeAgent("pi", "pi", [join(state.paths.pi_agent_dir, "models.json")]),
+  nativeAgent("opencode", "opencode", [state.paths.opencode_config, join(state.paths.opencode_config, "..", "plugins", "enclavis-connect.js")]),
+];
 const attachmentProgressPath = () => join(state.paths.evidence, "agent-attachment-progress.json");
 const attachmentProgress = (agents) => {
   const path = attachmentProgressPath();
@@ -315,28 +334,38 @@ const saveMidAttachmentProgress = (value) => {
   writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, { mode: 0o600, flag: "wx" }); renameSync(temporary, path);
 };
 const agentAttachment = async () => {
-  const agents = [
-    nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
-    nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
-  ];
+  const agents = c1Agents();
   const progressAlreadyExists = existsSync(attachmentProgressPath());
+  // A resume receipt is the only trustworthy source of the pre-attachment
+  // bytes.  Without one, an already attached agent has already replaced its
+  // settings, so treating those managed bytes as the baseline would make a
+  // later restore look like a regression and could falsely certify C1.
+  if (!progressAlreadyExists) {
+    const status = await jsonStatus(state.paths.socket);
+    const attached = agents.find((agent) => status.product?.agentAccess?.agents?.some((entry) => entry.agentId === agent.id && entry.attached === true));
+    if (attached !== undefined) fail(`${attached.name} was already attached before C1 captured its pre-attachment settings`);
+  }
   const progress = attachmentProgress(agents);
   if (!progressAlreadyExists) saveAttachmentProgress(progress);
   for (const agent of agents) {
     const saved = progress.agents.find((entry) => entry.name === agent.name);
     if (saved !== undefined) agent.before_digest = saved.before_digest;
     if (progress.completed.includes(agent.name)) continue;
-    const id = agent.name === "codex" ? "codex" : "claude-code";
     const status = await jsonStatus(state.paths.socket);
-    const observed = status.product?.agentAccess?.agents?.find((entry) => entry.agentId === id);
+    const observed = status.product?.agentAccess?.agents?.find((entry) => entry.agentId === agent.id);
     if (observed?.attached === true) {
       const complete = { ...agent, after_digest: sourceDigest(agent.paths) }; delete complete.paths;
       progress.agents = progress.agents.map((entry) => entry.name === agent.name ? complete : entry); progress.completed.push(agent.name); saveAttachmentProgress(progress); continue;
     }
     await useBrowserObserver(async (observer) => {
-      await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === id && entry.actions.includes("attach")) ? page : undefined), 60_000);
-      await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(id)}][data-agent-action="attach"]')?.click()`);
-      await until(`${agent.name} Desktop review`, () => agentPage(observer).then((page) => page.plan ? page : undefined));
+      await until("Desktop agent projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === agent.id && entry.actions.includes("attach")) ? page : undefined), 60_000);
+      await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(agent.id)}][data-agent-action="attach"]')?.click()`);
+      await until(`${agent.name} Desktop review`, () => agentPage(observer).then((page) => {
+        if (page.plan) return page;
+        const message = page.message.trim();
+        if (message.length > 0 && message !== "Preparing this change…") fail(`${agent.name} Desktop review was refused: ${message}`);
+        return undefined;
+      }));
       await observer.cdp.evaluate('document.getElementById("agent-approve")?.click()');
       await until(`${agent.name} Desktop attachment result`, () => agentPage(observer).then((page) => {
         if (page.message.startsWith("Checking ") || page.message.startsWith("Rechecking ") || page.message.length === 0) return undefined;
@@ -345,7 +374,7 @@ const agentAttachment = async () => {
       }), 420_000, 250);
     }, { route: "agents-panel", marker: "Your agents" });
     const attached = await jsonStatus(state.paths.socket);
-    if (!attached.product?.agentAccess?.agents?.some((entry) => entry.agentId === id && entry.attached === true)) fail(`${agent.name} was not attached after its Desktop approval`);
+    if (!attached.product?.agentAccess?.agents?.some((entry) => entry.agentId === agent.id && entry.attached === true)) fail(`${agent.name} was not attached after its Desktop approval`);
     const complete = { ...agent, after_digest: sourceDigest(agent.paths) }; delete complete.paths;
     progress.agents = progress.agents.map((entry) => entry.name === agent.name ? complete : entry); progress.completed.push(agent.name); saveAttachmentProgress(progress);
   }
@@ -377,14 +406,10 @@ const toolInvocation = (operationKey) => {
 };
 const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
   const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
-  const agents = [
-    nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
-    nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
-  ];
+  const agents = c1Agents();
   const invocation = toolInvocation(toolName);
   const observed = [];
   for (const agent of agents) {
-    const id = agent.name === "codex" ? "codex" : "claude-code";
     let output; let word;
     // This is an agent decision, not a direct tool dispatch. Give a real agent
     // a few bounded turns to follow the explicit instruction, as a person
@@ -394,16 +419,15 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
       // Connect exposes one stable catalogue operation, `invoke`, rather than
       // publishing every upstream name as a new MCP tool. A new proof turn is
       // a new intended effect, so it receives its own replay identity.
-      const request = { ...invocation, clientRequestId: `c1-${id}-${toolName}-${attempt + 1}` };
-      const prompt = `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(request)}. Do not merely describe it. After it returns, reply with the single word ok.`;
-      const args = id === "codex"
-        // The managed Codex fragment scopes approval to Connect's own local MCP
-        // server. Do not add a global approval override here: it cancels that
-        // scoped MCP action in a non-interactive proof process.
-        ? ["run", id, "exec", "--ephemeral", "--ignore-rules", "--skip-git-repo-check", "--sandbox", "read-only", "-C", state.paths.home, prompt]
-        : ["run", id, "--bare", "--settings", join(state.paths.claude_config, "settings.json"), "--mcp-config", join(state.paths.claude_config, ".claude.json"), "--strict-mcp-config", "--allowed-tools", "mcp__enclavis-connect__invoke", "--print", prompt, "--output-format", "text"];
+      const request = { ...invocation, clientRequestId: `c1-${agent.id}-${toolName}-${attempt + 1}` };
+      const tool = agent.id === "pi" ? "enclavis_connect_invoke" : "enclavis-connect_invoke";
+      const prompt = `Use the attached Enclavis Connect MCP tool named ${tool} now with these exact JSON arguments: ${JSON.stringify(request)}. Do not merely describe it. After it returns, reply with the single word ok.`;
+      const args = agent.id === "pi"
+        ? ["run", agent.id, "--no-session", "--no-builtin-tools", "--tools", tool, "--mode", "json", "--print", prompt]
+        : ["run", agent.id, "run", "--print-logs", "--format", "json", "--dir", opencodeProject(), prompt];
       const before = witnessEntries();
-      try { output = await runNativeAgent(cli, args, { cwd: state.paths.home, env: nativeEnvironment, timeoutMs: 240_000, label: `${agent.name} native C1 exchange attempt ${attempt + 1}` }); }
+      const agentEnvironment = agent.id === "opencode" ? { ...nativeEnvironment, OPENCODE_CONFIG_DIR: dirname(state.paths.opencode_config) } : nativeEnvironment;
+      try { output = await runNativeAgent(cli, args, { cwd: state.paths.home, env: agentEnvironment, timeoutMs: 240_000, label: `${agent.name} native C1 exchange attempt ${attempt + 1}` }); }
       catch { fail(`${agent.name} native exchange did not complete`); }
       const after = witnessEntries().slice(before.length);
       const words = [...new Set(after.map((entry) => entry?.word).filter((value) => typeof value === "string" && /^WTNS-[0-9A-F]{10}$/.test(value)))];
@@ -423,10 +447,7 @@ const nativeExchange = async ({ toolName = "witness_word" } = {}) => {
 };
 
 const secondSource = async () => {
-  const agents = [
-    nativeAgent("codex", "codex", [join(state.paths.codex_home, "config.toml")]),
-    nativeAgent("claude-code", "claude", [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")]),
-  ];
+  const agents = c1Agents();
   const beforeDigests = new Map(agents.map((agent) => [agent.name, agent.before_digest]));
   const observed = await useBrowserObserver(async (observer) => {
     const before = await until("Desktop second tool projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
@@ -443,7 +464,7 @@ const secondSource = async () => {
     const after = await connectionPage(observer);
     if (!after.sources.some((row) => row.includes("Second tools"))) fail("Desktop did not show the second connected tool source");
     return { tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools") };
-  });
+  }, { route: "add-tool", marker: "Connect a tool source" });
   if (observed.tools_after <= observed.tools_before) fail("Desktop did not add a tool from the second source");
   const exchange = await nativeExchange({ toolName: secondToolName });
   const verified = exchange.agents.map((agent) => {
@@ -469,6 +490,17 @@ const restart = async () => {
   // GUI session (and risking unrelated unsaved work).
   const priorPid = launchedDaemonPid();
   if (priorPid === undefined) fail("installed LaunchAgent had no daemon PID before reset");
+  const secondSource = state.legs.second_source.fact;
+  if (!Array.isArray(secondSource?.agents)) fail("second-source evidence is unavailable for restart comparison");
+  const configurations = c1Agents();
+  const expectedDigests = new Map();
+  for (const agent of configurations) {
+    const prior = secondSource.agents.find((entry) => entry?.name === agent.name);
+    if (typeof prior?.digest_after !== "string") fail(`${agent.name} second-source evidence has no stable configuration digest`);
+    const current = sourceDigest(agent.paths);
+    if (current !== prior.digest_after) fail(`${agent.name} configuration changed after second-source evidence before the LaunchAgent reset`);
+    expectedDigests.set(agent.name, current);
+  }
   await useBrowserObserver(async (observer) => until("Desktop before LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
   await runOwnedCommand(cli, ["stop"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 boot out installed LaunchAgent" });
   await until("installed LaunchAgent bootout", async () => {
@@ -484,16 +516,9 @@ const restart = async () => {
   try { cliStatus = JSON.parse(await runOwnedCommand(cli, ["status"], { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 30_000, label: "C1 installed CLI status after LaunchAgent reset" })); }
   catch { fail("installed CLI did not report a status after LaunchAgent reset"); }
   const agentIds = cliStatus?.product?.agentAccess?.agents?.filter((agent) => agent?.attached === true).map((agent) => agent.agentId) ?? [];
-  if (!new Set(agentIds).has("codex") || !new Set(agentIds).has("claude-code")) fail("installed CLI did not retain both attached agents after LaunchAgent reset");
-  const attachment = state.legs.agent_attachment.fact;
-  if (!Array.isArray(attachment?.agents)) fail("agent attachment evidence is unavailable for restart comparison");
-  const configurations = [
-    { name: "codex", paths: [join(state.paths.codex_home, "config.toml")] },
-    { name: "claude-code", paths: [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")] },
-  ];
+  if (!c1Agents().every((agent) => new Set(agentIds).has(agent.id))) fail("installed CLI did not retain both attached agents after LaunchAgent reset");
   for (const agent of configurations) {
-    const prior = attachment.agents.find((entry) => entry?.name === agent.name);
-    if (typeof prior?.after_digest !== "string" || sourceDigest(agent.paths) !== prior.after_digest) fail(`${agent.name} configuration did not survive the LaunchAgent reset unchanged`);
+    if (sourceDigest(agent.paths) !== expectedDigests.get(agent.name)) fail(`${agent.name} configuration did not survive the LaunchAgent reset unchanged`);
   }
   const desktop = await useBrowserObserver(async (observer) => until("Desktop after LaunchAgent reset", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page)));
   if (!modelSourcePresent(desktop) || !desktop.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not retain the C1 connections after LaunchAgent reset");
@@ -501,19 +526,20 @@ const restart = async () => {
 };
 
 const midAttachRecovery = async () => {
-  const target = { name: "codex", id: "codex", paths: [join(state.paths.codex_home, "config.toml")] };
-  const other = { name: "claude-code", id: "claude-code", paths: [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")] };
+  const [target, other] = c1Agents();
   const attachment = state.legs.agent_attachment.fact;
   if (!Array.isArray(attachment?.agents)) fail("agent attachment evidence is unavailable for crash recovery comparison");
   const targetAttached = attachment.agents.find((agent) => agent?.name === target.name);
-  const otherAttached = attachment.agents.find((agent) => agent?.name === other.name);
-  if (typeof targetAttached?.before_digest !== "string" || typeof targetAttached?.after_digest !== "string" || typeof otherAttached?.after_digest !== "string") fail("agent attachment evidence is invalid for crash recovery comparison");
+  if (typeof targetAttached?.before_digest !== "string" || typeof targetAttached?.after_digest !== "string") fail("agent attachment evidence is invalid for crash recovery comparison");
+  const secondSource = state.legs.second_source.fact;
+  const otherStable = Array.isArray(secondSource?.agents) ? secondSource.agents.find((agent) => agent?.name === other.name)?.digest_after : undefined;
+  if (typeof otherStable !== "string") fail("second-source evidence is invalid for crash recovery comparison");
   let progress = readMidAttachmentProgress();
   if (progress === undefined) {
     const before = await healthyStatus();
     if (!before.product?.agentAccess?.agents?.some((agent) => agent?.agentId === target.id && agent.attached === true)) fail("crash-recovery target was not attached before the approved transition");
     const otherDigest = sourceDigest(other.paths);
-    if (otherDigest !== otherAttached.after_digest) fail("the unrelated agent changed before crash recovery");
+    if (otherDigest !== otherStable) fail("the unrelated agent changed before crash recovery");
     await approveBrowserObserverAgentAction({ id: target.id, action: "detach", label: "crash-recovery disconnect" });
     await until("crash-recovery target disconnect", async () => {
       const status = await healthyStatus();
@@ -560,15 +586,16 @@ const midAttachRecovery = async () => {
 
 const detach = async () => {
   const cli = requireFile(join(state.paths.npm_install, "node_modules", ".bin", "enclavis-connect"), "installed npm CLI");
-  const detached = { name: "codex", id: "codex", paths: [join(state.paths.codex_home, "config.toml")] };
-  const other = { name: "claude-code", id: "claude-code", paths: [join(state.paths.claude_config, "settings.json"), join(state.paths.claude_config, ".claude.json")] };
+  const [detached, other] = c1Agents();
   const attachment = state.legs.agent_attachment.fact;
   if (!Array.isArray(attachment?.agents)) fail("agent attachment evidence is unavailable for detach comparison");
   const detachedAttached = attachment.agents.find((agent) => agent?.name === detached.name);
-  const otherAttached = attachment.agents.find((agent) => agent?.name === other.name);
-  if (typeof detachedAttached?.before_digest !== "string" || typeof otherAttached?.after_digest !== "string") fail("agent attachment evidence is invalid for detach comparison");
+  if (typeof detachedAttached?.before_digest !== "string") fail("agent attachment evidence is invalid for detach comparison");
+  const secondSource = state.legs.second_source.fact;
+  const otherStable = Array.isArray(secondSource?.agents) ? secondSource.agents.find((agent) => agent?.name === other.name)?.digest_after : undefined;
+  if (typeof otherStable !== "string") fail("second-source evidence is invalid for detach comparison");
   const otherBefore = sourceDigest(other.paths);
-  if (otherBefore !== otherAttached.after_digest) fail("the other agent configuration changed before detach");
+  if (otherBefore !== otherStable) fail("the other agent configuration changed before detach");
   await useBrowserObserver(async (observer) => {
     await until("Desktop detach projection", () => agentPage(observer).then((page) => page.agents.some((entry) => entry.id === detached.id && entry.actions.includes("detach")) ? page : undefined), 60_000);
     await observer.cdp.evaluate(`document.querySelector('#agent-list button[data-agent-id=${JSON.stringify(detached.id)}][data-agent-action="detach"]')?.click()`);
@@ -592,10 +619,14 @@ const detach = async () => {
 
 const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange: nativeExchange, second_source: secondSource, restart, mid_attach_recovery: midAttachRecovery, detach };
 const requested = through === "daemon" ? ["preflight", "install"] : c1RunnerLegs.slice(0, c1RunnerLegs.indexOf(through) + 1);
+const needsWitnessSources = requested.some((name) => ["tool_source", "agent_attachment", "native_exchange", "second_source", "restart", "mid_attach_recovery", "detach"].includes(name));
+if (needsWitnessSources) await ensureDefaultWitnessSources();
 let pending;
 for (const name of requested) {
   if (state.legs[name].status === "passed") continue;
   if (!(name in phases)) break;
   const fact = await phases[name](); if (fact?.pending === true) { pending = fact; break; } state = recordLeg({ stateRoot, runId, name, status: "passed", fact });
 }
-console.log(JSON.stringify({ schema: "C1LiveRunnerResultV1", run_id: runId, state_root: stateRoot, completed_through: through, next_leg: c1RunnerLegs.find((name) => loadOrCreateState({ stateRoot, runId, commitSha, inventory }).legs[name].status === "pending") ?? null, ...(pending?.awaiting_owner_session_reboot === true ? { awaiting_owner_session_reboot: true } : {}) }));
+const nextLeg = c1RunnerLegs.find((name) => loadOrCreateState({ stateRoot, runId, commitSha, inventory }).legs[name].status === "pending") ?? null;
+if (nextLeg === null) await stopC1LiveWitnessSources({ directory: witnessDirectory });
+console.log(JSON.stringify({ schema: "C1LiveRunnerResultV1", run_id: runId, state_root: stateRoot, completed_through: through, next_leg: nextLeg, ...(pending?.awaiting_owner_session_reboot === true ? { awaiting_owner_session_reboot: true } : {}) }));
