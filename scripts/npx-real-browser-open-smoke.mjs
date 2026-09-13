@@ -19,7 +19,7 @@ const install = join(acceptance, "npm-install");
 const socket = join(acceptance, "connectd.sock");
 mkdirSync(home, { recursive: true });
 mkdirSync(install, { recursive: true });
-const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.npx-${process.pid}`, ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH: join(data, "c0-lifecycle-handoff.json") };
+const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.npx-${process.pid}`, ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH: join(data, "c0-lifecycle-handoff.json"), CODEX_HOME: join(data, "agent-homes", "codex"), CLAUDE_CONFIG_DIR: join(data, "agent-homes", "claude"), PI_CODING_AGENT_DIR: join(data, "agent-homes", "pi"), OPENCODE_CONFIG: join(data, "agent-homes", "opencode", "opencode.json") };
 const npmEnvironment = Object.fromEntries(Object.entries(env).filter(([key]) => !key.toLowerCase().startsWith("npm_config_")));
 const cli = join(install, "node_modules/.bin/enclavis-connect");
 const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 15_000, gracefulMs: 1_000, hardMs: 1_000, label: `npx smoke command ${file} ${args.join(" ")}`, ...options });
@@ -45,6 +45,8 @@ try {
   const ownedRenderObservation = { status: "pass", browser: observer.browser, ticket_sha256: owned.ticket_sha256, isolated_profile: true, owned_child: true, child_pid: observer.child.pid, child_start_identity: observer.start_identity, rendered_projection: rendered.projection, rendered_text: rendered.text, status_snapshot: status, owner: status.database.owner };
   process.stdout.write(`${JSON.stringify({ schema: "NpxRealBrowserOpenSmokeV2", status: "pass", public_command: "npx --yes --package <exact-tgz> -- enclavis-connect open", public_handoff: { ...publicHandoff.receipt, redemption: { redeemed: true, session_issued: true, redeemed_at: publicHandoff.receipt.redeemed_at } }, owned_render_observation: ownedRenderObservation, rendered_projection: rendered.projection, rendered_text: rendered.text, status_snapshot: status, owner: status.database.owner })}\n`);
 } catch (error) {
+  const cause = error instanceof Error && error.cause instanceof Error ? error.cause.message : "";
+  console.error(`npx smoke failure: ${error instanceof Error ? error.message : String(error)}${cause ? `; cause: ${cause}` : ""}`);
   primaryError = error;
 } finally {
   const cleanupErrors = [];
