@@ -19,7 +19,7 @@ const install = join(acceptance, "npm-install");
 const socket = join(acceptance, "connectd.sock");
 mkdirSync(home, { recursive: true });
 mkdirSync(install, { recursive: true });
-const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket };
+const env = { ...process.env, HOME: home, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH: join(data, "c0-lifecycle-handoff.json") };
 const cli = join(install, "node_modules/.bin/enclavis-connect");
 const run = (file, args, options = {}) => runOwnedCommand(file, args, { cwd: root, env, maxBuffer: 32 * 1024 * 1024, timeoutMs: 15_000, gracefulMs: 1_000, hardMs: 1_000, label: `npx smoke command ${file} ${args.join(" ")}`, ...options });
 let observer;
