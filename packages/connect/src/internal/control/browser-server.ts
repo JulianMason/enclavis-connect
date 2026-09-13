@@ -123,11 +123,12 @@ export const startBrowserServer = async (projection: ProductProjection, database
     try { action = JSON.parse(raw).action; } catch { return { status: 400, body: JSON.stringify({ error: "invalid_lifecycle_action" }) }; }
     if (action !== "stop" && action !== "uninstall-preserve" && action !== "uninstall-remove") return { status: 400, body: JSON.stringify({ error: "invalid_lifecycle_action" }) };
     const sidecar = process.env.ENCLAVIS_CONNECT_SIDECAR ?? process.execPath;
-    // A lifecycle handoff must survive bootout of the serving process.
-    // launchd injects XPC_SERVICE_NAME into the server; inheriting it makes the
-    // detached child part of that same job and kills it before cleanup settles.
+    // Give the accepted response time to reach the browser before the
+    // one-shot lifecycle job can close this serving process.
     const { XPC_SERVICE_NAME: _launchdServiceName, ...lifecycleEnvironment } = process.env;
-    void runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: true, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
+    setTimeout(() => {
+      void runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: true, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
+    }, 250);
     return { status: 202, body: JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" }) };
   };
   const commands = createPostAuthenticationCommandDispatcher({
