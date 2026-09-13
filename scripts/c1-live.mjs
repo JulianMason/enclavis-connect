@@ -241,7 +241,13 @@ const install = async () => {
   await runOwnedCommand(cli, ["start"], { cwd: state.paths.home, env: environment, timeoutMs: 45_000, label: "C1 start installed daemon" });
   // The daemon establishes the ownership marker first.  Only then do we make
   // its disposable agent homes beneath that owned data directory.
-  mkdirSync(state.paths.pi_agent_dir, { recursive: true, mode: 0o700 }); mkdirSync(join(state.paths.opencode_config, ".."), { recursive: true, mode: 0o700 });
+  mkdirSync(state.paths.pi_agent_dir, { recursive: true, mode: 0o700 });
+  mkdirSync(join(state.paths.opencode_config, ".."), { recursive: true, mode: 0o700 });
+  // An absent OpenCode file is a different ownership state from an empty
+  // configuration. C1 needs the latter: it gives the attached fragment a
+  // durable, restorable owner preimage and prevents the Desktop prepare path
+  // from treating the disposable home as an unowned installation.
+  writeFileSync(state.paths.opencode_config, "{}\n", { mode: 0o600, flag: "wx" });
   // Agent discovery is deliberately asynchronous so a native CLI cannot make
   // the daemon look dead.  Do not turn that short, truthful stale projection
   // into a failed install: wait for the settled healthy projection instead.
