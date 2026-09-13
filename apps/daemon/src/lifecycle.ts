@@ -84,8 +84,8 @@ export const launchAgentTemporaryPath = (path: string): string => `${path}.tmp-$
 const launchAgentTemporaryPattern = (): RegExp => new RegExp(`^${launchAgentPath().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.tmp-\\d+$`);
 export const isConnectOwnedLaunchAgentPath = (path: string): boolean => path === launchAgentPath() || launchAgentTemporaryPattern().test(path);
 
-const launchctl = async (args: readonly string[], allowFailure = false): Promise<string> => {
-  try { return await runOwnedCommand("launchctl", [...args], { encoding: "utf8", timeoutMs: 5_000, gracefulMs: 500, hardMs: 500, stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"], label: `daemon lifecycle launchctl ${args.join(" ")}` }); }
+const launchctl = async (args: readonly string[], allowFailure = false, detached = true): Promise<string> => {
+  try { return await runOwnedCommand("launchctl", [...args], { detached, encoding: "utf8", timeoutMs: 5_000, gracefulMs: 500, hardMs: 500, stdio: ["ignore", "pipe", allowFailure ? "pipe" : "inherit"], label: `daemon lifecycle launchctl ${args.join(" ")}` }); }
   catch (error) { if (allowFailure) return ""; throw error; }
 };
 const loaded = async (): Promise<boolean> => (await launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true)).length > 0;
@@ -411,7 +411,7 @@ const scheduleLifecycleAction = async (action: ReturnType<typeof lifecycleAction
   await writeValidatedPlist(path, handoffPlist(label, action));
   try {
     await launchctl(["bootstrap", launchDomain(), path]);
-    await launchctl(["kickstart", "-k", `${launchDomain()}/${label}`]);
+    await launchctl(["kickstart", "-k", `${launchDomain()}/${label}`], false, false);
     writeC0HandoffResult({ status: "started", action, label });
   } catch (error) {
     removePath(path);
