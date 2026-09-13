@@ -41,12 +41,14 @@ export const classifyPiCommandSettlement = ({ output, error, tool }) => {
     if (toolCalled && values.some((value) => /tool.*(?:error|fail)|(?:error|fail).*tool/i.test(value))) toolFailed = true;
   }
   const combined = `${stdout}\n${stderr}`;
+  const localError = textValue(error?.message) ?? "";
   const status = Number.isSafeInteger(error?.status) ? error.status : error === undefined ? 0 : 1;
   const signal = textValue(error?.signal);
   const providerRefusal = /\b(?:401|402|403|429)\b|unauthori[sz]ed|forbidden|quota|credit|rate.?limit/i.test(combined);
   const providerFailure = /provider|upstream|oauth|access.?token|refresh.?token/i.test(combined);
   const piErrorClass = status === 0 ? "none"
-    : /OpenAI Responses stream ended before a terminal response event/i.test(stderr) ? "missing_terminal_event"
+    : /^Pi [A-Za-z0-9_ -]+ session exceeded its \d+-byte output limit$/.test(localError) ? "runner_output_limit"
+      : /OpenAI Responses stream ended before a terminal response event/i.test(stderr) ? "missing_terminal_event"
       : /Unexpected token|JSON.*(?:parse|syntax)|invalid.*(?:SSE|JSON)/i.test(stderr) ? "invalid_sse_json"
         : /Cannot read propert(?:y|ies).*\bid\b|response\.created.*(?:shape|invalid|missing)/i.test(stderr) ? "response_created_shape"
           : /Cannot read propert(?:y|ies).*\b(?:item|type)\b|startsWith is not a function|output_item.*(?:shape|invalid|missing)/i.test(stderr) ? "output_item_shape"
@@ -182,7 +184,10 @@ export const createOAuthBrowserLifecycleSupport = ({ control, staging, releaseRo
       timeoutMs: deadlineTimeout(deadline, `Pi ${tool} ${kind} session`),
       gracefulMs: 1_000,
       hardMs: 2_000,
-      maxBuffer: 72 * 1024,
+      // Pi's JSON mode repeats the growing partial assistant message on every
+      // streamed delta. Keep the transcript bounded without terminating a
+      // normal tool call before its final event can reach the agent.
+      maxBuffer: 8 * 1024 * 1024,
       scope,
     });
   };

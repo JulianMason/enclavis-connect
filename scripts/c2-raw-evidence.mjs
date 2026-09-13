@@ -43,7 +43,7 @@ const enumPatterns = {
   model_effect_code: /^(?:provider_timeout|connection_lost|process_crash|none)$/,
   model_failure_code: /^(?:invalid_request|stale_address|dispatch_failed|permission_denied|policy_changed|unsupported_in_c0|none)$/,
   pi_event_class: /^(?:none|model|tool|error|other)$/,
-  pi_error_class: /^(?:none|invalid_sse_json|missing_terminal_event|response_created_shape|output_item_shape|event_shape_error|provider_reported_error|request_aborted|connection_closed|transport_error|other)$/,
+  pi_error_class: /^(?:none|runner_output_limit|invalid_sse_json|missing_terminal_event|response_created_shape|output_item_shape|event_shape_error|provider_reported_error|request_aborted|connection_closed|transport_error|other)$/,
   tool_outcome: /^(?:not_observed|started|completed|failed)$/,
   probe_phase: /^(?:pi_command|ledger_assertion)$/,
   daemon_error_class: /^(?:none|model_oauth|tool_oauth|model_upstream|tool_invocation|unknown)$/,

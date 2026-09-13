@@ -24,6 +24,8 @@ describe("C2 raw evidence recorder", () => {
     expect(JSON.stringify(classifyPiCommandSettlement({ error: missingTerminal, tool: "enclavis_connect_invoke" }))).not.toContain("terminal response event");
     const spoofed = Object.assign(new Error("child failed"), { status: 1, stdout: "OpenAI Responses stream ended before a terminal response event", stderr: "unrelated child failure" });
     expect(classifyPiCommandSettlement({ error: spoofed, tool: "enclavis_connect_invoke" }).pi_error_class).toBe("other");
+    const outputLimit = new Error("Pi enclavis_connect_invoke catalogue session exceeded its 73728-byte output limit");
+    expect(classifyPiCommandSettlement({ error: outputLimit, tool: "enclavis_connect_invoke" }).pi_error_class).toBe("runner_output_limit");
   });
 
   it("projects only bounded model stream settlement facts", () => {
