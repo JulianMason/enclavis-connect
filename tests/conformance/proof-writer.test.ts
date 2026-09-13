@@ -154,6 +154,21 @@ describe("production proof writer", () => {
     } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
   });
 
+  it("derives zero attached agents from an inactive discovered agent catalogue", () => {
+    const fixture = makeCurrentV10RichPass();
+    try {
+      const inactiveCatalogue = { schema: "AgentSnapshotV1", status: "ready", agents: [{ agentId: "codex", displayName: "Codex", installed: false, attached: false, certified: false, generation: 0, lastGeneration: 0 }] };
+      for (const name of ["public-browser.json", "npx-real-browser-open.json"]) {
+        const path = `${fixture.bundle}/evidence/${name}`;
+        const evidence = JSON.parse(readFileSync(path, "utf8"));
+        evidence.owned_render_observation.status_snapshot.product.agentAccess = inactiveCatalogue;
+        writeFileSync(path, `${JSON.stringify(evidence)}\n`);
+      }
+      refreshManifestEvidence(fixture);
+      expect(() => validateSelected(fixture)).not.toThrow();
+    } finally { rmSync(fixture.temp, { recursive: true, force: true }); }
+  });
+
   it("compares the complete V6 rendered projection across hosts", () => {
     const fixture = makeCurrentRichPass();
     try {
