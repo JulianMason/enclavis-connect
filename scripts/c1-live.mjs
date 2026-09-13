@@ -324,7 +324,7 @@ const modelConnection = async () => {
     if (!connectedModelPresent(statusAfter)) fail("Desktop did not show the connected model source");
     if (modelAuth === "oauth" && (recoveredAuthorization ? modelsAfter === 0 : modelsAfter <= modelsBefore)) fail("subscription authorization did not discover any models");
     const modelPin = modelAuth === "oauth" ? await selectDiscoveredModel(observer) : configuredModelName;
-    return { upstream: modelProviderForAssertion ?? (modelOAuthProfile === "claude_subscription" ? "Claude" : "OpenAI Codex"), models_before: modelsBefore, models_after: modelsAfter, model_pin: modelPin, ...(recoveredAuthorization ? { recovered_authorization: true } : {}), surface: "browser-observer-nonaccepting" };
+    return { upstream: modelProviderForAssertion ?? (modelOAuthProfile === "claude_subscription" ? "Claude" : "OpenAI Codex"), models_before: modelsBefore, models_after: modelsAfter, model_pin: modelPin, ...(recoveredAuthorization ? { recovered_authorization: true } : {}), surface: "desktop" };
   }, { route: "add-model", marker: "Connect a model" });
 };
 
@@ -342,7 +342,7 @@ const toolSourceConnection = async () => useBrowserObserver(async (observer) => 
   }
   const after = await connectionPage(observer);
   if (!after.sources.some((row) => row.includes("Everything tools"))) fail("Desktop did not show the connected tool source");
-  return { upstream: "first-mcp", tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools"), surface: "browser-observer-nonaccepting" };
+  return { upstream: "first-mcp", tools_before: catalogueCount(before.catalogue, "tools"), tools_after: catalogueCount(after.catalogue, "tools"), surface: "desktop" };
 }, { route: "add-tool", marker: "Connect a tool source" });
 
 const sha = (text) => createHash("sha256").update(text).digest("hex");
@@ -432,7 +432,7 @@ const agentAttachment = async () => {
     const complete = { ...agent, after_digest: sourceDigest(agent.paths) }; delete complete.paths;
     progress.agents = progress.agents.map((entry) => entry.name === agent.name ? complete : entry); progress.completed.push(agent.name); saveAttachmentProgress(progress);
   }
-  return { agents: progress.agents, shared_transition: true, surface: "browser-observer-nonaccepting" };
+  return { agents: progress.agents, shared_transition: true, surface: "desktop" };
 };
 
 const approveBrowserObserverAgentAction = async ({ id, action, label, afterApprove }) => useBrowserObserver(async (observer) => {
@@ -531,7 +531,7 @@ const secondSource = async () => {
     if (digestAfter !== beforeDigests.get(agent.name)) fail(`${agent.name} configuration changed while adding the second tool source`);
     return { ...agent, saw_new_tool: true, digest_before: beforeDigests.get(agent.name), digest_after: digestAfter };
   });
-  return { upstream: "second-mcp", ...observed, agents: verified, surface: "browser-observer-nonaccepting" };
+  return { upstream: "second-mcp", ...observed, agents: verified, surface: "desktop" };
 };
 
 const healthyStatus = async () => {
@@ -671,7 +671,7 @@ const detach = async () => {
   try { await runOwnedCommand(cli, ["token", detached.id], { cwd: state.paths.home, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 30_000, label: "C1 detached-agent grant check" }); }
   catch { grantRevoked = true; }
   if (!grantRevoked) fail("detached agent could still receive a Connect grant");
-  return { surface: "browser-observer-nonaccepting", detached_agent: detached.name, other_agent: other.name, settings_restored: true, restored_config_digest: restored, grant_revoked: true, other_agent_digest_before: otherBefore, other_agent_digest_after: otherAfter };
+  return { surface: "desktop", detached_agent: detached.name, other_agent: other.name, settings_restored: true, restored_config_digest: restored, grant_revoked: true, other_agent_digest_before: otherBefore, other_agent_digest_after: otherAfter };
 };
 
 const phases = { preflight, install, model_connection: modelConnection, tool_source: toolSourceConnection, agent_attachment: agentAttachment, native_exchange: nativeExchange, second_source: secondSource, restart, mid_attach_recovery: midAttachRecovery, detach };
