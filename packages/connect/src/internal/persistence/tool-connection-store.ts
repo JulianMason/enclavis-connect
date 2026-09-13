@@ -135,11 +135,12 @@ const candidateInput = (value: string): string => {
 type CanaryBinding = Pick<ToolConnectionRow, "source" | "revision">;
 
 const writeCanaryCandidate = (db: DatabaseSync, tool: CatalogueToolRow, binding: CanaryBinding): void => {
-  const candidate = classifyCanaryTool(tool);
+  const boundTool = { ...tool, source: binding.source, sourceRevision: binding.revision };
+  const candidate = classifyCanaryTool(boundTool);
   if (candidate === undefined) return;
   db.prepare(
     "INSERT INTO tool_canary_candidates (connection_id, connection_generation, operation_key, source, source_revision, candidate_priority, input_json, retry_safe, candidate_digest) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-  ).run(tool.connectionId, tool.connectionGeneration, tool.operationKey, binding.source, binding.revision, candidate.priority, JSON.stringify(candidate.input), candidate.retrySafe ? 1 : 0, canaryCandidateDigest({ ...tool, source: binding.source, sourceRevision: binding.revision }));
+  ).run(tool.connectionId, tool.connectionGeneration, tool.operationKey, binding.source, binding.revision, candidate.priority, JSON.stringify(candidate.input), candidate.retrySafe ? 1 : 0, canaryCandidateDigest(boundTool));
 };
 
 const baseSelectColumns = "connection_id, protocol, source, label, enabled, generation, revision, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest";

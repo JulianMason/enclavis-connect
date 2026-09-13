@@ -3,7 +3,7 @@ import { childSettlementBudget, settlementBudgetFromEnvironment, createLifecycle
 
 const smoke = new URL("./oauth-browser-lifecycle-smoke.mjs", import.meta.url).pathname;
 export const oauthLifecycleRunnerCommand = [process.execPath, smoke];
-export const oauthLifecycleEnvironment = (environment) => ({ ...environment, C2_LIVE_EXTERNAL_OAUTH: "1", C2_LIVE_PI: "1" });
+export const oauthLifecycleEnvironment = (environment) => ({ ...environment, C2_LIVE_EXTERNAL_OAUTH: "1", C2_LIVE_PI: "1", C3_LIVE_CODEX: "0", C3_LIVE_CLAUDE: "0" });
 export const parseOAuthTerminalResult = (stdout) => {
   const line = stdout.trim().split("\n").reverse().find((value) => value.trim().length > 0);
   if (line === undefined) return undefined;

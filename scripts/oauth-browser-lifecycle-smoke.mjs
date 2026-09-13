@@ -837,7 +837,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     evidence?.record({ leg: "mcp_app", source: "desktop", command: "Pi created immutable MCP App document; packaged Desktop rendered its sandbox interaction", stdout: { entry_artifact_id: entryArtifact.artifact_id, interaction: proof.completed.message, ambient_network: proof.sandbox.network, ambient_storage: proof.sandbox.storage } });
   }
   let externalRefreshOperations = 0;
-  if (externalOAuth) {
+  if (externalOAuth && exerciseAgents) {
     liveStage = "oauth_graph_witness";
     const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
     try {
@@ -847,7 +847,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
       if (externalOAuthProfile.profile !== "microsoft-graph-v1") {
         evidence?.record({ leg: "oauth_external_witness", source: "upstream", command: "Attached agent used the configured external OAuth source", stdout: { provider: externalOAuthProfile.provider, configured_source: configuredExternalSource, invocation: "observed" } });
       } else {
-        const graphGetMe = candidates.map((candidate) => { try { return { connectionId: textValue(candidate.connection_id), connectionGeneration: numberValue(candidate.connection_generation), operationKey: textValue(candidate.operation_key), recipe: JSON.parse(candidate.delivery_recipe) }; } catch { return undefined; } }).find((candidate) => candidate?.recipe?.method === "GET" && candidate.recipe.path === "/me" && candidate.recipe.server === "https://graph.microsoft.com");
+        const graphGetMe = candidates.map((candidate) => { try { return { connectionId: textValue(candidate.connection_id), connectionGeneration: numberValue(candidate.connection_generation), operationKey: textValue(candidate.operation_key), recipe: JSON.parse(candidate.delivery_recipe) }; } catch { return undefined; } }).find((candidate) => candidate?.recipe?.method === "GET" && candidate.recipe.path === "/me" && candidate.recipe.server === "https://graph.microsoft.com/v1.0");
         const invocation = graphGetMe?.operationKey === undefined || graphGetMe.connectionId === undefined || graphGetMe.connectionGeneration === undefined ? undefined : database.prepare("SELECT lifecycle_state FROM invocations WHERE json_extract(resource_address, '$.connectionId') = ? AND CAST(json_extract(resource_address, '$.connectionGeneration') AS INTEGER) = ? AND json_extract(resource_address, '$.operationKey') = ? AND lifecycle_state = 'succeeded' ORDER BY updated_at DESC LIMIT 1").get(graphGetMe.connectionId, graphGetMe.connectionGeneration, graphGetMe.operationKey);
         if (graphGetMe === undefined || invocation?.lifecycle_state !== "succeeded") throw new Error("external Microsoft Graph did not produce a completed harmless GET /me invocation witness");
         evidence?.record({ leg: "oauth_graph_witness", source: "upstream", command: "Attached agent invoked Microsoft Graph GET /me through the durable catalogue", stdout: { provider: externalOAuthProfile.provider, method: graphGetMe.recipe.method, path: graphGetMe.recipe.path, endpoint: graphGetMe.recipe.server, connection_generation: graphGetMe.connectionGeneration, invocation: "succeeded" } });

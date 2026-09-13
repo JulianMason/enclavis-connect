@@ -34,7 +34,7 @@ describe("agent tool canary selection", () => {
 
   it("prefers the pinned Microsoft Graph profile read over another empty GET", () => {
     const source = "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml";
-    const recipe = (operationKey: string, path: string) => JSON.stringify({ schema: "OpenApiDeliveryRecipeV1", operationKey, method: "GET", path, server: "https://graph.microsoft.com" });
+    const recipe = (operationKey: string, path: string) => JSON.stringify({ schema: "OpenApiDeliveryRecipeV1", operationKey, method: "GET", path, server: "https://graph.microsoft.com/v1.0" });
     const selected = selectCanaryTool([
       { source, operationKey: "applications.get", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: recipe("applications.get", "/applications") },
       { source, operationKey: "me.get", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: recipe("me.get", "/me") },
@@ -77,12 +77,13 @@ describe("agent tool canary selection", () => {
     const owner = openOwnerDatabase(join(directory, "connect.sqlite"));
     try {
       const at = new Date(0).toISOString();
+      const source = "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml";
       insertStagedToolConnection(owner.database, {
-        connectionId: "graph", protocol: "openapi", source: "https://graph.microsoft.com", label: "Graph", enabled: true,
+        connectionId: "graph", protocol: "openapi", source, label: "Graph", enabled: true,
         generation: 1, lifecycleState: "staging", credentialKind: "none", planId: "graph-plan", planDigest: "a".repeat(64), revision: 1,
       }, at);
       const graphRecipe = (overrides: Record<string, string> = {}): string => JSON.stringify({
-        schema: "OpenApiDeliveryRecipeV1", operationKey: "me", method: "GET", path: "/me", server: "https://graph.microsoft.com",
+        schema: "OpenApiDeliveryRecipeV1", operationKey: "me", method: "GET", path: "/me", server: "https://graph.microsoft.com/v1.0",
         parameters: [], acceptsBody: false, bodyRequired: false, ...overrides,
       });
       const tools = Array.from({ length: 20_000 }, (_, index) => ({
@@ -105,12 +106,12 @@ describe("agent tool canary selection", () => {
 
       owner.database.prepare("UPDATE tool_connections SET source = ? WHERE connection_id = 'graph'").run("https://evil.example");
       expect(findCanaryTool(owner.database)).toBeUndefined();
-      owner.database.prepare("UPDATE tool_connections SET source = ?, revision = ? WHERE connection_id = 'graph'").run("https://graph.microsoft.com", 9);
+      owner.database.prepare("UPDATE tool_connections SET source = ?, revision = ? WHERE connection_id = 'graph'").run(source, 9);
       expect(findCanaryTool(owner.database)).toBeUndefined();
       owner.database.prepare("UPDATE tool_connections SET revision = ? WHERE connection_id = 'graph'").run(2);
       owner.database.prepare("UPDATE tool_canary_candidates SET source = ? WHERE operation_key = 'me'").run("https://evil.example");
       expect(findCanaryTool(owner.database)).toBeUndefined();
-      owner.database.prepare("UPDATE tool_canary_candidates SET source = ? WHERE operation_key = 'me'").run("https://graph.microsoft.com");
+      owner.database.prepare("UPDATE tool_canary_candidates SET source = ? WHERE operation_key = 'me'").run(source);
 
       for (const overrides of [{ path: "/users" }, { method: "POST" }, { server: "https://evil.example" }]) {
         owner.database.prepare("UPDATE tool_catalogue SET delivery_recipe = ? WHERE operation_key = 'me'").run(graphRecipe(overrides));
