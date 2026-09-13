@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { uiAssets } from "../../ui-assets.js";
-import { lifecycleCommand } from "../host/lifecycle-actions.js";
+import { lifecycleHandoffCommand } from "../host/lifecycle-actions.js";
 import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
@@ -127,7 +127,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     // launchd injects XPC_SERVICE_NAME into the server; inheriting it makes the
     // detached child part of that same job and kills it before cleanup settles.
     const { XPC_SERVICE_NAME: _launchdServiceName, ...lifecycleEnvironment } = process.env;
-    void runOwnedCommand(sidecar, lifecycleCommand(action), { detached: true, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
+    void runOwnedCommand(sidecar, lifecycleHandoffCommand(action), { detached: true, stdio: "ignore", env: { ...lifecycleEnvironment, ENCLAVIS_CONNECT_SIDECAR: sidecar }, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, label: `browser lifecycle ${action}` }).catch(console.error);
     return { status: 202, body: JSON.stringify({ schema: "LifecycleAcceptedV1", action, terminal: "settling" }) };
   };
   const commands = createPostAuthenticationCommandDispatcher({

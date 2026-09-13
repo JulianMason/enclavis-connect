@@ -388,7 +388,14 @@ const finishOwnedStateRemoval = (): void => {
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
   const command = args[1] ?? "status";
-  if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
+  if (command === "handoff") {
+    const action = args[2];
+    if (action !== "stop" && action !== "uninstall-preserve" && action !== "uninstall-remove") throw new Error("usage: connectd lifecycle handoff stop|uninstall-preserve|uninstall-remove");
+    const { XPC_SERVICE_NAME: _launchdServiceName, ...handoffEnvironment } = process.env;
+    const forwarded = action === "stop" ? ["lifecycle", "stop"] : ["lifecycle", "uninstall", action === "uninstall-preserve" ? "--preserve" : "--remove"];
+    await runOwnedCommand("launchctl", ["asuser", String(process.getuid?.() ?? 0), sidecarPath(), ...forwarded], { env: handoffEnvironment, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, stdio: "ignore", label: `daemon lifecycle handoff ${action}` });
+  }
+  else if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
   else if (command === "start") { ensureOwnedDataDirectory(); await withLifecycleLock(start); }
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") {

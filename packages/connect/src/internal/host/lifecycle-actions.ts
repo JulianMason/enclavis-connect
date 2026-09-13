@@ -10,3 +10,8 @@ export const lifecycleCommand = (action: string): HostLifecycleCommand => {
   // SAFETY: the JSON contract declares daemon as a non-empty command tuple.
   return ["lifecycle", ...entry.daemon] as HostLifecycleCommand;
 };
+
+export const lifecycleHandoffCommand = (action: string): HostLifecycleCommand => {
+  lifecycleCommand(action);
+  return ["lifecycle", "handoff", action];
+};
