@@ -214,6 +214,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     let malformed = false;
     let doneMarker = false;
     let responseCompleted = false;
+    let explicitFailure: "response_incomplete" | "response_failed" | "response_error" | "error" | undefined;
     let savedProviderRequestId: string | undefined;
     let usage: ModelUsageV1 | undefined;
     const chunks: Buffer[] = [];
@@ -226,7 +227,15 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (event.kind === "malformed") { malformed = true; return; }
       if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) usage = mergeUsage(usage, usageFromEventValue(event.payload));
       if (event.kind === "terminal" && event.event === "response.completed") responseCompleted = true;
-      if ((event.kind === "data" || event.kind === "terminal") && (event.event === "error" || event.event === "response.incomplete" || event.event === "response.failed" || event.event === "response.error" || event.payload?.error !== undefined)) malformed = true;
+      if (event.kind === "data" || event.kind === "terminal") {
+        const named = event.event ?? (isWireText(event.payload?.type) ? event.payload.type : undefined);
+        if (named === "response.incomplete") explicitFailure = "response_incomplete";
+        else if (named === "response.failed") explicitFailure = "response_failed";
+        else if (named === "response.error") explicitFailure = "response_error";
+        else if (named === "error") explicitFailure = "error";
+        else if (event.payload?.error !== undefined) explicitFailure = "error";
+        if (event.event === "error" || event.event === "response.incomplete" || event.event === "response.failed" || event.event === "response.error" || event.payload?.error !== undefined) malformed = true;
+      }
       if (event.kind === "terminal" && event.event === undefined) doneMarker = true;
       if (!malformed) {
         if (rewrite !== undefined) converted.push(rewrite.pushEvent(event));
@@ -244,6 +253,20 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       };
       if (output === undefined) { commit(); return response.write(bytes); }
       return output.emit(bytes, () => { commit(); return response.write(bytes); });
+    };
+    let settlementReported = false;
+    const reportSettlement = (settlementClass: "response_completed" | "response_incomplete" | "response_failed" | "response_error" | "error" | "malformed_frame" | "upstream_eof_incomplete" | "transport_error" | "downstream_closed" | "guard_refusal" | "authority_expired" | "unexpected"): void => {
+      if (settlementReported) return;
+      settlementReported = true;
+      console.error(JSON.stringify({
+        event: "model_stream_settlement",
+        settlementClass,
+        outputStarted: started,
+        responseHeadObserved: given !== undefined,
+        responseCompletedObserved: responseCompleted,
+        doneMarkerObserved: doneMarker,
+        downstreamClosed: response.destroyed,
+      }));
     };
     try {
       const answer = await forward(call, token, principal, stop, {
@@ -293,7 +316,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return { status: given, outputStarted: started, completed: false, body: Buffer.from(answer.body), providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage: mergeUsage(usage, usageFromBody(answer.body)), retryAfterMs: retryAfterMs(answer.headers) };
       }
       incoming.finish();
-      if (malformed) return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
+      if (malformed) {
+        reportSettlement(explicitFailure ?? "malformed_frame");
+        return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
+      }
       if (!eventStream && bodyChunks.length > 0) {
         const body = Buffer.concat(bodyChunks);
         if (bodyRefuses(body.toString("utf8"))) return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
@@ -319,6 +345,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         }
       }
       if (!buffer && output !== undefined) output.finishStream(contentType ?? "text/event-stream");
+      if (call.path === "/responses" || call.path === "/responses/compact") reportSettlement(explicitFailure ?? (responseCompleted ? "response_completed" : "upstream_eof_incomplete"));
       const completed: RelayAnswer = { status: given, outputStarted: started, completed: true, providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage, retryAfterMs: retryAfterMs(answer.headers) };
       if (buffer) {
         completed.body = Buffer.concat(chunks);
@@ -330,6 +357,15 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       // retry grammar. Once output has started, or once the request may have
       // left Connect, the outer transport maps the error to effect_unknown.
       if (!started && (error instanceof OutboundTransportError && error.dispatch === "not_sent" || error instanceof ModelDispatchabilityError || error instanceof EndpointRefusal && error.dispatch === "not_sent")) throw error;
+      const settlementClass = explicitFailure
+        ?? (malformed ? "malformed_frame"
+          : error instanceof EndpointRefusal && error.kind === "upstream_incomplete" ? "upstream_eof_incomplete"
+            : error instanceof EndpointRefusal && error.kind === "invalid_grant" ? "authority_expired"
+              : error instanceof EndpointRefusal && error.kind === "upstream_unsafe" ? "guard_refusal"
+                : response.destroyed ? "downstream_closed"
+                  : error instanceof OutboundTransportError ? "transport_error"
+                    : "unexpected");
+      reportSettlement(settlementClass);
       if (started && !buffer) response.destroy();
       else if (output === undefined && error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
       else if (output === undefined) send(response, 502, failure("The model did not answer.", "upstream_unavailable"));

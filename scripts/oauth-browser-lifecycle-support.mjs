@@ -63,6 +63,25 @@ export const classifyDaemonError = (value) => {
   if (/invocation|catalogue|tool.*dispatch|dispatch.*tool/i.test(text)) return "tool_invocation";
   return "unknown";
 };
+const modelStreamSettlementClasses = new Set(["response_completed", "response_incomplete", "response_failed", "response_error", "error", "malformed_frame", "upstream_eof_incomplete", "transport_error", "downstream_closed", "guard_refusal", "authority_expired", "unexpected"]);
+export const classifyDaemonModelStreamSettlement = (value) => {
+  const text = commandText(value);
+  let observed;
+  for (const line of text.split("\n").slice(-256)) {
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (event?.event !== "model_stream_settlement" || !modelStreamSettlementClasses.has(event.settlementClass)) continue;
+    observed = {
+      daemon_model_stream_class: event.settlementClass,
+      daemon_model_stream_output_started: event.outputStarted === true,
+      daemon_model_stream_response_head_observed: event.responseHeadObserved === true,
+      daemon_model_stream_response_completed_observed: event.responseCompletedObserved === true,
+      daemon_model_stream_done_marker_observed: event.doneMarkerObserved === true,
+      daemon_model_stream_downstream_closed: event.downstreamClosed === true,
+    };
+  }
+  return observed ?? { daemon_model_stream_class: "none" };
+};
 export const settleOAuthFailure = ({ result, liveStage, primaryFailure, teardownFailures, evidence, evidenceFinalized, finalizeEvidence }) => {
   const failures = primaryFailure === undefined ? [...teardownFailures] : [primaryFailure, ...teardownFailures];
   const failureStage = primaryFailure === undefined ? liveStage : result?.failure?.live_stage ?? result?.live_stage ?? liveStage;

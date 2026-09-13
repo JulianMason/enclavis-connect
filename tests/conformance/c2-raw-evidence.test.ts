@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { openC2RawEvidence } from "../../scripts/c2-raw-evidence.mjs";
-import { classifyDaemonError, classifyPiCommandSettlement, oauthFailureBoundary, oauthLifecycleExitCode } from "../../scripts/oauth-browser-lifecycle-support.mjs";
+import { classifyDaemonError, classifyDaemonModelStreamSettlement, classifyPiCommandSettlement, oauthFailureBoundary, oauthLifecycleExitCode } from "../../scripts/oauth-browser-lifecycle-support.mjs";
 import { readRefreshProbeDiagnostic } from "../../scripts/oauth-refresh-probe-diagnostic.mjs";
 
 const sha = (value: string | Buffer) => createHash("sha256").update(value).digest("hex");
@@ -18,6 +18,13 @@ describe("C2 raw evidence recorder", () => {
     expect(classifyDaemonError("codex_subscription refresh failed with private data")).toBe("model_oauth");
     expect(oauthLifecycleExitCode({ status: "blocked" })).toBe(1);
     expect(oauthFailureBoundary({ error, observer: undefined, liveStage: "oauth_refresh_invoke", releaseBinding: {}, latestPrepareEvidence: { actionId: "agents.attach" } }).result.failure).not.toHaveProperty("prepare");
+  });
+
+  it("projects only bounded model stream settlement facts", () => {
+    const classified = classifyDaemonModelStreamSettlement('private\n{"event":"model_stream_settlement","settlementClass":"response_failed","outputStarted":true,"responseHeadObserved":true,"responseCompletedObserved":false,"doneMarkerObserved":false,"downstreamClosed":false,"private":"secret"}\n');
+    expect(classified).toEqual({ daemon_model_stream_class: "response_failed", daemon_model_stream_output_started: true, daemon_model_stream_response_head_observed: true, daemon_model_stream_response_completed_observed: false, daemon_model_stream_done_marker_observed: false, daemon_model_stream_downstream_closed: false });
+    expect(JSON.stringify(classified)).not.toContain("private");
+    expect(classifyDaemonModelStreamSettlement("unstructured private output")).toEqual({ daemon_model_stream_class: "none" });
   });
 
   it("seals independent raw transcript and witness files without claiming C2-LIVE", () => {
@@ -78,11 +85,11 @@ describe("C2 raw evidence recorder", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-c2-refresh-diagnostic-"));
     try {
       const evidence = openC2RawEvidence({ root });
-      evidence.record({ leg: "oauth_refresh_probe_diagnostic", source: "agent", command: "private command", stdout: { attempt: 1, probe_phase: "pi_command", child_exit_code: 1, child_signal: "SIGTERM", pi_event_class: "error", model_terminal_class: "provider_failure", model_attempt_state: "settled", model_delivery_state: "effect_unknown", model_attempt_output_started: false, provider_status: 502, provider_call_observed: true, model_effect_code: "connection_lost", model_failure_code: "none", tool_called: false, tool_outcome: "not_observed", model_connection_state: "connected", model_invocation_count: 2, model_invocation_delta: 1, model_refresh_operation_count: 1, model_refresh_lifecycle_state: "failed", model_refresh_failure_code: "exchange_failed", graph_connection_state: "connected", graph_invocation_count: 1, graph_invocation_delta: 0, graph_invocation_lifecycle_state: "succeeded", graph_invocation_failure_code: "none", graph_refresh_operation_count: 0, graph_refresh_operation_delta: 0, graph_refresh_lifecycle_state: "none", graph_refresh_failure_code: "none", daemon_error_class: "model_oauth", refresh: "not_due", transcript: "private transcript" } });
+      evidence.record({ leg: "oauth_refresh_probe_diagnostic", source: "agent", command: "private command", stdout: { attempt: 1, probe_phase: "pi_command", child_exit_code: 1, child_signal: "SIGTERM", pi_event_class: "error", model_terminal_class: "provider_failure", model_attempt_state: "settled", model_delivery_state: "effect_unknown", model_attempt_output_started: false, provider_status: 502, provider_request_id_observed: true, model_effect_code: "connection_lost", model_failure_code: "none", tool_called: false, tool_outcome: "not_observed", model_connection_state: "connected", model_invocation_count: 2, model_invocation_delta: 1, model_refresh_operation_count: 1, model_refresh_lifecycle_state: "failed", model_refresh_failure_code: "exchange_failed", graph_connection_state: "connected", graph_invocation_count: 1, graph_invocation_delta: 0, graph_invocation_lifecycle_state: "succeeded", graph_invocation_failure_code: "none", graph_refresh_operation_count: 0, graph_refresh_operation_delta: 0, graph_refresh_lifecycle_state: "none", graph_refresh_failure_code: "none", daemon_error_class: "model_oauth", daemon_model_stream_class: "response_failed", daemon_model_stream_output_started: true, refresh: "not_due", transcript: "private transcript" } });
       const result = evidence.finish({ runnerStatus: "fail", summary: { status: "blocked", reason: "REFRESH_DIAGNOSTIC_COMPLETE" } });
       const raw = JSON.parse(readFileSync(join(result.path, "raw/000-oauth_refresh_probe_diagnostic.json"), "utf8"));
       const projected = JSON.parse(raw.stdout);
-      expect(projected).toMatchObject({ attempt: 1, child_exit_code: 1, pi_event_class: "error", model_terminal_class: "provider_failure", model_attempt_state: "settled", model_delivery_state: "effect_unknown", model_attempt_output_started: false, provider_status: 502, provider_call_observed: true, model_effect_code: "connection_lost", model_failure_code: "none", model_invocation_delta: 1, graph_invocation_delta: 0, daemon_error_class: "model_oauth", refresh: "not_due" });
+      expect(projected).toMatchObject({ attempt: 1, child_exit_code: 1, pi_event_class: "error", model_terminal_class: "provider_failure", model_attempt_state: "settled", model_delivery_state: "effect_unknown", model_attempt_output_started: false, provider_status: 502, provider_request_id_observed: true, model_effect_code: "connection_lost", model_failure_code: "none", model_invocation_delta: 1, graph_invocation_delta: 0, daemon_error_class: "model_oauth", daemon_model_stream_class: "response_failed", daemon_model_stream_output_started: true, refresh: "not_due" });
       expect(JSON.stringify(projected)).not.toContain("private");
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
@@ -96,7 +103,7 @@ describe("C2 raw evidence recorder", () => {
       const attempt = JSON.stringify([{ connectionId: "model", connectionGeneration: 2, status: "settled", terminalClass: "effect_unknown", outputStarted: false, providerStatus: 502, providerRequestId: "private-request-id" }]).replaceAll("'", "''");
       database.exec(`INSERT INTO model_connections VALUES ('model', 2, 'connected'); INSERT INTO tool_connections VALUES ('graph', 2, 'connected'); INSERT INTO invocations VALUES ('model', 1, '{}', 'failed', '[]', NULL, 'dispatch_failed', '1'); INSERT INTO invocations VALUES ('model', 2, '{}', 'effect_unknown', '${attempt}', 'connection_lost', NULL, '2'); INSERT INTO invocations VALUES (NULL, NULL, '{"connectionId":"graph","connectionGeneration":1,"operationKey":"me"}', 'failed', '[]', NULL, 'dispatch_failed', '1'); INSERT INTO invocations VALUES (NULL, NULL, '{"connectionId":"graph","connectionGeneration":2,"operationKey":"me"}', 'succeeded', '[]', NULL, NULL, '2')`);
       const result = readRefreshProbeDiagnostic({ databasePath, modelConnection: { connectionId: "model", connectionGeneration: 2 }, graph: { connectionId: "graph", connectionGeneration: 2, operationKey: "me" } });
-      expect(result).toMatchObject({ model_connection_state: "connected", model_invocation_count: 1, model_invocation_lifecycle_state: "effect_unknown", model_delivery_state: "effect_unknown", model_attempt_state: "settled", model_terminal_class: "effect_unknown", model_attempt_output_started: false, provider_status: 502, provider_call_observed: true, model_effect_code: "connection_lost", model_failure_code: "none", graph_connection_state: "connected", graph_invocation_count: 1, graph_invocation_lifecycle_state: "succeeded", graph_invocation_failure_code: "none" });
+      expect(result).toMatchObject({ model_connection_state: "connected", model_invocation_count: 1, model_invocation_lifecycle_state: "effect_unknown", model_delivery_state: "effect_unknown", model_attempt_state: "settled", model_terminal_class: "effect_unknown", model_attempt_output_started: false, provider_status: 502, provider_request_id_observed: true, model_effect_code: "connection_lost", model_failure_code: "none", graph_connection_state: "connected", graph_invocation_count: 1, graph_invocation_lifecycle_state: "succeeded", graph_invocation_failure_code: "none" });
       expect(JSON.stringify(result)).not.toContain("private-request-id");
     } finally { database.close(); rmSync(root, { recursive: true, force: true }); }
   });

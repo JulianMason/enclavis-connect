@@ -24,9 +24,9 @@ const assertNoSymlinkDescendant = (base, target) => {
   }
 };
 const digestName = /(?:sha256|digest)$/i;
-const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "canary_failure", "child_signal", "command_kind", "credential", "daemon_error_class", "daemon_restarted", "disconnected", "graph_connection_state", "graph_invocation_failure_code", "graph_invocation_lifecycle_state", "graph_refresh_failure_code", "graph_refresh_lifecycle_state", "invocation", "lifecycle_state", "live_stage", "method", "model_attempt_state", "model_canary_state", "model_connection_state", "model_delivery_state", "model_effect_code", "model_failure_code", "model_invocation_lifecycle_state", "model_refresh_failure_code", "model_refresh_lifecycle_state", "model_terminal_class", "pi_event_class", "plan_status", "probe_phase", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "tool_canary_state", "tool_outcome", "token_exchange", "restart", "disconnect"]);
+const enumNames = new Set(["action", "agent", "ambient_network", "ambient_storage", "authorization", "browser", "canary_failure", "child_signal", "command_kind", "credential", "daemon_error_class", "daemon_model_stream_class", "daemon_restarted", "disconnected", "graph_connection_state", "graph_invocation_failure_code", "graph_invocation_lifecycle_state", "graph_refresh_failure_code", "graph_refresh_lifecycle_state", "invocation", "lifecycle_state", "live_stage", "method", "model_attempt_state", "model_canary_state", "model_connection_state", "model_delivery_state", "model_effect_code", "model_failure_code", "model_invocation_lifecycle_state", "model_refresh_failure_code", "model_refresh_lifecycle_state", "model_terminal_class", "pi_event_class", "plan_status", "probe_phase", "protocol", "provider", "provider_profile", "refresh", "schema", "source_kind", "status", "system_browser", "terminal", "tool", "tool_canary_state", "tool_outcome", "token_exchange", "restart", "disconnect"]);
 const countNames = /(?:attempt|count|calls|operations|version|size|generation|revision|exit_code|delta|provider_status|expected_operation_count|operation_count|tombstone_version)$/i;
-const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|model_exchange|tool_invocation|tool_called|model_delivery_observed|model_attempt_output_started|provider_call_observed|status_completed|plan_observed|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
+const booleanNames = /^(?:authorized|connected|created|updated|replayed_same_bytes|tombstoned|refreshed|disconnected|daemon_restarted|daemon_binding_verified|model_canary|tool_canary|model_exchange|tool_invocation|tool_called|model_delivery_observed|model_attempt_output_started|provider_request_id_observed|daemon_model_stream_output_started|daemon_model_stream_response_head_observed|daemon_model_stream_response_completed_observed|daemon_model_stream_done_marker_observed|daemon_model_stream_downstream_closed|status_completed|plan_observed|real_owner_drift|exact_rollback|owner_approved_repair|agents_reauthorized|network_interrupted|source_unavailable|stale_cursor_rejected|stale_invocation_rejected|last_complete_revision_retained|truncated|complete|observed|valid|accepted|interaction)$/;
 const forbiddenNames = /(?:reason|message|error|stderr|stdout|transcript|source$|url|endpoint|path|command$|label|prompt|config|request|response|text|diagnostic|cause|stack)/i;
 const enumPatterns = {
   action: /^(?:create|update|show|delete)$/,
@@ -46,6 +46,7 @@ const enumPatterns = {
   tool_outcome: /^(?:not_observed|started|completed|failed)$/,
   probe_phase: /^(?:pi_command|ledger_assertion)$/,
   daemon_error_class: /^(?:none|model_oauth|tool_oauth|model_upstream|tool_invocation|unknown)$/,
+  daemon_model_stream_class: /^(?:none|response_completed|response_incomplete|response_failed|response_error|error|malformed_frame|upstream_eof_incomplete|transport_error|downstream_closed|guard_refusal|authority_expired|unexpected)$/,
   model_connection_state: /^(?:staging|connected|disabled|verification_required|disconnected|missing)$/,
   graph_connection_state: /^(?:staging|connected|disabled|verification_required|disconnected|missing)$/,
   model_invocation_lifecycle_state: /^(?:accepted|approval_pending|dispatching|succeeded|failed|effect_unknown|none)$/,
@@ -80,9 +81,9 @@ const enumValue = (name, value) => isString(value) && value.length > 0 && value.
 const projectedValue = (name, value) => {
   if (name === "reason") return isString(value) && /^[A-Z0-9_]+$/.test(value) ? value : undefined;
   if (enumNames.has(name)) return enumValue(name, value);
+  if (booleanNames.test(name)) return typeof value === "boolean" ? value : undefined;
   if (forbiddenNames.test(name) || name === "producer" || name === "run_id") return undefined;
   if (digestName.test(name)) return isString(value) && /^[0-9a-f]{64}$/.test(value) ? value : undefined;
-  if (booleanNames.test(name)) return typeof value === "boolean" ? value : undefined;
   if (countNames.test(name)) return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
   if (Array.isArray(value)) return value.slice(0, 32).map((entry) => projectedValue(name, entry)).filter((entry) => entry !== undefined);
   if (Object.prototype.toString.call(value) === "[object Object]") return projectProof(value);

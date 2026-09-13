@@ -1,5 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
-import { classifyDaemonError, classifyPiCommandSettlement, textValue } from "./oauth-browser-lifecycle-support.mjs";
+import { classifyDaemonError, classifyDaemonModelStreamSettlement, classifyPiCommandSettlement, textValue } from "./oauth-browser-lifecycle-support.mjs";
 
 const numberValue = (value) => Number.isFinite(value) ? value : undefined;
 const readExternalWitness = ({ databasePath, provider, source }) => {
@@ -45,7 +45,7 @@ export const readRefreshProbeDiagnostic = ({ databasePath, modelConnection, grap
       model_terminal_class: textValue(attempt?.terminalClass) ?? (attempt?.status === "admitted" ? "pending" : "not_observed"),
       model_attempt_output_started: attempt?.outputStarted === true,
       provider_status: providerStatus,
-      provider_call_observed: textValue(attempt?.providerRequestId) !== undefined,
+      provider_request_id_observed: textValue(attempt?.providerRequestId) !== undefined,
       model_effect_code: textValue(modelInvocation?.effect_reason) ?? "none",
       model_failure_code: textValue(modelInvocation?.failure_reason) ?? "none",
       model_refresh_operation_count: countOAuth(modelConnectionId),
@@ -92,7 +92,8 @@ export const observeMicrosoftGraphRefresh = async ({ databasePath, provider, sou
     catch (error) { commandError = error; }
     const afterDiagnostic = readRefreshProbeDiagnostic(diagnosticInput);
     const commandDiagnostic = classifyPiCommandSettlement({ output: transcript, error: commandError, tool: "enclavis_connect_invoke" });
-    evidence?.record({ leg: "oauth_refresh_probe_diagnostic", source: "agent", command: "Record redacted Pi and owner-ledger refresh probe settlement", stdout: { attempt, probe_phase: "pi_command", ...commandDiagnostic, ...afterDiagnostic, model_invocation_delta: Math.max(0, afterDiagnostic.model_invocation_count - beforeDiagnostic.model_invocation_count), graph_invocation_delta: Math.max(0, afterDiagnostic.graph_invocation_count - beforeDiagnostic.graph_invocation_count), model_refresh_operation_delta: Math.max(0, afterDiagnostic.model_refresh_operation_count - beforeDiagnostic.model_refresh_operation_count), graph_refresh_operation_delta: Math.max(0, afterDiagnostic.graph_refresh_operation_count - beforeDiagnostic.graph_refresh_operation_count), daemon_error_class: classifyDaemonError(daemonErrors()) }, exitCode: commandDiagnostic.child_exit_code });
+    const errors = daemonErrors();
+    evidence?.record({ leg: "oauth_refresh_probe_diagnostic", source: "agent", command: "Record redacted Pi and owner-ledger refresh probe settlement", stdout: { attempt, probe_phase: "pi_command", ...commandDiagnostic, ...afterDiagnostic, model_invocation_delta: Math.max(0, afterDiagnostic.model_invocation_count - beforeDiagnostic.model_invocation_count), graph_invocation_delta: Math.max(0, afterDiagnostic.graph_invocation_count - beforeDiagnostic.graph_invocation_count), model_refresh_operation_delta: Math.max(0, afterDiagnostic.model_refresh_operation_count - beforeDiagnostic.model_refresh_operation_count), graph_refresh_operation_delta: Math.max(0, afterDiagnostic.graph_refresh_operation_count - beforeDiagnostic.graph_refresh_operation_count), daemon_error_class: classifyDaemonError(errors), ...classifyDaemonModelStreamSettlement(errors) }, exitCode: commandDiagnostic.child_exit_code });
     if (commandError !== undefined) throw commandError;
     witness = await eventually(() => {
       const observed = readExternalWitness({ databasePath, provider, source });
