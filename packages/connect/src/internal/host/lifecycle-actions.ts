@@ -13,5 +13,5 @@ export const lifecycleCommand = (action: string): HostLifecycleCommand => {
 
 export const lifecycleHandoffCommand = (action: string): HostLifecycleCommand => {
   lifecycleCommand(action);
-  return ["lifecycle", "handoff", action];
+  return ["lifecycle", "schedule", action];
 };

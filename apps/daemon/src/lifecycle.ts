@@ -22,6 +22,8 @@ export const registrationDirectoryForHome = (home: string): string => join(home,
 const socketPath = (): string => process.env.ENCLAVIS_CONNECT_SOCKET ?? join(dataDirectory(), "connectd.sock");
 const launchAgentPath = (): string => join(registrationDirectoryForHome(homedir()), `${launchAgentLabel}.plist`);
 const launchDomain = (): string => `gui/${process.getuid?.() ?? ""}`;
+const handoffLabelPattern = (): RegExp => new RegExp(`^${launchAgentLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\.handoff-\\d+-\\d+$`);
+const handoffLaunchAgentPath = (label: string): string => join(registrationDirectoryForHome(homedir()), `${label}.plist`);
 const sidecarPath = (): string => {
   if (process.env.ENCLAVIS_CONNECT_SIDECAR) return process.env.ENCLAVIS_CONNECT_SIDECAR;
   if (isSea()) return process.execPath;
@@ -356,6 +358,48 @@ const removePath = (path: string): void => {
   }
 };
 
+const lifecycleAction = (action: string): "stop" | "uninstall-preserve" | "uninstall-remove" => {
+  if (action === "stop" || action === "uninstall-preserve" || action === "uninstall-remove") return action;
+  throw new Error("usage: connectd lifecycle schedule stop|uninstall-preserve|uninstall-remove");
+};
+
+const handoffPlist = (label: string, action: ReturnType<typeof lifecycleAction>): string => {
+  const path = handoffLaunchAgentPath(label);
+  const environment = {
+    ENCLAVIS_CONNECT_SIDECAR: sidecarPath(),
+    ENCLAVIS_CONNECT_DATA_DIR: dataDirectory(),
+    ENCLAVIS_CONNECT_SOCKET: socketPath(),
+    ENCLAVIS_CONNECT_LAUNCH_LABEL: launchAgentLabel,
+    ENCLAVIS_CONNECT_HANDOFF_LABEL: label,
+    ENCLAVIS_CONNECT_HANDOFF_PLIST: path,
+    HOME: homedir(),
+    PATH: agentSearchPath(),
+  };
+  const variables = Object.entries(environment).map(([key, value]) => `<key>${xml(key)}</key><string>${xml(value)}</string>`).join("");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>${xml(label)}</string>
+<key>ProgramArguments</key><array><string>${xml(sidecarPath())}</string><string>lifecycle</string><string>perform-scheduled</string><string>${xml(action)}</string></array>
+<key>EnvironmentVariables</key><dict>${variables}</dict>
+<key>RunAtLoad</key><true/>
+<key>ProcessType</key><string>Interactive</string>
+</dict></plist>
+`;
+};
+
+const scheduleLifecycleAction = async (action: ReturnType<typeof lifecycleAction>): Promise<void> => {
+  const label = `${launchAgentLabel}.handoff-${process.pid}-${Date.now()}`;
+  const path = handoffLaunchAgentPath(label);
+  await writeValidatedPlist(path, handoffPlist(label, action));
+  try {
+    await launchctl(["bootstrap", launchDomain(), path]);
+  } catch (error) {
+    removePath(path);
+    throw error;
+  }
+};
+
 const lifecycleLockPaths = (): readonly string[] => [lifecycleLockPath(), `${lifecycleLockPath()}-wal`, `${lifecycleLockPath()}-shm`, `${lifecycleLockPath()}-journal`];
 
 const removeOwnedState = async (): Promise<void> => {
@@ -384,50 +428,66 @@ const finishOwnedStateRemoval = (): void => {
   if (existsSync(data) && readdirSync(data).length === 0) removePath(data);
 };
 
+const executeLifecycleAction = async (action: ReturnType<typeof lifecycleAction>): Promise<void> => {
+  if (action === "stop") {
+    const owned = inspectConnectDataDirectory() === "owned";
+    if (owned) await withLifecycleLock(() => stop(true)); else await stop(false);
+    return;
+  }
+  const remove = action === "uninstall-remove";
+  const owned = inspectConnectDataDirectory() === "owned";
+  if (!remove && owned && existsSync(databasePath())) {
+    await withLifecycleLock(async () => {
+      await stop(true);
+      removeLaunchAgentRegistration();
+      prepareOwnerDatabaseForPreservation(databasePath());
+    });
+  } else {
+    await stop(owned);
+    // Registration cleanup is safe even when the data directory is corrupt or
+    // foreign; no data-local lock, socket cleanup, or directory mutation occurs
+    // on that path.
+    removeLaunchAgentRegistration();
+  }
+  if (!remove) return;
+  if (!owned) {
+    if (!existsSync(dataDirectory())) return;
+    throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
+  }
+  await withLifecycleLock(removeOwnedState);
+  finishOwnedStateRemoval();
+};
+
+const performScheduledLifecycleAction = async (rawAction: string): Promise<void> => {
+  const action = lifecycleAction(rawAction);
+  const label = process.env.ENCLAVIS_CONNECT_HANDOFF_LABEL;
+  const path = process.env.ENCLAVIS_CONNECT_HANDOFF_PLIST;
+  if (!label || !path || !handoffLabelPattern().test(label) || path !== handoffLaunchAgentPath(label)) throw new Error("scheduled lifecycle handoff identity is invalid");
+  try {
+    await executeLifecycleAction(action);
+  } finally {
+    // The one-shot job unregisters its file before it unloads itself. This is
+    // deliberately independent of the Connect service it just stopped.
+    removePath(path);
+    await launchctl(["bootout", `${launchDomain()}/${label}`], true);
+  }
+};
+
 /** The only host lifecycle interface. */
 export const runLifecycleCommand = async (args: readonly string[]): Promise<boolean> => {
   if (args[0] !== "lifecycle") return false;
   const command = args[1] ?? "status";
-  if (command === "handoff") {
-    const action = args[2];
-    if (action !== "stop" && action !== "uninstall-preserve" && action !== "uninstall-remove") throw new Error("usage: connectd lifecycle handoff stop|uninstall-preserve|uninstall-remove");
-    const { XPC_SERVICE_NAME: _launchdServiceName, ...handoffEnvironment } = process.env;
-    const forwarded = action === "stop" ? ["lifecycle", "stop"] : ["lifecycle", "uninstall", action === "uninstall-preserve" ? "--preserve" : "--remove"];
-    await runOwnedCommand("launchctl", ["asuser", String(process.getuid?.() ?? 0), sidecarPath(), ...forwarded], { env: handoffEnvironment, timeoutMs: 30_000, gracefulMs: 1_000, hardMs: 1_000, stdio: "ignore", label: `daemon lifecycle handoff ${action}` });
-  }
+  if (command === "schedule") await scheduleLifecycleAction(lifecycleAction(args[2] ?? ""));
+  else if (command === "perform-scheduled") await performScheduledLifecycleAction(args[2] ?? "");
   else if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
   else if (command === "start") { ensureOwnedDataDirectory(); await withLifecycleLock(start); }
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
-  else if (command === "stop") {
-    const owned = inspectConnectDataDirectory() === "owned";
-    if (owned) await withLifecycleLock(() => stop(true)); else await stop(false);
-  }
+  else if (command === "stop") await executeLifecycleAction("stop");
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
     if (remove === preserve) throw new Error("usage: connectd lifecycle uninstall --preserve | --remove");
-    const owned = inspectConnectDataDirectory() === "owned";
-    if (preserve && owned && existsSync(databasePath())) {
-      await withLifecycleLock(async () => {
-        await stop(true);
-        removeLaunchAgentRegistration();
-        prepareOwnerDatabaseForPreservation(databasePath());
-      });
-    } else {
-      await stop(owned);
-      // Registration cleanup is safe even when the data directory is corrupt or
-      // foreign; no data-local lock, socket cleanup, or directory mutation occurs
-      // on that path.
-      removeLaunchAgentRegistration();
-    }
-    if (remove) {
-      if (!owned) {
-        if (!existsSync(dataDirectory())) return true;
-        throw new Error("Connect service removed, but state removal refused: ownership marker and valid Connect database are required");
-      }
-      await withLifecycleLock(removeOwnedState);
-      finishOwnedStateRemoval();
-    }
+    await executeLifecycleAction(remove ? "uninstall-remove" : "uninstall-preserve");
   } else if (command === "status") {
     const data = dataDirectory();
     const database = join(data, "connect.sqlite");
