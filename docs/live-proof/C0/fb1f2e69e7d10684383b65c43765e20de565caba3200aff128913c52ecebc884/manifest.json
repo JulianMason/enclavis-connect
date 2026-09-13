@@ -1,0 +1,346 @@
+{
+  "milestone": "C0-LIVE",
+  "commit_sha": "a007cd96df6161e887b826573fb7509c7dbe747d",
+  "plan_sha256": "3ea4ddaa8b95e8ae1bc6375d80224d4bef9465812e19b6f00d9d5f10041db83d",
+  "artifact_set_sha256": "fb1f2e69e7d10684383b65c43765e20de565caba3200aff128913c52ecebc884",
+  "expires_at": "2026-10-13T03:55:10.362Z",
+  "operator": "implementation-worker",
+  "started_at": "2026-09-13T03:52:15.377Z",
+  "finished_at": "2026-09-13T03:55:10.370Z",
+  "verdict": "pass",
+  "artifacts": {
+    "dmg_sha256": "71afb43c9be6b3914ba9fd1ac1acdb10ec547ee3d0312d6a65ecd68d6b5b6e89",
+    "npm_sha256": "3858aa7c04485118e9564e1398b477cf38fc22d904480944b69346c85733d59a",
+    "daemon_sidecar_sha256": "3417d9137392a045d56df01250ee93b5798ea955a2c583ae7c6138b4ac68f888",
+    "ui_build_sha256": "42dc7e3e8abe48196c7908715041a50b2ec50c8c36d17dbd2f0f762d4d2db794",
+    "resource_profile_sha256": "920110f64715e297ea13e3c7e248bc4b8c1710d3d409ef7f14434d1e3b0a064c"
+  },
+  "artifact_sizes": {
+    "app_bytes": 161460149,
+    "dmg_bytes": 47375235,
+    "npm_bytes": 52395607,
+    "tauri_executable_bytes": 3309632,
+    "daemon_sidecar_bytes": 142661568,
+    "shared_ui_bytes": 260236,
+    "ui_file_bytes": {
+      "index.html": 4856,
+      "app.js": 88078,
+      "desktop-connection-panel.js": 9093,
+      "desktop-source-pickers.js": 86134,
+      "render.js": 65517,
+      "styles.css": 4573,
+      "refresh-controller.js": 1985
+    }
+  },
+  "idle_behavior": {
+    "schema": "C0IdleRefreshBehaviorV1",
+    "status": "pass",
+    "hidden_periodic_calls": 0,
+    "overlap_calls": 1
+  },
+  "release": {
+    "status": "Developer Preview — not notarized",
+    "signing": "ad-hoc",
+    "notarization": "not_run",
+    "c5_claim_eligible": false
+  },
+  "host_adapters": {
+    "browser": {
+      "status": "pass",
+      "database_owner": "connectd",
+      "ui_build_sha256": "42dc7e3e8abe48196c7908715041a50b2ec50c8c36d17dbd2f0f762d4d2db794",
+      "rendered_projection": {
+        "daemon": "connectd is healthy",
+        "indicator": "healthy",
+        "indicator_color": "rgb(136, 213, 167)",
+        "connections": "0 models · 0 tool sources",
+        "catalogue": "0 models · 0 tools",
+        "agents": "0 attached agents",
+        "transport": "unix-domain · database owner connectd"
+      },
+      "foreground_rendered_projection": {
+        "daemon": "connectd is healthy",
+        "indicator": "healthy",
+        "indicator_color": "rgb(136, 213, 167)",
+        "connections": "0 models · 0 tool sources",
+        "catalogue": "0 models · 0 tools",
+        "agents": "0 attached agents",
+        "transport": "unix-domain · database owner connectd"
+      },
+      "unavailable_rendered_projection": {
+        "daemon": "connectd is unavailable",
+        "indicator": "unavailable",
+        "indicator_color": "rgb(224, 122, 122)",
+        "connections": "Unavailable while connectd is stopped",
+        "catalogue": "Unavailable while connectd is stopped",
+        "agents": "Unavailable while connectd is stopped",
+        "transport": "Waiting for the one local owner"
+      },
+      "real_browser_observer": "Chrome CDP"
+    },
+    "tauri": {
+      "status": "pass",
+      "database_owner": "connectd",
+      "ui_build_sha256": "42dc7e3e8abe48196c7908715041a50b2ec50c8c36d17dbd2f0f762d4d2db794",
+      "rendered_projection": {
+        "daemon": "connectd is healthy",
+        "connections": "0 models · 0 tool sources",
+        "catalogue": "0 models · 0 tools",
+        "agents": "0 attached agents",
+        "indicator": "healthy",
+        "indicator_color": "rgb(136, 213, 167)",
+        "transport": "unix-domain · database owner connectd"
+      },
+      "foreground_rendered_projection": {
+        "daemon": "connectd is healthy",
+        "connections": "0 models · 0 tool sources",
+        "catalogue": "0 models · 0 tools",
+        "agents": "0 attached agents",
+        "indicator": "healthy",
+        "indicator_color": "rgb(136, 213, 167)",
+        "transport": "unix-domain · database owner connectd"
+      },
+      "unavailable_rendered_projection": {
+        "daemon": "connectd is unavailable",
+        "connections": "Unavailable while connectd is stopped",
+        "catalogue": "Unavailable while connectd is stopped",
+        "agents": "Unavailable while connectd is stopped",
+        "indicator": "unavailable",
+        "indicator_color": "rgb(224, 122, 122)",
+        "transport": "Waiting for the one local owner"
+      },
+      "launch_services": true
+    }
+  },
+  "security_negative": {
+    "missing_capability": "rejected",
+    "wrong_host": "rejected",
+    "wrong_origin": "rejected",
+    "expired_ticket": "rejected",
+    "replayed_ticket": "rejected",
+    "get_status": "rejected",
+    "never_issued_capability": "rejected"
+  },
+  "lifecycle": {
+    "single_owner": true,
+    "recovery": true,
+    "reload_preserves_state": true,
+    "state_preserved": true,
+    "cleanup_preserve": true,
+    "cleanup_remove": true,
+    "command_exit_no_second_owner": true,
+    "daemon_survived_browser_quit": true,
+    "daemon_survived_tauri_quit": true,
+    "browser_hidden_no_periodic": true,
+    "tauri_background_no_periodic": true
+  },
+  "acceptance_observations": {
+    "preflight": {
+      "production": {
+        "label_loaded": false,
+        "plist_exists": false,
+        "control_socket_exists": false,
+        "data_directory_exists": false,
+        "launch_agent_plist_path": "<private-redacted><absolute-path-redacted>",
+        "control_socket_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect/connectd.sock",
+        "data_directory_path": "<private-redacted><absolute-path-redacted> Support/Enclavis Connect",
+        "install_destination": {
+          "path": "<absolute-path-redacted> Connect.app",
+          "exists": false
+        }
+      },
+      "sandbox": {
+        "label_loaded": false,
+        "plist_exists": false,
+        "control_socket_exists": false,
+        "data_directory_exists": false,
+        "install_destination": {
+          "path": "<private-redacted><absolute-path-redacted> Connect.app",
+          "exists": false
+        }
+      }
+    },
+    "lock_probes": {
+      "initial": "contended",
+      "recovery": "contended",
+      "terminal": "acquired"
+    },
+    "listener_observations": {
+      "initial": {
+        "daemon_pid": 94718,
+        "available": true,
+        "count": 0,
+        "observed_count": 4,
+        "allowed_loopback_count": 4,
+        "connections": [
+          "pid=94718 loopback=true listening=true",
+          "pid=94718 loopback=true listening=true",
+          "pid=94718 loopback=true listening=true",
+          "pid=94718 loopback=true listening=true"
+        ],
+        "observations": [
+          {
+            "pid": 94718,
+            "loopback": true,
+            "listening": true
+          },
+          {
+            "pid": 94718,
+            "loopback": true,
+            "listening": true
+          },
+          {
+            "pid": 94718,
+            "loopback": true,
+            "listening": true
+          },
+          {
+            "pid": 94718,
+            "loopback": true,
+            "listening": true
+          }
+        ]
+      },
+      "recovery": {
+        "daemon_pid": 96535,
+        "available": true,
+        "count": 0,
+        "observed_count": 4,
+        "allowed_loopback_count": 4,
+        "connections": [
+          "pid=96535 loopback=true listening=true",
+          "pid=96535 loopback=true listening=true",
+          "pid=96535 loopback=true listening=true",
+          "pid=96535 loopback=true listening=true"
+        ],
+        "observations": [
+          {
+            "pid": 96535,
+            "loopback": true,
+            "listening": true
+          },
+          {
+            "pid": 96535,
+            "loopback": true,
+            "listening": true
+          },
+          {
+            "pid": 96535,
+            "loopback": true,
+            "listening": true
+          },
+          {
+            "pid": 96535,
+            "loopback": true,
+            "listening": true
+          }
+        ]
+      }
+    },
+    "process_executable_hashes": {
+      "initial": {
+        "tauri": {
+          "pid": 95557,
+          "sha256": "9042ed9d301949e079493e3c14f85b4a81a8fb9bb61cd8fed37952ec37dc4fbc"
+        },
+        "daemon": {
+          "pid": 94718,
+          "sha256": "3417d9137392a045d56df01250ee93b5798ea955a2c583ae7c6138b4ac68f888"
+        }
+      },
+      "recovery": {
+        "tauri": {
+          "pid": 96599,
+          "sha256": "9042ed9d301949e079493e3c14f85b4a81a8fb9bb61cd8fed37952ec37dc4fbc"
+        },
+        "daemon": {
+          "pid": 96535,
+          "sha256": "3417d9137392a045d56df01250ee93b5798ea955a2c583ae7c6138b4ac68f888"
+        }
+      }
+    }
+  },
+  "schema": "LiveProofV10",
+  "evidence_files": [
+    {
+      "path": "evidence/preflight.json",
+      "sha256": "e2d1d0e49fba1c16ea15de146ede67bcbda35d034bfca62896de5ad883ce1be4"
+    },
+    {
+      "path": "evidence/browser-security.json",
+      "sha256": "05b8a09e519eea579da62ab70d6c08c560d5fc878a335512103f1d394681506a"
+    },
+    {
+      "path": "evidence/tauri-refresh-proof.png",
+      "sha256": "55fd7b274f1dad747b5a1d65c73d2ffc59e347966a8097ee8b8802f6ba6dafdc"
+    },
+    {
+      "path": "evidence/tauri-refresh-proof.json",
+      "sha256": "7e4524b860fe2ca0f0ea10286cf7c796cbd47c3544353c1aecc9d30ba56b594a"
+    },
+    {
+      "path": "evidence/resource-measurement.json",
+      "sha256": "1877f6d15ab64957d308f5dfbc0fa0bc26e671d54f053efd1f9904acfc80a39d"
+    },
+    {
+      "path": "evidence/tauri-ui.json",
+      "sha256": "5187b90c792d41fc5207aa5c616ec0e14c83547fe8bc97a67359fe9925b24535"
+    },
+    {
+      "path": "evidence/tauri-recovered.png",
+      "sha256": "55fd7b274f1dad747b5a1d65c73d2ffc59e347966a8097ee8b8802f6ba6dafdc"
+    },
+    {
+      "path": "evidence/tauri-recovered.json",
+      "sha256": "7557c60c62ae435aac745145f1b4d2b4f871365a10e3ce351548344d60266bf3"
+    },
+    {
+      "path": "evidence/lifecycle.json",
+      "sha256": "1d5c537e9b5a59a3ff2bfd4f4347852202473d17a3022f37532774e1ed059ddc"
+    },
+    {
+      "path": "evidence/public-browser.json",
+      "sha256": "38712be5362f0778be4713a37c020fad8543b10f830402c83a18f1f11cde2fc1"
+    },
+    {
+      "path": "evidence/tauri-preserve.png",
+      "sha256": "ed97a8b4e9ab8f10ef5f95aa453f4c456f0c5677c4f6fba656a5b6d41cd7cddb"
+    },
+    {
+      "path": "evidence/tauri-preserve.json",
+      "sha256": "690501e63d9cf3d9f03f7458d4834da948c863279f5b0ce2744363e5f449b32f"
+    },
+    {
+      "path": "evidence/tauri-remove.png",
+      "sha256": "ed97a8b4e9ab8f10ef5f95aa453f4c456f0c5677c4f6fba656a5b6d41cd7cddb"
+    },
+    {
+      "path": "evidence/tauri-remove.json",
+      "sha256": "deafe7fecf4d699dc86b736086ed32e2dcff740b64e5b516472a97e688950332"
+    },
+    {
+      "path": "evidence/npx-real-browser-open.json",
+      "sha256": "8e211cb69ae96e85a4c601fabc62c7c8fa3baf2f1abacad1b93a63655d362bc7"
+    },
+    {
+      "path": "evidence/cleanup.json",
+      "sha256": "06b13054eebbec847273059d3f2bbef4fd0c520fbbf1202e6b0990a8a0d07f40"
+    },
+    {
+      "path": "evidence/acceptance-observations.json",
+      "sha256": "03d71f20bedef65e0bc1c36d4d151ee76330bfa145402f50bc8b48b596895105"
+    },
+    {
+      "path": "evidence/owner-snapshots.json",
+      "sha256": "959b5a50c61d8fb23a846786f8fdefb9b55902ec6862f5b23eadd9566a162458"
+    },
+    {
+      "path": "evidence/public-transcript.json",
+      "sha256": "dac9994327bf78b19d1943597591ee0d89ad677a7aa51cb79912642d1f4b1e19"
+    },
+    {
+      "path": "evidence/release.json",
+      "sha256": "2ee655cbe421ce80dfcc506479ee8576159f45bd776afd7165b6a2208635de16"
+    }
+  ]
+}
