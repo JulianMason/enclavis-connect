@@ -7,7 +7,7 @@ import { request } from "node:http";
 import { DatabaseSync } from "node:sqlite";
 import { runOwnedCommand } from "./bounded-io.mjs";
 import { c1RunnerLegs, digest, inventoryArtifactPath, loadOrCreateState, readInventory, recordLeg, recoverRecordedLegs } from "./c1-live-state.mjs";
-import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
+import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const stateRoot = process.env.C1_LIVE_STATE_ROOT ?? join(homedir(), ".cache", "ec", "c1-live");
@@ -55,8 +55,9 @@ const useBrowserObserver = async (act, { route, marker } = {}) => {
   if (typeof ticket?.origin !== "string" || typeof ticket?.ticket !== "string") fail("installed daemon did not issue a browser ticket");
   const observer = await launchChromeObserver({ headless: true });
   try {
-    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Your connections"]);
-    if (route !== undefined) await navigateAndObserve(observer, `${ticket.origin}/#${route}`, [marker ?? route]);
+    await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`);
+    await until("Desktop browser session", () => observer.cdp.evaluate(`Boolean(sessionStorage.getItem("enclavis-connect-session")) && document.querySelector("#startup-error")?.hidden !== false`).then((ready) => ready === true ? ready : undefined));
+    if (route !== undefined) await selectPublicPanel(observer, { href: `#${route}`, expectedText: [marker ?? route] });
     return await act(observer);
   } finally { await observer.close(); }
 };
@@ -82,6 +83,11 @@ const connectionPage = async (observer) => JSON.parse(await observer.cdp.evaluat
   toolMessage: document.querySelector("#tool-message")?.textContent ?? ""
 })`));
 const modelSourcePresent = (page) => modelProviderForAssertion !== undefined && page.sources.some((row) => row.includes(`Model · ${modelProviderForAssertion}`));
+const modelCatalogueCount = (status) => Number(status?.product?.catalogue?.modelCount ?? 0);
+const connectedModelPresent = (status) => {
+  const expectedProvider = modelProviderForAssertion ?? (modelOAuthProfile === "claude_subscription" ? "Claude" : "OpenAI Codex");
+  return status?.product?.connections?.models?.some((model) => model?.provider === expectedProvider && model?.enabled === true) === true;
+};
 const agentPage = async (observer) => JSON.parse(await observer.cdp.evaluate(`JSON.stringify({
   agents: [...document.querySelectorAll("#agent-list li")].map((row) => ({ text: row.textContent.replace(/\\s+/g, " ").trim(), id: row.querySelector("button")?.dataset.agentId ?? "", actions: [...row.querySelectorAll("button")].map((button) => button.dataset.agentAction ?? "") })),
   plan: document.querySelector("#agent-plan")?.hidden === false,
@@ -207,9 +213,12 @@ const modelConnection = async () => {
   const key = modelKeyPath === undefined ? undefined : readFileSync(modelKeyPath, "utf8").trim();
   if (key !== undefined && key.length === 0) fail("C1 model credential is empty");
   return useBrowserObserver(async (observer) => {
+    const statusBefore = await jsonStatus(state.paths.socket);
+    const modelsBefore = modelCatalogueCount(statusBefore);
+    const recoveredAuthorization = connectedModelPresent(statusBefore);
     await until("Desktop model provider form", () => modelFormReady(observer));
-    const before = await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
-    if (!modelSourcePresent(before)) {
+    await until("Desktop connection projection", () => connectionPage(observer).then((page) => page.connections.startsWith("Loading") ? undefined : page));
+    if (!recoveredAuthorization) {
       if (modelAuth === "oauth") {
         await observer.cdp.evaluate(`(() => { const profile = ${JSON.stringify(modelOAuthProfile)}; const label = profile === "claude_subscription" ? "Claude" : "ChatGPT / Codex"; [...document.querySelectorAll("#model-provider-options button")].find((button) => button.textContent?.includes(label))?.click(); })()`);
         modelProviderForAssertion = await observer.cdp.evaluate('document.getElementById("model-provider")?.value?.trim() || undefined');
@@ -236,21 +245,22 @@ const modelConnection = async () => {
           return authorized ? status : undefined;
         }, 10 * 60_000, 500);
         await observer.cdp.evaluate('document.getElementById("model-authorization-complete")?.click()');
-        await until("Desktop model connection after authorization", () => connectionPage(observer).then((page) => {
+        await until("Desktop model connection after authorization", async () => {
+          const page = await connectionPage(observer);
           if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !modelSourcePresent(page)) fail(`Desktop model connection failed: ${page.modelMessage}`);
-          return modelSourcePresent(page) && !page.modelMessage.startsWith("Saving") ? page : undefined;
-        }), 90_000);
+          const status = await jsonStatus(state.paths.socket);
+          return connectedModelPresent(status) && modelCatalogueCount(status) > modelsBefore && !page.modelMessage.startsWith("Saving") ? { page, status } : undefined;
+        }, 90_000);
       } else await until("Desktop model connection", () => connectionPage(observer).then((page) => {
           if (page.modelMessage.length > 0 && !page.modelMessage.startsWith("Saving") && !page.modelMessage.startsWith("Connected.") && !modelSourcePresent(page)) fail(`Desktop model connection failed: ${page.modelMessage}`);
           return modelSourcePresent(page) && !page.modelMessage.startsWith("Saving") ? page : undefined;
-        }), 90_000);
+      }), 90_000);
     }
-    const after = await connectionPage(observer);
-    if (!modelSourcePresent(after)) fail("Desktop did not show the connected model source");
-    const modelsBefore = catalogueCount(before.catalogue, "models");
-    const modelsAfter = catalogueCount(after.catalogue, "models");
-    if (modelAuth === "oauth" && modelsAfter <= modelsBefore) fail("subscription authorization did not discover any models");
-    return { upstream: modelProviderForAssertion, models_before: modelsBefore, models_after: modelsAfter, model_pin: configuredModelName, surface: "browser-observer-nonaccepting" };
+    const statusAfter = await jsonStatus(state.paths.socket);
+    const modelsAfter = modelCatalogueCount(statusAfter);
+    if (!connectedModelPresent(statusAfter)) fail("Desktop did not show the connected model source");
+    if (modelAuth === "oauth" && (recoveredAuthorization ? modelsAfter === 0 : modelsAfter <= modelsBefore)) fail("subscription authorization did not discover any models");
+    return { upstream: modelProviderForAssertion ?? (modelOAuthProfile === "claude_subscription" ? "Claude" : "OpenAI Codex"), models_before: modelsBefore, models_after: modelsAfter, model_pin: configuredModelName, ...(recoveredAuthorization ? { recovered_authorization: true } : {}), surface: "browser-observer-nonaccepting" };
   }, { route: "add-model", marker: "Connect a model" });
 };
 
