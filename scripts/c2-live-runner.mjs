@@ -20,6 +20,7 @@ const isString = (value) => tag(value) === "[object String]";
 const isCommit = (value) => isString(value) && /^[0-9a-f]{40}$/.test(value);
 const isDigest = (value) => isString(value) && /^[0-9a-f]{64}$/.test(value);
 const assert = (condition, message) => { if (!condition) throw new Error(`C2-LIVE runner ${message}`); };
+const defaultRunnerTimeoutMs = 3 * 60 * 60 * 1_000;
 
 class RunnerOutputError extends Error {}
 
@@ -71,7 +72,7 @@ export const runC2Live = async ({
   c2ArtifactRoot,
   commands = {},
   rawEvidenceRoot,
-  timeoutMs = 30 * 60 * 1000,
+  timeoutMs = defaultRunnerTimeoutMs,
   admit = admitC2LiveRun,
   record = recordC2Leg,
   execute = defaultExecute,
@@ -151,12 +152,17 @@ export const runC2Live = async ({
 };
 
 export const commandFromEnvironment = (leg) => parseCommand(process.env[`C2_LIVE_${leg.toUpperCase()}_COMMAND`], leg);
+export const runnerTimeoutFromEnvironment = (environment = process.env) => {
+  const timeoutMs = Number(environment.C2_LIVE_RUNNER_TIMEOUT_MS ?? defaultRunnerTimeoutMs);
+  assert(Number.isSafeInteger(timeoutMs) && timeoutMs > 0, "C2_LIVE_RUNNER_TIMEOUT_MS must be a positive safe integer");
+  return timeoutMs;
+};
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
   let result;
   try {
     const commands = Object.fromEntries(commandLegs.map((leg) => [leg, commandFromEnvironment(leg)]));
-    result = await runC2Live({ stateRoot: process.env.C2_LIVE_STATE_ROOT, runId: process.env.C2_LIVE_RUN_ID, c1ProofRoot: process.env.C2_LIVE_C1_PROOF_ROOT, c1ArtifactRoot: process.env.C2_LIVE_C1_ARTIFACT_ROOT, c2InventoryPath: process.env.C2_LIVE_C2_INVENTORY_PATH, c2ArtifactRoot: process.env.C2_LIVE_C2_ARTIFACT_ROOT, rawEvidenceRoot: process.env.C2_LIVE_EVIDENCE_DIR, commands });
+    result = await runC2Live({ stateRoot: process.env.C2_LIVE_STATE_ROOT, runId: process.env.C2_LIVE_RUN_ID, c1ProofRoot: process.env.C2_LIVE_C1_PROOF_ROOT, c1ArtifactRoot: process.env.C2_LIVE_C1_ARTIFACT_ROOT, c2InventoryPath: process.env.C2_LIVE_C2_INVENTORY_PATH, c2ArtifactRoot: process.env.C2_LIVE_C2_ARTIFACT_ROOT, rawEvidenceRoot: process.env.C2_LIVE_EVIDENCE_DIR, commands, timeoutMs: runnerTimeoutFromEnvironment(process.env) });
   } catch {
     result = { status: "failed", reason: "RUNNER_TERMINAL_FAILURE" };
   }

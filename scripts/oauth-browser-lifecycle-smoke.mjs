@@ -15,7 +15,7 @@ import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthF
 import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 const main = async () => {
 const cleanupMs = Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000);
-const scopeBudget = settlementBudgetFromEnvironment(process.env, { label: "OAuth browser lifecycle", fallbackMs: 45 * 60 * 1_000, cleanupMs });
+const scopeBudget = settlementBudgetFromEnvironment(process.env, { label: "OAuth browser lifecycle", fallbackMs: process.env.C2_LIVE_EXTERNAL_OAUTH === "1" ? 130 * 60 * 1_000 : 45 * 60 * 1_000, cleanupMs });
 const scope = createLifecycleScope({ label: "OAuth browser lifecycle", settlementBudget: scopeBudget }); let observer;
 let daemon;
 let provider;
@@ -98,6 +98,8 @@ const externalOAuthScopes = process.env.C2_LIVE_OAUTH_SCOPES;
 const externalOAuthSource = process.env.C2_LIVE_OAUTH_SOURCE;
 const externalOAuthAuthorizationEndpoint = process.env.C2_LIVE_OAUTH_AUTHORIZATION_ENDPOINT;
 const externalOAuthTokenEndpoint = process.env.C2_LIVE_OAUTH_TOKEN_ENDPOINT;
+const externalRefreshInitialDelayMs = Number(process.env.C2_LIVE_OAUTH_REFRESH_INITIAL_MS ?? 50 * 60 * 1_000);
+const externalRefreshPollMs = Number(process.env.C2_LIVE_OAUTH_REFRESH_POLL_MS ?? 5 * 60 * 1_000);
 const externalOAuthProfile = externalOAuthProvider === "google-oauth-v2"
   ? { provider: "Google", protocol: "discovery", source: "https://www.googleapis.com/discovery/v1/apis/oauth2/v2/rest", authorizationEndpoint: "https://accounts.google.com/o/oauth2/v2/auth?access_type=offline&prompt=consent", tokenEndpoint: "https://oauth2.googleapis.com/token", scopes: "openid email profile", deliveryAudience: "https://www.googleapis.com", profile: "google-oauth-v2" }
   : externalOAuthProvider === "microsoft-graph-v1"
@@ -111,6 +113,7 @@ if (externalOAuth && (externalOAuthClientId === undefined || externalOAuthClient
 if (externalOAuth && externalOAuthScopes !== undefined && externalOAuthScopes.trim().length === 0) throw new Error("C2_LIVE_OAUTH_SCOPES must not be empty when supplied");
 if (externalOAuth && configuredExternalSource !== externalOAuthProfile.source) throw new Error("external OAuth live path requires the pinned provider source");
 if (externalOAuth && (new URL(configuredExternalAuthorizationEndpoint).origin !== new URL(externalOAuthProfile.authorizationEndpoint).origin || new URL(configuredExternalTokenEndpoint).origin !== new URL(externalOAuthProfile.tokenEndpoint).origin)) throw new Error("external OAuth endpoint origins must match the declared provider profile");
+if (externalOAuth && (!Number.isSafeInteger(externalRefreshInitialDelayMs) || externalRefreshInitialDelayMs < 0 || !Number.isSafeInteger(externalRefreshPollMs) || externalRefreshPollMs < 1_000)) throw new Error("external OAuth refresh observation intervals are invalid");
 // These adapters are deliberately exercised through the same visible Desktop
 // attachment transaction. Their adapters own the actual child model and MCP
 // canaries, so a successful attachment is a real agent exchange, not merely a
@@ -347,6 +350,15 @@ const startDaemon = async () => {
   return child;
 };
 const wait = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds));
+const waitWithinScope = async (milliseconds, label) => {
+  const until = Date.now() + milliseconds;
+  while (Date.now() < until) {
+    scope.throwIfCancelled();
+    const remaining = Math.min(until - Date.now(), scope.remainingMs());
+    if (remaining <= 0) throw new Error(`${label} exceeded the OAuth lifecycle deadline`);
+    await wait(Math.min(5_000, remaining));
+  }
+};
 class TerminalOutcomeError extends Error {}
 const eventually = async (operation, message, timeoutMs = 20_000) => {
   const deadline = Math.min(Date.now() + timeoutMs, scope.deadlineMs); let latest;
@@ -424,21 +436,35 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     schema: prepareText(value?.schema),
     planStatus: prepareText(value?.planStatus),
     reason: prepareText(value?.reason),
+    actionId: prepareText(value?.actionId),
+    operation: prepareText(value?.operation),
     commandKind: prepareText(value?.commandKind),
     agentId: prepareText(value?.agentId),
     plan_observed: value?.plan_observed === true,
   });
   const rememberPrepareResponse = (value) => {
     const projected = projectPrepareResponse(value);
-    latestPrepareEvidence = projected;
-    if (agentPrepareResponses.length < 128) agentPrepareResponses.push(projected);
+    if (projected.actionId !== "presentation.receive") latestPrepareEvidence = projected;
+    if (projected.actionId === "agents.attach" && agentPrepareResponses.length < 128) agentPrepareResponses.push(projected);
   };
   const agentPrepareRequests = new Map();
+  const agentPlanOwners = new Map();
   observer.cdp.on("Network.requestWillBeSent", (event) => {
     try {
       const url = textValue(event.request?.url);
       const requestId = textValue(event.requestId);
-      if (url?.endsWith("/v1/ui/action") && requestId !== undefined && agentPrepareRequests.size < 128) agentPrepareRequests.set(requestId, {});
+      if (!url?.endsWith("/v1/ui/action") || requestId === undefined || agentPrepareRequests.size >= 128) return;
+      const envelope = objectValue(JSON.parse(textValue(event.request?.postData) ?? "{}"));
+      const input = objectValue(envelope?.input);
+      const actionId = prepareText(envelope?.actionId);
+      const operation = prepareText(envelope?.operation);
+      const planId = prepareText(input?.planId);
+      agentPrepareRequests.set(requestId, {
+        actionId,
+        operation,
+        planId,
+        agentId: prepareText(input?.agentId) ?? (planId === undefined ? undefined : agentPlanOwners.get(planId)),
+      });
     } catch {}
   });
   observer.cdp.on("Network.responseReceived", (event) => {
@@ -448,8 +474,9 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     } catch {}
   });
   observer.cdp.on("Network.loadingFinished", async (event) => {
+    let request;
     try {
-      const request = agentPrepareRequests.get(event.requestId);
+      request = agentPrepareRequests.get(event.requestId);
       if (!request) return;
       agentPrepareRequests.delete(event.requestId);
       const rawBody = (await observer.cdp.send("Network.getResponseBody", { requestId: event.requestId })).body;
@@ -460,11 +487,14 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
         const authorizationUrl = textValue(body.authorizationUrl);
         if (authorizationUrl !== undefined) latestAuthorizationUrl = authorizationUrl;
       }
-      rememberPrepareResponse({ status: Number.isSafeInteger(request.status) ? request.status : undefined, schema: prepareText(body.schema), planStatus: prepareText(body.status), reason: prepareText(body.reason), commandKind: prepareText(body.command?.kind), agentId: prepareText(body.command?.agentId), plan_observed: true });
-    } catch { rememberPrepareResponse({ plan_observed: false }); }
+      const responsePlanId = prepareText(body.planId);
+      const responseAgentId = prepareText(body.command?.agentId) ?? request.agentId ?? (request.planId === undefined ? undefined : agentPlanOwners.get(request.planId));
+      if (request.actionId === "agents.attach" && request.operation === "prepare" && responsePlanId !== undefined && responseAgentId !== undefined) agentPlanOwners.set(responsePlanId, responseAgentId);
+      rememberPrepareResponse({ status: Number.isSafeInteger(request.status) ? request.status : undefined, schema: prepareText(body.schema), planStatus: prepareText(body.status), reason: prepareText(body.reason), actionId: request.actionId, operation: request.operation, commandKind: prepareText(body.command?.kind), agentId: responseAgentId, plan_observed: true });
+    } catch { rememberPrepareResponse({ actionId: request?.actionId, operation: request?.operation, agentId: request?.agentId, plan_observed: false }); }
   });
   observer.cdp.on("Network.loadingFailed", (event) => {
-    try { if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ plan_observed: false }); } catch {}
+    try { const request = agentPrepareRequests.get(event.requestId); if (agentPrepareRequests.delete(event.requestId)) rememberPrepareResponse({ actionId: request?.actionId, operation: request?.operation, agentId: request?.agentId, plan_observed: false }); } catch {}
   });
   liveStage = "public_ui_ready";
   await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["One local connection point."], scope);
@@ -566,14 +596,20 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
       if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new TerminalOutcomeError("terminal agent apply outcome");
       return false;
     }, `${displayName} did not complete its real model and tool canaries`, attachBudgetMs);
-    await eventually(() => agentPrepareResponses.length > prepareStart, `${displayName} agent prepare response was not observed`, 5_000);
-    const prepare = agentPrepareResponses.slice(prepareStart).at(-1);
-    if (prepare?.planStatus === "rejected" || prepare?.status !== 200 || prepare?.plan_observed !== true) throw new TerminalOutcomeError("terminal agent prepare outcome");
-    evidence?.record({ leg: "agent_attach", source: "desktop", command: `Desktop attached ${displayName} after bounded agent prepare`, stdout: { agent: displayName, model_canary: true, tool_canary: true, terminal: "ready", plan_observed: prepare?.plan_observed === true } });
+    const applied = await eventually(() => {
+      const responses = agentPrepareResponses.slice(prepareStart).filter((response) => response.actionId === "agents.attach" && response.operation === "commit" && response.agentId === agentId);
+      const terminal = responses.at(-1);
+      if (terminal !== undefined && (terminal.status !== 200 || terminal.plan_observed !== true || terminal.planStatus === "rejected")) throw new TerminalOutcomeError("terminal agent apply outcome");
+      return responses.find((response) => response.status === 200 && response.plan_observed === true && response.schema === "AgentResultV1" && response.planStatus === "applied");
+    }, `${displayName} exact agent commit response was not observed`, 5_000);
+    evidence?.record({ leg: "agent_attach", source: "desktop", command: `Desktop attached ${displayName} after bounded agent commit`, stdout: { agent: displayName, model_canary: true, tool_canary: true, terminal: "ready", schema: applied.schema, plan_status: applied.planStatus, plan_observed: true } });
   };
-  // No tool has run yet. Restart with the grant already expired: the next
-  // invocation must refresh the durable grant rather than rely on an in-memory
-  // authorization response.
+  // No tool has run yet. Restart before any invocation so the next call must
+  // use the durable grant rather than an in-memory authorization response. The
+  // local fixture is already expired; a real provider is observed again when
+  // its ordinary access-token lifetime reaches the refresh window.
+  let externalRefreshBaseline = 0;
+  let externalRefreshConnectionId;
   const afterRestart = await restartDaemon("OAuth source did not survive the packaged daemon restart");
   const expectedToolCount = directSource?.expectedToolCount ?? 2;
   const restartedToolCount = afterRestart.product?.catalogue?.toolCount;
@@ -581,9 +617,12 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   if (externalOAuth) {
     const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
     try {
-      const row = database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get();
-      const refreshOperations = Number.isSafeInteger(row?.count) ? row.count : 0;
-      evidence?.record({ leg: "oauth_lifecycle", source: "upstream", command: "Connect reused the durable external OAuth grant after packaged daemon restart; refresh is observational", stdout: { provider: externalOAuthProfile.provider, refresh_operations: refreshOperations, refresh: refreshOperations > 0 ? "observed" : "not_due_within_window" } });
+      const connection = database.prepare("SELECT connection_id FROM tool_connections WHERE label = ? AND source = ? AND lifecycle_state = 'connected' AND enabled = 1 ORDER BY generation DESC LIMIT 1").get(externalOAuthProfile.provider, configuredExternalSource);
+      externalRefreshConnectionId = textValue(connection?.connection_id);
+      if (externalRefreshConnectionId === undefined) throw new Error("external OAuth connection was unavailable after packaged daemon restart");
+      const row = database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get(externalRefreshConnectionId);
+      externalRefreshBaseline = Number.isSafeInteger(row?.count) ? row.count : 0;
+      evidence?.record({ leg: "oauth_lifecycle", source: "upstream", command: "Connect reused the durable external OAuth grant after packaged daemon restart; refresh is observational", stdout: { provider: externalOAuthProfile.provider, refresh_baseline: externalRefreshBaseline, refresh: "awaiting_post_restart_increment" } });
     } finally { database.close(); }
   }
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
@@ -597,7 +636,8 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   if (exerciseOpenCode) {
     const before = protectedSourceCalls;
     await attach("opencode", "OpenCode");
-    if (directSource === undefined && protectedSourceCalls <= before) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
+    liveStage = "opencode_tool_witness";
+    if (directSource === undefined && !externalOAuth && protectedSourceCalls <= before) throw new Error("OpenCode did not invoke the OAuth-protected OpenAPI operation with the durable grant");
     if (exerciseOpenCodeHuman) {
       await initializeOpenCodeProject();
       liveStage = "opencode_human";
@@ -610,7 +650,8 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   if (exercisePi) {
     const before = protectedSourceCalls;
     await attach("pi", "Pi");
-    if (directSource === undefined && protectedSourceCalls <= before) throw new Error("Pi did not invoke the OAuth-protected OpenAPI operation with the durable grant");
+    liveStage = "pi_tool_witness";
+    if (directSource === undefined && !externalOAuth && protectedSourceCalls <= before) throw new Error("Pi did not invoke the OAuth-protected OpenAPI operation with the durable grant");
   }
   if (exerciseHermes) {
     await attach("hermes", "Hermes");
@@ -839,20 +880,56 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   let externalRefreshOperations = 0;
   if (externalOAuth && exerciseAgents) {
     liveStage = "oauth_graph_witness";
-    const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
-    try {
-      const row = database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get();
-      externalRefreshOperations = Number.isSafeInteger(row?.count) ? row.count : 0;
-      const candidates = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, operation_key, delivery_recipe FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.source = ? AND tool_connections.lifecycle_state = 'connected'").all(externalOAuthProfile.provider, configuredExternalSource);
-      if (externalOAuthProfile.profile !== "microsoft-graph-v1") {
+    const externalWitness = () => {
+      const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+      try {
+        const candidates = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, operation_key, delivery_recipe, tool_connections.revision AS catalogue_revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.source = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1").all(externalOAuthProfile.provider, configuredExternalSource);
+        const graphGetMe = candidates.map((candidate) => { try { return { connectionId: textValue(candidate.connection_id), connectionGeneration: numberValue(candidate.connection_generation), operationKey: textValue(candidate.operation_key), catalogueRevision: numberValue(candidate.catalogue_revision), recipe: JSON.parse(candidate.delivery_recipe) }; } catch { return undefined; } }).find((candidate) => candidate?.recipe?.method === "GET" && candidate.recipe.path === "/me" && candidate.recipe.server === "https://graph.microsoft.com/v1.0");
+        const row = graphGetMe?.connectionId === undefined ? undefined : database.prepare("SELECT COUNT(*) AS count FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'refresh' AND lifecycle_state = 'succeeded'").get(graphGetMe.connectionId);
+        const refreshOperations = Number.isSafeInteger(row?.count) ? row.count : 0;
+        const invocation = graphGetMe?.operationKey === undefined || graphGetMe.connectionId === undefined || graphGetMe.connectionGeneration === undefined ? undefined : database.prepare("SELECT COUNT(*) AS count FROM invocations WHERE json_extract(resource_address, '$.connectionId') = ? AND CAST(json_extract(resource_address, '$.connectionGeneration') AS INTEGER) = ? AND json_extract(resource_address, '$.operationKey') = ? AND lifecycle_state = 'succeeded'").get(graphGetMe.connectionId, graphGetMe.connectionGeneration, graphGetMe.operationKey);
+        const succeededInvocationCount = Number.isSafeInteger(invocation?.count) ? invocation.count : 0;
+        const authorization = graphGetMe?.connectionId === undefined ? undefined : database.prepare("SELECT updated_at FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' AND lifecycle_state = 'succeeded' ORDER BY updated_at DESC LIMIT 1").get(graphGetMe.connectionId);
+        return { refreshOperations, graphGetMe, succeededInvocationCount, authorizedAt: textValue(authorization?.updated_at) };
+      } finally { database.close(); }
+    };
+    let witness = externalWitness();
+    externalRefreshOperations = witness.refreshOperations;
+    if (externalOAuthProfile.profile !== "microsoft-graph-v1") {
         evidence?.record({ leg: "oauth_external_witness", source: "upstream", command: "Attached agent used the configured external OAuth source", stdout: { provider: externalOAuthProfile.provider, configured_source: configuredExternalSource, invocation: "observed" } });
-      } else {
-        const graphGetMe = candidates.map((candidate) => { try { return { connectionId: textValue(candidate.connection_id), connectionGeneration: numberValue(candidate.connection_generation), operationKey: textValue(candidate.operation_key), recipe: JSON.parse(candidate.delivery_recipe) }; } catch { return undefined; } }).find((candidate) => candidate?.recipe?.method === "GET" && candidate.recipe.path === "/me" && candidate.recipe.server === "https://graph.microsoft.com/v1.0");
-        const invocation = graphGetMe?.operationKey === undefined || graphGetMe.connectionId === undefined || graphGetMe.connectionGeneration === undefined ? undefined : database.prepare("SELECT lifecycle_state FROM invocations WHERE json_extract(resource_address, '$.connectionId') = ? AND CAST(json_extract(resource_address, '$.connectionGeneration') AS INTEGER) = ? AND json_extract(resource_address, '$.operationKey') = ? AND lifecycle_state = 'succeeded' ORDER BY updated_at DESC LIMIT 1").get(graphGetMe.connectionId, graphGetMe.connectionGeneration, graphGetMe.operationKey);
-        if (graphGetMe === undefined || invocation?.lifecycle_state !== "succeeded") throw new Error("external Microsoft Graph did not produce a completed harmless GET /me invocation witness");
-        evidence?.record({ leg: "oauth_graph_witness", source: "upstream", command: "Attached agent invoked Microsoft Graph GET /me through the durable catalogue", stdout: { provider: externalOAuthProfile.provider, method: graphGetMe.recipe.method, path: graphGetMe.recipe.path, endpoint: graphGetMe.recipe.server, connection_generation: graphGetMe.connectionGeneration, invocation: "succeeded" } });
+    } else {
+      if (witness.graphGetMe === undefined || witness.graphGetMe.connectionId !== externalRefreshConnectionId || witness.succeededInvocationCount < 1) throw new Error("external Microsoft Graph did not produce a completed harmless GET /me invocation witness");
+      evidence?.record({ leg: "oauth_graph_witness", source: "upstream", command: "Attached agent invoked Microsoft Graph GET /me through the durable catalogue", stdout: { provider: externalOAuthProfile.provider, method: witness.graphGetMe.recipe.method, path: witness.graphGetMe.recipe.path, endpoint: witness.graphGetMe.recipe.server, connection_generation: witness.graphGetMe.connectionGeneration, invocation: "succeeded" } });
+      if (exercisePi && externalRefreshOperations <= externalRefreshBaseline) {
+        const authorizedAt = Date.parse(witness.authorizedAt ?? "");
+        if (!Number.isFinite(authorizedAt)) throw new Error("external OAuth authorization completion time was unavailable");
+        liveStage = "oauth_refresh_wait";
+        await waitWithinScope(Math.max(0, authorizedAt + externalRefreshInitialDelayMs - Date.now()), "external OAuth refresh observation wait");
+        let attempt = 0;
+        while (externalRefreshOperations <= externalRefreshBaseline) {
+          attempt += 1;
+          liveStage = "oauth_refresh_invoke";
+          witness = externalWitness();
+          const graph = witness.graphGetMe;
+          if (graph?.connectionId === undefined || graph.connectionGeneration === undefined || graph.operationKey === undefined || graph.catalogueRevision === undefined) throw new Error("external Microsoft Graph GET /me disappeared before refresh observation");
+          const beforeInvocationCount = witness.succeededInvocationCount;
+          const target = { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: graph.connectionId, connectionGeneration: graph.connectionGeneration, resourceKind: "tool", operationKey: graph.operationKey }, catalogueRevision: graph.catalogueRevision, input: {} };
+          await piCatalogueCommand("enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`);
+          witness = await eventually(() => {
+            const observed = externalWitness();
+            const sameTarget = observed.graphGetMe?.connectionId === graph.connectionId && observed.graphGetMe?.connectionGeneration === graph.connectionGeneration && observed.graphGetMe?.operationKey === graph.operationKey;
+            return sameTarget && observed.succeededInvocationCount > beforeInvocationCount ? observed : undefined;
+          }, "Pi did not produce a new succeeded Microsoft Graph GET /me invocation row", 30_000);
+          externalRefreshOperations = witness.refreshOperations;
+          evidence?.record({ leg: "oauth_refresh_probe", source: "agent", command: "Pi invoked Microsoft Graph GET /me after the packaged daemon restart", stdout: { attempt, invocation: "succeeded", invocation_count: witness.succeededInvocationCount, refresh: externalRefreshOperations > externalRefreshBaseline ? "observed" : "not_due" } });
+          if (externalRefreshOperations <= externalRefreshBaseline) {
+            liveStage = "oauth_refresh_wait";
+            await waitWithinScope(externalRefreshPollMs, "external OAuth refresh observation poll");
+          }
+        }
+        evidence?.record({ leg: "oauth_lifecycle", source: "upstream", command: "Connect refreshed the durable external OAuth grant after packaged daemon restart", stdout: { provider: externalOAuthProfile.provider, refresh_operations: externalRefreshOperations, refresh: "observed" } });
       }
-    } finally { database.close(); }
+    }
   } else if (directSource === undefined && exerciseAgents && !refreshSeen) throw new Error("the expired OAuth grant was used without a durable refresh after restart");
   const oauthSourceLabel = directSource?.label ?? (externalOAuth ? externalOAuthProfile.provider : "Browser OAuth source");
   const oauthSourceButton = `#connection-list button[data-connection-name=${JSON.stringify(oauthSourceLabel)}]`;
@@ -886,7 +963,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     result.token_origin = new URL(externalOAuthProfile.tokenEndpoint).origin;
     result.authorized = true;
     result.daemon_restarted_before_refresh = true;
-    result.refreshed = externalRefreshOperations > 0 ? "observed" : "not_due_within_window";
+    result.refreshed = externalRefreshOperations > externalRefreshBaseline ? "observed" : "not_due_within_window";
     result.disconnected = true;
     result.agents_reauthorized = false;
   } else if (directSource === undefined) {

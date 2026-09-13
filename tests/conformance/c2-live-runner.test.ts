@@ -1,10 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { spawnOwnedChild } from "../../scripts/bounded-io.mjs";
-import { defaultExecute, runC2Live } from "../../scripts/c2-live-runner.mjs";
+import { defaultExecute, runC2Live, runnerTimeoutFromEnvironment } from "../../scripts/c2-live-runner.mjs";
 
 const state = { run_id: "runner-test", commit_sha: "a".repeat(40), predecessor_artifact_set_sha256: "a".repeat(64), artifact_set_sha256: "b".repeat(64), daemon_sidecar_sha256: "c".repeat(64) };
 
 describe("C2-LIVE journey orchestrator", () => {
+  it("gives the external OAuth leg an explicit multi-hour CLI budget", () => {
+    expect(runnerTimeoutFromEnvironment({})).toBe(3 * 60 * 60 * 1_000);
+    expect(runnerTimeoutFromEnvironment({ C2_LIVE_RUNNER_TIMEOUT_MS: "8100000" })).toBe(8_100_000);
+    expect(() => runnerTimeoutFromEnvironment({ C2_LIVE_RUNNER_TIMEOUT_MS: "0" })).toThrow("positive safe integer");
+  });
   it("records real preflight and blocks clearly when external OAuth is not configured", async () => {
     const legs: Array<{ name: string; status: string; fact: { [key: string]: string | boolean } }> = [];
     const result = await runC2Live({

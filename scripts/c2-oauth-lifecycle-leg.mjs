@@ -23,7 +23,7 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
   } else if (Object.prototype.toString.call(clientId) !== "[object String]" || clientId.trim().length === 0) {
     process.stdout.write(`${JSON.stringify({ status: "blocked", reason: "external OAuth lifecycle requires the public client ID in C2_LIVE_OAUTH_CLIENT_ID" })}\n`);
   } else {
-  const inherited = settlementBudgetFromEnvironment(process.env, { label: "C2 OAuth lifecycle wrapper", fallbackMs: Number(process.env.C2_LIVE_LEG_TIMEOUT_MS ?? 30 * 60 * 1_000), cleanupMs: Number(process.env.C2_LIVE_CLEANUP_MS ?? 10_000) });
+  const inherited = settlementBudgetFromEnvironment(process.env, { label: "C2 OAuth lifecycle wrapper", fallbackMs: Number(process.env.C2_LIVE_LEG_TIMEOUT_MS ?? 130 * 60 * 1_000), cleanupMs: Number(process.env.C2_LIVE_CLEANUP_MS ?? 10_000) });
   let scope;
   let stdout = "";
   let terminal;
