@@ -1,6 +1,5 @@
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assertOwnedDirectory, removeOwnedDirectory, requestText, runOwnedCommand } from "./bounded-io.mjs";
 import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
@@ -10,7 +9,10 @@ const root = new URL("..", import.meta.url).pathname;
 const artifact = realpathSync(process.argv[2]);
 const configuredAcceptance = process.env.ENCLAVIS_CONNECT_NPX_ACCEPTANCE_ROOT;
 const ownsAcceptance = !configuredAcceptance;
-const acceptance = assertOwnedDirectory(configuredAcceptance ?? mkdtempSync(join(tmpdir(), "enclavis-connect-npx-browser-")), "enclavis-connect-npx-browser-");
+// macOS limits Unix-domain socket paths to roughly 104 bytes. The system
+// per-user temporary directory is already long, so keep this disposable
+// acceptance root shallow before adding `connectd.sock`.
+const acceptance = assertOwnedDirectory(configuredAcceptance ?? mkdtempSync("/tmp/enclavis-connect-npx-browser-"), "enclavis-connect-npx-browser-");
 const home = join(acceptance, "home");
 const data = join(home, "Library/Application Support/Enclavis Connect");
 const install = join(acceptance, "npm-install");

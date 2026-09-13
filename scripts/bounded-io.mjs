@@ -639,7 +639,12 @@ export const requestJson = async ({ host = "127.0.0.1", port, path, timeoutMs = 
 
 const ownedTempRoots = () => {
   const base = resolve(tmpdir());
-  try { return [base, realpathSync(base)]; } catch { return [base]; }
+  // macOS's per-user TMPDIR can exceed the Unix socket path ceiling after a
+  // disposable test root and socket name are appended. `/tmp` is the shallow
+  // system temporary root used by those socket-owning probes.
+  const roots = new Set([base, resolve("/tmp")]);
+  for (const root of [...roots]) { try { roots.add(realpathSync(root)); } catch {} }
+  return [...roots];
 };
 
 export const assertOwnedDirectory = (path, prefix) => {
