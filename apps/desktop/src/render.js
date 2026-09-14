@@ -91,7 +91,7 @@ const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
  * disconnected to restore its prior settings.
  */
 const agentRows = (agents, toolkits, unavailable) => {
-  const signature = unavailable ? "unavailable" : JSON.stringify([agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.attached, agent.needsRepair, agent.toolkitId, agent.toolsAttached, agent.generation, agent.lastGeneration]), toolkits.map((toolkit) => [toolkit.toolkitId, toolkit.generation, toolkit.label, toolkit.lifecycleState])]);
+  const signature = unavailable ? "unavailable" : JSON.stringify([agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.acquisition, agent.attached, agent.needsRepair, agent.toolkitId, agent.toolsAttached, agent.generation, agent.lastGeneration]), toolkits.map((toolkit) => [toolkit.toolkitId, toolkit.generation, toolkit.label, toolkit.lifecycleState])]);
   rows("#agent-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
@@ -115,6 +115,18 @@ const agentRows = (agents, toolkits, unavailable) => {
         acquire.className = "primary";
         acquire.textContent = `Install ${agent.displayName}`;
         item.append(acquire);
+      }
+      if (!agent.installed && agent.acquisition?.kind === "vendor_managed_acquisition") {
+        const vendor = document.createElement("button");
+        vendor.type = "button";
+        vendor.dataset.agentId = agent.agentId;
+        vendor.dataset.agentName = agent.displayName;
+        vendor.dataset.agentAction = "acquire";
+        vendor.dataset.agentVendor = "true";
+        vendor.className = "primary";
+        vendor.textContent = `Get ${agent.displayName} from its vendor`;
+        vendor.title = `${agent.acquisition.journey ?? "Official vendor journey"} ${agent.acquisition.detection ?? ""}`.trim();
+        item.append(vendor);
       }
       // An agent the owner connected keeps its button even if its own program is
       // later moved or removed. Disconnecting only puts that agent's settings
@@ -281,7 +293,7 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
     for (const button of list?.querySelectorAll("button") ?? []) {
       const busy = working !== undefined && button.dataset.agentId === working.agentId;
       button.disabled = working !== undefined;
-      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "acquire" ? `Install ${button.dataset.agentName}` : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
+      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "acquire" ? button.dataset.agentVendor === "true" ? `Get ${button.dataset.agentName} from its vendor` : `Install ${button.dataset.agentName}` : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
     }
   };
   const setToolkits = (toolkits) => {
@@ -306,6 +318,15 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
       if (result.planId !== planId || (result.status !== "rejected" && result.planDigest !== planDigest)) { message.textContent = "That answer was about a different change. Review this one again."; return; }
       if (result.status === "applied") message.textContent = result.verification?.mcpToolCanary === "not_configured" ? `${name} is connected to your model. Add tools later with an explicit upgrade.` : `${name} is connected. Start it with the Connect launcher so it can reach your models and tools.`;
       else if (result.status === "acquired") message.textContent = `${name} is installed and verified. Connect can attach it when you are ready to connect models and tools.`;
+      else if (result.status === "vendor_acquisition_pending") {
+        const link = document.createElement("a");
+        link.href = result.vendorJourneyUrl;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = `Open ${name}'s official installation journey`;
+        message.replaceChildren("Complete the vendor-owned installation, then return to Connect. It will re-detect the exact binary before attachment. ", link);
+        window.open(result.vendorJourneyUrl, "_blank", "noopener,noreferrer");
+      }
       else if (result.status === "detached") message.textContent = result.settingsLeftBehind === true ? `${name} is disconnected. Connect could not take its own lines out, because the marks naming them are gone from your file. Settings shaped like Connect's, pointed at an address on this machine, are still in it. Connect cannot tell whether they reach this Connect. Check the file yourself.` : `${name} is disconnected. Its own settings were put back.`;
       else if (result.status === "rolled_back") {
         const failedCheck = result.reason === "mcp_canary_failed" ? "passed the model check but did not complete the tool check" : result.reason === "both_canaries_failed" ? "did not complete either the model check or the tool check" : "did not complete the model check";

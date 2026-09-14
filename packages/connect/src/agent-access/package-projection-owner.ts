@@ -15,7 +15,7 @@ import {
   type SealedPackageProjectionCommandV1,
   type SealedPackageProjectionPlanV1,
 } from "../internal/agents/package-projection.js";
-import { createClaudeNativeEngineExtensionLeaf, createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
+import { createClaudeNativeEngineExtensionLeaf, createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createDroidNativeSkillsLeaf, createGrokNativeSkillsLeaf, createHermesNativeSkillsLeaf, createKiloNativeSkillsLeaf, createKimiNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
 import { digest, nativeProjectionHome } from "./agent-access-primitives.js";
 
 interface PackageProjectionOwnerOptions {
@@ -41,6 +41,11 @@ const findPackageProjectionEffect = async (manifest: PackageManifestV1, _install
     { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
     { agentId: "pi", leaf: createPiNativeSkillsLeaf },
     { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
+    { agentId: "hermes", leaf: createHermesNativeSkillsLeaf },
+    { agentId: "grok-build", leaf: createGrokNativeSkillsLeaf },
+    { agentId: "kimi-code", leaf: createKimiNativeSkillsLeaf },
+    { agentId: "kilo-code", leaf: createKiloNativeSkillsLeaf },
+    { agentId: "droid", leaf: createDroidNativeSkillsLeaf },
   ] as const) {
     if (requestedAttachmentId !== undefined && candidate.agentId !== requestedAttachmentId) continue;
     const adapter = byId.get(candidate.agentId);
@@ -78,6 +83,11 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
     { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
     { agentId: "pi", leaf: createPiNativeSkillsLeaf },
     { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
+    { agentId: "hermes", leaf: createHermesNativeSkillsLeaf },
+    { agentId: "grok-build", leaf: createGrokNativeSkillsLeaf },
+    { agentId: "kimi-code", leaf: createKimiNativeSkillsLeaf },
+    { agentId: "kilo-code", leaf: createKiloNativeSkillsLeaf },
+    { agentId: "droid", leaf: createDroidNativeSkillsLeaf },
   ] as const) {
     const adapter = byId.get(candidate.agentId);
     if (adapter === undefined) continue;

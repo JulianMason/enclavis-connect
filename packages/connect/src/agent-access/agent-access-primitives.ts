@@ -25,6 +25,7 @@ export const nativeProjectionHome = (agentId: string, configPath: string): strin
   const directory = dirname(configPath);
   if (agentId === "pi") return directory.endsWith(join(".pi", "agent")) ? dirname(dirname(directory)) : dirname(directory);
   if (agentId === "opencode") return directory.endsWith(join(".config", "opencode")) ? dirname(dirname(directory)) : directory;
+  if (agentId === "kilo-code" && directory.endsWith(join(".config", "kilo"))) return join(dirname(dirname(directory)), ".kilo");
   return directory;
 };
 const canonicalExecutablePath = (path: string): string | undefined => {

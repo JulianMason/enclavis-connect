@@ -1,8 +1,8 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentAcquisitionPlanV1 } from "../../contracts/types.js";
+import type { ConnectManagedAgentAcquisitionPlanV1 } from "../../contracts/types.js";
 import { isSafeArchiveExecutablePath } from "../../agent-access/acquisition-registry.js";
 
-export type AgentAcquisitionReceiptV1 = AgentAcquisitionPlanV1 & {
+export type AgentAcquisitionReceiptV1 = ConnectManagedAgentAcquisitionPlanV1 & {
   readonly installationId: string;
   readonly planId: string;
   readonly generation: number;

@@ -183,6 +183,16 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
   );
 };
 
+/** Replace a vendor-pending continuation with the exact detected attachment.
+ * The row and generation are retained: vendor acquisition never mints a
+ * second attachment attempt after the user returns from the official journey. */
+export const replaceVendorPendingAttachment = (db: DatabaseSync, row: AttachmentRow, at: string): void => {
+  const changes = db.prepare("UPDATE attachments SET binary_path = ?, binary_version = ?, config_path = ?, source_digest = ?, managed_digest = ?, restore_digest = ?, restore_bytes = ?, model_canary = ?, tool_canary = ?, plan_id = ?, plan_digest = ?, updated_at = ?, toolkit_id = ?, verifier_digest = ?, delivery_mode = ?, managed_effect_digest = ?, credential_binding_digest = ?, credential_model_key = ?, credential_tool_key = ? WHERE attachment_id = ? AND lifecycle_state = 'staging' AND binary_path LIKE 'vendor-acquisition:%'").run(
+    row.binaryPath, row.binaryVersion, row.configPath, row.sourceDigest, row.managedDigest, row.restoreDigest, row.restoreBytes ?? null, row.modelCanary, row.toolCanary, row.planId, row.planDigest, at, row.toolkitId, row.verifierDigest ?? "0".repeat(64), row.deliveryMode ?? "managed_credential_file", row.managedEffectDigest ?? "0".repeat(64), row.credentialBindingDigest ?? "0".repeat(64), row.credentialModelKey ?? null, row.credentialToolKey ?? null, row.attachmentId,
+  ).changes;
+  if (Number(changes) !== 1) throw new Error("connectd could not resume the vendor acquisition continuation");
+};
+
 /**
  * Records what the canaries said, leaving the change staged.
  *

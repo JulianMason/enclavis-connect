@@ -511,6 +511,15 @@ export interface AgentSummaryV1 {
   readonly installed: boolean;
   /** This machine can acquire a pinned official build with an explicit approval. */
   readonly acquisitionAvailable?: true;
+  /** The certified acquisition outcome for this platform leaf. */
+  readonly acquisition?: {
+    readonly kind: "connect_managed_install" | "vendor_managed_acquisition";
+    readonly officialUrl: string;
+    /** Vendor-owned journey and re-detection contract; never an uninstall grant. */
+    readonly journeyUrl?: string;
+    readonly journey?: string;
+    readonly detection?: string;
+  };
   readonly attached: boolean;
   /** The durable row exists, but its current configuration no longer reaches Connect. */
   readonly needsRepair?: boolean;
@@ -567,12 +576,12 @@ interface AgentAcquisitionPlanBaseV1 {
   readonly agentId: string;
   readonly displayName: string;
   readonly officialUrl: string;
-  readonly targetDirectory: string;
-  readonly executablePath: string;
   readonly normalAttachmentRequired: true;
 }
 export type AgentAcquisitionPlanV1 = AgentAcquisitionPlanBaseV1 & ({
   readonly distribution: "npm";
+  readonly targetDirectory: string;
+  readonly executablePath: string;
   readonly registryUrl: string;
   readonly packageIdentity: string;
   readonly packageVersion: string;
@@ -582,6 +591,8 @@ export type AgentAcquisitionPlanV1 = AgentAcquisitionPlanBaseV1 & ({
   readonly platformPackageIntegrity: `sha512-${string}`;
 } | {
   readonly distribution: "archive";
+  readonly targetDirectory: string;
+  readonly executablePath: string;
   readonly archiveUrl: string;
   readonly archiveVersion: string;
   readonly archiveSha256: string;
@@ -589,7 +600,13 @@ export type AgentAcquisitionPlanV1 = AgentAcquisitionPlanBaseV1 & ({
   readonly signingIdentity: string;
   readonly notarizationIdentity: string;
   readonly executableRelativePath: string;
+} | {
+  readonly distribution: "vendor";
+  readonly vendorJourneyUrl: string;
+  readonly journey: string;
+  readonly detection: string;
 });
+export type ConnectManagedAgentAcquisitionPlanV1 = Exclude<AgentAcquisitionPlanV1, { readonly distribution: "vendor" }>;
 
 export interface ReadyAgentPlanV1 {
   readonly schema: "AgentPlanV1";
@@ -635,6 +652,17 @@ export interface AcquiredAgentResultV1 {
   /** Acquisition never changes an agent's configuration or attachment state. */
   readonly normalAttachmentRequired: true;
 }
+/** The vendor owns the binary; Connect persists only this attachment continuation. */
+export interface VendorAcquisitionPendingAgentResultV1 {
+  readonly schema: "AgentResultV1";
+  readonly status: "vendor_acquisition_pending";
+  readonly planId: string;
+  readonly planDigest: string;
+  readonly agentId: string;
+  readonly attachmentGeneration: number;
+  readonly vendorJourneyUrl: string;
+  readonly detection: string;
+}
 /** A detach carries no canaries: nothing was verified, the agent's file was put back. */
 /**
  * `settingsLeftBehind` is set where Connect could not take its lines out,
@@ -646,7 +674,7 @@ export interface AcquiredAgentResultV1 {
  * was, so they know whether to open the file themselves.
  */
 export interface DetachedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "detached"; readonly planId: string; readonly planDigest: string; readonly releasedGeneration: number; readonly restoredStateDigest: string; readonly settingsLeftBehind?: true }
-export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1;
+export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1 | VendorAcquisitionPendingAgentResultV1;
 
 export interface AvailableResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "available"; readonly address: ResourceAddressV1; readonly label: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly outputSchema: Readonly<Record<string, unknown>> }
 export interface MissingResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "not_found"; readonly address: ResourceAddressV1; readonly reason: "unknown_address" | "stale_revision" }

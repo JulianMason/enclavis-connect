@@ -8,7 +8,7 @@ type AgentAcquisitionBase = {
   readonly architecture: string;
   readonly detectionBinary: string;
 };
-export type AgentAcquisition = AgentAcquisitionBase & ({
+export type ConnectManagedAgentAcquisition = AgentAcquisitionBase & ({
   readonly distribution: "npm";
   readonly registryUrl: string;
   readonly packageIdentity: string;
@@ -29,6 +29,15 @@ export type AgentAcquisition = AgentAcquisitionBase & ({
   readonly executableRelativePath: string;
   readonly installer: "official_archive";
 });
+export type VendorManagedAgentAcquisition = AgentAcquisitionBase & {
+  /** Connect opens this official journey but never owns its binary or removal. */
+  readonly acquisition: "vendor_managed_acquisition";
+  readonly vendorJourneyUrl: string;
+  readonly journey: string;
+  /** The existing adapter is the sole deterministic verifier after return. */
+  readonly detection: string;
+};
+export type AgentAcquisition = ConnectManagedAgentAcquisition | VendorManagedAgentAcquisition;
 export const isSafeArchiveExecutablePath = (value: string): boolean => value.length > 0 && value !== "." && value !== ".." && !/^(?:[A-Za-z]:[\\/]|[\\/]|~)/.test(value) && !/[\\/\0]/.test(value);
 
 /** Pinned official acquisition records; an absent record is unsupported, never guessed. */
@@ -64,9 +73,37 @@ const records: readonly AgentAcquisition[] = [{
   executableRelativePath: "kimi",
   installer: "official_archive",
   detectionBinary: "kimi"
+}, {
+  agentId: "pi", displayName: "Pi", officialUrl: "https://github.com/badlogic/pi-mono", platform: "darwin", architecture: "arm64", detectionBinary: "pi",
+  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://github.com/badlogic/pi-mono#installation", journey: "Pi's official installation journey", detection: "Connect re-runs Pi's version probe after the vendor journey."
+}, {
+  agentId: "hermes", displayName: "Hermes", officialUrl: "https://hermes-agent.nousresearch.com", platform: "darwin", architecture: "arm64", detectionBinary: "hermes",
+  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://hermes-agent.nousresearch.com/docs/getting-started/quickstart", journey: "Hermes's official installation and entitlement journey", detection: "Connect re-runs Hermes's version probe after the vendor journey."
+}, {
+  agentId: "claude-code", displayName: "Claude Code", officialUrl: "https://docs.anthropic.com/en/docs/claude-code/overview", platform: "darwin", architecture: "arm64", detectionBinary: "claude",
+  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://docs.anthropic.com/en/docs/claude-code/overview", journey: "Anthropic's official Claude Code installation and sign-in journey", detection: "Connect re-runs Claude Code's version probe after the vendor journey."
+}, {
+  agentId: "opencode", displayName: "OpenCode", officialUrl: "https://opencode.ai", platform: "darwin", architecture: "arm64", detectionBinary: "opencode",
+  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://opencode.ai/docs", journey: "OpenCode's official installation journey", detection: "Connect re-runs OpenCode's version probe after the vendor journey."
+}, {
+  agentId: "grok-build", displayName: "Grok Build", officialUrl: "https://github.com/xai-org/grok-build", platform: "darwin", architecture: "arm64", detectionBinary: "grok",
+  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://github.com/xai-org/grok-build", journey: "xAI's official Grok Build installation and entitlement journey", detection: "Connect re-runs Grok Build's version probe after the vendor journey."
+}, {
+  agentId: "kilo-code", displayName: "Kilo Code", officialUrl: "https://kilo.ai", platform: "darwin", architecture: "arm64", detectionBinary: "kilo",
+  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://kilo.ai/docs", journey: "Kilo's official installation and sign-in journey", detection: "Connect re-runs Kilo Code's version probe after the vendor journey."
+}, {
+  agentId: "cursor-cli", displayName: "Cursor CLI", officialUrl: "https://cursor.com", platform: "darwin", architecture: "arm64", detectionBinary: "cursor-agent",
+  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://docs.cursor.com/en/cli/using", journey: "Cursor's official installation and sign-in journey", detection: "Connect re-runs Cursor CLI's version probe after the vendor journey."
+}, {
+  agentId: "droid", displayName: "Droid", officialUrl: "https://www.factory.ai", platform: "darwin", architecture: "arm64", detectionBinary: "droid",
+  acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://docs.factory.ai/harness", journey: "Factory's official Droid installation and entitlement journey", detection: "Connect re-runs Droid's version probe after the vendor journey."
 }];
 
 export const findAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): AgentAcquisition | undefined => records.find((record) => record.agentId === agentId && record.platform === platform && record.architecture === architecture);
+export const findConnectManagedAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): ConnectManagedAgentAcquisition | undefined => {
+  const record = findAgentAcquisition(agentId, platform, architecture);
+  return record !== undefined && "installer" in record ? record : undefined;
+};
 export const acquisitionRegistryDigest = (): string => createHash("sha256").update(JSON.stringify(records)).digest("hex");
 
 export type AcquisitionResult =

@@ -5,8 +5,8 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sendOutbound } from "../internal/upstream/http-request.js";
-import type { AgentAcquisitionPlanV1, AcquiredAgentResultV1 } from "../contracts/types.js";
-import { findAgentAcquisition, isSafeArchiveExecutablePath, type AgentAcquisition } from "./acquisition-registry.js";
+import type { ConnectManagedAgentAcquisitionPlanV1, AcquiredAgentResultV1 } from "../contracts/types.js";
+import { findConnectManagedAgentAcquisition, isSafeArchiveExecutablePath, type ConnectManagedAgentAcquisition } from "./acquisition-registry.js";
 import { ownershipMarker } from "../internal/lifecycle/data-directory.js";
 import { currentAgentInstallation, findAgentInstallationByPlan, lastAgentInstallationGeneration, settleAgentInstallation, stageAgentInstallation, stagedAgentInstallations, type AgentAcquisitionReceiptV1 } from "../internal/persistence/agent-installation-store.js";
 
@@ -18,8 +18,8 @@ const ownershipFile = ".connect-agent-owner";
 const stagingPrefix = ".acquisition-";
 
 export interface AgentAcquisitionManager {
-  prepare(agentId: string, planId: string, expiresAt: string): Promise<AgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }>;
-  pending(planId: string): { readonly plan: AgentAcquisitionPlanV1; readonly planDigest: string; readonly expiresAtMs: number } | undefined;
+  prepare(agentId: string, planId: string, expiresAt: string): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }>;
+  pending(planId: string): { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly planDigest: string; readonly expiresAtMs: number } | undefined;
   cancel(planId: string): void;
   settled(planId: string, planDigest: string): AcquiredAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined;
   apply(planId: string, planDigest: string): Promise<AcquiredAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }>;
@@ -27,7 +27,7 @@ export interface AgentAcquisitionManager {
 }
 
 interface Options { readonly database: DatabaseSync; readonly root: string; readonly now: () => Date; readonly newId: () => string }
-interface Pending { readonly plan: AgentAcquisitionPlanV1; readonly record: AgentAcquisition; readonly planDigest: string; readonly expiresAtMs: number }
+interface Pending { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly record: ConnectManagedAgentAcquisition; readonly planDigest: string; readonly expiresAtMs: number }
 
 const digest = (parts: readonly Uint8Array[]): string => {
   const hash = createHash("sha256");
@@ -41,12 +41,12 @@ const sri = (bytes: Uint8Array, expected: `sha512-${string}`): void => {
 };
 
 const packageName = (identity: string): string => identity.startsWith("@") ? identity.slice(identity.indexOf("/") + 1) : identity;
-const packageUrl = (record: Extract<AgentAcquisition, { distribution: "npm" }>, identity: string, version: string): string => {
+const packageUrl = (record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>, identity: string, version: string): string => {
   const encoded = identity.startsWith("@") ? identity.replace("/", "%2f") : encodeURIComponent(identity);
   return `${record.registryUrl}/${encoded}/-/${packageName(identity)}-${version}.tgz`;
 };
 
-const fixedRegistryUrl = (value: string, record: Extract<AgentAcquisition, { distribution: "npm" }>): URL => {
+const fixedRegistryUrl = (value: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): URL => {
   const url = new URL(value);
   const registry = new URL(record.registryUrl);
   if (url.protocol !== "https:" || url.origin !== registry.origin || url.hostname !== "registry.npmjs.org") throw new Error("acquisition URL is outside the pinned official npm registry");
@@ -170,14 +170,14 @@ const vacant = (path: string): void => {
   if (noFollow(path) !== undefined) throw new Error("Connect acquisition target is already present");
 };
 
-const targetDirectory = (root: string, record: AgentAcquisition): string => join(root, record.agentId, acquisitionVersion(record));
-const executablePath = (target: string, record: Extract<AgentAcquisition, { distribution: "npm" }>): string => join(target, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary);
+const targetDirectory = (root: string, record: ConnectManagedAgentAcquisition): string => join(root, record.agentId, acquisitionVersion(record));
+const executablePath = (target: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): string => join(target, "platform", "package", "vendor", "aarch64-apple-darwin", "bin", record.detectionBinary);
 const safeArchiveFilename = (value: string): string => {
   if (!isSafeArchiveExecutablePath(value)) throw new Error("official archive executable path was unsafe");
   return value;
 };
 
-const packageTree = (root: string, record: Extract<AgentAcquisition, { distribution: "npm" }>): string => {
+const packageTree = (root: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "npm" }>): string => {
   const main = join(root, "main", "package");
   const platform = join(root, "platform", "package");
   directory(main, false);
@@ -189,9 +189,9 @@ const packageTree = (root: string, record: Extract<AgentAcquisition, { distribut
   if (entry === undefined || !entry.isFile() || entry.isSymbolicLink()) throw new Error("official package did not contain the pinned native executable");
   return binary;
 };
-const acquisitionVersion = (record: AgentAcquisition): string => record.distribution === "npm" ? record.packageVersion : record.archiveVersion;
-const executableFor = (target: string, record: AgentAcquisition): string => record.distribution === "npm" ? executablePath(target, record) : join(target, safeArchiveFilename(record.executableRelativePath));
-const extractZip = (archive: Uint8Array, destination: string, record: Extract<AgentAcquisition, { distribution: "archive" }>): void => {
+const acquisitionVersion = (record: ConnectManagedAgentAcquisition): string => record.distribution === "npm" ? record.packageVersion : record.archiveVersion;
+const executableFor = (target: string, record: ConnectManagedAgentAcquisition): string => record.distribution === "npm" ? executablePath(target, record) : join(target, safeArchiveFilename(record.executableRelativePath));
+const extractZip = (archive: Uint8Array, destination: string, record: Extract<ConnectManagedAgentAcquisition, { distribution: "archive" }>): void => {
   safeArchiveFilename(record.executableRelativePath);
   const zip = join(destination, ".archive.zip"); writeFileSync(zip, archive, { mode: 0o600 });
   const listing = spawnSync("/usr/bin/unzip", ["-Z1", zip], { encoding: "utf8", maxBuffer: commandOutputBudget });
@@ -205,8 +205,8 @@ const extractZip = (archive: Uint8Array, destination: string, record: Extract<Ag
   unlinkSync(zip);
 };
 
-const receiptRecord = (root: string, receipt: AgentAcquisitionReceiptV1): AgentAcquisition | undefined => {
-  const record = findAgentAcquisition(receipt.agentId);
+const receiptRecord = (root: string, receipt: AgentAcquisitionReceiptV1): ConnectManagedAgentAcquisition | undefined => {
+  const record = findConnectManagedAgentAcquisition(receipt.agentId);
   if (record === undefined) return undefined;
   const target = targetDirectory(root, record);
   const matchesDistribution = record.distribution === "npm" && receipt.distribution === "npm"
@@ -224,7 +224,7 @@ const receiptRecord = (root: string, receipt: AgentAcquisitionReceiptV1): AgentA
     : undefined;
 };
 
-const verifyOwnedTarget = async (root: string, receipt: AgentAcquisitionReceiptV1, record: AgentAcquisition): Promise<void> => {
+const verifyOwnedTarget = async (root: string, receipt: AgentAcquisitionReceiptV1, record: ConnectManagedAgentAcquisition): Promise<void> => {
   const target = targetDirectory(root, record);
   directory(target, false);
   const marker = noFollow(join(target, ownershipFile));
@@ -254,7 +254,7 @@ export const installedAcquisitionBinaryDirectory = (database: DatabaseSync, root
 };
 
 /** Moves a proven Connect-owned target into a unique staging directory before removal. */
-const removeInvalidOwnedTarget = (root: string, receipt: AgentAcquisitionReceiptV1, record: AgentAcquisition): boolean => {
+const removeInvalidOwnedTarget = (root: string, receipt: AgentAcquisitionReceiptV1, record: ConnectManagedAgentAcquisition): boolean => {
   const target = targetDirectory(root, record);
   try {
     directory(join(root, record.agentId), false);
@@ -283,7 +283,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
   const root = canonicalAcquisitionRoot(requestedRoot);
   directory(root, true);
   const pending = new Map<string, Pending>();
-  const planDigest = (plan: AgentAcquisitionPlanV1, planId: string): string => createHash("sha256").update(JSON.stringify({
+  const planDigest = (plan: ConnectManagedAgentAcquisitionPlanV1, planId: string): string => createHash("sha256").update(JSON.stringify({
     planId,
     agentId: plan.agentId,
     displayName: plan.displayName,
@@ -295,8 +295,8 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     normalAttachmentRequired: plan.normalAttachmentRequired,
   })).digest("hex");
 
-  const prepare = async (agentId: string, planId: string, expiresAt: string): Promise<AgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }> => {
-    const record = findAgentAcquisition(agentId);
+  const prepare = async (agentId: string, planId: string, expiresAt: string): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }> => {
+    const record = findConnectManagedAgentAcquisition(agentId);
     if (record === undefined || record.platform !== process.platform || record.architecture !== process.arch) return { reason: "unsupported_in_c0" };
     if (currentAgentInstallation(database, agentId) !== undefined) return { reason: "conflict" };
     const target = targetDirectory(root, record);
@@ -306,7 +306,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       if (noFollow(agentRoot) !== undefined) directory(agentRoot, false);
       vacant(target);
     } catch { return { reason: "conflict" }; }
-    const plan: AgentAcquisitionPlanV1 = record.distribution === "npm" ? {
+    const plan: ConnectManagedAgentAcquisitionPlanV1 = record.distribution === "npm" ? {
       agentId: record.agentId,
       displayName: record.displayName,
       officialUrl: record.officialUrl,

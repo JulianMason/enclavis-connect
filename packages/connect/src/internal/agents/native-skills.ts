@@ -16,6 +16,20 @@ export interface NativeSkillsLeafV1 {
   projectionPath(packageId: string, contributionId: string): string;
 }
 
+const safeSkillName = (value: string): string => {
+  if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
+  return value;
+};
+
+const nativeSkillLeaf = (agentId: string, binaryVersion: string, home: string, reload: "new_process" | "live"): NativeSkillsLeafV1 => {
+  const discoveryRoot = join(home, "skills");
+  return Object.freeze({
+    schema: "NativeSkillsLeafV1" as const, agentId, binaryVersion, discoveryRoot, reload,
+    invocation: "agent_prompt" as const, supportsManagedDirectory: true as const, contributionKind: "skill" as const,
+    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId), "SKILL.md"),
+  });
+};
+
 /**
  * Codex CLI 0.145.0 discovers Skills from `$CODEX_HOME/skills/<skill>/SKILL.md`.
  * Discovery happens when a new process starts; a running process is not
@@ -150,3 +164,29 @@ export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1
     projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
   });
 };
+
+/** Hermes's documented personal directory is `~/.hermes/skills`; 0.11.0 is
+ * the exact attachment line used by this adapter's certified leaf. */
+export const createHermesNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
+  installation.agentId === "hermes" && installation.binaryVersion === "0.11.0" && installation.supported
+    ? nativeSkillLeaf("hermes", "0.11.0", home, "new_process") : undefined;
+
+/** Grok Build 1.0.5 discovers `<GROK_HOME>/skills/<name>/SKILL.md`. */
+export const createGrokNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
+  installation.agentId === "grok-build" && installation.binaryVersion === "1.0.5" && installation.supported
+    ? nativeSkillLeaf("grok-build", "1.0.5", home, "new_process") : undefined;
+
+/** Kimi's user Skills root moves with KIMI_CODE_HOME. */
+export const createKimiNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
+  installation.agentId === "kimi-code" && installation.binaryVersion === "0.40.1" && installation.supported
+    ? nativeSkillLeaf("kimi-code", "0.40.1", home, "new_process") : undefined;
+
+/** Kilo 7.4.23 uses the profile-local `~/.kilo/skills` root. */
+export const createKiloNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
+  installation.agentId === "kilo-code" && installation.binaryVersion === "7.4.23" && installation.supported
+    ? nativeSkillLeaf("kilo-code", "7.4.23", home, "new_process") : undefined;
+
+/** Droid 0.174.0 discovers personal Skills from `~/.factory/skills`. */
+export const createDroidNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
+  installation.agentId === "droid" && installation.binaryVersion === "0.174.0" && installation.supported
+    ? nativeSkillLeaf("droid", "0.174.0", home, "new_process") : undefined;
