@@ -1,0 +1,15 @@
+{
+  "schema": "C2LegObservationV1",
+  "leg": "oauth_lifecycle",
+  "run_id": "c2-live-r39",
+  "system_browser": true,
+  "provider_profile": "microsoft-graph-v1",
+  "provider": "Microsoft Graph",
+  "authorization_origin": "https://login.microsoftonline.com",
+  "token_origin": "https://login.microsoftonline.com",
+  "authorized": true,
+  "daemon_restarted_before_refresh": true,
+  "refreshed": true,
+  "disconnected": true,
+  "agents_reauthorized": false
+}

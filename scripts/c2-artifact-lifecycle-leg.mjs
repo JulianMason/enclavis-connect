@@ -15,8 +15,12 @@ const bounded = (value) => Object.prototype.toString.call(value) === "[object St
 export const artifactLifecycleRunnerCommand = [process.execPath, smoke];
 export const artifactLifecycleEnvironment = (environment) => ({
   ...environment,
+  C2_LIVE_EXTERNAL_OAUTH: "0",
+  C2_LIVE_EVIDENCE_SEGMENT: environment.C2_LIVE_EVIDENCE_SEGMENT ?? "artifact-lifecycle",
   C2_LIVE_PI: "1",
   C2_LIVE_PI_ARTIFACTS: "1",
+  C2_LIVE_OPENCODE: "0",
+  C2_LIVE_OPENCODE_HUMAN: "0",
 });
 
 export const runArtifactLifecycleRunner = async (environment = process.env) => {

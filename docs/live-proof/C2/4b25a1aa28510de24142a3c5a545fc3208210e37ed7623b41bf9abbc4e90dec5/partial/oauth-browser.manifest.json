@@ -1,0 +1,243 @@
+{
+  "schema": "C2PartialRawEvidenceV1",
+  "run_id": "c2-live-r39",
+  "producer": "c2-proof",
+  "started_at": "2026-09-13T23:31:41.361Z",
+  "finished_at": "2026-09-14T01:03:19.676Z",
+  "runner_status": "pass",
+  "claim": "Partial C2 journey evidence only; it does not establish C2-LIVE acceptance.",
+  "witness_paths": [
+    "evidence/oauth-browser/000-runtime_binding-witness.json",
+    "evidence/oauth-browser/001-oauth_lifecycle-witness.json",
+    "evidence/oauth-browser/002-oauth_lifecycle-witness.json",
+    "evidence/oauth-browser/003-agent_attach-witness.json",
+    "evidence/oauth-browser/004-oauth_graph_witness-witness.json",
+    "evidence/oauth-browser/005-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/006-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/007-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/008-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/009-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/010-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/011-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/012-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/013-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/014-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/015-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/016-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/017-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/018-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/019-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/020-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/021-oauth_refresh_probe_diagnostic-witness.json",
+    "evidence/oauth-browser/022-oauth_refresh_probe-witness.json",
+    "evidence/oauth-browser/023-oauth_lifecycle-witness.json",
+    "evidence/oauth-browser/024-oauth_lifecycle-witness.json"
+  ],
+  "summary_path": "evidence/oauth-browser/summary.json",
+  "evidence_files": [
+    {
+      "path": "raw/oauth-browser/000-runtime_binding.json",
+      "sha256": "070f399f9ad27b3f925d8f19385b57e9ba98054182fad3c8af8b2fe4d72aed2a"
+    },
+    {
+      "path": "evidence/oauth-browser/000-runtime_binding-witness.json",
+      "sha256": "9c8918b616b5ea459f897b0970c89c5cd0144f3c81f3fa9d0c9d63040fe89d09"
+    },
+    {
+      "path": "raw/oauth-browser/001-oauth_lifecycle.json",
+      "sha256": "17a1b0c7dbd7832bf5e56273cc8ea7c4f96f4a50789d87f56d68dc5e709be97e"
+    },
+    {
+      "path": "evidence/oauth-browser/001-oauth_lifecycle-witness.json",
+      "sha256": "ff5ca17a0ef674202916c5aec39b7686c61064aef8a83daf34f280d623008b9b"
+    },
+    {
+      "path": "raw/oauth-browser/002-oauth_lifecycle.json",
+      "sha256": "8eb15c7076a8831a5dae928e2053ae22aaccc848674e99b42d70ddad9886c152"
+    },
+    {
+      "path": "evidence/oauth-browser/002-oauth_lifecycle-witness.json",
+      "sha256": "ab973abcadbec13c30bd6a16eb527154acbffbbd9ca8b5242b17b3501c9b4ef9"
+    },
+    {
+      "path": "raw/oauth-browser/003-agent_attach.json",
+      "sha256": "3dc86bafbc6c7f69e123ec3cb1b4959aa97208dfbde8aab6e9f38200291f5ddc"
+    },
+    {
+      "path": "evidence/oauth-browser/003-agent_attach-witness.json",
+      "sha256": "2a1b59218ae28d073f166c991ceeb3521d5cee847fffa2b8f846ef46bb7c4b9f"
+    },
+    {
+      "path": "raw/oauth-browser/004-oauth_graph_witness.json",
+      "sha256": "1dd6b37e49a0ad1e557e5bdcd9ee372eec00aad38264238b90c7de1ffdbca71f"
+    },
+    {
+      "path": "evidence/oauth-browser/004-oauth_graph_witness-witness.json",
+      "sha256": "1ca76488bd65def15e36e223a4ab4a0ed84f70f1beec52cf91697c99fa50ff1f"
+    },
+    {
+      "path": "raw/oauth-browser/005-oauth_refresh_probe_diagnostic.json",
+      "sha256": "8c2f99731a168ef707122247b780f9a084fabcc633b5242fb1bc53fdf5357283"
+    },
+    {
+      "path": "evidence/oauth-browser/005-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "75c1d8cb332f06c6f1b14816c43fdea14d14d48aa9d17674ad51fd5fc4da3e98"
+    },
+    {
+      "path": "raw/oauth-browser/006-oauth_refresh_probe.json",
+      "sha256": "9473b9404f87c6e53f2fe7cd99a697b9af1fa7ddc3b8dc96b54e7ae12e1a0767"
+    },
+    {
+      "path": "evidence/oauth-browser/006-oauth_refresh_probe-witness.json",
+      "sha256": "01b1b257706f6100f6cc6a77b3d219293696a1e0023b1fad0cba106aa053042c"
+    },
+    {
+      "path": "raw/oauth-browser/007-oauth_refresh_probe_diagnostic.json",
+      "sha256": "a2ee282463a68e1989301b7f283712ff39318c663e35fd64ee0ff7808df9b8bb"
+    },
+    {
+      "path": "evidence/oauth-browser/007-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "589216db0fae32180ea902f92ea11e779eb21382e201f8e0d7bb4aaa3f098bad"
+    },
+    {
+      "path": "raw/oauth-browser/008-oauth_refresh_probe.json",
+      "sha256": "09a3814d00fe8dafd7eff558798d2770fd45389e527a4faaff1c2da37bb9e51a"
+    },
+    {
+      "path": "evidence/oauth-browser/008-oauth_refresh_probe-witness.json",
+      "sha256": "7f003e1c76a8375d95fea89e11e2048d98d1b8e778400ef56174b2f5b4cdffad"
+    },
+    {
+      "path": "raw/oauth-browser/009-oauth_refresh_probe_diagnostic.json",
+      "sha256": "676d5fea702c195f3640067aa46d77faa2284459fe78103d166085ebb55b1cd4"
+    },
+    {
+      "path": "evidence/oauth-browser/009-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "7c38a1a757714c44036ab597013fc48aa33fc3e20e538ffa78a7f4626e7ee0f2"
+    },
+    {
+      "path": "raw/oauth-browser/010-oauth_refresh_probe.json",
+      "sha256": "5efd86519135334752ca9f70fe97b87333f3d3ad73d2264954cbd3abc1e1eac6"
+    },
+    {
+      "path": "evidence/oauth-browser/010-oauth_refresh_probe-witness.json",
+      "sha256": "735e120e347035d0b51ab504d04f458e5893215d19570bee92b8bc939256d50f"
+    },
+    {
+      "path": "raw/oauth-browser/011-oauth_refresh_probe_diagnostic.json",
+      "sha256": "0079498a8e312317ce0685f282e39f4ee2ea0f37bdc8bec412db33ea2ad1c4c3"
+    },
+    {
+      "path": "evidence/oauth-browser/011-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "47b7f53c0971acb5943e0177a26a1a5576fc12b1e6516ded235ac6c13fa373f4"
+    },
+    {
+      "path": "raw/oauth-browser/012-oauth_refresh_probe.json",
+      "sha256": "12cc95057886fc96422bc70ec0f3d73fa700c3e5759f37b2ccf7e2f1703e1a6c"
+    },
+    {
+      "path": "evidence/oauth-browser/012-oauth_refresh_probe-witness.json",
+      "sha256": "3df563712f6609ea2c11295e741d8ef448afa0b5d0183ab081a8638a7d615be7"
+    },
+    {
+      "path": "raw/oauth-browser/013-oauth_refresh_probe_diagnostic.json",
+      "sha256": "1670dc483a5ee97f535fe4fff2ea113714ace1a70d836dfadf4c268138c2be76"
+    },
+    {
+      "path": "evidence/oauth-browser/013-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "5a00ce1ecdb3915db14092eeae5e5353d6e25e61c77aa01b715f06c6cf31e2cb"
+    },
+    {
+      "path": "raw/oauth-browser/014-oauth_refresh_probe.json",
+      "sha256": "c0f403885ae0853348575332957eb1ca4995800b3c64c8e7da2a45e639c00173"
+    },
+    {
+      "path": "evidence/oauth-browser/014-oauth_refresh_probe-witness.json",
+      "sha256": "ae8c20d667c395f09597862ecf63478ffe36ecc77ab5fdd047e2c7dd369d5c96"
+    },
+    {
+      "path": "raw/oauth-browser/015-oauth_refresh_probe_diagnostic.json",
+      "sha256": "48fdb2cd24b23e7816ef503408e0d41b25e520b9579a2583e05ab8313978f6c4"
+    },
+    {
+      "path": "evidence/oauth-browser/015-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "73eee4b986965a2a8fbd574d70e330406d95feff576f0e9c83fa6aaa3151a154"
+    },
+    {
+      "path": "raw/oauth-browser/016-oauth_refresh_probe.json",
+      "sha256": "933ae2779754789ab1e09e65c52ea470d53ef5ac3fab62746e38c44ce3d5ecdd"
+    },
+    {
+      "path": "evidence/oauth-browser/016-oauth_refresh_probe-witness.json",
+      "sha256": "44d542fbe6a117b887e2a1df1172a5dd91fbbbe32f3add92ef4f639cb1e2d182"
+    },
+    {
+      "path": "raw/oauth-browser/017-oauth_refresh_probe_diagnostic.json",
+      "sha256": "542b7b35dd3418f9734ecebe34f100c34bcd9acde36394acaadc9fb6e4da8fae"
+    },
+    {
+      "path": "evidence/oauth-browser/017-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "83cf6565301d3a3d23398d2e6bf8f9f4c9ce0e2d38e9b9b0d765b11996daed3a"
+    },
+    {
+      "path": "raw/oauth-browser/018-oauth_refresh_probe.json",
+      "sha256": "8b74db087850128587c2688bb240525581d1bab0810daa40079fcc92ca4e526c"
+    },
+    {
+      "path": "evidence/oauth-browser/018-oauth_refresh_probe-witness.json",
+      "sha256": "479994076ce66bd2ff88be5e90d027b1a7d67d2bbb546fac257cc479da5adb76"
+    },
+    {
+      "path": "raw/oauth-browser/019-oauth_refresh_probe_diagnostic.json",
+      "sha256": "7d0afaf2c229d8a571ae5d421112fa841c762929a1439b84159642dc65a590bb"
+    },
+    {
+      "path": "evidence/oauth-browser/019-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "839196309c92b8545a99d985c45c4f6f22e09222f63af30c0a6471fd76c093a5"
+    },
+    {
+      "path": "raw/oauth-browser/020-oauth_refresh_probe.json",
+      "sha256": "435385c3b787dd69c2d2568f7ade2de3c882b097bbf0fb6f709fcc7b9af9e9dc"
+    },
+    {
+      "path": "evidence/oauth-browser/020-oauth_refresh_probe-witness.json",
+      "sha256": "5c9f1917bb0d122213c01c47630771c49be386fac3ee6677d6ef07248024ce8a"
+    },
+    {
+      "path": "raw/oauth-browser/021-oauth_refresh_probe_diagnostic.json",
+      "sha256": "ac2f7ffa331b51084a9037ae0ecd3da9aacdb7bab442ffa2338d2fc5261faba2"
+    },
+    {
+      "path": "evidence/oauth-browser/021-oauth_refresh_probe_diagnostic-witness.json",
+      "sha256": "fdaff14e4d6b91b1d7d3fb494b80383ffbac6f133ae5462d75dda5284cb21dfb"
+    },
+    {
+      "path": "raw/oauth-browser/022-oauth_refresh_probe.json",
+      "sha256": "08e5cb382ad6d225b955065299447b04936af13362072a374c4d23f93251075e"
+    },
+    {
+      "path": "evidence/oauth-browser/022-oauth_refresh_probe-witness.json",
+      "sha256": "c8fcde57a5aa3d4c68390dce044bbf1f1f3726bd2a4b1913c9ee8208a3cf12f2"
+    },
+    {
+      "path": "raw/oauth-browser/023-oauth_lifecycle.json",
+      "sha256": "54bb24f01b38d3ba32187445fb154e6d036b9a7315fd0d159f976af1e6417680"
+    },
+    {
+      "path": "evidence/oauth-browser/023-oauth_lifecycle-witness.json",
+      "sha256": "afe9d723d0604cc0d5c6b4487cc8eec2ec5880f982f9ee9f5ccb68cf3849ebc2"
+    },
+    {
+      "path": "raw/oauth-browser/024-oauth_lifecycle.json",
+      "sha256": "b998eefdd1b3b766cc81ff2729e5c7aacc24219c215debb276e95ac0d75dea41"
+    },
+    {
+      "path": "evidence/oauth-browser/024-oauth_lifecycle-witness.json",
+      "sha256": "c7b5c64e21d2a7564c3f54bab03d7e817f999c8932d86005e3ebe9977fd9c454"
+    },
+    {
+      "path": "evidence/oauth-browser/summary.json",
+      "sha256": "cc9567a9aab15db6966b4d8dda7d0d94f6bc563fa8211140daba14ffdd83cb97"
+    }
+  ]
+}

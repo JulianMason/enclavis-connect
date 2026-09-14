@@ -1,0 +1,10 @@
+{
+  "schema": "C2RawTranscriptV1",
+  "producer": "c2-proof",
+  "run_id": "c2-live-r39",
+  "recorded_at": "2026-09-13T23:32:27.746Z",
+  "command": "record-oauth_graph_witness",
+  "exit_code": 0,
+  "stdout": "{\"provider\":\"Microsoft Graph\",\"connection_generation\":1,\"invocation\":\"succeeded\"}",
+  "stderr": ""
+}

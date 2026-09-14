@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptC2LegResult, adaptReconciliationEvidence, adaptOAuthLifecycleResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
+import { adaptAgentProtocolRecords, adaptAgentProtocolsEvidence, adaptArtifactLifecycleEvidence, adaptArtifactLifecycleRecords, adaptC2LegResult, adaptReconciliationEvidence, adaptOAuthLifecycleResult, adaptPiOpenCodeEvidence, adaptProtocolInventoryResult, adaptReconciliationResult, adaptRevisionOutageResult, adaptUpgradeResult } from "../../scripts/c2-live-adapters.mjs";
 import { protocolAgentRunnerCommand } from "../../scripts/c2-protocol-agent-leg.mjs";
 import { oauthLifecycleEnvironment, oauthLifecycleRunnerCommand, parseOAuthTerminalResult } from "../../scripts/c2-oauth-lifecycle-leg.mjs";
 import { artifactLifecycleEnvironment, artifactLifecycleRunnerCommand } from "../../scripts/c2-artifact-lifecycle-leg.mjs";
@@ -98,7 +98,7 @@ describe("C2-LIVE runner adapters", () => {
   it("wires the artifact leg to the real Pi browser smoke with isolated-run flags", () => {
     expect(artifactLifecycleRunnerCommand[0]).toBe(process.execPath);
     expect(artifactLifecycleRunnerCommand[1]).toMatch(/oauth-browser-lifecycle-smoke\.mjs$/);
-    expect(artifactLifecycleEnvironment({ C2_LIVE_PI: "0", C2_LIVE_PI_ARTIFACTS: "0", C2_LIVE_MODEL_NAME: "direct-model" })).toMatchObject({ C2_LIVE_PI: "1", C2_LIVE_PI_ARTIFACTS: "1", C2_LIVE_MODEL_NAME: "direct-model" });
+    expect(artifactLifecycleEnvironment({ C2_LIVE_EXTERNAL_OAUTH: "1", C2_LIVE_PI: "0", C2_LIVE_PI_ARTIFACTS: "0", C2_LIVE_OPENCODE: "1", C2_LIVE_OPENCODE_HUMAN: "1", C2_LIVE_MODEL_NAME: "direct-model" })).toMatchObject({ C2_LIVE_EXTERNAL_OAUTH: "0", C2_LIVE_EVIDENCE_SEGMENT: "artifact-lifecycle", C2_LIVE_PI: "1", C2_LIVE_PI_ARTIFACTS: "1", C2_LIVE_OPENCODE: "0", C2_LIVE_OPENCODE_HUMAN: "0", C2_LIVE_MODEL_NAME: "direct-model" });
   });
 
   it("wires both agent legs to one protocol journey and does not rerun it", () => {
@@ -166,7 +166,7 @@ describe("C2-LIVE runner adapters", () => {
     const { join } = await import("node:path");
     const root = await mkdtemp("/tmp/c2-adapter-"); const run = join(root, "adapter-test");
     await mkdir(join(run, "partial"), { recursive: true }); await mkdir(join(run, "evidence", "oauth"), { recursive: true }); await mkdir(join(run, "raw", "oauth"), { recursive: true });
-    const values = [{ agent: "Pi", action: "create", sha256: digest }, { agent: "Pi", action: "update", sha256: "b".repeat(64) }, { agent: "Pi", action: "show", sha256: "b".repeat(64), daemon_restarted: true }, { agent: "Pi", action: "delete", lifecycle_state: "tombstoned" }];
+    const values = [{ agent: "Pi", action: "create", sha256: digest, version: 1 }, { agent: "Pi", action: "update", sha256: "b".repeat(64), version: 2 }, { agent: "Pi", action: "show", sha256: "b".repeat(64), daemon_restarted: true }, { agent: "Pi", action: "delete", lifecycle_state: "tombstoned", tombstone_version: 3 }];
     const evidenceFiles: Array<{ path: string; sha256: string }> = [];
     const witnessPaths: string[] = [];
     for (const [index, value] of values.entries()) {
@@ -179,8 +179,14 @@ describe("C2-LIVE runner adapters", () => {
       witnessPaths.push(witnessPath);
       await writeFile(transcriptPath, transcriptText); await writeFile(witnessAbsolute, witnessText);
     }
-    await writeFile(join(run, "partial", "oauth.manifest.json"), JSON.stringify({ schema: "C2PartialRawEvidenceV1", run_id: "adapter-test", producer: "c2-proof", evidence_files: evidenceFiles, witness_paths: witnessPaths }));
+    await writeFile(join(run, "partial", "oauth.manifest.json"), JSON.stringify({ schema: "C2PartialRawEvidenceV1", run_id: "adapter-test", producer: "c2-proof", runner_status: "pass", evidence_files: evidenceFiles, witness_paths: witnessPaths }));
     expect(adaptArtifactLifecycleEvidence({ rawEvidenceRoot: root, runId: "adapter-test" })).toMatchObject({ status: "pass", fact: { first_sha256: digest, second_sha256: "b".repeat(64), daemon_restarted_before_replay: true } });
+  });
+
+  it("rejects an artifact lifecycle with mismatched replay bytes", () => {
+    const values = [{ agent: "Pi", action: "create", sha256: digest, version: 1 }, { agent: "Pi", action: "update", sha256: "b".repeat(64), version: 2 }, { agent: "Pi", action: "show", sha256: "c".repeat(64), daemon_restarted: true }, { agent: "Pi", action: "delete", lifecycle_state: "tombstoned", tombstone_version: 3 }];
+    const rows = values.map((value, index) => ({ value, witness: { source: "agent", transcript_path: `raw/recovery/${index}.json` }, transcript: { exit_code: 0 }, segment: "recovery", runner_status: "pass" }));
+    expect(adaptArtifactLifecycleRecords(rows)).toMatchObject({ status: "blocked" });
   });
 
   it("promotes agent canaries and protocol journeys only from the shared raw manifest", async () => {
@@ -194,9 +200,10 @@ describe("C2-LIVE runner adapters", () => {
     for (const agent of ["Pi", "OpenCode"]) {
       records.push({ leg: "pi_opencode", source: "desktop", command: `Desktop attached ${agent}`, value: { agent, model_canary: true, tool_canary: true, terminal: "ready", version: "1", executable_sha256: agent === "Pi" ? digest : "b".repeat(64) } });
       records.push({ leg: "pi_opencode", source: "agent", command: `${agent} completed canaries`, value: { agent, model_exchange: true, tool_invocation: true, version: "1", executable_sha256: agent === "Pi" ? digest : "b".repeat(64) } });
+      records.push({ leg: "pi_opencode", source: "agent", command: `${agent} identity`, value: { agent, command_kind: "agent_identity", observed: true, version: "1", executable_sha256: agent === "Pi" ? digest : "b".repeat(64) } });
     }
     records.push({ leg: "reconciliation", source: "upstream", command: "reconciled source inventory", value: { source_operation_count: 3300, reconciled_operation_count: 3300, unclassified_operation_count: 0, silently_dropped_operation_count: 0, source_sha256: digest } });
-    for (const protocol of ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"]) for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) records.push({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${protocol}`, value: { protocol, tool, tool_called: true, status_completed: tool === "enclavis_connect_invoke" } });
+    for (const protocol of ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"]) for (const tool of ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"]) records.push({ leg: "agent_protocols", source: "agent", command: `Pi ${tool} against ${protocol}`, value: { protocol, tool } });
     for (const [index, record] of records.entries()) {
       const raw = `raw/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}.json`; const witnessPath = `evidence/protocol-integration/${String(index).padStart(3, "0")}-${record.leg}-witness.json`;
       const transcript = { schema: "C2RawTranscriptV1", producer: "c2-proof", run_id: "agent-test", recorded_at: "2026-01-01T00:00:00.000Z", command: `record-${record.leg}`, exit_code: 0, stdout: JSON.stringify(record.value), stderr: "" };
@@ -207,8 +214,23 @@ describe("C2-LIVE runner adapters", () => {
     await writeFile(join(run, "partial", "protocol-integration.manifest.json"), JSON.stringify({ schema: "C2PartialRawEvidenceV1", run_id: "agent-test", producer: "c2-proof", evidence_files: evidenceFiles, witness_paths: witnessPaths }));
     expect(adaptPiOpenCodeEvidence({ status: "pass", agents: [{ name: "pi", version: "1", executable_sha256: digest }, { name: "opencode", version: "1", executable_sha256: "b".repeat(64) }] }, { rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { agents: [{ name: "pi", version: "1", executable_sha256: digest }, { name: "opencode", version: "1", executable_sha256: "b".repeat(64) }] } });
     expect(adaptReconciliationEvidence({ rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { source_operation_count: 3300, source_sha256: digest } });
+    expect(adaptC2LegResult("reconciliation", { status: "pass" }, { rawEvidenceRoot: root, runId: "agent-test" })).toMatchObject({ status: "pass", fact: { source_operation_count: 3300, source_sha256: digest } });
     const protocolResult = adaptAgentProtocolsEvidence({ rawEvidenceRoot: root, runId: "agent-test" });
     expect(protocolResult).toMatchObject({ status: "pass" });
     expect(protocolResult.fact?.protocols).toEqual(expect.arrayContaining([expect.objectContaining({ protocol: "mcp", search: true, describe: true, invoke: true }), expect.objectContaining({ protocol: "openapi", search: true, describe: true, invoke: true })]));
+  });
+
+  it("rejects missing, duplicate, or nonzero agent protocol records", () => {
+    const protocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
+    const tools = ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"];
+    const rows = protocols.flatMap((protocol) => tools.map((tool, index) => ({
+      value: { protocol, tool },
+      witness: { source: "agent", transcript_path: `raw/${protocol}-${index}.json` },
+      transcript: { exit_code: 0 },
+    })));
+    expect(adaptAgentProtocolRecords(rows)).toMatchObject({ status: "pass" });
+    expect(adaptAgentProtocolRecords(rows.slice(1))).toMatchObject({ status: "blocked" });
+    expect(adaptAgentProtocolRecords([...rows, rows[0]])).toMatchObject({ status: "blocked" });
+    expect(adaptAgentProtocolRecords(rows.map((row, index) => index === 0 ? { ...row, transcript: { exit_code: 1 } } : row))).toMatchObject({ status: "blocked" });
   });
 });

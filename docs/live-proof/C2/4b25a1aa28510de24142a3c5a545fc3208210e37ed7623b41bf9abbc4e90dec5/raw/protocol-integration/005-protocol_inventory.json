@@ -1,0 +1,10 @@
+{
+  "schema": "C2RawTranscriptV1",
+  "producer": "c2-proof",
+  "run_id": "c2-live-r39",
+  "recorded_at": "2026-09-13T23:29:30.812Z",
+  "command": "record-protocol_inventory",
+  "exit_code": 0,
+  "stdout": "{\"protocol\":\"discovery\",\"source_sha256\":\"3c81f4188355a3efc11c87ef969eddd967da9f79df0c54b7a762590fb98394bb\",\"operation_count\":1011}",
+  "stderr": ""
+}

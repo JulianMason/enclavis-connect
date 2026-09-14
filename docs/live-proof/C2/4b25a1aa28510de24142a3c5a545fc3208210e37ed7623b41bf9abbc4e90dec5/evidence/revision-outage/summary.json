@@ -1,0 +1,21 @@
+{
+  "schema": "C2PartialJourneySummaryV1",
+  "run_id": "c2-live-r39",
+  "runner_status": "pass",
+  "started_at": "2026-09-14T01:25:04.849Z",
+  "finished_at": "2026-09-14T01:25:21.678Z",
+  "summary": {
+    "schema": "RevisionOutageBrowserSmokeV1",
+    "status": "pass",
+    "browser": "Chrome CDP",
+    "initial_operation_count": 51,
+    "changed_operation_count": 1,
+    "original_revision": 2,
+    "changed_revision": 3,
+    "stale_cursor_rejected": true,
+    "stale_invocation_rejected": true,
+    "network_interrupted": true,
+    "source_unavailable": true,
+    "last_complete_revision_retained": true
+  }
+}

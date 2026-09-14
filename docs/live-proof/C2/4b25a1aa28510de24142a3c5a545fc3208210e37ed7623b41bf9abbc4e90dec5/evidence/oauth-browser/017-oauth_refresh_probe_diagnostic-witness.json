@@ -1,0 +1,9 @@
+{
+  "schema": "C2RawWitnessV1",
+  "leg": "oauth_refresh_probe_diagnostic",
+  "run_id": "c2-live-r39",
+  "source": "agent",
+  "observed_at": "2026-09-14T00:52:55.359Z",
+  "transcript_path": "raw/oauth-browser/017-oauth_refresh_probe_diagnostic.json",
+  "transcript_sha256": "542b7b35dd3418f9734ecebe34f100c34bcd9acde36394acaadc9fb6e4da8fae"
+}

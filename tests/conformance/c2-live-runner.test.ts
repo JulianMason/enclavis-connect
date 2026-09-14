@@ -44,6 +44,84 @@ describe("C2-LIVE journey orchestrator", () => {
     expect(calls[0]?.env).toMatchObject({ C2_LIVE_RUN_ID: "runner-test", C2_LIVE_C1_PROOF_ROOT: "/tmp/c1-proof", C2_LIVE_C2_ARTIFACT_ROOT: "/tmp/c2-artifacts", C2_LIVE_EVIDENCE_DIR: "/tmp/c2-raw" });
   });
 
+  it("resumes after the failed leg and preserves earlier passed legs", async () => {
+    const calls: string[] = [];
+    const records: Array<{ name: string; retry?: boolean }> = [];
+    const legs = Object.fromEntries(["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation", "agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"].map((name) => [name, { status: ["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle"].includes(name) ? "passed" : name === "reconciliation" ? "failed" : "pending" }]));
+    const resumedState = { ...state, legs };
+    const commands = Object.fromEntries(Object.keys(legs).slice(1).map((leg) => [leg, [leg]]));
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw", commands, resume: true,
+      resumeRun: () => resumedState,
+      record: (entry) => { records.push(entry); return resumedState; },
+      execute: async ({ leg }) => { calls.push(leg); return { status: "pass", fact: { observed: true } }; },
+    });
+    expect(result).toEqual({ status: "pass", runId: "runner-test" });
+    expect(calls).toEqual(["reconciliation", "agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"]);
+    expect(records.map(({ name, retry }) => [name, retry])).toEqual([["reconciliation", true], ["agent_protocols", false], ["revision_outage", false], ["pi_opencode", false], ["artifact_lifecycle", false]]);
+  });
+
+  it("refuses to resume an effectful OAuth failure", async () => {
+    const legs = Object.fromEntries(["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation", "agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"].map((name) => [name, { status: ["preflight", "upgrade", "protocol_inventory"].includes(name) ? "passed" : name === "oauth_lifecycle" ? "failed" : "pending" }]));
+    await expect(runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw", commands: { oauth_lifecycle: ["oauth"] }, resume: true,
+      resumeRun: () => ({ ...state, legs }), record: () => state, execute: async () => ({ status: "pass", fact: {} }),
+    })).resolves.toEqual({ status: "failed", runId: "runner-test", reason: "RUNNER_BOUNDARY_FAILURE" });
+  });
+
+  it("resumes a blocked post-hoc agent protocol adapter without replaying prior live legs", async () => {
+    const calls: string[] = [];
+    const records: Array<{ name: string; retry?: boolean }> = [];
+    const legs = Object.fromEntries(["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation", "agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"].map((name) => [name, { status: ["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation"].includes(name) ? "passed" : name === "agent_protocols" ? "blocked" : "pending" }]));
+    const commands = Object.fromEntries(Object.keys(legs).slice(1).map((leg) => [leg, [leg]]));
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw", commands, resume: true,
+      resumeRun: () => ({ ...state, legs }), record: (entry) => { records.push(entry); return state; }, execute: async ({ leg }) => { calls.push(leg); return { status: "pass", fact: {} }; },
+    });
+    expect(result).toEqual({ status: "pass", runId: "runner-test" });
+    expect(calls).toEqual(["agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"]);
+    expect(records[0]).toMatchObject({ name: "agent_protocols", retry: true });
+  });
+
+  it("resumes a blocked post-hoc Pi/OpenCode adapter without replaying either agent", async () => {
+    const calls: string[] = [];
+    const records: Array<{ name: string; retry?: boolean }> = [];
+    const legs = Object.fromEntries(["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation", "agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"].map((name) => [name, { status: ["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation", "agent_protocols", "revision_outage"].includes(name) ? "passed" : name === "pi_opencode" ? "blocked" : "pending" }]));
+    const commands = { pi_opencode: ["pi-evidence"], artifact_lifecycle: ["artifact"] };
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw", commands, resume: true,
+      resumeRun: () => ({ ...state, legs }), record: (entry) => { records.push(entry); return state; }, execute: async ({ leg }) => { calls.push(leg); return { status: "pass", fact: {} }; },
+    });
+    expect(result).toEqual({ status: "pass", runId: "runner-test" });
+    expect(calls).toEqual(["pi_opencode", "artifact_lifecycle"]);
+    expect(records[0]).toMatchObject({ name: "pi_opencode", retry: true });
+  });
+
+  it("permits one explicitly verified artifact pre-dispatch recovery", async () => {
+    const records: Array<{ name: string; retry?: boolean; recoveryClass?: string }> = [];
+    const legs = Object.fromEntries(["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation", "agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"].map((name) => [name, { status: name === "artifact_lifecycle" ? "failed" : "passed" }]));
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw", commands: { artifact_lifecycle: ["artifact"] }, resume: true, artifactPreDispatchRecovery: true,
+      resumeRun: (input) => { expect(input).toMatchObject({ artifactPreDispatchRecovery: true, rawEvidenceRoot: "/tmp/c2-raw" }); return { ...state, legs, recovery: { artifact_lifecycle: { class: "EVIDENCE_SEGMENT_COLLISION_PRE_DISPATCH" } } }; },
+      record: (entry) => { records.push(entry); return state; }, execute: async () => ({ status: "pass", fact: {} }),
+    });
+    expect(result).toEqual({ status: "pass", runId: "runner-test" });
+    expect(records).toEqual([expect.objectContaining({ name: "artifact_lifecycle", retry: true, recoveryClass: "EVIDENCE_SEGMENT_COLLISION_PRE_DISPATCH" })]);
+  });
+
+  it("records a prevalidated sealed artifact recovery without executing the live smoke", async () => {
+    const records: Array<{ name: string; retry?: boolean; recoveryClass?: string }> = [];
+    const legs = Object.fromEntries(["preflight", "upgrade", "protocol_inventory", "oauth_lifecycle", "reconciliation", "agent_protocols", "revision_outage", "pi_opencode", "artifact_lifecycle"].map((name) => [name, { status: name === "artifact_lifecycle" ? "failed" : "passed" }]));
+    let executeCount = 0;
+    const result = await runC2Live({
+      stateRoot: "/tmp/c2-state", runId: "runner-test", c1ProofRoot: "/tmp/c1-proof", c1ArtifactRoot: "/tmp/c1-artifacts", c2InventoryPath: "/tmp/c2-inventory.json", c2ArtifactRoot: "/tmp/c2-artifacts", rawEvidenceRoot: "/tmp/c2-raw", commands: { artifact_lifecycle: ["evidence-only"] }, resume: true, artifactEvidenceRecovery: true,
+      resumeRun: () => ({ ...state, legs, recovery: { artifact_lifecycle: { class: "SEALED_ARTIFACT_LIFECYCLE_RECOVERY", fact: { tombstoned: true } } } }), record: (entry) => { records.push(entry); return state; }, execute: async () => { executeCount += 1; return { status: "pass", fact: {} }; },
+    });
+    expect(result).toEqual({ status: "pass", runId: "runner-test" });
+    expect(executeCount).toBe(0);
+    expect(records).toEqual([expect.objectContaining({ name: "artifact_lifecycle", retry: true, recoveryClass: "SEALED_ARTIFACT_LIFECYCLE_RECOVERY" })]);
+  });
+
   it("records a real wrapped raw runner observation through the default CLI executor", async () => {
     const legs: string[] = [];
     const raw = JSON.stringify({ status: "pass", c2_live_claim: true, journey: { from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, source_commit: state.commit_sha, c1_artifact_set_sha256: state.predecessor_artifact_set_sha256, c2_artifact_set_sha256: state.artifact_set_sha256 } });

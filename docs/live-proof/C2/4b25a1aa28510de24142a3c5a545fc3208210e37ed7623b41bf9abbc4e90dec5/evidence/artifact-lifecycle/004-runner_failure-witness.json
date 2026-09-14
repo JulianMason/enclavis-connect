@@ -1,0 +1,9 @@
+{
+  "schema": "C2RawWitnessV1",
+  "leg": "runner_failure",
+  "run_id": "c2-live-r39",
+  "source": "system",
+  "observed_at": "2026-09-14T01:35:00.140Z",
+  "transcript_path": "raw/artifact-lifecycle/004-runner_failure.json",
+  "transcript_sha256": "f0e77dfd7b227cab1f4e41a05e157caec290cffec2c3ce7a50566c9025c2e3b3"
+}

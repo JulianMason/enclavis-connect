@@ -1,0 +1,10 @@
+{
+  "schema": "C2RawTranscriptV1",
+  "producer": "c2-proof",
+  "run_id": "c2-live-r39",
+  "recorded_at": "2026-09-14T01:25:20.506Z",
+  "command": "record-revision_outage",
+  "exit_code": 0,
+  "stdout": "{\"initial_operation_count\":51,\"changed_operation_count\":1,\"original_revision\":2,\"changed_revision\":3,\"stale_cursor_rejected\":true,\"stale_invocation_rejected\":true}",
+  "stderr": ""
+}

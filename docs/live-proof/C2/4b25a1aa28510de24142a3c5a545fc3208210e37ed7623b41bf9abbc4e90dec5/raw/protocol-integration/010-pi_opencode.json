@@ -1,0 +1,10 @@
+{
+  "schema": "C2RawTranscriptV1",
+  "producer": "c2-proof",
+  "run_id": "c2-live-r39",
+  "recorded_at": "2026-09-13T23:29:59.834Z",
+  "command": "record-pi_opencode",
+  "exit_code": 0,
+  "stdout": "{\"agent\":\"OpenCode\",\"canaries\":[],\"model_canary\":true,\"tool_canary\":true,\"executable_sha256\":\"9598c27bda0e2d88ce4db5f853e25504c20ac6152e10205785a1cf8f45559952\"}",
+  "stderr": ""
+}

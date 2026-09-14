@@ -209,7 +209,7 @@ const localModelKey = localModelKeyPath === undefined
   : readFileSync(localModelKeyPath, "utf8").trim();
 if (localModelKey !== undefined && localModelKey.length === 0) throw new Error("C2_LIVE_MODEL_KEY_FILE is empty");
 const rawEvidenceOptions = { root: process.env.C2_LIVE_EVIDENCE_DIR };
-if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = "oauth-browser"; }
+if (process.env.C2_LIVE_RUN_ID !== undefined) { rawEvidenceOptions.runId = process.env.C2_LIVE_RUN_ID; rawEvidenceOptions.segment = process.env.C2_LIVE_EVIDENCE_SEGMENT ?? "oauth-browser"; }
 evidence = process.env.C2_LIVE_EVIDENCE_DIR === undefined ? undefined : openC2RawEvidence(rawEvidenceOptions);
 const digestFile = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 const inventoryDigest = (value) => createHash("sha256").update(JSON.stringify({ schema: value.schema, platform: value.platform, source_commit: value.source_commit, release_status: value.release_status, signing: value.signing, notarization: value.notarization, resource_profile_sha256: value.resource_profile_sha256, artifacts: value.artifacts, app_executable_sha256: value.app_executable_sha256, daemon_sidecar_sha256: value.daemon_sidecar_sha256, conductor_runtime_sha256: value.conductor_runtime_sha256, conductor_manifest_sha256: value.conductor_manifest_sha256, ui_build_sha256: value.ui_build_sha256, sizes: value.sizes })).digest("hex");
@@ -840,7 +840,8 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     // the same before it goes on to exercise the visible disconnect.
     const artifactRestartTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
     liveStage = "public_ui_ready";
-    await navigateAndObserve(observer, `${artifactRestartTicket.origin}/#ticket=${artifactRestartTicket.ticket}`, ["Connect a tool source"], scope);
+    await navigateAndObserve(observer, `${artifactRestartTicket.origin}/#ticket=${artifactRestartTicket.ticket}`, ["One local connection point."], scope);
+    await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
     await eventually(sourceDirectoryReady, "restarted public application did not finish initializing after Pi artifact replay");
     const showTranscript = await piArtifactCommand("enclavis_connect_artifact_show", `Use exactly one tool now: enclavis_connect_artifact_show with artifactId ${JSON.stringify(current.artifact_id)}. Do not use another tool. After it succeeds, reply only with the artifact ID.`);
     assertPiArtifactTool(showTranscript, "enclavis_connect_artifact_show");

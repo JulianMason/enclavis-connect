@@ -1,0 +1,56 @@
+{
+  "schema": "C2LegObservationV1",
+  "leg": "protocol_inventory",
+  "run_id": "c2-live-r39",
+  "sources": [
+    {
+      "protocol": "mcp",
+      "surface": "desktop",
+      "identity": "pinned-source",
+      "source_sha256": "f4ef6113ee2cae454187150181238be5dcf2a3ab28c49659b58f9d6f810ef3d9",
+      "operation_count": 6
+    },
+    {
+      "protocol": "openapi",
+      "surface": "desktop",
+      "identity": "pinned-source",
+      "source_sha256": "4340ac8202faa2cfe78eee40e0ff38fd08375ed6ed8507bfc43f720f0ee6df95",
+      "operation_count": 1229
+    },
+    {
+      "protocol": "openapi31",
+      "surface": "desktop",
+      "identity": "pinned-source",
+      "source_sha256": "37fbb0b8aedb1c722067177594e7c3646966cfc726f7afa5592532c1c9076fd3",
+      "operation_count": 1229
+    },
+    {
+      "protocol": "graphql",
+      "surface": "desktop",
+      "identity": "pinned-source",
+      "source_sha256": "d8d486d100c24abe1a9b0959ab0e593a4c563d31dd2c190ce6d4b570ca372f73",
+      "operation_count": 6
+    },
+    {
+      "protocol": "discovery",
+      "surface": "desktop",
+      "identity": "pinned-source",
+      "source_sha256": "ffed0ce2b5690e9f2c64990b211b084e365133b3fe670bb64c67515f791d4e61",
+      "operation_count": 2
+    },
+    {
+      "protocol": "website",
+      "surface": "desktop",
+      "identity": "pinned-source",
+      "source_sha256": "ff67a9d764d6a2367a187734e697f6a53217db9a21c101d410a113ca871a299d",
+      "operation_count": 1
+    },
+    {
+      "protocol": "custom",
+      "surface": "desktop",
+      "identity": "pinned-source",
+      "source_sha256": "703e7c90733eb9a374ab6445126443bf286c411fc0861a91c455e7cd893b2bfd",
+      "operation_count": 1
+    }
+  ]
+}

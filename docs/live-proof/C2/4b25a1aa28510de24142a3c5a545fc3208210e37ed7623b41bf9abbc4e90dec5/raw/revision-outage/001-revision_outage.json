@@ -1,0 +1,10 @@
+{
+  "schema": "C2RawTranscriptV1",
+  "producer": "c2-proof",
+  "run_id": "c2-live-r39",
+  "recorded_at": "2026-09-14T01:25:21.677Z",
+  "command": "record-revision_outage",
+  "exit_code": 0,
+  "stdout": "{\"network_interrupted\":true,\"source_unavailable\":true,\"last_complete_revision_retained\":true}",
+  "stderr": ""
+}

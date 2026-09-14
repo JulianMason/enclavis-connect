@@ -221,7 +221,7 @@ const waitForStopped = async ({ socket, cli, environment }) => {
   throw new Error("C1 daemon remained reachable after its owned stop");
 };
 
-export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2ArtifactRoot, c2InventoryPath, validatePreflight } = {}) => {
+export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2ArtifactRoot, c2InventoryPath, validatePreflight, observePhase } = {}) => {
   assert(process.platform === "darwin", "requires macOS Desktop packaging");
   for (const [value, label] of [[c1ArtifactRoot, "--c1-artifact-root"], [c1InventoryPath, "--c1-inventory"], [c2ArtifactRoot, "--c2-artifact-root"], [c2InventoryPath, "--c2-inventory"]]) assert(string(value) && value.startsWith("/"), `requires an absolute ${label}`);
   const c1Inventory = readInventory(c1InventoryPath); const c2Inventory = readInventory(c2InventoryPath);
@@ -261,6 +261,7 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
     const c1 = await start(releases.c1, "c1");
     assert(c1.status.database?.owner === "connectd", "C1 did not own the fresh durable state");
     const c1State = await reproduceC1State({ socket });
+    if (observePhase !== undefined) await observePhase({ live_stage: "c1_reproduced", from_c1_artifact: true, surface: "desktop", seeded_development_data: false, commit_sha: releases.c2.source_commit, predecessor_artifact_set_sha256: releases.c1.artifact_set_sha256, artifact_set_sha256: releases.c2.artifact_set_sha256 });
     await waitForStopped({ socket, cli: c1.installed.cli, environment });
     await runOwnedCommand(c1.installed.cli, ["uninstall", "--preserve"], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"], timeoutMs: 20_000, label: "C1 remove its owned launch service while preserving state" });
     await terminateOwnedChild(desktopProcess, { label: "C1 packaged Desktop", gracefulMs: 2_000, hardMs: 2_000 }); desktopProcess = undefined;
@@ -268,6 +269,7 @@ export const runPackagedUpgrade = async ({ c1ArtifactRoot, c1InventoryPath, c2Ar
     const c2 = await start(releases.c2, "c2");
     assert(c2.status.database?.owner === "connectd", "C2 did not reopen the C1 durable state");
     const observation = await verifyRetainedC1State({ socket, expected: c1State });
+    if (observePhase !== undefined) await observePhase({ live_stage: "c2_retained", to_c2_artifact: true, surface: "desktop", seeded_development_data: false, commit_sha: releases.c2.source_commit, predecessor_artifact_set_sha256: releases.c1.artifact_set_sha256, artifact_set_sha256: releases.c2.artifact_set_sha256 });
     return { status: "pass", c2_live_claim: true, journey: { ...observation, c1_state_reproduced: c1State, from_c1_artifact: true, to_c2_artifact: true, surface: "desktop", seeded_development_data: false, source_commit: releases.c2.source_commit, c1_artifact_set_sha256: releases.c1.artifact_set_sha256, c2_artifact_set_sha256: releases.c2.artifact_set_sha256, durable_state_reopened: true } };
   } finally {
     if (activeSidecar !== undefined) await runOwnedCommand(activeSidecar, ["lifecycle", "uninstall", "--remove"], { cwd: staging, env: environment, stdio: "ignore", timeoutMs: 20_000, label: "C2 remove its owned launch service and disposable state" }).catch(() => undefined);

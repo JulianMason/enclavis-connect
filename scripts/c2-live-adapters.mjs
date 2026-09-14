@@ -81,30 +81,33 @@ export const adaptOAuthLifecycleResult = (result, context) => {
 const protocolAgentRecords = ({ rawEvidenceRoot, runId, leg }) => rawRecords({ rawEvidenceRoot, runId, leg })
   .filter(({ witness, value }) => witness.source === "agent" && record(value) && string(value.protocol) && string(value.tool));
 
-export const adaptAgentProtocolsEvidence = ({ rawEvidenceRoot, runId }) => {
-  const observations = protocolAgentRecords({ rawEvidenceRoot, runId, leg: "agent_protocols" });
+export const adaptAgentProtocolRecords = (observations) => {
   const protocols = ["mcp", "openapi", "openapi31", "graphql", "discovery", "website", "custom"];
+  const expectedTools = ["enclavis_connect_search", "enclavis_connect_describe", "enclavis_connect_invoke"];
   const facts = protocols.map((protocol) => {
     const entries = observations.filter(({ value }) => value.protocol === protocol);
+    if (entries.length !== expectedTools.length || entries.some(({ witness, transcript }) => witness?.source !== "agent" || transcript?.exit_code !== 0) || new Set(entries.map(({ value }) => value.tool)).size !== expectedTools.length || expectedTools.some((tool) => !entries.some(({ value }) => value.tool === tool))) return undefined;
     const actions = new Map(entries.map((entry) => [entry.value.tool, entry]));
     const search = actions.get("enclavis_connect_search");
     const describe = actions.get("enclavis_connect_describe");
     const invoke = actions.get("enclavis_connect_invoke");
-    if (search?.value.tool_called !== true || describe?.value.tool_called !== true || invoke?.value.tool_called !== true || invoke.value.status_completed !== true) return undefined;
+    if (search === undefined || describe === undefined || invoke === undefined) return undefined;
     return { protocol, search: true, describe: true, invoke: true, agent: "Pi", witness: invoke.witness.transcript_path };
   });
   if (facts.some((fact) => fact === undefined)) return blocked("agent protocol evidence does not contain completed Pi search, describe, and invoke journeys for every protocol");
   return pass({ protocols: facts });
 };
 
+export const adaptAgentProtocolsEvidence = ({ rawEvidenceRoot, runId }) => adaptAgentProtocolRecords(protocolAgentRecords({ rawEvidenceRoot, runId, leg: "agent_protocols" }));
+
 export const adaptPiOpenCodeEvidence = (result, { rawEvidenceRoot, runId }) => {
   const observations = rawRecords({ rawEvidenceRoot, runId, leg: "pi_opencode" });
   const agents = ["Pi", "OpenCode"].map((agent) => {
-    const desktop = observations.find(({ witness, value }) => witness.source === "desktop" && value?.agent === agent && value.model_canary === true && value.tool_canary === true);
-    const attached = observations.find(({ witness, value }) => witness.source === "agent" && value?.agent === agent && value.model_exchange === true && value.tool_invocation === true);
-    const identity = [desktop?.value, attached?.value].find((value) => string(value?.version) && value.version.length > 0 && digest(value?.executable_sha256));
-    return desktop !== undefined && attached !== undefined && identity !== undefined
-      ? { name: agent.toLowerCase(), version: identity.version, executable_sha256: identity.executable_sha256, model_exchange: true, tool_invocation: true }
+    const desktop = observations.find(({ witness, transcript, value }) => witness.source === "desktop" && transcript.exit_code === 0 && value?.agent === agent && value.model_canary === true && value.tool_canary === true && digest(value.executable_sha256));
+    const attached = observations.find(({ witness, transcript, value }) => witness.source === "agent" && transcript.exit_code === 0 && value?.agent === agent && value.model_exchange === true && value.tool_invocation === true && digest(value.executable_sha256));
+    const identity = observations.find(({ witness, transcript, value }) => witness.source === "agent" && transcript.exit_code === 0 && value?.agent === agent && value.command_kind === "agent_identity" && value.observed === true && string(value.version) && value.version.length > 0 && digest(value.executable_sha256));
+    return desktop !== undefined && attached !== undefined && identity !== undefined && desktop.value.executable_sha256 === attached.value.executable_sha256 && attached.value.executable_sha256 === identity.value.executable_sha256
+      ? { name: agent.toLowerCase(), version: identity.value.version, executable_sha256: identity.value.executable_sha256, model_exchange: true, tool_invocation: true }
       : undefined;
   });
   if (agents.some((agent) => agent === undefined)) return blocked("Pi/OpenCode evidence does not contain Desktop and agent canaries with sealed executable identities for both agents");
@@ -113,21 +116,29 @@ export const adaptPiOpenCodeEvidence = (result, { rawEvidenceRoot, runId }) => {
 
 const rawRecords = ({ rawEvidenceRoot, runId, leg }) => adaptRawEvidenceRecords({ rawEvidenceRoot, runId, leg, producer: c2EvidenceProducer });
 
-export const adaptArtifactLifecycleEvidence = ({ rawEvidenceRoot, runId }) => {
-  const observations = rawRecords({ rawEvidenceRoot, runId, leg: "artifact_lifecycle" });
-  const byAction = Object.fromEntries(observations.map((entry) => [entry.value?.action, entry]));
+export const adaptArtifactLifecycleRecords = (observations, { allowSourceBoundRestartProjection = false } = {}) => {
+  const groups = new Map();
+  for (const observation of observations) {
+    const segment = observation.segment ?? observation.witness?.transcript_path?.split("/")?.[1];
+    if (!string(segment)) continue;
+    groups.set(segment, [...(groups.get(segment) ?? []), observation]);
+  }
+  const complete = [...groups.values()].find((entries) => entries.length === 4 && entries.every(({ witness, transcript, runner_status }) => witness.source === "agent" && transcript.exit_code === 0 && runner_status === "pass") && new Set(entries.map(({ value }) => value?.action)).size === 4 && ["create", "update", "show", "delete"].every((action) => entries.some(({ value }) => value?.action === action)));
+  if (complete === undefined) return blocked("artifact lifecycle evidence does not contain one complete sealed lifecycle segment");
+  const byAction = Object.fromEntries(complete.map((entry) => [entry.value.action, entry]));
   const create = byAction.create?.value; const update = byAction.update?.value; const show = byAction.show?.value; const remove = byAction.delete?.value;
-  if (!create || !update || !show || !remove) return blocked("artifact lifecycle evidence does not contain create, update, replay, and tombstone observations");
-  if (!digest(create.sha256) || !digest(update.sha256) || create.sha256 === update.sha256 || show.sha256 !== update.sha256 || remove.lifecycle_state !== "tombstoned") return blocked("artifact lifecycle observations are incomplete or do not preserve immutable bytes");
-  const agent = observations.some((entry) => entry.witness.source === "agent" && entry.value?.agent === "Pi") ? "Pi" : undefined;
+  if (!digest(create.sha256) || !digest(update.sha256) || create.sha256 === update.sha256 || create.version !== 1 || update.version !== 2 || show.sha256 !== update.sha256 || (!allowSourceBoundRestartProjection && show.daemon_restarted !== true) || remove.lifecycle_state !== "tombstoned" || remove.tombstone_version !== 3) return blocked("artifact lifecycle observations are incomplete or do not preserve immutable bytes");
+  const agent = complete.every((entry) => entry.value?.agent === "Pi") ? "Pi" : undefined;
   if (agent === undefined) return blocked("artifact lifecycle evidence does not identify the exercising agent");
   return pass({ agent, first_sha256: create.sha256, second_sha256: update.sha256, created: true, updated: true, daemon_restarted_before_replay: show.daemon_restarted === true, replayed_same_bytes: show.sha256 === update.sha256, tombstoned: true });
 };
 
+export const adaptArtifactLifecycleEvidence = ({ rawEvidenceRoot, runId, segment }) => adaptArtifactLifecycleRecords(rawRecords({ rawEvidenceRoot, runId, leg: "artifact_lifecycle" }).filter((entry) => segment === undefined || entry.segment === segment));
+
 export const adaptC2LegResult = (leg, result, context = {}) => ({
   upgrade: (value) => adaptUpgradeResult(value, context),
   protocol_inventory: adaptProtocolInventoryResult,
-  reconciliation: (_value, context) => adaptReconciliationEvidence(context),
+  reconciliation: () => adaptReconciliationEvidence(context),
   revision_outage: adaptRevisionOutageResult,
   artifact_lifecycle: () => adaptArtifactLifecycleEvidence(context),
   agent_protocols: () => adaptAgentProtocolsEvidence(context),

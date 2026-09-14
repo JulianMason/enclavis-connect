@@ -1,0 +1,12 @@
+{
+  "schema": "C2PartialJourneySummaryV1",
+  "run_id": "c2-live-r39",
+  "runner_status": "pass",
+  "started_at": "2026-09-14T01:50:00.737Z",
+  "finished_at": "2026-09-14T01:50:00.739Z",
+  "summary": {
+    "status": "pass",
+    "from_c1_artifact": true,
+    "to_c2_artifact": true
+  }
+}

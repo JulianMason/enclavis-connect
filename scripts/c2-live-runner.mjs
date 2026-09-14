@@ -8,9 +8,9 @@
  * process, then records only the fact it actually returned.
  */
 import { rootSettlementBudget, childSettlementBudget, createLifecycleScope, runOwnedCommand, settlementHealthy } from "./bounded-io.mjs";
-import { admitC2LiveRun } from "./c2-live.mjs";
+import { admitC2LiveRun, resumeC2LiveRun } from "./c2-live.mjs";
 import { c2Legs } from "./validate-live-proof-c2.mjs";
-import { recordC2Leg } from "./c2-live-state.mjs";
+import { isC2EvidenceOnlyRetry, recordC2Leg } from "./c2-live-state.mjs";
 
 const commandLegs = c2Legs.slice(1);
 const integrationRoot = new URL("..", import.meta.url).pathname;
@@ -76,6 +76,10 @@ export const runC2Live = async ({
   admit = admitC2LiveRun,
   record = recordC2Leg,
   execute = defaultExecute,
+  resume = false,
+  resumeRun = resumeC2LiveRun,
+  artifactPreDispatchRecovery = false,
+  artifactEvidenceRecovery = false,
 }) => {
   const cleanupAllowanceMs = 15_000;
   let scope;
@@ -83,17 +87,28 @@ export const runC2Live = async ({
     const rootBudget = rootSettlementBudget({ label: "C2-LIVE wrapper", timeoutMs, cleanupMs: cleanupAllowanceMs });
     scope = createLifecycleScope({ label: "C2-LIVE wrapper", settlementBudget: rootBudget, handleSignals: true });
     assert(isString(rawEvidenceRoot) && rawEvidenceRoot.startsWith("/"), "requires an absolute raw evidence root");
-    const state = admit({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot });
+    const state = (resume ? resumeRun : admit)({ stateRoot, runId, c1ProofRoot, c1ArtifactRoot, c2InventoryPath, c2ArtifactRoot, rawEvidenceRoot, artifactPreDispatchRecovery, artifactEvidenceRecovery });
     assert(isCommit(state.commit_sha) && isDigest(state.predecessor_artifact_set_sha256) && isDigest(state.artifact_set_sha256) && isDigest(state.daemon_sidecar_sha256) && state.predecessor_artifact_set_sha256 !== state.artifact_set_sha256, "admission did not return exact release bindings");
-    record({ stateRoot, runId, name: "preflight", status: "passed", fact: { clean_state: true, c1_live_accepted: true, predecessor_artifact_set_sha256: state.predecessor_artifact_set_sha256 } });
+    if (!resume) record({ stateRoot, runId, name: "preflight", status: "passed", fact: { clean_state: true, c1_live_accepted: true, predecessor_artifact_set_sha256: state.predecessor_artifact_set_sha256 } });
     const workDeadline = scope.deadlineMs;
     for (const leg of commandLegs) {
+      const priorStatus = state.legs?.[leg]?.status ?? "pending";
+      if (resume && priorStatus === "passed") continue;
+      const recovery = resume && leg === "artifact_lifecycle" && (artifactPreDispatchRecovery || artifactEvidenceRecovery) ? state.recovery?.artifact_lifecycle : undefined;
+      const recoveryClass = recovery?.class;
+      const retry = resume && isC2EvidenceOnlyRetry(leg, priorStatus, recoveryClass);
+      assert(priorStatus === "pending" || retry, `cannot resume from ${leg}:${priorStatus}`);
+      if (recoveryClass === "SEALED_ARTIFACT_LIFECYCLE_RECOVERY") {
+        assert(isRecord(recovery.fact), "sealed artifact recovery has no adapted fact");
+        record({ stateRoot, runId, name: leg, status: "passed", fact: recovery.fact, retry, recoveryClass });
+        continue;
+      }
       const command = commands[leg];
       if (!Array.isArray(command) || command.length === 0) {
         const reason = leg === "oauth_lifecycle"
           ? "external Google/Microsoft system-browser OAuth runner is not configured"
           : `real ${leg} runner is not configured`;
-        record({ stateRoot, runId, name: leg, status: "blocked", fact: { reason } });
+        record({ stateRoot, runId, name: leg, status: "blocked", fact: { reason }, retry, recoveryClass });
         const blockedResult = { status: "blocked", runId, blocked_leg: leg, reason };
         const settled = await scope.dispose();
         return settlementHealthy(settled) ? blockedResult : { status: "failed", runId, reason: "RUNNER_CLEANUP_FAILED" };
@@ -130,14 +145,14 @@ export const runC2Live = async ({
       try { result = await execute({ command, env, leg, timeoutMs: childTimeoutMs, scope, settlementBudget: childBudget }); }
       catch (error) { executionFailure = error; }
       if (executionFailure !== undefined) {
-        record({ stateRoot, runId, name: leg, status: "failed", fact: { reason: "RUNNER_EXECUTION_FAILED" } });
+        record({ stateRoot, runId, name: leg, status: "failed", fact: { reason: "RUNNER_EXECUTION_FAILED" }, retry, recoveryClass });
         const failedResult = { status: "failed", runId, settled_leg: leg, reason: "RUNNER_EXECUTION_FAILED" };
         const settled = await scope.dispose();
         return settlementHealthy(settled) ? failedResult : { status: "failed", runId, settled_leg: leg, reason: "RUNNER_CLEANUP_FAILED" };
       }
-      if (result.status === "pass") record({ stateRoot, runId, name: leg, status: "passed", fact: result.fact });
+      if (result.status === "pass") record({ stateRoot, runId, name: leg, status: "passed", fact: result.fact, retry, recoveryClass });
       else {
-        record({ stateRoot, runId, name: leg, status: result.status, fact: { reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" } });
+        record({ stateRoot, runId, name: leg, status: result.status, fact: { reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" }, retry, recoveryClass });
         const terminalResult = { status: result.status, runId, settled_leg: leg, reason: result.status === "blocked" ? "RUNNER_BLOCKED" : "RUNNER_FAILED" };
         const settled = await scope.dispose();
         return settlementHealthy(settled) ? terminalResult : { status: "failed", runId, settled_leg: leg, reason: "RUNNER_CLEANUP_FAILED" };
@@ -162,7 +177,7 @@ if (process.argv[1] === new URL(import.meta.url).pathname) {
   let result;
   try {
     const commands = Object.fromEntries(commandLegs.map((leg) => [leg, commandFromEnvironment(leg)]));
-    result = await runC2Live({ stateRoot: process.env.C2_LIVE_STATE_ROOT, runId: process.env.C2_LIVE_RUN_ID, c1ProofRoot: process.env.C2_LIVE_C1_PROOF_ROOT, c1ArtifactRoot: process.env.C2_LIVE_C1_ARTIFACT_ROOT, c2InventoryPath: process.env.C2_LIVE_C2_INVENTORY_PATH, c2ArtifactRoot: process.env.C2_LIVE_C2_ARTIFACT_ROOT, rawEvidenceRoot: process.env.C2_LIVE_EVIDENCE_DIR, commands, timeoutMs: runnerTimeoutFromEnvironment(process.env) });
+    result = await runC2Live({ stateRoot: process.env.C2_LIVE_STATE_ROOT, runId: process.env.C2_LIVE_RUN_ID, c1ProofRoot: process.env.C2_LIVE_C1_PROOF_ROOT, c1ArtifactRoot: process.env.C2_LIVE_C1_ARTIFACT_ROOT, c2InventoryPath: process.env.C2_LIVE_C2_INVENTORY_PATH, c2ArtifactRoot: process.env.C2_LIVE_C2_ARTIFACT_ROOT, rawEvidenceRoot: process.env.C2_LIVE_EVIDENCE_DIR, commands, timeoutMs: runnerTimeoutFromEnvironment(process.env), resume: process.env.C2_LIVE_RESUME === "1", artifactPreDispatchRecovery: process.env.C2_LIVE_ARTIFACT_PREFLIGHT_RECOVERY === "1", artifactEvidenceRecovery: process.env.C2_LIVE_ARTIFACT_EVIDENCE_RECOVERY === "1" });
   } catch {
     result = { status: "failed", reason: "RUNNER_TERMINAL_FAILURE" };
   }

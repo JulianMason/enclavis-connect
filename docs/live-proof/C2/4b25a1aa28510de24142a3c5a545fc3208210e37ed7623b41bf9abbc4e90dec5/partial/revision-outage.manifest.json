@@ -1,0 +1,36 @@
+{
+  "schema": "C2PartialRawEvidenceV1",
+  "run_id": "c2-live-r39",
+  "producer": "c2-proof",
+  "started_at": "2026-09-14T01:25:04.849Z",
+  "finished_at": "2026-09-14T01:25:21.678Z",
+  "runner_status": "pass",
+  "claim": "Partial C2 journey evidence only; it does not establish C2-LIVE acceptance.",
+  "witness_paths": [
+    "evidence/revision-outage/000-revision_outage-witness.json",
+    "evidence/revision-outage/001-revision_outage-witness.json"
+  ],
+  "summary_path": "evidence/revision-outage/summary.json",
+  "evidence_files": [
+    {
+      "path": "raw/revision-outage/000-revision_outage.json",
+      "sha256": "2c14c81d8ac8c579eb09017c4c2e08d6d5b8d9f33e5767155ed79a6344908631"
+    },
+    {
+      "path": "evidence/revision-outage/000-revision_outage-witness.json",
+      "sha256": "cb69134bc8da88c040e9588fef332e70203a14815b8793763b861a84c6d64b1d"
+    },
+    {
+      "path": "raw/revision-outage/001-revision_outage.json",
+      "sha256": "9844b78d93beb138358ff1221fe59104d037a9ed27f5ac90ea4d0ba2ee3abcb1"
+    },
+    {
+      "path": "evidence/revision-outage/001-revision_outage-witness.json",
+      "sha256": "38dc616411d87448b7aba92ece769e4ec3fa1b5e221052739adc006fc22c08fd"
+    },
+    {
+      "path": "evidence/revision-outage/summary.json",
+      "sha256": "e231acd6594e12746b66a888d8b864ac0e8bc8a655b03a47676150d1096fcbe5"
+    }
+  ]
+}

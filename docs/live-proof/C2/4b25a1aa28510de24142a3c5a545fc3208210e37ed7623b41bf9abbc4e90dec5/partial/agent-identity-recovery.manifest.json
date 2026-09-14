@@ -1,0 +1,36 @@
+{
+  "schema": "C2PartialRawEvidenceV1",
+  "run_id": "c2-live-r39",
+  "producer": "c2-proof",
+  "started_at": "2026-09-14T01:28:31.150Z",
+  "finished_at": "2026-09-14T01:28:31.937Z",
+  "runner_status": "pass",
+  "claim": "Partial C2 journey evidence only; it does not establish C2-LIVE acceptance.",
+  "witness_paths": [
+    "evidence/agent-identity-recovery/000-pi_opencode-witness.json",
+    "evidence/agent-identity-recovery/001-pi_opencode-witness.json"
+  ],
+  "summary_path": "evidence/agent-identity-recovery/summary.json",
+  "evidence_files": [
+    {
+      "path": "raw/agent-identity-recovery/000-pi_opencode.json",
+      "sha256": "add75c2ac6fdf5b171290815d5638632d1e6eac9c3b4713eb6d4aeecc955b9f5"
+    },
+    {
+      "path": "evidence/agent-identity-recovery/000-pi_opencode-witness.json",
+      "sha256": "3a1643ad0227329c5b6a5086111ba71eaefde9a652f4028ece0c27880f26157d"
+    },
+    {
+      "path": "raw/agent-identity-recovery/001-pi_opencode.json",
+      "sha256": "5e38e71d6fe7c8fa8114c2a1c889df629756a86f1b096c0a1c875411d64b1f07"
+    },
+    {
+      "path": "evidence/agent-identity-recovery/001-pi_opencode-witness.json",
+      "sha256": "efd78f549b9c6e0e879de16c570217f758defda5f1e3905487ef4701bd025854"
+    },
+    {
+      "path": "evidence/agent-identity-recovery/summary.json",
+      "sha256": "850e41aff3574895fcb1cf8a3c1fb35b746bd204ce2cd2399031e6b9e34ab738"
+    }
+  ]
+}

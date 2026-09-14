@@ -1,0 +1,72 @@
+{
+  "schema": "C2PartialRawEvidenceV1",
+  "run_id": "c2-live-r39",
+  "producer": "c2-proof",
+  "started_at": "2026-09-14T01:41:15.752Z",
+  "finished_at": "2026-09-14T01:42:30.342Z",
+  "runner_status": "pass",
+  "claim": "Partial C2 journey evidence only; it does not establish C2-LIVE acceptance.",
+  "witness_paths": [
+    "evidence/artifact-lifecycle-recovery-1/000-runtime_binding-witness.json",
+    "evidence/artifact-lifecycle-recovery-1/001-agent_attach-witness.json",
+    "evidence/artifact-lifecycle-recovery-1/002-artifact_lifecycle-witness.json",
+    "evidence/artifact-lifecycle-recovery-1/003-artifact_lifecycle-witness.json",
+    "evidence/artifact-lifecycle-recovery-1/004-artifact_lifecycle-witness.json",
+    "evidence/artifact-lifecycle-recovery-1/005-artifact_lifecycle-witness.json"
+  ],
+  "summary_path": "evidence/artifact-lifecycle-recovery-1/summary.json",
+  "evidence_files": [
+    {
+      "path": "raw/artifact-lifecycle-recovery-1/000-runtime_binding.json",
+      "sha256": "593bd8d16bca34b8f94295acb10e1325459efca5b98cb019176cdc3015c58893"
+    },
+    {
+      "path": "evidence/artifact-lifecycle-recovery-1/000-runtime_binding-witness.json",
+      "sha256": "5b16803ae9be0c1a1c0c16e07dc8b33d1534894d745a4da4028cd5cc12a38b83"
+    },
+    {
+      "path": "raw/artifact-lifecycle-recovery-1/001-agent_attach.json",
+      "sha256": "03d73d1eab15eb0b91cfa1fa451e1c7809968e32356eec1c6efba343ef696416"
+    },
+    {
+      "path": "evidence/artifact-lifecycle-recovery-1/001-agent_attach-witness.json",
+      "sha256": "37ada0908eb15db7e845cd9804cad4e4b385de1dad2937069dfb83c3feef4495"
+    },
+    {
+      "path": "raw/artifact-lifecycle-recovery-1/002-artifact_lifecycle.json",
+      "sha256": "004b4a0cfb9ca7e8ad8bdd73c72834bf4856d1b4fa5c8b16ca9cce78744bd0bd"
+    },
+    {
+      "path": "evidence/artifact-lifecycle-recovery-1/002-artifact_lifecycle-witness.json",
+      "sha256": "0531c1f1f3d82e2f57c48fc26586c1a0d6aaff750b0b354b94dc3eab6f231524"
+    },
+    {
+      "path": "raw/artifact-lifecycle-recovery-1/003-artifact_lifecycle.json",
+      "sha256": "cce507cb6cb32cb57c0047dece1ffb947b4993808e635a35cffbeddf025551ee"
+    },
+    {
+      "path": "evidence/artifact-lifecycle-recovery-1/003-artifact_lifecycle-witness.json",
+      "sha256": "b1cce49ef1ee5f1ecc02660321437a7581f5e2dc95e797df2b4ddae3a2772ebb"
+    },
+    {
+      "path": "raw/artifact-lifecycle-recovery-1/004-artifact_lifecycle.json",
+      "sha256": "c3eda5fa0a463013036b2da5b5e08f622919ae10c7393e68eb53a5179235e102"
+    },
+    {
+      "path": "evidence/artifact-lifecycle-recovery-1/004-artifact_lifecycle-witness.json",
+      "sha256": "7c53277fc5a6c3a6d53a02d41b7f023f9ac739041d2fcdfc541229d93b4b88e9"
+    },
+    {
+      "path": "raw/artifact-lifecycle-recovery-1/005-artifact_lifecycle.json",
+      "sha256": "f6f5abdbdbe3d3f1083d4821bde2bee08731614ae5479d81c140aa57ed5fca6c"
+    },
+    {
+      "path": "evidence/artifact-lifecycle-recovery-1/005-artifact_lifecycle-witness.json",
+      "sha256": "ba44c27a8d7dfd836e03c29fdf2fea96ea0b5239f5f40ae1c49a5cf3b60d9d63"
+    },
+    {
+      "path": "evidence/artifact-lifecycle-recovery-1/summary.json",
+      "sha256": "861c9f5a4db3bfea27aa4da4263fab0b0fc0617bce314c856d27630817f747b0"
+    }
+  ]
+}

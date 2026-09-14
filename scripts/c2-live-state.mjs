@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, sep } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { c2Legs } from "./validate-live-proof-c2.mjs";
 
 export const c2RunnerSchema = "C2LiveRunStateV1";
@@ -66,6 +66,9 @@ const statePath = (stateRoot, runId) => join(stateRoot, runId, "state.json");
 const physicalMacosPath = (path) => path === "/var" || path.startsWith("/var/") ? `/private${path}` : path === "/tmp" || path.startsWith("/tmp/") ? `/private${path}` : path;
 const canonicalStateRoot = (stateRoot) => physicalMacosPath(stateRoot);
 const isDigest = (value) => isString(value) && /^[0-9a-f]{64}$/.test(value);
+const evidenceOnlyRetries = Object.freeze({ reconciliation: "failed", agent_protocols: "blocked", pi_opencode: "blocked" });
+export const isC2EvidenceOnlyRetry = (name, status, recoveryClass) => evidenceOnlyRetries[name] === status || (name === "artifact_lifecycle" && status === "failed" && ["EVIDENCE_SEGMENT_COLLISION_PRE_DISPATCH", "SEALED_ARTIFACT_LIFECYCLE_RECOVERY"].includes(recoveryClass));
+const isLegEvidencePath = (path, evidenceRoot, name) => isString(path) && dirname(path) === evidenceRoot && (basename(path) === `${name}.json` || new RegExp(`^${name}\\.retry-[1-9][0-9]*\\.json$`).test(basename(path)));
 
 const assertNoSymlinkAncestor = (path, label) => {
   assert(isAbsolute(path), `${label} must be absolute`);
@@ -105,8 +108,18 @@ const assertState = (state, expected = {}) => {
   for (const name of c2Legs) {
     const leg = state.legs[name];
     assert(["pending", "recorded", "passed", "blocked", "failed"].includes(leg?.status), `C2 runner state leg is invalid: ${name}`);
-    if (leg.status !== "pending") assert(leg.evidence_path === join(state.paths.evidence, `${name}.json`) && isDigest(leg.evidence_sha256) && isRecord(leg.fact), `C2 runner state evidence is invalid: ${name}`);
-    if (leg.status === "passed") assert(existsSync(leg.evidence_path) && lstatSync(leg.evidence_path).isFile() && digest(readFileSync(leg.evidence_path)) === leg.evidence_sha256, `C2 runner evidence is missing or changed: ${name}`);
+    if (leg.attempts !== undefined) {
+      assert(Array.isArray(leg.attempts) && leg.attempts.length > 0 && leg.attempts.length <= 32, `C2 runner state retry history is invalid: ${name}`);
+      for (const attempt of leg.attempts) {
+        assert(isRecord(attempt) && ["blocked", "failed"].includes(attempt.status) && isString(attempt.evidence_path) && isDigest(attempt.evidence_sha256) && isRecord(attempt.fact), `C2 runner state retry attempt is invalid: ${name}`);
+        assert(isLegEvidencePath(attempt.evidence_path, state.paths.evidence, name), `C2 runner retry evidence escapes its leg: ${name}`);
+        assert(existsSync(attempt.evidence_path) && lstatSync(attempt.evidence_path).isFile() && digest(readFileSync(attempt.evidence_path)) === attempt.evidence_sha256, `C2 runner retry evidence is missing or changed: ${name}`);
+      }
+    }
+    if (leg.status !== "pending") {
+      assert(isLegEvidencePath(leg.evidence_path, state.paths.evidence, name) && isDigest(leg.evidence_sha256) && isRecord(leg.fact), `C2 runner state evidence is invalid: ${name}`);
+      assert(existsSync(leg.evidence_path) && lstatSync(leg.evidence_path).isFile() && digest(readFileSync(leg.evidence_path)) === leg.evidence_sha256, `C2 runner evidence is missing or changed: ${name}`);
+    }
   }
   const terminal = c2Legs.findIndex((name) => state.legs[name].status !== "passed");
   if (terminal >= 0) assert(c2Legs.slice(terminal + 1).every((name) => state.legs[name].status === "pending"), "C2 runner state has a non-contiguous phase history");
@@ -143,15 +156,42 @@ export const loadC2State = (stateRoot, runId) => {
   return assertState(JSON.parse(readFileSync(path, "utf8")), { stateRoot: root, runId });
 };
 
-export const recordC2Leg = ({ stateRoot, runId, name, status, fact }) => {
+export const recordC2Leg = ({ stateRoot, runId, name, status, fact, retry = false, recoveryClass }) => {
   assert(c2Legs.includes(name), `C2 runner does not know leg ${name}`);
   assert(["passed", "blocked", "failed"].includes(status), "C2 runner leg status is invalid");
   const root = canonicalStateRoot(stateRoot); const state = loadC2State(root, runId); const index = c2Legs.indexOf(name);
-  assert(state.legs[name].status === "pending", `C2 runner leg is already settled: ${name}`);
+  const previous = state.legs[name];
+  if (retry) {
+    assert(isC2EvidenceOnlyRetry(name, previous.status, recoveryClass), `C2 runner leg is not an evidence-only retry: ${name}`);
+    if (name === "artifact_lifecycle" && recoveryClass === "EVIDENCE_SEGMENT_COLLISION_PRE_DISPATCH") assert(previous.attempts === undefined, "C2 runner artifact pre-dispatch recovery is already consumed");
+    if (name === "artifact_lifecycle" && recoveryClass === "SEALED_ARTIFACT_LIFECYCLE_RECOVERY") assert(previous.attempts?.length === 1, "C2 runner artifact evidence recovery does not match the settled attempt history");
+  }
+  else assert(previous.status === "pending", `C2 runner leg is already settled: ${name}`);
   assert(c2Legs.slice(0, index).every((leg) => state.legs[leg].status === "passed"), `C2 runner cannot settle ${name} before its predecessors`);
-  const projectedFact = projectProofFact(fact); const evidence = `${JSON.stringify(projectedFact, null, 2)}\n`; const evidencePath = join(state.paths.evidence, `${name}.json`);
+  const projectedFact = projectProofFact(fact); const evidence = `${JSON.stringify(projectedFact, null, 2)}\n`; const baseEvidencePath = join(state.paths.evidence, `${name}.json`);
   mkdirSync(state.paths.evidence, { recursive: true, mode: 0o700 });
-  writeFileSync(evidencePath, evidence, { mode: 0o600, flag: "wx" });
-  state.legs[name] = { status, evidence_path: evidencePath, evidence_sha256: digest(evidence), fact: projectedFact, settled_at: timestamp() };
-  return writeState(statePath(root, runId), state);
+  const attempts = previous.attempts === undefined ? [] : [...previous.attempts];
+  let evidencePath = baseEvidencePath;
+  let createdEvidence = false;
+  if (retry) {
+    attempts.push({ status: previous.status, evidence_path: previous.evidence_path, evidence_sha256: previous.evidence_sha256, fact: previous.fact, settled_at: previous.settled_at });
+    for (let retryNumber = attempts.length; ; retryNumber += 1) {
+      evidencePath = join(state.paths.evidence, `${name}.retry-${retryNumber}.json`);
+      try {
+        writeFileSync(evidencePath, evidence, { mode: 0o600, flag: "wx" });
+        createdEvidence = true;
+        break;
+      } catch (error) {
+        if (error?.code !== "EEXIST") throw error;
+      }
+    }
+  }
+  try {
+    if (!retry) writeFileSync(evidencePath, evidence, { mode: 0o600, flag: "wx" });
+    state.legs[name] = { status, evidence_path: evidencePath, evidence_sha256: digest(evidence), fact: projectedFact, settled_at: timestamp(), ...(attempts.length === 0 ? {} : { attempts }) };
+    return writeState(statePath(root, runId), state);
+  } catch (error) {
+    if (createdEvidence && existsSync(evidencePath)) unlinkSync(evidencePath);
+    throw error;
+  }
 };

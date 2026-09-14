@@ -1,0 +1,12 @@
+{
+  "schema": "C2LegObservationV1",
+  "leg": "upgrade",
+  "run_id": "c2-live-r39",
+  "from_c1_artifact": true,
+  "to_c2_artifact": true,
+  "surface": "desktop",
+  "seeded_development_data": false,
+  "commit_sha": "63d16e674777c55b4c87752798ccff5f7bd299da",
+  "predecessor_artifact_set_sha256": "fc7b173861a844e390a6bef23e0d4acf065d2d4e73e59a86c6f22f58d434aa1e",
+  "artifact_set_sha256": "4b25a1aa28510de24142a3c5a545fc3208210e37ed7623b41bf9abbc4e90dec5"
+}

@@ -1,0 +1,9 @@
+{
+  "schema": "C2RawWitnessV1",
+  "leg": "runtime_binding",
+  "run_id": "c2-live-r39",
+  "source": "system",
+  "observed_at": "2026-09-14T01:41:15.843Z",
+  "transcript_path": "raw/artifact-lifecycle-recovery-1/000-runtime_binding.json",
+  "transcript_sha256": "593bd8d16bca34b8f94295acb10e1325459efca5b98cb019176cdc3015c58893"
+}

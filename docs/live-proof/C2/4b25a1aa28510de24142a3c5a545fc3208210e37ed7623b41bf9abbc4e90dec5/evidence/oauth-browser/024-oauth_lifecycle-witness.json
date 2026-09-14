@@ -1,0 +1,9 @@
+{
+  "schema": "C2RawWitnessV1",
+  "leg": "oauth_lifecycle",
+  "run_id": "c2-live-r39",
+  "source": "desktop",
+  "observed_at": "2026-09-14T01:03:19.358Z",
+  "transcript_path": "raw/oauth-browser/024-oauth_lifecycle.json",
+  "transcript_sha256": "b998eefdd1b3b766cc81ff2729e5c7aacc24219c215debb276e95ac0d75dea41"
+}

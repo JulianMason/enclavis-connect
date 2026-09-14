@@ -1,0 +1,11 @@
+{
+  "schema": "C2LegObservationV1",
+  "leg": "revision_outage",
+  "run_id": "c2-live-r39",
+  "real_source_revision_changed": true,
+  "stale_cursor_rejected": true,
+  "stale_invocation_rejected": true,
+  "network_interrupted": true,
+  "source_unavailable": true,
+  "last_complete_revision_retained": true
+}

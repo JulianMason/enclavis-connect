@@ -1,0 +1,45 @@
+{
+  "schema": "C2PartialRawEvidenceV1",
+  "run_id": "c2-live-r39",
+  "producer": "c2-proof",
+  "started_at": "2026-09-14T01:50:00.737Z",
+  "finished_at": "2026-09-14T01:50:00.739Z",
+  "runner_status": "pass",
+  "claim": "Partial C2 journey evidence only; it does not establish C2-LIVE acceptance.",
+  "witness_paths": [
+    "evidence/upgrade-recovery/000-preflight-witness.json",
+    "evidence/upgrade-recovery/001-upgrade-witness.json",
+    "evidence/upgrade-recovery/002-upgrade-witness.json"
+  ],
+  "summary_path": "evidence/upgrade-recovery/summary.json",
+  "evidence_files": [
+    {
+      "path": "raw/upgrade-recovery/000-preflight.json",
+      "sha256": "6a73c318a618985259ca441e118520cb2827b08f150755c0bd66514d9d84bc9a"
+    },
+    {
+      "path": "evidence/upgrade-recovery/000-preflight-witness.json",
+      "sha256": "e07fd8d207f724cca49f8178a45081b64b93f4f27704ee11e2e4e39709480ba6"
+    },
+    {
+      "path": "raw/upgrade-recovery/001-upgrade.json",
+      "sha256": "0f76e961bcb25f776f12db6ddb69361433c366f1473c57de60d1e1f4ea65328a"
+    },
+    {
+      "path": "evidence/upgrade-recovery/001-upgrade-witness.json",
+      "sha256": "c12782e856469f2985943618403258cdd60cf0ff12a0a8c64d5e785afe599bd0"
+    },
+    {
+      "path": "raw/upgrade-recovery/002-upgrade.json",
+      "sha256": "0f76e961bcb25f776f12db6ddb69361433c366f1473c57de60d1e1f4ea65328a"
+    },
+    {
+      "path": "evidence/upgrade-recovery/002-upgrade-witness.json",
+      "sha256": "4b2ee18fc65766179e9a5f8539a4ae3602f6e53ee60e7c249242b3859771dabf"
+    },
+    {
+      "path": "evidence/upgrade-recovery/summary.json",
+      "sha256": "f17b58ec9f88f83d6199f6299fb0cabfabd654971e038dff52b1415ab157fc47"
+    }
+  ]
+}

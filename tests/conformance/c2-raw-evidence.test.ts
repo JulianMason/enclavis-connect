@@ -100,14 +100,17 @@ describe("C2 raw evidence recorder", () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-c2-evidence-boundary-"));
     try {
       const evidence = openC2RawEvidence({ root });
-      evidence.record({ leg: "oauth_lifecycle", source: "upstream", command: "provider https://secret.invalid", stdout: { provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, reason: "secret", source: "https://secret.invalid", provider: "https://secret.invalid", agent: "https://secret.invalid", name: "https://secret.invalid", status: "https://secret.invalid", action: "https://secret.invalid", transcript: "secret transcript", token_sha256: "a".repeat(64) }, stderr: "secret stderr" });
+      evidence.record({ leg: "oauth_lifecycle", source: "upstream", command: "provider https://secret.invalid", stdout: { provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, version: "1.2.3", reason: "secret", source: "https://secret.invalid", provider: "https://secret.invalid", agent: "https://secret.invalid", name: "https://secret.invalid", status: "https://secret.invalid", action: "https://secret.invalid", transcript: "secret transcript", token_sha256: "a".repeat(64) }, stderr: "secret stderr" });
+      evidence.record({ leg: "artifact_lifecycle", source: "agent", command: "show after restart", stdout: { action: "show", version: 2, daemon_restarted: true } });
       const result = evidence.finish({ runnerStatus: "pass", summary: { authorized: true, reason: "secret" } });
       const rawPath = join(result.path, "raw/000-oauth_lifecycle.json");
       const raw = JSON.parse(readFileSync(rawPath, "utf8"));
       expect(raw.command).toBe("record-oauth_lifecycle");
       expect(raw.stderr).toBe("");
-      expect(raw.stdout).toBe(JSON.stringify({ provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, token_sha256: "a".repeat(64) }));
+      expect(raw.stdout).toBe(JSON.stringify({ provider_profile: "google-oauth-v2", authorized: true, refresh_operations: 2, version: "1.2.3", token_sha256: "a".repeat(64) }));
       expect(JSON.stringify(raw)).not.toContain("secret");
+      const artifactRaw = JSON.parse(readFileSync(join(result.path, "raw/001-artifact_lifecycle.json"), "utf8"));
+      expect(JSON.parse(artifactRaw.stdout)).toEqual({ action: "show", version: 2, daemon_restarted: true });
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
 

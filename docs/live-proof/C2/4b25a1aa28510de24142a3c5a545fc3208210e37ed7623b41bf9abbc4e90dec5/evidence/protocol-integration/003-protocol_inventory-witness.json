@@ -1,0 +1,9 @@
+{
+  "schema": "C2RawWitnessV1",
+  "leg": "protocol_inventory",
+  "run_id": "c2-live-r39",
+  "source": "desktop",
+  "observed_at": "2026-09-13T23:29:27.939Z",
+  "transcript_path": "raw/protocol-integration/003-protocol_inventory.json",
+  "transcript_sha256": "5acfc1773d3967161a13e293a29e0d6c2e472be06bd94d18b7c1e59524cc82c0"
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "C2PartialJourneySummaryV1",
+  "run_id": "c2-live-r39",
+  "runner_status": "pass",
+  "started_at": "2026-09-14T01:41:15.752Z",
+  "finished_at": "2026-09-14T01:42:30.341Z",
+  "summary": {
+    "schema": "OAuthBrowserLifecycleSmokeV1",
+    "status": "pass",
+    "browser": "Chrome CDP",
+    "token_exchange": "passed",
+    "restart": "before-refresh",
+    "disconnect": "visible-desktop-lifecycle",
+    "attached_agents": []
+  }
+}

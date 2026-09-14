@@ -1,0 +1,9 @@
+{
+  "schema": "C2RawWitnessV1",
+  "leg": "runtime_binding",
+  "run_id": "c2-live-r39",
+  "source": "system",
+  "observed_at": "2026-09-13T23:31:41.441Z",
+  "transcript_path": "raw/oauth-browser/000-runtime_binding.json",
+  "transcript_sha256": "070f399f9ad27b3f925d8f19385b57e9ba98054182fad3c8af8b2fe4d72aed2a"
+}

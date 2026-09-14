@@ -1,0 +1,9 @@
+{
+  "schema": "C2RawWitnessV1",
+  "leg": "revision_outage",
+  "run_id": "c2-live-r39",
+  "source": "upstream",
+  "observed_at": "2026-09-14T01:25:21.677Z",
+  "transcript_path": "raw/revision-outage/001-revision_outage.json",
+  "transcript_sha256": "9844b78d93beb138358ff1221fe59104d037a9ed27f5ac90ea4d0ba2ee3abcb1"
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "C2RawTranscriptV1",
+  "producer": "c2-proof",
+  "run_id": "c2-live-r39",
+  "recorded_at": "2026-09-13T23:31:13.039Z",
+  "command": "record-agent_protocol_progress",
+  "exit_code": 0,
+  "stdout": "{\"protocol\":\"website\",\"tool\":\"enclavis_connect_search\"}",
+  "stderr": ""
+}

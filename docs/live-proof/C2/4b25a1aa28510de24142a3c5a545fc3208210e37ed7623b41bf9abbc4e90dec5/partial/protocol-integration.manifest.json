@@ -1,0 +1,702 @@
+{
+  "schema": "C2PartialRawEvidenceV1",
+  "run_id": "c2-live-r39",
+  "producer": "c2-proof",
+  "started_at": "2026-09-13T23:29:19.362Z",
+  "finished_at": "2026-09-13T23:31:41.104Z",
+  "runner_status": "pass",
+  "claim": "Partial C2 journey evidence only; it does not establish C2-LIVE acceptance.",
+  "witness_paths": [
+    "evidence/protocol-integration/000-protocol_inventory-witness.json",
+    "evidence/protocol-integration/001-protocol_inventory-witness.json",
+    "evidence/protocol-integration/002-protocol_inventory-witness.json",
+    "evidence/protocol-integration/003-protocol_inventory-witness.json",
+    "evidence/protocol-integration/004-protocol_inventory-witness.json",
+    "evidence/protocol-integration/005-protocol_inventory-witness.json",
+    "evidence/protocol-integration/006-protocol_inventory-witness.json",
+    "evidence/protocol-integration/007-protocol_inventory-witness.json",
+    "evidence/protocol-integration/008-pi_opencode-witness.json",
+    "evidence/protocol-integration/009-pi_opencode-witness.json",
+    "evidence/protocol-integration/010-pi_opencode-witness.json",
+    "evidence/protocol-integration/011-pi_opencode-witness.json",
+    "evidence/protocol-integration/012-reconciliation-witness.json",
+    "evidence/protocol-integration/013-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/014-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/015-agent_protocols-witness.json",
+    "evidence/protocol-integration/016-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/017-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/018-agent_protocols-witness.json",
+    "evidence/protocol-integration/019-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/020-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/021-agent_protocols-witness.json",
+    "evidence/protocol-integration/022-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/023-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/024-agent_protocols-witness.json",
+    "evidence/protocol-integration/025-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/026-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/027-agent_protocols-witness.json",
+    "evidence/protocol-integration/028-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/029-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/030-agent_protocols-witness.json",
+    "evidence/protocol-integration/031-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/032-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/033-agent_protocols-witness.json",
+    "evidence/protocol-integration/034-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/035-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/036-agent_protocols-witness.json",
+    "evidence/protocol-integration/037-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/038-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/039-agent_protocols-witness.json",
+    "evidence/protocol-integration/040-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/041-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/042-agent_protocols-witness.json",
+    "evidence/protocol-integration/043-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/044-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/045-agent_protocols-witness.json",
+    "evidence/protocol-integration/046-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/047-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/048-agent_protocols-witness.json",
+    "evidence/protocol-integration/049-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/050-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/051-agent_protocols-witness.json",
+    "evidence/protocol-integration/052-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/053-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/054-agent_protocols-witness.json",
+    "evidence/protocol-integration/055-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/056-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/057-agent_protocols-witness.json",
+    "evidence/protocol-integration/058-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/059-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/060-agent_protocols-witness.json",
+    "evidence/protocol-integration/061-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/062-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/063-agent_protocols-witness.json",
+    "evidence/protocol-integration/064-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/065-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/066-agent_protocols-witness.json",
+    "evidence/protocol-integration/067-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/068-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/069-agent_protocols-witness.json",
+    "evidence/protocol-integration/070-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/071-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/072-agent_protocols-witness.json",
+    "evidence/protocol-integration/073-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/074-agent_protocol_progress-witness.json",
+    "evidence/protocol-integration/075-agent_protocols-witness.json"
+  ],
+  "summary_path": "evidence/protocol-integration/summary.json",
+  "evidence_files": [
+    {
+      "path": "raw/protocol-integration/000-protocol_inventory.json",
+      "sha256": "d20a7f50035aaf661f25d0050765410898814a515a4b82f648f26f4b09f4e315"
+    },
+    {
+      "path": "evidence/protocol-integration/000-protocol_inventory-witness.json",
+      "sha256": "f295290564b87cce53b78aee5fb7ad2ed9d54b6be6a7e10fd13fd0cecfd0ef53"
+    },
+    {
+      "path": "raw/protocol-integration/001-protocol_inventory.json",
+      "sha256": "7e7997dc8b4434fd6bea1edb63de7a4d934672e0e05cf16b02a79d6f14db9020"
+    },
+    {
+      "path": "evidence/protocol-integration/001-protocol_inventory-witness.json",
+      "sha256": "cd77faf586921e4bf80f36037c4b33d67559885f8b8f80822f7b2f56dfdfb1c2"
+    },
+    {
+      "path": "raw/protocol-integration/002-protocol_inventory.json",
+      "sha256": "9f2b219da6e34682c1464ccb7d4b27cb1a792ae82a9e6ba9cdb5436cc52eb47f"
+    },
+    {
+      "path": "evidence/protocol-integration/002-protocol_inventory-witness.json",
+      "sha256": "4c09a5e9160a2aa537a717644047316f1112962d3122102fe8f422167708c41f"
+    },
+    {
+      "path": "raw/protocol-integration/003-protocol_inventory.json",
+      "sha256": "5acfc1773d3967161a13e293a29e0d6c2e472be06bd94d18b7c1e59524cc82c0"
+    },
+    {
+      "path": "evidence/protocol-integration/003-protocol_inventory-witness.json",
+      "sha256": "1eb26f1fa8e2cb7e8e87065c7eccc3c7f8f40b7bf99597aef2f9ef3429300f1b"
+    },
+    {
+      "path": "raw/protocol-integration/004-protocol_inventory.json",
+      "sha256": "5b47be3dcbb5508004866b16736d6149c406da72208b6391eb27e5c41d7c07be"
+    },
+    {
+      "path": "evidence/protocol-integration/004-protocol_inventory-witness.json",
+      "sha256": "f68179c602518c307fe2e08ae6d66e403a34278101d11bae83f9ec5f1074b2bb"
+    },
+    {
+      "path": "raw/protocol-integration/005-protocol_inventory.json",
+      "sha256": "7f68c10130e2d20170cca0804fdc25e7a6d27c54480203a5b82f08f250c642e1"
+    },
+    {
+      "path": "evidence/protocol-integration/005-protocol_inventory-witness.json",
+      "sha256": "288cf855ab986d247b7653e74a224b531d7fcb2b2e29f5d677531efd938e1f23"
+    },
+    {
+      "path": "raw/protocol-integration/006-protocol_inventory.json",
+      "sha256": "a143c5b5cf0e10a6ade4522d15da13bd05a42aaedc17733addfac132e9399548"
+    },
+    {
+      "path": "evidence/protocol-integration/006-protocol_inventory-witness.json",
+      "sha256": "62cca451081aabb50d8d9d10855738bdd7307b401e15a7f30660058b7f52d93f"
+    },
+    {
+      "path": "raw/protocol-integration/007-protocol_inventory.json",
+      "sha256": "0120d9a8ac5904f1e54c8d783c46bcdd0872ee48ad01e0e481e81c247e0f906f"
+    },
+    {
+      "path": "evidence/protocol-integration/007-protocol_inventory-witness.json",
+      "sha256": "59b9bfb8232acec9043bb4cd800ad2373275d8b951a12b7198ec31e40d724b29"
+    },
+    {
+      "path": "raw/protocol-integration/008-pi_opencode.json",
+      "sha256": "eb6f31874c5bf90770c9549c9dbb3d2f12af0e7dd0afa40a7ebc6dfe62883d18"
+    },
+    {
+      "path": "evidence/protocol-integration/008-pi_opencode-witness.json",
+      "sha256": "38745b22bbe8c0d0876fa17f3c9fbdfec66fb0972c6b4328a182db7b56e5985c"
+    },
+    {
+      "path": "raw/protocol-integration/009-pi_opencode.json",
+      "sha256": "ce2905a987a5d213cfb8dc256459f059bd31f01f34df2adad6b9d6f50f1526ca"
+    },
+    {
+      "path": "evidence/protocol-integration/009-pi_opencode-witness.json",
+      "sha256": "dbba7c2a8a8099b2fcd9b26c6ca3d54b93fafa379d6d44d9b091d69a0963cdf7"
+    },
+    {
+      "path": "raw/protocol-integration/010-pi_opencode.json",
+      "sha256": "3294a543b53efca13416c13bc6103e0172b419c3be9951a7e9339bc74bf35619"
+    },
+    {
+      "path": "evidence/protocol-integration/010-pi_opencode-witness.json",
+      "sha256": "6e00db66f4ba7c94d74b745ac889de14717201c3e30ae62374e203690adba239"
+    },
+    {
+      "path": "raw/protocol-integration/011-pi_opencode.json",
+      "sha256": "2c4ced3f3ccf6f27b87040303201d4a711023809767fbef47d46ac1e5fc0196b"
+    },
+    {
+      "path": "evidence/protocol-integration/011-pi_opencode-witness.json",
+      "sha256": "b33bc2bfe6c47424eccf47f1aea550eb9e173fd5313adb670e09861afb37ed49"
+    },
+    {
+      "path": "raw/protocol-integration/012-reconciliation.json",
+      "sha256": "5ff2aba33b0f4a952a9e491c67c2df2fe434088b73cec49755d5bb244e335b37"
+    },
+    {
+      "path": "evidence/protocol-integration/012-reconciliation-witness.json",
+      "sha256": "27102c3ca9c4ab346e445aeafebcb7af5388dc07d428e648cadf296ac9f95071"
+    },
+    {
+      "path": "raw/protocol-integration/013-agent_protocol_progress.json",
+      "sha256": "857047ef8e72ae564e40337671ad52a2f4c79f63a2f2e52f57b892866a594c23"
+    },
+    {
+      "path": "evidence/protocol-integration/013-agent_protocol_progress-witness.json",
+      "sha256": "b8dad57eec5f669b7222bb01e0e902c7757e04dfdc1be53ca32061eed58bb153"
+    },
+    {
+      "path": "raw/protocol-integration/014-agent_protocol_progress.json",
+      "sha256": "66d666dbdc2898af4e16deedaf95115f047c80e202a5b54cfbee1ae5717da309"
+    },
+    {
+      "path": "evidence/protocol-integration/014-agent_protocol_progress-witness.json",
+      "sha256": "1c6a02723759ee1fe4f53dd18c05be156e6a60bf980ea8575ec6ee38f11050e3"
+    },
+    {
+      "path": "raw/protocol-integration/015-agent_protocols.json",
+      "sha256": "03bb7b1e8d0503f295b79286d46fef20b2124bf258d7c3a63b964e3399812749"
+    },
+    {
+      "path": "evidence/protocol-integration/015-agent_protocols-witness.json",
+      "sha256": "bbf5e57f2c4092aa1c11439c852b5371267be92d4869b1fa010320c29aa6cf0c"
+    },
+    {
+      "path": "raw/protocol-integration/016-agent_protocol_progress.json",
+      "sha256": "64c85b897c1521e3a2c32d42abaa3661fcf43492023af38fd858881c2f63acd5"
+    },
+    {
+      "path": "evidence/protocol-integration/016-agent_protocol_progress-witness.json",
+      "sha256": "c0932c262a910c90586dfeca74abd32e0ac2f4e70df60bfc0c3c62e5d93826d4"
+    },
+    {
+      "path": "raw/protocol-integration/017-agent_protocol_progress.json",
+      "sha256": "45da02cd2131fcc24e95e01a79805e6fc32638b0cdd0d037277242321746113f"
+    },
+    {
+      "path": "evidence/protocol-integration/017-agent_protocol_progress-witness.json",
+      "sha256": "228c2fca8b89c7dd74eeb0ae42de3e2f580598cef1bea522a07bfe9dbf28e9fd"
+    },
+    {
+      "path": "raw/protocol-integration/018-agent_protocols.json",
+      "sha256": "d68fb406230f5dcd8c8aafefaf13f728416eb270cc9f67673c347e21a053893e"
+    },
+    {
+      "path": "evidence/protocol-integration/018-agent_protocols-witness.json",
+      "sha256": "2ed3fa93fe61b9c5bfa4d4e14f76140944b947036119ab6aaa8edde679975eaa"
+    },
+    {
+      "path": "raw/protocol-integration/019-agent_protocol_progress.json",
+      "sha256": "0226afc74af2bd837f4c68c9eb528aac0b4f85c8cf8aec4cf23fb092ac4f2913"
+    },
+    {
+      "path": "evidence/protocol-integration/019-agent_protocol_progress-witness.json",
+      "sha256": "c27b4aab7fdb45a95d7768fab6f27990d0589c267ca3e309042360e5fb7479b9"
+    },
+    {
+      "path": "raw/protocol-integration/020-agent_protocol_progress.json",
+      "sha256": "88ae47de92174fa0b5bededc78af0f5a1f32ebafa51904a69588999d1417cc5e"
+    },
+    {
+      "path": "evidence/protocol-integration/020-agent_protocol_progress-witness.json",
+      "sha256": "b1d46f96d8190a809206c0228a15f5674912c4cf3af5a555ee700217c0d36f76"
+    },
+    {
+      "path": "raw/protocol-integration/021-agent_protocols.json",
+      "sha256": "b7250fbdc3ebf55e825c0b83ea18f7875892c33c98c13de83fa39d928eff9d49"
+    },
+    {
+      "path": "evidence/protocol-integration/021-agent_protocols-witness.json",
+      "sha256": "a41ca91c0139134d312ce0f440d385626bd1b65e0aac080108b254bcfd415284"
+    },
+    {
+      "path": "raw/protocol-integration/022-agent_protocol_progress.json",
+      "sha256": "cb1845a148fe9bab38872598e74da6e5da19bee69a26bc1e003dd8b9ec4f2dcf"
+    },
+    {
+      "path": "evidence/protocol-integration/022-agent_protocol_progress-witness.json",
+      "sha256": "aade0b44da183fd4178d1dafa9140153850f50a46c65cd94106d11d17ccf6494"
+    },
+    {
+      "path": "raw/protocol-integration/023-agent_protocol_progress.json",
+      "sha256": "635bc4d05662ebb453096070086a2376784c02d06f425bea3d4200706d8d6609"
+    },
+    {
+      "path": "evidence/protocol-integration/023-agent_protocol_progress-witness.json",
+      "sha256": "c5765cc284d07857cfa3c1ba71bed2e9fa233e58ebf8b57260e91570156391b0"
+    },
+    {
+      "path": "raw/protocol-integration/024-agent_protocols.json",
+      "sha256": "2c3419345a479fba9bd50cd8a5748097251362c7f26fb4c8ec9899883e86bf3e"
+    },
+    {
+      "path": "evidence/protocol-integration/024-agent_protocols-witness.json",
+      "sha256": "f106e55fea88749ac0a33ff9e218fc678a124808fbc38306d450447922b47069"
+    },
+    {
+      "path": "raw/protocol-integration/025-agent_protocol_progress.json",
+      "sha256": "1c3560cfeffff18e97f48a43ad9f4e6eb86f63760e784d640e970e6a5f385ba0"
+    },
+    {
+      "path": "evidence/protocol-integration/025-agent_protocol_progress-witness.json",
+      "sha256": "dcbba6e408d3c92e75c4324231e15dd9af1b8295c8ffe4209f79d10d5f2a1612"
+    },
+    {
+      "path": "raw/protocol-integration/026-agent_protocol_progress.json",
+      "sha256": "3bbdd3a3e39d704b48dc0cfbeaba0179004ea4d7b86bfc204ad5f399d550dcbd"
+    },
+    {
+      "path": "evidence/protocol-integration/026-agent_protocol_progress-witness.json",
+      "sha256": "7dc239b3e18e35d0f1a113d49b91a2fbf80a5a51e7e01c0755c08d712c7a121f"
+    },
+    {
+      "path": "raw/protocol-integration/027-agent_protocols.json",
+      "sha256": "b7e1372f62b0abf9e04f0a32fa66b6d209947a85a4560bbb18aa48a83c114f19"
+    },
+    {
+      "path": "evidence/protocol-integration/027-agent_protocols-witness.json",
+      "sha256": "e2959d04d10693b27023141633afd4991ad230ed5b7704883e6a9077e2fdcca8"
+    },
+    {
+      "path": "raw/protocol-integration/028-agent_protocol_progress.json",
+      "sha256": "1a8c4fdb32bddcb98f56bf5c74d647933227e6e8272b502642fe08439c07f2f2"
+    },
+    {
+      "path": "evidence/protocol-integration/028-agent_protocol_progress-witness.json",
+      "sha256": "67ed03557d3d976dd25de5e34e1182dd3646d2de5a1a9a04627ad768bad80061"
+    },
+    {
+      "path": "raw/protocol-integration/029-agent_protocol_progress.json",
+      "sha256": "39aa61a850a0d3790689ba33966cb3d276bafe3647475fd18a8ca26ee74d8933"
+    },
+    {
+      "path": "evidence/protocol-integration/029-agent_protocol_progress-witness.json",
+      "sha256": "4fdecf66bcdda6db087f4b0d4e2955045c58b49665961cc21b1fbb28ffff0cba"
+    },
+    {
+      "path": "raw/protocol-integration/030-agent_protocols.json",
+      "sha256": "6e5c1d9f937099315a7565fbcc802fd67b1b777d6c0aae223114c06b70cea2bd"
+    },
+    {
+      "path": "evidence/protocol-integration/030-agent_protocols-witness.json",
+      "sha256": "cec3e0d08a6e35c8b8688847a75f8a047bcc9326c0d0e5938a7559371ee82314"
+    },
+    {
+      "path": "raw/protocol-integration/031-agent_protocol_progress.json",
+      "sha256": "1e70494a561099703323b8ef875b0adfd61952424a437f8ef56cabf7072968dc"
+    },
+    {
+      "path": "evidence/protocol-integration/031-agent_protocol_progress-witness.json",
+      "sha256": "7f3ba281a5189242a29293595b0a88719ed450fd64bf9e230df4691071c3f44a"
+    },
+    {
+      "path": "raw/protocol-integration/032-agent_protocol_progress.json",
+      "sha256": "d84ba2ea6d2c931739f0c86b32386c2bc4d0f1ab5e5aa5592fe8029cba94246b"
+    },
+    {
+      "path": "evidence/protocol-integration/032-agent_protocol_progress-witness.json",
+      "sha256": "fcf6881be359855d68f2da1555da64bef7094f192c1f9117ffa873bb136e65c0"
+    },
+    {
+      "path": "raw/protocol-integration/033-agent_protocols.json",
+      "sha256": "91ada8f38e413833435f9f4c4780ee3858fbf901063cbffcbb60038c657734bd"
+    },
+    {
+      "path": "evidence/protocol-integration/033-agent_protocols-witness.json",
+      "sha256": "e7ca7f9b80b4e1ba8f0c8b793457b864c34fa0b6aea9d5899e84955f781cd49e"
+    },
+    {
+      "path": "raw/protocol-integration/034-agent_protocol_progress.json",
+      "sha256": "4f39d37a9b76e648d212f5dd25a60a3cad6ebbc2e3ff178128ab4dbaa8963d31"
+    },
+    {
+      "path": "evidence/protocol-integration/034-agent_protocol_progress-witness.json",
+      "sha256": "9a76cb58c3983a7230a4e0b0cbf76d92c1adea71007824ddab1454f8e3023247"
+    },
+    {
+      "path": "raw/protocol-integration/035-agent_protocol_progress.json",
+      "sha256": "7b6012ad84f8ef1efe1233e83d713722b67e59c4b24187855216db9f897a799d"
+    },
+    {
+      "path": "evidence/protocol-integration/035-agent_protocol_progress-witness.json",
+      "sha256": "35695075cc51a610cb279afeb3abfce83a55aef7bd7af17949004d3859ae9cbf"
+    },
+    {
+      "path": "raw/protocol-integration/036-agent_protocols.json",
+      "sha256": "826edc19711a955ead23318b0d7546618211e12a05078c752c8d45f79859a136"
+    },
+    {
+      "path": "evidence/protocol-integration/036-agent_protocols-witness.json",
+      "sha256": "65e231a208d18b87d089baceacbcc91ea963e1b6dc16959d7041aefb5b4ca154"
+    },
+    {
+      "path": "raw/protocol-integration/037-agent_protocol_progress.json",
+      "sha256": "53d910e1e9ea23017e0d2ce66e906980885cc5c069c408e4e8110cd59fcba826"
+    },
+    {
+      "path": "evidence/protocol-integration/037-agent_protocol_progress-witness.json",
+      "sha256": "fb1d0247d42bfd335d29b31c763d5f0e2a058d638248d2842000c28088ddbd98"
+    },
+    {
+      "path": "raw/protocol-integration/038-agent_protocol_progress.json",
+      "sha256": "6879f3517b945f5c478fefc64578bf40be516460ee814e3d2ddf890b3551c2e0"
+    },
+    {
+      "path": "evidence/protocol-integration/038-agent_protocol_progress-witness.json",
+      "sha256": "3037fadee139396e0abcdf9e32d4712ff9e7cb1603fae1c2ea1bea17b75d5e37"
+    },
+    {
+      "path": "raw/protocol-integration/039-agent_protocols.json",
+      "sha256": "dfe599369d732620265c0d4f33f3cdc396a145b04776073a0a3d0f168d9b12b3"
+    },
+    {
+      "path": "evidence/protocol-integration/039-agent_protocols-witness.json",
+      "sha256": "0f4e6d1bbcb4cd9a66a31fc4843764815dc2a85ca3919af1ad044d9070f9e024"
+    },
+    {
+      "path": "raw/protocol-integration/040-agent_protocol_progress.json",
+      "sha256": "f114095a4d8871f5ba9d57d2c24986a89ce0b6558fd5ae01b3f7f2bd708c5c5c"
+    },
+    {
+      "path": "evidence/protocol-integration/040-agent_protocol_progress-witness.json",
+      "sha256": "e24b785efefa4e594470994a747a7db51da3def5bcaa85ef5d4e8f5ee58ffe95"
+    },
+    {
+      "path": "raw/protocol-integration/041-agent_protocol_progress.json",
+      "sha256": "76925f18698e09a453505b0713736e4d19c565f4cb41d8b28104535fb328a888"
+    },
+    {
+      "path": "evidence/protocol-integration/041-agent_protocol_progress-witness.json",
+      "sha256": "17883eb67ad64b34a6e75a7239532affddb851411032337d2ffa5447c8cb513f"
+    },
+    {
+      "path": "raw/protocol-integration/042-agent_protocols.json",
+      "sha256": "d4e53b935d7f15c69848dd15f8c8caa5d2d317342c362010677867d470019bd0"
+    },
+    {
+      "path": "evidence/protocol-integration/042-agent_protocols-witness.json",
+      "sha256": "7572dfe967c7dd83ac07c204a5b07465f600e5122079ab8fd4a6951745565db0"
+    },
+    {
+      "path": "raw/protocol-integration/043-agent_protocol_progress.json",
+      "sha256": "75561cd8918ab1206a440927788d045c9eed5d981970896e86e901aa58dae713"
+    },
+    {
+      "path": "evidence/protocol-integration/043-agent_protocol_progress-witness.json",
+      "sha256": "93cdd9fe8943cc9624e211db1135caaa9584f9d2b9cf1208311ad281517bdf62"
+    },
+    {
+      "path": "raw/protocol-integration/044-agent_protocol_progress.json",
+      "sha256": "6dcddbb936911acbe7356c412a7937196a5bf02d6e0ede66da684dca7e2bc0cb"
+    },
+    {
+      "path": "evidence/protocol-integration/044-agent_protocol_progress-witness.json",
+      "sha256": "072a103146680fe61c11dea165da5735b31b4448459a88b268f42032fa8928d6"
+    },
+    {
+      "path": "raw/protocol-integration/045-agent_protocols.json",
+      "sha256": "0629b650e6d4c7c14fda2a7e50ea1850c1449e1cd7c0a601af1fe9f6c68d5394"
+    },
+    {
+      "path": "evidence/protocol-integration/045-agent_protocols-witness.json",
+      "sha256": "93e8cdce9509b59f0e0fdbe07374da557360f80d649ef564a556f8ba36b225fe"
+    },
+    {
+      "path": "raw/protocol-integration/046-agent_protocol_progress.json",
+      "sha256": "16209931d319a23143be93f1df0f87f72983223cd134a4252bbd28ab8496514f"
+    },
+    {
+      "path": "evidence/protocol-integration/046-agent_protocol_progress-witness.json",
+      "sha256": "98be781b79c6447c74a45f531dcc1e79188e838d4e7ccc8310240229d9a19a1f"
+    },
+    {
+      "path": "raw/protocol-integration/047-agent_protocol_progress.json",
+      "sha256": "17683e89841bac2a4335fa33e57316dc45e2050e8c162c074bea13afcbf0e441"
+    },
+    {
+      "path": "evidence/protocol-integration/047-agent_protocol_progress-witness.json",
+      "sha256": "777c0b2057d516a30c3bbde96763f51d3a3367f6ecb203ffc7650ad3bccb8e43"
+    },
+    {
+      "path": "raw/protocol-integration/048-agent_protocols.json",
+      "sha256": "bcdec3d930d16a68bc2518b1bb056c5d49a9f67d28e1d52be17cf1a7ed82b67e"
+    },
+    {
+      "path": "evidence/protocol-integration/048-agent_protocols-witness.json",
+      "sha256": "35841fff987a3340bdccde6ea4f2ee435840f11bffe3bdf629af6a48f95b6106"
+    },
+    {
+      "path": "raw/protocol-integration/049-agent_protocol_progress.json",
+      "sha256": "4e775e2243dbee6a4f304460afd216154c73d3d284e114fd3053cfcbe13501cb"
+    },
+    {
+      "path": "evidence/protocol-integration/049-agent_protocol_progress-witness.json",
+      "sha256": "fb443c6d5960612928ba3147a64b01588017ae86887dd45c197e2d93fc605fd1"
+    },
+    {
+      "path": "raw/protocol-integration/050-agent_protocol_progress.json",
+      "sha256": "7d98f5efe04be3f1a9b32beffde5a12ea9f8696035ab15d403f07a61c4f565c2"
+    },
+    {
+      "path": "evidence/protocol-integration/050-agent_protocol_progress-witness.json",
+      "sha256": "d4c65ab59a220a4d96751747dd1bc8ecd5cdd7292f3287a8d688c1334e7787ab"
+    },
+    {
+      "path": "raw/protocol-integration/051-agent_protocols.json",
+      "sha256": "db983677c746ad1270b5b0a4283c17df0d87292c4e84269dd8f4d37d2b028d4c"
+    },
+    {
+      "path": "evidence/protocol-integration/051-agent_protocols-witness.json",
+      "sha256": "15ba8dbd16f53697290a9ef7b4c3ec1c10a9c112b3cb77c2a3c14a0e8ac3f2f4"
+    },
+    {
+      "path": "raw/protocol-integration/052-agent_protocol_progress.json",
+      "sha256": "b09c1be2e27e444651b1fe39469e803b64e046beb8ba98512d988bb0e2ac21a1"
+    },
+    {
+      "path": "evidence/protocol-integration/052-agent_protocol_progress-witness.json",
+      "sha256": "1ad1f520c2d8a37433f08c44f0b406f3945d313abf054da4086c7f6b792e23ab"
+    },
+    {
+      "path": "raw/protocol-integration/053-agent_protocol_progress.json",
+      "sha256": "590681b0a22d2fcc83ee1b179e966ecf3e48966e463c48b24760d5ea3bd74d03"
+    },
+    {
+      "path": "evidence/protocol-integration/053-agent_protocol_progress-witness.json",
+      "sha256": "3d82595f37f2c1b871b74be829f7eec9db31710b832817a4e3c5f6628339cf97"
+    },
+    {
+      "path": "raw/protocol-integration/054-agent_protocols.json",
+      "sha256": "07116cedccc2e60affd1232af999f00b62cfbc7a1e0b8487ee160b2c09efdb8c"
+    },
+    {
+      "path": "evidence/protocol-integration/054-agent_protocols-witness.json",
+      "sha256": "6183b4798e75c7580895bb0060658dc5bebaab795f24be3766ac7db3db4d83f4"
+    },
+    {
+      "path": "raw/protocol-integration/055-agent_protocol_progress.json",
+      "sha256": "674ba29017caa953e703c67ba623cd7fee35430db6a6b545c19b6ba4b2830dac"
+    },
+    {
+      "path": "evidence/protocol-integration/055-agent_protocol_progress-witness.json",
+      "sha256": "e8d37abb254d63c0ed71f3b8fdb25f5492ab216a2b92cf4fd5bea239192fb853"
+    },
+    {
+      "path": "raw/protocol-integration/056-agent_protocol_progress.json",
+      "sha256": "44c844a4f7e9c62b6570513bb0aa347259cfc5c04a73456a3dacfe0f67fb4b44"
+    },
+    {
+      "path": "evidence/protocol-integration/056-agent_protocol_progress-witness.json",
+      "sha256": "495b455d135731fc1027ebf84dea644b2152f9132e6c2cc1121061e13b91dcdb"
+    },
+    {
+      "path": "raw/protocol-integration/057-agent_protocols.json",
+      "sha256": "10485828efd7201afeb66e8873ca26bb59964ec89b39e1236da19812ac8f6d98"
+    },
+    {
+      "path": "evidence/protocol-integration/057-agent_protocols-witness.json",
+      "sha256": "3ea03aa9905a8ff6f7f52f9e1a7c493db68919d346dee357652bc5b3482939da"
+    },
+    {
+      "path": "raw/protocol-integration/058-agent_protocol_progress.json",
+      "sha256": "6637fdf936aecdb5574efe665d3a9d72879464f41da954d960656523c1ceff0d"
+    },
+    {
+      "path": "evidence/protocol-integration/058-agent_protocol_progress-witness.json",
+      "sha256": "51f73bca71330d05e1cc313ac21decc76d3b55dd4b1bcbf25c50635d185a6141"
+    },
+    {
+      "path": "raw/protocol-integration/059-agent_protocol_progress.json",
+      "sha256": "f3c453ae259bb588c5ab5d462c2566bacc2122f3600cd98237356aa4725a0bdc"
+    },
+    {
+      "path": "evidence/protocol-integration/059-agent_protocol_progress-witness.json",
+      "sha256": "a2beac9ea6256b9b10719509b91a07826af12a9f3e83557138135ebf309c5982"
+    },
+    {
+      "path": "raw/protocol-integration/060-agent_protocols.json",
+      "sha256": "91197f0508ac7a7833ab6a13ad2e11b37d2873ab0d04f1a2f46cf583e4415ba3"
+    },
+    {
+      "path": "evidence/protocol-integration/060-agent_protocols-witness.json",
+      "sha256": "3c020dc38d4d66f1e4a3f45ef48d7ca0ff0b867705267765aa396ccce8c91a71"
+    },
+    {
+      "path": "raw/protocol-integration/061-agent_protocol_progress.json",
+      "sha256": "4811cda08bd2a63c190b02157bab334e30eb0a39c4f41ae42d9f211f0cdd4030"
+    },
+    {
+      "path": "evidence/protocol-integration/061-agent_protocol_progress-witness.json",
+      "sha256": "5ecf0a282402efcb6f7a80561253f105a0e7eed0338c0539d52cb463ae573d4a"
+    },
+    {
+      "path": "raw/protocol-integration/062-agent_protocol_progress.json",
+      "sha256": "67fa460ef6afd3aed82e303fb990ce0e8ab6d5c6ac821adc4a931259bf18cd22"
+    },
+    {
+      "path": "evidence/protocol-integration/062-agent_protocol_progress-witness.json",
+      "sha256": "11baa39cd089ca0e4729e7493348557b04834eee3d8b5934c5c0ab22e4a3b7bc"
+    },
+    {
+      "path": "raw/protocol-integration/063-agent_protocols.json",
+      "sha256": "940bc60f368b7191d524145ede1067f4ce61ceb19abb6956781e9ee277d3145d"
+    },
+    {
+      "path": "evidence/protocol-integration/063-agent_protocols-witness.json",
+      "sha256": "8863c56bb90ff085f96a21f2f3b9e798286cc05703294b5732adb7b14b226e71"
+    },
+    {
+      "path": "raw/protocol-integration/064-agent_protocol_progress.json",
+      "sha256": "644b42f30e09b7f118709651b52d7ddcb8d19f295ce7cf1b0b48d620203b4065"
+    },
+    {
+      "path": "evidence/protocol-integration/064-agent_protocol_progress-witness.json",
+      "sha256": "b82d3bb32e0caf392edb23254544255f11bd973e17b65da34365b4f141c84177"
+    },
+    {
+      "path": "raw/protocol-integration/065-agent_protocol_progress.json",
+      "sha256": "c36a1eee1934c16ee26a6336217a9ce7bfd47ca51173880132a294ce8413ff7d"
+    },
+    {
+      "path": "evidence/protocol-integration/065-agent_protocol_progress-witness.json",
+      "sha256": "79c622d949d21b7337fea2fdf362b8e88a64002fc6abfd0d817f882195f6f5df"
+    },
+    {
+      "path": "raw/protocol-integration/066-agent_protocols.json",
+      "sha256": "35a7cf53f8607718a68cde223c07b2ac5a4f96ff8c5712844933c28637aed22f"
+    },
+    {
+      "path": "evidence/protocol-integration/066-agent_protocols-witness.json",
+      "sha256": "f53db945f6adc8985342122c80809b64fe984a1cce1dffdf6d99255fdc53f286"
+    },
+    {
+      "path": "raw/protocol-integration/067-agent_protocol_progress.json",
+      "sha256": "80cced3f883c0690652278152e8890241b135c2602707346fba23847c3776714"
+    },
+    {
+      "path": "evidence/protocol-integration/067-agent_protocol_progress-witness.json",
+      "sha256": "b8e9f736e9bce6b5c06cb71d5088b964f3adf06f37bd688032023686c3b4dd2a"
+    },
+    {
+      "path": "raw/protocol-integration/068-agent_protocol_progress.json",
+      "sha256": "d20683db0878fc3c81819a6424a30144e4643b8965b00ee6b8ec90f5022ccd8e"
+    },
+    {
+      "path": "evidence/protocol-integration/068-agent_protocol_progress-witness.json",
+      "sha256": "fe989d96ee05abe7a7b12f6bb0128171844fc5759fda482710679b850d39ce2f"
+    },
+    {
+      "path": "raw/protocol-integration/069-agent_protocols.json",
+      "sha256": "03a2027d822c6d8978c23e2ec01838437957053962d3fb7212df0857a34fa77a"
+    },
+    {
+      "path": "evidence/protocol-integration/069-agent_protocols-witness.json",
+      "sha256": "5f38047de96e35641853d39314459fbe35520ed1f1ec540d8464eb33c19baf1a"
+    },
+    {
+      "path": "raw/protocol-integration/070-agent_protocol_progress.json",
+      "sha256": "03de5b48208e3518613bc72051675ae9e9af2713c5503db4fbe0c0e3ec17e583"
+    },
+    {
+      "path": "evidence/protocol-integration/070-agent_protocol_progress-witness.json",
+      "sha256": "5df86bce420dcb0b3747e2b23ea24fb48e6cef58edb7ad11421dd84cd9924885"
+    },
+    {
+      "path": "raw/protocol-integration/071-agent_protocol_progress.json",
+      "sha256": "e30d8e8e36b0c96e59283763537dbe880a6b512d401607f0ec3b0ad019d1fd4e"
+    },
+    {
+      "path": "evidence/protocol-integration/071-agent_protocol_progress-witness.json",
+      "sha256": "01c3dabe464650cef06eb18ba7e90377a4cbdac47d4b3d4f066ae37252775483"
+    },
+    {
+      "path": "raw/protocol-integration/072-agent_protocols.json",
+      "sha256": "a909e85ab54666df8ae7bdef920e789e442e9ffbf399fb6f1f3697c5dedcf42d"
+    },
+    {
+      "path": "evidence/protocol-integration/072-agent_protocols-witness.json",
+      "sha256": "8207c17bb7cb448b3c8f1ddf283f555ef04bb545fdde2b7f58b3d189f53aee72"
+    },
+    {
+      "path": "raw/protocol-integration/073-agent_protocol_progress.json",
+      "sha256": "24b5aa6fff01fe4747b5285f7bbb7cd6568ed79b600429d5b4d1b4d2ffd508fe"
+    },
+    {
+      "path": "evidence/protocol-integration/073-agent_protocol_progress-witness.json",
+      "sha256": "cfaece2cf8be673c3b7d30f7cc31e8276e3be1b0c617e411ee1ea8a0a5c4d85e"
+    },
+    {
+      "path": "raw/protocol-integration/074-agent_protocol_progress.json",
+      "sha256": "f2d3c4fce7b184d6276492bde936771655fb3db69d12f742f803424833ef7f28"
+    },
+    {
+      "path": "evidence/protocol-integration/074-agent_protocol_progress-witness.json",
+      "sha256": "8ea1f000077597471eb981246ec245d739941c51aa1672ed0145f2c13071c6d5"
+    },
+    {
+      "path": "raw/protocol-integration/075-agent_protocols.json",
+      "sha256": "19d03d364f492c3bcbe8b57830b57210722d77d4e1e947b0b58caf8b8cbc9e30"
+    },
+    {
+      "path": "evidence/protocol-integration/075-agent_protocols-witness.json",
+      "sha256": "2dfc6a6f2a116a85cd542fa22ea951ce0fe729adf88e4cad74383cdf0692ba87"
+    },
+    {
+      "path": "evidence/protocol-integration/summary.json",
+      "sha256": "ee083127c12266b574f3cc33dae4fcb28909839a6b8dc98ca50f4103c3aada07"
+    }
+  ]
+}
