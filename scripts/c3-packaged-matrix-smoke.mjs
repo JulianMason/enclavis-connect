@@ -186,9 +186,10 @@ const replayC2State = async (socket, scope) => {
       // Accepted C2 releases expose the direct fields without provider cards;
       // newer candidates require choosing their editable custom profile first.
       if (selected !== true) await waitFor("C2 direct model fields", () => observer.cdp.evaluate("document.getElementById('model-provider') !== null && document.getElementById('model-endpoint') !== null"), (present) => present === true, 20_000, scope?.signal);
-      const modelFields = { "model-provider": config.model.provider, "model-endpoint": config.model.endpoint, "model-name": config.model.name };
+      const modelFields = { "model-provider": config.model.provider, "model-endpoint": config.model.endpoint, "model-name": config.model.name, "model-credential-kind": "api_key" };
       if (config.key !== undefined) modelFields["model-key"] = config.key;
       await fill(observer, modelFields);
+      await observer.cdp.evaluate("document.getElementById('model-credential-kind')?.dispatchEvent(new Event('change', { bubbles: true }))");
       await observer.cdp.evaluate("document.getElementById('model-review')?.click()");
       await waitFor("C2 model review", () => pageState(observer), (value) => value.modelPlan, 120_000, scope?.signal);
       await observer.cdp.evaluate("document.getElementById('model-approve')?.click()");
