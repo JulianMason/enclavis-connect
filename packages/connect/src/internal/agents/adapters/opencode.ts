@@ -129,7 +129,7 @@ const ownedProviderShape = (value: unknown): string | undefined => {
   const model = providerModel(value);
   return model !== undefined && addressOnThisMachine(model.baseURL) && model.baseURL.endsWith("/v1") ? model.modelKey : undefined;
 };
-const ownedMcpShape = (value: unknown): boolean => record(value) && ((exactKeys(value, ["type", "url", "codemode"]) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false) || ((exactKeys(value, ["type", "url", "codemode", "oauth", "headers"]) || exactKeys(value, ["type", "url", "codemode", "headers"])) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false));
+const ownedMcpShape = (value: unknown): boolean => record(value) && ((exactKeys(value, ["type", "url", "codemode"]) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false) || (exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && value.oauth === false) || ((exactKeys(value, ["type", "url", "codemode", "oauth", "headers"]) || exactKeys(value, ["type", "url", "codemode", "headers"])) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false));
 
 const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   const leaf = surface.credentialLeaf;
