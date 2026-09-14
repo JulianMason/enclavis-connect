@@ -320,7 +320,16 @@ export const createLocalAgentAccess = ({
     let degraded = false;
     let stale = false;
     for (const adapter of adapters) {
-      const discovery = discoveries.get(adapter.agentId);
+      const acquired = currentAgentInstallation(database, adapter.agentId);
+      let discovery = discoveries.get(adapter.agentId);
+      // A successful acquisition can replace startup's settled "not found"
+      // answer. Refresh that stale answer from the adapter so the public
+      // snapshot converges on the acquired binary's exact version and support
+      // range without treating the durable receipt itself as certification.
+      if (acquired?.lifecycleState === "installed" && discovery?.status === "ready" && discovery.installation === undefined) {
+        void discover(adapter);
+        discovery = discoveries.get(adapter.agentId);
+      }
       // A slow probe is deliberately not an outage. Its answer is not used to
       // approve an edit, and the next status read will render its settled
       // result. A failed probe is different: the owner needs that surfaced.
@@ -344,7 +353,6 @@ export const createLocalAgentAccess = ({
           if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin())) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
         } catch { attached = false; needsRepair = true; }
       }
-      const acquired = currentAgentInstallation(database, adapter.agentId);
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
         displayName: adapter.displayName,
