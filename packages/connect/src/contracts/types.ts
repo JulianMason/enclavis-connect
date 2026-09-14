@@ -66,7 +66,7 @@ export type OAuthAuthorizationParametersV1 = Readonly<Record<string, string>>;
 export type OAuthSubscriptionProfile = "codex_subscription" | "claude_subscription" | "generic_oauth";
 
 /** Closed profile for provider-native model API transport. */
-export type ModelWireProfile = "openai_compatible" | "anthropic_api";
+export type ModelWireProfile = "openai_compatible" | "anthropic_api" | "gemini_api";
 
 export type ConnectionCredentialInputV1 =
   | { readonly kind: "api_key"; readonly value: string }

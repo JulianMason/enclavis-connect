@@ -158,14 +158,14 @@ const retryAfterMs = (headers: Readonly<Record<string, string>>): number | undef
 };
 
 const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
-  const usage = value === undefined ? undefined : isWireObject(value.usage) ? value.usage : undefined;
+  const usage = value === undefined ? undefined : isWireObject(value.usage) ? value.usage : isWireObject(value.usageMetadata) ? value.usageMetadata : undefined;
   if (usage === undefined) return undefined;
   type MutableUsage = { -readonly [Key in keyof ModelUsageV1]: ModelUsageV1[Key] };
   const result: MutableUsage = {};
   const copy = (source: import("./wire-value.js").WireValue | undefined, target: "inputTokens" | "outputTokens" | "totalTokens" | "cacheReadTokens" | "cacheWriteTokens" | "costUsd"): void => { if (isWireNumber(source) && Number.isFinite(source) && source >= 0) result[target] = source; };
-  copy(usage.input_tokens ?? usage.prompt_tokens, "inputTokens");
-  copy(usage.output_tokens ?? usage.completion_tokens, "outputTokens");
-  copy(usage.total_tokens, "totalTokens");
+  copy(usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount, "inputTokens");
+  copy(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount, "outputTokens");
+  copy(usage.total_tokens ?? usage.totalTokenCount, "totalTokens");
   copy(usage.cache_read_input_tokens ?? (isWireObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details.cached_tokens : undefined), "cacheReadTokens");
   copy(usage.cache_creation_input_tokens, "cacheWriteTokens");
   copy(usage.cost_usd, "costUsd");
@@ -411,7 +411,9 @@ const relayedPaths: Readonly<Record<string, string>> = {
  */
 const anthropicDialect = (path: string): boolean => path === "/v1/messages" || path === "/v1/messages/count_tokens";
 const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
-  (connection.wireProfile !== "anthropic_api" && connection.subscriptionProfile !== "claude_subscription") || anthropicDialect(path);
+  connection.wireProfile === "gemini_api"
+    ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
+    : (connection.wireProfile !== "anthropic_api" && connection.subscriptionProfile !== "claude_subscription") || anthropicDialect(path);
 type SubscriptionKind = "codex" | "claude";
 const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 

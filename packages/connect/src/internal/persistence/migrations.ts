@@ -46,6 +46,33 @@ const productStateGenerationsTable = `CREATE TABLE product_state_generations (
   PRIMARY KEY (authority_id, generation)
 ) STRICT`;
 
+/** Rebuilds the closed model transport constraint without losing connections or catalogue rows. */
+const modelConnectionsWithGeminiWireProfileTable = `
+CREATE TABLE model_connections_v55 (
+  connection_id      TEXT    NOT NULL PRIMARY KEY,
+  authority_id       TEXT    NOT NULL CHECK (authority_id = 'local'),
+  provider           TEXT    NOT NULL CHECK (length(provider) BETWEEN 1 AND 64),
+  endpoint           TEXT    NOT NULL CHECK (length(endpoint) BETWEEN 1 AND 2048),
+  label              TEXT    NOT NULL CHECK (length(label) BETWEEN 1 AND 128),
+  enabled            INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+  generation         INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  lifecycle_state    TEXT    NOT NULL CHECK (lifecycle_state IN ('staging', 'connected', 'disabled', 'verification_required', 'disconnected')),
+  credential_kind    TEXT    NOT NULL CHECK (credential_kind IN ('api_key', 'none')),
+  credential_locator TEXT             CHECK (credential_locator IS NULL OR length(credential_locator) BETWEEN 1 AND 256),
+  account_label      TEXT             CHECK (account_label IS NULL OR length(account_label) BETWEEN 1 AND 128),
+  plan_id            TEXT    NOT NULL CHECK (length(plan_id) BETWEEN 1 AND 128),
+  plan_digest        TEXT    NOT NULL CHECK (length(plan_digest) = 64),
+  created_at         TEXT    NOT NULL,
+  updated_at         TEXT    NOT NULL,
+  revision           INTEGER NOT NULL DEFAULT 0 CHECK (revision BETWEEN 0 AND ${maximumSafeInteger}),
+  model_key          TEXT             CHECK (model_key IS NULL OR length(model_key) BETWEEN 1 AND 256),
+  eligibility_reason TEXT             CHECK (eligibility_reason IS NULL OR length(eligibility_reason) BETWEEN 1 AND 128),
+  eligibility_until  TEXT,
+  subscription_profile TEXT NOT NULL DEFAULT 'generic_oauth' CHECK (subscription_profile IN ('codex_subscription', 'claude_subscription', 'generic_oauth')),
+  wire_profile       TEXT    NOT NULL DEFAULT 'openai_compatible' CHECK (wire_profile IN ('openai_compatible', 'anthropic_api', 'gemini_api')),
+  CHECK ((credential_kind = 'none') = (credential_locator IS NULL))
+) STRICT`.trim();
+
 export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 1, statements: [] },
   {
@@ -437,6 +464,23 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     version: 54,
     statements: [
       "ALTER TABLE invocations ADD COLUMN model_attempt_format TEXT NOT NULL DEFAULT 'legacy' CHECK (model_attempt_format IN ('legacy', 'lease_v1'))",
+    ],
+  },
+  {
+    version: 55,
+    statements: [
+      "CREATE TEMP TABLE model_catalogue_v55 AS SELECT connection_id, connection_generation, operation_key, label, description, created_at FROM model_catalogue",
+      modelConnectionsWithGeminiWireProfileTable,
+      "INSERT INTO model_connections_v55 (connection_id, authority_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, created_at, updated_at, revision, model_key, eligibility_reason, eligibility_until, subscription_profile, wire_profile) SELECT connection_id, authority_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, created_at, updated_at, revision, model_key, eligibility_reason, eligibility_until, subscription_profile, wire_profile FROM model_connections",
+      "DROP TABLE model_connections",
+      "ALTER TABLE model_connections_v55 RENAME TO model_connections",
+      "CREATE INDEX model_connections_endpoint ON model_connections (endpoint) WHERE lifecycle_state <> 'disconnected'",
+      "CREATE UNIQUE INDEX model_connections_plan ON model_connections (plan_id)",
+      "CREATE UNIQUE INDEX model_connections_locator ON model_connections (credential_locator) WHERE credential_locator IS NOT NULL",
+      "CREATE UNIQUE INDEX model_connections_revision ON model_connections (revision) WHERE revision > 0",
+      "CREATE INDEX model_connections_eligibility ON model_connections (eligibility_until) WHERE eligibility_until IS NOT NULL",
+      "INSERT INTO model_catalogue (connection_id, connection_generation, operation_key, label, description, created_at) SELECT connection_id, connection_generation, operation_key, label, description, created_at FROM model_catalogue_v55",
+      "DROP TABLE model_catalogue_v55",
     ],
   },
 ];

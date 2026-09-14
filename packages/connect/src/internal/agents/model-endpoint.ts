@@ -22,6 +22,7 @@ import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-reso
 import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
+import { chatCompletionToSse, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { createIncrementalModelEventParser, normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
@@ -111,7 +112,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // The agent's own named headers go first, so nothing it sends can
           // stand in place of the credential Connect adds.
           ...call.carried,
-          ...(secret === undefined ? {} : call.anthropic || connection.wireProfile === "anthropic_api" ? subscriptionKind(connection) === "claude" ? { authorization: `Bearer ${secret}`, "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20,extended-cache-ttl-2025-04-11", ...claudeOAuthIdentity, "x-claude-code-session-id": randomBytes(16).toString("hex"), "x-client-request-id": randomBytes(16).toString("hex") } : { "x-api-key": secret, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${secret}` }),
+          ...(secret === undefined ? {} : connection.wireProfile === "gemini_api" ? { "x-goog-api-key": secret, "x-goog-api-client": "enclavis-connect/0.1" } : call.anthropic || connection.wireProfile === "anthropic_api" ? subscriptionKind(connection) === "claude" ? { authorization: `Bearer ${secret}`, "anthropic-version": "2023-06-01", "anthropic-beta": "oauth-2025-04-20,extended-cache-ttl-2025-04-11", ...claudeOAuthIdentity, "x-claude-code-session-id": randomBytes(16).toString("hex"), "x-client-request-id": randomBytes(16).toString("hex") } : { "x-api-key": secret, "anthropic-version": "2023-06-01" } : { authorization: `Bearer ${secret}` }),
           ...(subscriptionKind(connection) === "codex" ? { ...(credential.accountId === undefined ? {} : { "chatgpt-account-id": credential.accountId }), originator: "codex-tui", "user-agent": codexUserAgent } : {}),
         },
         body: call.body,
@@ -691,13 +692,55 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               const codexChatCompatibility = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/chat/completions";
               const codexMessagesCompatibility = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/messages" && principal.agentId === "claude-code";
               const codexCompatibility = codexChatCompatibility || codexMessagesCompatibility;
+              const nativeGemini = targetConnection.wireProfile === "gemini_api";
               const compatibility = codexCompatibility || needsChatCompatibility(targetConnection.provider, path, asked);
               const directCodexResponses = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;
               const outboundAsked = { ...asked, model: lease.target.upstreamModelId };
               const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(outboundAsked)), stream: true } : chatRequestToResponses(outboundAsked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(outboundAsked) : targetConnection.provider === "ollama" ? lowerOllamaAdditionalTools(outboundAsked) : outboundAsked;
-              const call: UpstreamCallV1 = { connection: targetConnection, requestPath: path, path: codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: askedUrl.search, body: JSON.stringify(codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : upstreamRequest), carried: compatibility ? {} : carriedFrom(request), anthropic: !compatibility && anthropicDialect(path) };
+              let geminiRequest: WireObject | undefined;
+              if (nativeGemini) {
+                try {
+                  const chat = path === "/v1/messages" ? messagesToChat(outboundAsked) : path === "/v1/chat/completions" ? outboundAsked : responsesToChat(outboundAsked);
+                  geminiRequest = chatToGemini(chat);
+                } catch { return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" }; }
+                if (geminiRequest === undefined) return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" };
+              }
+              const nativeGeminiStreaming = nativeGemini && asked.stream === true && path === "/v1/chat/completions";
+              const call: UpstreamCallV1 = { connection: targetConnection, requestPath: path, path: nativeGemini ? `/models/${encodeURIComponent(lease.target.upstreamModelId)}:${nativeGeminiStreaming ? "streamGenerateContent" : "generateContent"}` : codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: nativeGeminiStreaming ? "?alt=sse" : nativeGemini ? "" : askedUrl.search, body: JSON.stringify(nativeGemini ? geminiRequest : codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : upstreamRequest), carried: nativeGemini || compatibility ? {} : carriedFrom(request), anthropic: !nativeGemini && !compatibility && anthropicDialect(path) };
               carrying += 1;
               try {
+              if (nativeGemini) {
+                if (nativeGeminiStreaming) {
+                  const rewrite = createGeminiToChatStreamRewriter(model);
+                  const relayed = await relayAnswer(response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
+                  if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
+                  if (relayed.completed && relayed.outputStarted && rewrite.succeeded()) { witness?.saw(token, "model", model); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
+                  return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: relayed.providerRequestId, usage: relayed.usage };
+                }
+                const answer = await forward(call, token, principal, stop, undefined, false, assertDispatchable);
+                const answerProviderRequestId = providerRequestId(answer.headers);
+                const answerUsage = usageFromBody(answer.body);
+                const answerRetryAfterMs = retryAfterMs(answer.headers);
+                if (answer.status < 200 || answer.status > 299) return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body) };
+                const chat = geminiToChatCompletion(answer.body, model);
+                const stream = chat === undefined ? undefined : chatCompletionToSse(chat);
+                if (chat === undefined || stream === undefined) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                if (asked.stream === true) {
+                  const body = path === "/v1/chat/completions" ? stream : path === "/v1/messages" ? chatToMessages(stream, asked) : chatToResponses(stream, asked);
+                  response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+                  output.emit(Buffer.from(body), () => response.write(body));
+                  output.finishStream("text/event-stream");
+                  witness?.saw(token, "model", model);
+                  return { outcome: "completed", completion: "stream", providerRequestId: answerProviderRequestId, usage: answerUsage };
+                }
+                const value = path === "/v1/chat/completions" ? chat : path === "/v1/messages" ? chatToMessage(stream, asked) : chatToResponse(stream, asked);
+                if (refuses(value)) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                const canonical = canonicalJson(value);
+                if (canonical === undefined) return { outcome: "effect_unknown", reason: "process_crash", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                output.completeJson(canonical);
+                witness?.saw(token, "model", model);
+                return { outcome: "completed", completion: "json", providerRequestId: answerProviderRequestId, usage: answerUsage };
+              }
               if (compatibility) {
                 const answer = await forward(call, token, principal, stop, undefined, true, assertDispatchable);
                 const answerProviderRequestId = providerRequestId(answer.headers);
@@ -779,9 +822,25 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           }
           else if (outcome.status === "effect_unknown" && !response.headersSent) send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
         } else if (connection !== undefined) {
-          const call: UpstreamCallV1 = { connection, requestPath: path, path: upstreamPath, search: askedUrl.search, body: JSON.stringify(asked), carried: carriedFrom(request), anthropic: anthropicDialect(path) };
-          try { const answer = await forward(call, token, principal, stop); if (answer.status >= 200 && answer.status <= 299) sendRaw(response, answer.status, answer.body); else send(response, answer.status, failure("The model upstream rejected the request.", "upstream_rejected")); }
-          catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind)); else send(response, 502, failure("The model did not answer.", "upstream_unavailable")); }
+          let call: UpstreamCallV1;
+          if (connection.wireProfile === "gemini_api") {
+            let geminiRequest: WireObject | undefined;
+            try { geminiRequest = chatToGemini(messagesToChat(asked)); } catch { geminiRequest = undefined; }
+            if (geminiRequest === undefined) { send(response, 400, failure("This token-count request uses fields the Gemini connection does not support.", "unsupported_model_dialect")); response.off("close", halt); return; }
+            call = { connection, requestPath: path, path: `/models/${encodeURIComponent(model)}:countTokens`, search: "", body: JSON.stringify(geminiRequest), carried: {}, anthropic: false };
+          } else {
+            call = { connection, requestPath: path, path: upstreamPath, search: askedUrl.search, body: JSON.stringify(asked), carried: carriedFrom(request), anthropic: anthropicDialect(path) };
+          }
+          try {
+            const answer = await forward(call, token, principal, stop);
+            if (answer.status < 200 || answer.status > 299) send(response, answer.status, failure("The model upstream rejected the request.", "upstream_rejected"));
+            else if (connection.wireProfile !== "gemini_api") sendRaw(response, answer.status, answer.body);
+            else {
+              const total = geminiTokenCount(answer.body);
+              if (total === undefined) send(response, 502, failure("The model answered with an invalid token count.", "upstream_unavailable"));
+              else sendRaw(response, answer.status, JSON.stringify({ input_tokens: total }));
+            }
+          } catch (error) { if (error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind)); else send(response, 502, failure("The model did not answer.", "upstream_unavailable")); }
         }
         response.off("close", halt);
         return;

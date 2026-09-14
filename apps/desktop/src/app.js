@@ -239,12 +239,30 @@ const workbenchPanel = (() => {
   };
 })();
 const status = document.querySelector("#daemon-status");
-const providerOptions = document.querySelector("#model-provider-options");
-const providerInput = document.querySelector("#model-provider");
-const endpointInput = document.querySelector("#model-endpoint");
-for (const profile of modelProviderProfiles) { const card = Object.assign(document.createElement("button"), { type: "button", textContent: profile.label }); card.addEventListener("click", () => { if (providerInput) providerInput.value = profile.provider; if (endpointInput) endpointInput.value = profile.endpoint; const kind = document.querySelector("#model-credential-kind"); if (kind) { kind.value = profile.credentialKind === "oauth" ? "oauth" : profile.credentialKind === "api_key" ? "api_key" : "none"; kind.dispatchEvent(new Event("change", { bubbles: true })); } const oauthFields = document.querySelector("#model-oauth-fields"); const oauthProfile = document.querySelector("#model-oauth-profile"); if (oauthProfile && profile.oauth) { oauthProfile.value = profile.oauth.subscriptionProfile; document.querySelector("#model-oauth-provider").value = profile.provider; document.querySelector("#model-oauth-authorization-endpoint").value = profile.oauth.authorizationEndpoint; document.querySelector("#model-oauth-token-endpoint").value = profile.oauth.tokenEndpoint; document.querySelector("#model-oauth-client-id").value = profile.oauth.clientId; document.querySelector("#model-oauth-scopes").value = profile.oauth.scopes; if (oauthFields) oauthFields.dataset.authorizationParameters = JSON.stringify(profile.oauth.authorizationParameters ?? {}); } else if (oauthFields) delete oauthFields.dataset.authorizationParameters; document.querySelector("#model-provider-summary").textContent = profile.description; }); providerOptions?.append(card); }
-const defaultProvider = modelProviderProfiles[0];
-if (defaultProvider && providerOptions) providerOptions.querySelector("button")?.click();
+const providerOptions = document.querySelector("#model-provider-options"); const providerInput = document.querySelector("#model-provider"); const endpointInput = document.querySelector("#model-endpoint"); let selectedModelProvider;
+const selectModelProvider = (profile) => {
+  selectedModelProvider = profile; if (providerInput) providerInput.value = profile.provider; if (endpointInput) endpointInput.value = profile.endpoint;
+  const advanced = document.querySelector("#model-advanced-fields"); if (advanced) advanced.hidden = profile.editable !== true;
+  const kind = document.querySelector("#model-credential-kind");
+  if (kind) { for (const option of kind.options) option.disabled = !profile.credentialKinds.includes(option.value); kind.value = profile.credentialKind; kind.dispatchEvent(new Event("change", { bubbles: true })); }
+  const oauthFields = document.querySelector("#model-oauth-fields");
+  const oauthProfile = document.querySelector("#model-oauth-profile");
+  if (oauthProfile && profile.oauth) {
+    if (![...oauthProfile.options].some((option) => option.value === profile.oauth.subscriptionProfile)) oauthProfile.append(Object.assign(document.createElement("option"), { value: profile.oauth.subscriptionProfile, textContent: "Provider OAuth application" }));
+    oauthProfile.value = profile.oauth.subscriptionProfile; document.querySelector("#model-oauth-provider").value = profile.provider;
+    document.querySelector("#model-oauth-authorization-endpoint").value = profile.oauth.authorizationEndpoint; document.querySelector("#model-oauth-token-endpoint").value = profile.oauth.tokenEndpoint;
+    document.querySelector("#model-oauth-client-id").value = profile.oauth.clientId; document.querySelector("#model-oauth-scopes").value = profile.oauth.scopes; if (oauthFields) oauthFields.dataset.authorizationParameters = JSON.stringify(profile.oauth.authorizationParameters ?? {});
+  } else {
+    if (oauthProfile) { if (![...oauthProfile.options].some((option) => option.value === "generic_oauth")) oauthProfile.append(Object.assign(document.createElement("option"), { value: "generic_oauth", textContent: "Generic OAuth" })); oauthProfile.value = "generic_oauth"; }
+    for (const id of ["#model-oauth-provider", "#model-oauth-authorization-endpoint", "#model-oauth-token-endpoint", "#model-oauth-client-id", "#model-oauth-scopes"]) {
+      const field = document.querySelector(id); if (field) field.value = "";
+    }
+    if (oauthFields) delete oauthFields.dataset.authorizationParameters;
+  }
+  const summary = document.querySelector("#model-provider-summary"); if (summary) summary.textContent = profile.description;
+};
+for (const profile of modelProviderProfiles) { const card = Object.assign(document.createElement("button"), { type: "button", textContent: profile.label }); card.addEventListener("click", () => selectModelProvider(profile)); providerOptions?.append(card); }
+const defaultProvider = modelProviderProfiles[0]; if (defaultProvider && providerOptions) providerOptions.querySelector("button")?.click();
 const transport = document.querySelector("#transport");
 const approvalList = document.querySelector("#approval-list");
 const approvalMessage = document.querySelector("#approval-message");
@@ -918,6 +936,7 @@ connectPanel({
     const name = value("#model-name").trim();
     const draft = { kind: "add_model", provider: value("#model-provider").trim(), endpoint: value("#model-endpoint").trim() };
     if (name) Object.assign(draft, { label: name, modelKey: name });
+    if (selectedModelProvider?.wireProfile) Object.assign(draft, { wireProfile: selectedModelProvider.wireProfile });
     return draft;
   },
   success: "Connected. Your agents can use this model.",
