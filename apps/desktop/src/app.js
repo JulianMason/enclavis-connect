@@ -5,6 +5,7 @@ import { createAgentPanel, createPolicyExplanationPanel, isJsonRecord, mcpAppRea
 import { modelProviderProfiles, oauthSubscriptionProfiles, createPackagePanel, createToolkitPanel } from "./render.js";
 import { render } from "./render.js";
 import { createChannelPanel } from "./channel-panel.js";
+import { mountAgentCardPanel } from "./agentcard-panel.js";
 const invoke = window.__TAURI__?.core?.invoke;
 // A call to the daemon is bounded in both directions. The window must not hang
 // for ever on a daemon that stopped answering, and must not buffer a body
@@ -78,7 +79,7 @@ const browserHost = async () => {
     selectPanel: (view, expectedGeneration, current) => control("product_state.patch", "commit", { state: { ...current, view }, expectedGeneration }),
     status: () => control("product.status", "query", {}),
     lifecycle: (action) => control("product.lifecycle", "commit", { action }),
-    prepareConnection: (command) => control(command.kind === "disconnect" ? "connections.disconnect" : command.kind === "reauthorize" ? "connections.reauthorize" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", "prepare", command),
+    prepareConnection: (command) => control(command.kind === "disconnect" ? "connections.disconnect" : command.kind === "reauthorize" ? "connections.reauthorize" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_agentcard" ? "connections.add_agentcard" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", "prepare", command),
     prepareSelectModel: (command) => control("connections.select_model", "prepare", command),
     preparePackageRecipe: (command) => control("packages.recipe", "prepare", command),
     applyConnection: (planId, planDigest, decision, actionId = "connections.add") => control(actionId, "commit", { planId, planDigest, decision }),
@@ -131,7 +132,7 @@ const host = invoke
       productState: () => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product_state.get", operation: "query", input: {} } }),
       selectPanel: (view, expectedGeneration, current) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product_state.patch", operation: "commit", input: { state: { ...current, view }, expectedGeneration } } }),
       lifecycle: (action) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action } } }),
-      prepareConnection: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: command.kind === "disconnect" ? "connections.disconnect" : command.kind === "reauthorize" ? "connections.reauthorize" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", operation: "prepare", input: command } }),
+      prepareConnection: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: command.kind === "disconnect" ? "connections.disconnect" : command.kind === "reauthorize" ? "connections.reauthorize" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_agentcard" ? "connections.add_agentcard" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", operation: "prepare", input: command } }),
       prepareSelectModel: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "connections.select_model", operation: "prepare", input: command } }),
       preparePackageRecipe: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.recipe", operation: "prepare", input: command } }),
       applyConnection: (planId, planDigest, decision, actionId = "connections.add") => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId, operation: "commit", input: { planId, planDigest, decision } } }),
@@ -968,16 +969,15 @@ connectPanel({
     return credential;
   },
 });
+mountAgentCardPanel({ connectPanel, named, value });
 setupDesktopSourcePickers({
   host,
   failureText,
   handoffGeneratedPackage,
   setToolAuthorizationParameters: (value) => { selectedToolAuthorizationParameters = value; },
 });
-
 reflectCredential("model");
 reflectCredential("tool");
-
 const agentPanel = createAgentPanel({ host, failureText, rejectionText: agentRejectionText, reconcile: () => refreshController.reconcile() });
 panelControllers.agents = agentPanel;
 const policyExplanationPanel = createPolicyExplanationPanel({ host, failureText });

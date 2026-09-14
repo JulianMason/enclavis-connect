@@ -743,8 +743,8 @@ export const createLocalConnections = ({
       // store must hand back the exact bytes it was given, and a secret nobody
       // meant to type a space into is more likely a paste accident than a key.
       const credential = command.kind === "disconnect" || command.kind === "select_model" || command.kind === "reauthorize" || command.kind === "configure_model_route" ? { kind: "none" as const } : command.credential;
-      if (credential.kind === "api_key" && (credential.value.length === 0 || credential.value.trim() !== credential.value)) return rejectedPlan(planId, "invalid_command");
-      const secret = credential.kind === "api_key" ? credential.value : undefined;
+      if ((credential.kind === "api_key" || credential.kind === "agentcard_user_token") && (credential.value.length === 0 || credential.value.trim() !== credential.value)) return rejectedPlan(planId, "invalid_command");
+      const secret = credential.kind === "api_key" || credential.kind === "agentcard_user_token" ? credential.value : undefined;
 
       const normalizedCommand = command.kind === "configure_model_route" && command.routeId === undefined ? { ...command, routeId: newId() } : command;
       const outcome = buildConnectionPlan({ database, protocolRegistry, executableIntegrations, state: currentState(), command: normalizedCommand, secret });

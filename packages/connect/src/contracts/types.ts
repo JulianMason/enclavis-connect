@@ -70,6 +70,8 @@ export type ModelWireProfile = "openai_compatible" | "anthropic_api" | "gemini_a
 
 export type ConnectionCredentialInputV1 =
   | { readonly kind: "api_key"; readonly value: string }
+  /** A personal AgentCard connection token. It is kept in the OS credential store under the ordinary Connection lifecycle. */
+  | { readonly kind: "agentcard_user_token"; readonly value: string }
   | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; /** Optional provider client material. It crosses this input boundary only and is stored in Keychain with the grant. */ readonly clientSecret?: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile }
   | { readonly kind: "none" };
 
@@ -77,12 +79,14 @@ export type ConnectionCredentialInputV1 =
 export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom" | "executable";
 
 /** What a plan, a result or a rendered surface may carry: the kind, never the material. */
-export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "none" } | { readonly kind: "oauth"; readonly provider: string; readonly deliveryAudience?: string; readonly subscriptionProfile: OAuthSubscriptionProfile };
+export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "agentcard_user_token" | "none" } | { readonly kind: "oauth"; readonly provider: string; readonly deliveryAudience?: string; readonly subscriptionProfile: OAuthSubscriptionProfile };
 
 export type ConnectionCommandV1 =
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "configure_model_route"; readonly routeId?: string; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
+  /** AgentCard is a user-scoped financial provider and is never admitted as a generic MCP source. */
+  | { readonly kind: "add_agentcard"; readonly label?: string; readonly credential: Extract<ConnectionCredentialInputV1, { readonly kind: "agentcard_user_token" }> }
   | { readonly kind: "select_model"; readonly connectionId: string; readonly modelKey: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string }
   | { readonly kind: "enable"; readonly connectionId: string }
@@ -95,6 +99,7 @@ export type RedactedConnectionCommandV1 =
   | { readonly kind: "configure_model_route"; readonly routeId: string; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: Exclude<ToolProtocolV1, "executable">; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: "executable"; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialRefV1; readonly packageBinding: { readonly packageId: string; readonly packageRevision: number; readonly trustGrantDigest: string } }
+  | { readonly kind: "add_agentcard"; readonly label: string; readonly credential: { readonly kind: "agentcard_user_token" }; readonly providerContractDigest: string; readonly purchaseStatus: "setup_required" }
   | Exclude<ConnectionCommandV1, { readonly kind: "add_model" } | { readonly kind: "add_tool_source" } | { readonly kind: "configure_model_route" }>;
 
 export type AgentCommandV1 =
@@ -329,6 +334,8 @@ export interface ToolSourceSummaryV1 {
   readonly label: string;
   readonly enabled: boolean;
   readonly generation: number;
+  /** Safe hosted-provider state; token material never appears in this snapshot. */
+  readonly hostedProvider?: { readonly kind: "agentcard"; readonly contractDigest: string; readonly purchaseStatus: "setup_required" };
 }
 
 /** A stable Toolkit selector; transient catalogue and connection generations never enter it. */
@@ -345,6 +352,8 @@ export type ToolkitPolicyActionV1 = "allow" | "require_approval" | "block";
 export type ToolkitCapabilityV1 = "financial";
 /** Stable pre-C3 alias and durable binding for ordinary attachments. */
 export const defaultToolkitId = "default";
+/** Built-in, explicitly selectable policy for hosted financial providers. */
+export const financialToolkitId = "financial";
 
 export interface ToolkitRuleV1 {
   readonly ruleId: string;

@@ -896,10 +896,10 @@ export const createToolkitPanel = ({ host, reconcile }) => {
     list.replaceChildren(...toolkits.map((toolkit) => {
       const item = document.createElement("li");
       const name = document.createElement("span"); name.className = "row-name"; name.textContent = toolkit.label;
-      const state = document.createElement("span"); state.className = "row-state"; state.textContent = `${actionLabel(toolkit.defaultAction)} by default · ${toolkit.rules.length} rule${toolkit.rules.length === 1 ? "" : "s"}`;
+      const state = document.createElement("span"); state.className = "row-state"; state.textContent = `${actionLabel(toolkit.defaultAction)} by default · ${toolkit.rules.length} rule${toolkit.rules.length === 1 ? "" : "s"}${toolkit.capabilities?.includes("financial") ? " · Financial capability" : ""}`;
       const edit = document.createElement("button"); edit.type = "button"; edit.dataset.toolkitAction = "edit"; edit.dataset.toolkitId = toolkit.toolkitId; edit.textContent = "Edit";
       item.append(name, state, edit);
-      if (toolkit.slug !== "default") { const remove = document.createElement("button"); remove.type = "button"; remove.dataset.toolkitAction = "delete"; remove.dataset.toolkitId = toolkit.toolkitId; remove.textContent = "Delete"; item.append(remove); }
+      if (toolkit.slug !== "default" && toolkit.slug !== "financial") { const remove = document.createElement("button"); remove.type = "button"; remove.dataset.toolkitAction = "delete"; remove.dataset.toolkitId = toolkit.toolkitId; remove.textContent = "Delete"; item.append(remove); }
       return item;
     }));
     if (toolkits.length === 0) list.replaceChildren(Object.assign(document.createElement("li"), { textContent: "No Toolkits are available." }));

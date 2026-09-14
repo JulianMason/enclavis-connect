@@ -23,7 +23,7 @@ import { catalogueModelSummary, listCatalogueModels } from "../internal/persiste
 import { findAttachedById, findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { beginInvocation, claimInvocation, frozenInvocation, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, claimInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -469,6 +469,14 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
       const inputError = prepareInput(input, offered.inputSchema);
       if (inputError !== undefined) return finish(failed(invocationId, "invalid_request", inputError));
+      if (connection.source === "https://mcp.agentcard.sh/mcp" && offered.operationKey === "buy") {
+        const confirmation = input.confirm;
+        const conversation = input.conversation_id;
+        const hashes = typeof confirmation === "string" ? [confirmation] : Array.isArray(confirmation) ? confirmation.filter((value): value is string => typeof value === "string") : [];
+        if (hashes.length > 0 && (typeof conversation !== "string" || hashes.length !== (Array.isArray(confirmation) ? confirmation.length : 1) || !hashes.every((hash) => hasAgentCardCartReceipt(database, request.attachmentId, connection.connectionId, conversation, hash)))) {
+          return finish(failed(invocationId, "invalid_request", "AgentCard confirms only an exact cart hash returned by this attached agent's prior provider conversation."));
+        }
+      }
       if (policy.action === "require_approval") {
         const approval = requestInvocationApproval(database, invocationId, {
           continuationId: digest(canonicalJson({ schema: "InvocationApprovalV1", invocationId, resourceAddress, inputDigest }) ?? invocationId),

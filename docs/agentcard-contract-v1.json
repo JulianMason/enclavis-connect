@@ -1,0 +1,58 @@
+{
+  "schema": "AgentCardContractEvidenceV1",
+  "provider": "agentcard",
+  "retrievedAt": "2026-09-14",
+  "endpoint": "https://mcp.agentcard.sh/mcp",
+  "documents": [
+    {
+      "url": "https://docs.agentcard.sh/tools/mcp",
+      "retrieval": "available",
+      "sha256": "649213b5f2d43c61f1094256fd491bcc8d6137fa455b7d2949f5d6fad4e6a885",
+      "contractDigest": "7c6f276dcae88a2ea69709da26deb855b344ff2521f9a8888534d304b1b53f1d",
+      "digestScope": "endpoint, credential-scoped toolsets, per-user client requirement, user-tool names, refresh instruction"
+    },
+    {
+      "url": "https://docs.agentcard.sh/wallet/how-the-wallet-works",
+      "retrieval": "http_404_moved",
+      "sha256": "a11db551429e3d1c6019d3a17ec384e791d58a2263c00637c758c8d2f659dd3f"
+    },
+    {
+      "url": "https://docs.agentcard.sh/purchase/mcp-for-agents",
+      "retrieval": "http_404_moved",
+      "sha256": "27fe71ea68416bcc4a97cc0fa3756839f560fc72949170bd3aa5737a43cded14"
+    },
+    {
+      "url": "https://docs.agentcard.sh/purchase/purchase-api",
+      "retrieval": "http_404_moved",
+      "sha256": "69f2ca4a408908a0bd32b50eae12191b79f494b856ec4acd4810479f47cc435d"
+    },
+    {
+      "url": "https://docs.agentcard.sh/ship/webhooks",
+      "retrieval": "available",
+      "contractDigest": "0bc22e6514e72b884fa748c706113029b0efbba28a9241f233445fae494c8294",
+      "digestScope": "raw-byte HMAC-SHA256 t.body signature, freshness, event-id deduplication, at-least-once delivery"
+    }
+  ],
+  "movedCurrentDocuments": [
+    { "url": "https://docs.agentcard.sh/api-reference/purchases/buy.md", "retrieval": "available", "sha256": "afb71aa72896b20057de93f122031430e3be2badaf40df7608573b2980812e9c", "schemaDigest": "POST /buy ask/conversation_id/confirm; response cart hash and totalCents; status, approval_url, order_id, charge_status" },
+    { "url": "https://docs.agentcard.sh/api-reference/purchases/conversation.md", "retrieval": "available", "sha256": "2084751694e14f71e2c8c4667b51f27d86283ab585fa71c94a4bc891582da0ec", "schemaDigest": "GET /buy/conversations/{id}; turn_in_progress, last_checkout, order_id, approval_url, charge_status, orders" },
+    { "url": "https://docs.agentcard.sh/issuing/authenticating-a-user.md", "retrieval": "available", "sha256": "65a4969e37bb2e8f5cd06db44cdab293061ce2f0f69d8798f953893f48843e05", "schemaDigest": "personal connection access and refresh tokens are provider-owned prerequisites; Connect accepts only the user access token" },
+    { "url": "https://docs.agentcard.sh/webhooks/overview.md", "retrieval": "available", "sha256": "6bf50221fc799bc2e98851e4e6cea2aca722b7c7c0c4addd6a20429d3fb6d486", "schemaDigest": "AgentCard-Signature t/v1; raw-byte HMAC-SHA256 over t.body, timestamp freshness, event id deduplication" }
+  ],
+  "admittedSchemas": {
+    "mcpToolsList": "available; normalized dynamically from tools/list",
+    "purchaseConversation": "available; current moved API reference",
+    "purchaseConfirm": "available; exact 16-hex cart hash or bounded array",
+    "purchaseReconciliation": "available; conversation endpoint after a lost confirm response",
+    "webhookEnvelope": "available"
+  },
+  "externalPrerequisite": {
+    "status": "setup_required",
+    "reason": "A real personal AgentCard connection token and provider sandbox or production account are required for live purchase proof. The old requested URLs are documented migration evidence, not a protocol blocker.",
+    "requiredForLivePurchase": [
+      "current user-scoped AgentCard sandbox or production access token",
+      "re-admitted official purchase response and reconciliation schemas",
+      "a hosted webhook endpoint and endpoint-specific secret only if asynchronous webhook evidence is enabled"
+    ]
+  }
+}

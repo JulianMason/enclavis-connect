@@ -2,6 +2,7 @@ import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { ResourceSummaryV1, ToolProtocolV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
 import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
 import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
+import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
 
 /**
  * The typed reader and writer for `tool_connections` and `tool_catalogue`.
@@ -351,6 +352,7 @@ export const toolSourceSummary = (row: ToolConnectionRow): ToolSourceSummaryV1 =
   label: row.label,
   enabled: row.enabled,
   generation: row.generation,
+  ...(row.source === AGENTCARD_MCP_ENDPOINT ? { hostedProvider: { kind: "agentcard" as const, contractDigest: AGENTCARD_CONTRACT_DIGEST, purchaseStatus: "setup_required" as const } } : {}),
 });
 
 export const catalogueToolSummary = (row: CatalogueToolRow): ResourceSummaryV1 => ({

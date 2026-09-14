@@ -415,6 +415,23 @@ export const hostedProviderReconciliationInvocation = (db: DatabaseSync, invocat
   return value?.model_attempt_format === "legacy" && value.lifecycle_state === "effect_unknown" && effect !== undefined ? { invocationId, attachmentId: value.attachment_id, resourceAddress: value.resource_address, effect } : undefined;
 };
 
+/**
+ * A purchase confirm may only repeat an exact cart identity that this attached
+ * agent received from the provider in the same conversation. This reads the
+ * canonical invocation spine; it deliberately creates no wallet/cart ledger.
+ */
+export const hasAgentCardCartReceipt = (db: DatabaseSync, attachmentId: string, connectionId: string, conversationId: string, cartHash: string): boolean => {
+  const rows = db.prepare("SELECT resource_address, provider_effect_context FROM invocations WHERE attachment_id = ? AND provider_effect_context <> '{\"kind\":\"none\"}' ORDER BY updated_at DESC LIMIT 128").all(attachmentId) as unknown as readonly { readonly resource_address: string; readonly provider_effect_context: string }[];
+  return rows.some((row) => {
+    const effect = parseStoredHostedProviderEffect(row.provider_effect_context);
+    if (effect?.provider !== "agentcard" || effect.conversationId !== conversationId || effect.cartHash !== cartHash) return false;
+    try {
+      const address = JSON.parse(row.resource_address) as { readonly connectionId?: unknown };
+      return address.connectionId === connectionId;
+    } catch { return false; }
+  });
+};
+
 /** Settles an effect-unknown row only after its own trusted adapter reconciles it. */
 export const settleHostedProviderReconciliation = (db: DatabaseSync, invocation: HostedProviderReconciliationInvocation, outcome: "completed" | "failed" | "uncertain", at: string, effect: HostedProviderEffectV1, output?: InvocationOutputV1, message?: string): InvocationOutcomeV1 => {
   const context = effectJson(effect);

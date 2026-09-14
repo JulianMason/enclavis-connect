@@ -9,11 +9,12 @@ import type { ToolCallResult } from "../internal/upstream/mcp-client.js";
  */
 export interface HostedProviderEffectV1 {
   readonly schema: "HostedProviderEffectV1";
+  readonly provider: "agentcard";
   readonly providerContractDigest: string;
   readonly conversationId: string;
   readonly cartHash: string;
   readonly amountMinor: number;
-  readonly currency: string;
+  readonly currency?: string;
   readonly status: "instruction" | "approval_pending" | "confirmed" | "effect_unknown" | "succeeded" | "failed";
   readonly orderId?: string;
   readonly chargeStatus?: string;
@@ -50,19 +51,23 @@ export type HostedProviderReconciliationAvailabilityV1 = HostedProviderReconcili
 export type HostedProviderSettlementV1 = "completed" | "failed" | "effect_unknown";
 
 /** One status mapping is shared by initial delivery and durable reconciliation. */
-export const hostedProviderSettlement = (effect: HostedProviderEffectV1): HostedProviderSettlementV1 => effect.status === "succeeded" ? "completed" : effect.status === "failed" ? "failed" : "effect_unknown";
+/** Only an unresolved confirmation needs replay-safe provider reconciliation. */
+export const hostedProviderSettlement = (effect: HostedProviderEffectV1): HostedProviderSettlementV1 =>
+  effect.status === "effect_unknown" || effect.status === "confirmed" ? "effect_unknown" : "completed";
 
 const exact = (value: Readonly<Record<string, WireValue | undefined>>, names: readonly string[]): boolean => Object.keys(value).every((name) => names.includes(name));
 const digest = (value: WireValue | undefined): value is string => isWireText(value) && /^[a-f0-9]{64}$/.test(value);
+/** AgentCard's exact returned cart identity is currently a 16-hex token. */
+const cartHash = (value: WireValue | undefined): value is string => isWireText(value) && /^[a-f0-9]{16}$/.test(value);
 const text = (value: WireValue | undefined, maximum: number): value is string => isWireText(value) && value.length > 0 && value.length <= maximum;
 const status = (value: WireValue | undefined): value is HostedProviderEffectV1["status"] => value === "instruction" || value === "approval_pending" || value === "confirmed" || value === "effect_unknown" || value === "succeeded" || value === "failed";
 
 /** Decodes the sole receipt shape a trusted hosted adapter may persist. */
 export const parseHostedProviderEffect = (raw: WireValue | undefined): HostedProviderEffectV1 | undefined => {
-  if (!isWireObject(raw) || !exact(raw, ["schema", "providerContractDigest", "conversationId", "cartHash", "amountMinor", "currency", "status", "orderId", "chargeStatus", "reconciliationReference"]) || raw.schema !== "HostedProviderEffectV1" || !digest(raw.providerContractDigest) || !text(raw.conversationId, 256) || !digest(raw.cartHash) || !isWireNumber(raw.amountMinor) || !Number.isSafeInteger(raw.amountMinor) || raw.amountMinor < 0 || !isWireText(raw.currency) || !/^[A-Z]{3}$/.test(raw.currency) || !status(raw.status)) return undefined;
+  if (!isWireObject(raw) || !exact(raw, ["schema", "provider", "providerContractDigest", "conversationId", "cartHash", "amountMinor", "currency", "status", "orderId", "chargeStatus", "reconciliationReference"]) || raw.schema !== "HostedProviderEffectV1" || raw.provider !== "agentcard" || !digest(raw.providerContractDigest) || !text(raw.conversationId, 256) || !cartHash(raw.cartHash) || !isWireNumber(raw.amountMinor) || !Number.isSafeInteger(raw.amountMinor) || raw.amountMinor < 0 || (raw.currency !== undefined && (!isWireText(raw.currency) || !/^[A-Z]{3}$/.test(raw.currency))) || !status(raw.status)) return undefined;
   if ((raw.orderId !== undefined && !text(raw.orderId, 256)) || (raw.chargeStatus !== undefined && !text(raw.chargeStatus, 128)) || (raw.reconciliationReference !== undefined && !text(raw.reconciliationReference, 256))) return undefined;
   if (raw.status === "confirmed" && raw.orderId === undefined) return undefined;
-  const base = { schema: "HostedProviderEffectV1" as const, providerContractDigest: raw.providerContractDigest, conversationId: raw.conversationId, cartHash: raw.cartHash, amountMinor: raw.amountMinor, currency: raw.currency, status: raw.status } satisfies HostedProviderEffectV1;
+  const base = { schema: "HostedProviderEffectV1" as const, provider: "agentcard" as const, providerContractDigest: raw.providerContractDigest, conversationId: raw.conversationId, cartHash: raw.cartHash, amountMinor: raw.amountMinor, ...(raw.currency === undefined ? {} : { currency: raw.currency }), status: raw.status } satisfies HostedProviderEffectV1;
   if (raw.orderId === undefined && raw.chargeStatus === undefined && raw.reconciliationReference === undefined) return base;
   if (raw.orderId !== undefined && raw.chargeStatus === undefined && raw.reconciliationReference === undefined) return { ...base, orderId: raw.orderId };
   if (raw.orderId === undefined && raw.chargeStatus !== undefined && raw.reconciliationReference === undefined) return { ...base, chargeStatus: raw.chargeStatus };

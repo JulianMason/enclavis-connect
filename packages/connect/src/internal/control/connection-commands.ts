@@ -3,6 +3,7 @@ import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicy
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
+import { AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
 
 /**
  * The one request-to-command boundary.
@@ -36,6 +37,7 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
+  if (value.kind === "agentcard_user_token" && text(value.value)) return { kind: "agentcard_user_token", value: value.value };
   if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile))) {
     const parameters = authorizationParameters(value.authorizationParameters);
     if (parameters === undefined) return undefined;
@@ -98,11 +100,20 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
     case "add_tool_source": {
       const credential = parseConnectionCredential(value.credential);
       if (!text(value.source) || credential === undefined || !toolProtocols.includes(value.protocol as ToolProtocolV1)) return undefined;
+      // This endpoint has a dedicated, user-token-only admission path. Generic
+      // MCP setup cannot accidentally store an organization credential there.
+      if (value.source.trim().replace(/\/+$/, "") === AGENTCARD_MCP_ENDPOINT) return undefined;
       if (value.label !== undefined && !text(value.label)) return undefined;
       const protocol = value.protocol as ToolProtocolV1;
       return value.label === undefined
         ? { kind: "add_tool_source", protocol, source: value.source, credential }
         : { kind: "add_tool_source", protocol, source: value.source, label: value.label, credential };
+    }
+    case "add_agentcard": {
+      const credential = parseConnectionCredential(value.credential);
+      if (credential?.kind !== "agentcard_user_token") return undefined;
+      if (value.label !== undefined && !text(value.label)) return undefined;
+      return value.label === undefined ? { kind: "add_agentcard", credential } : { kind: "add_agentcard", label: value.label, credential };
     }
     case "select_model":
       return text(value.connectionId) && text(value.modelKey) ? { kind: "select_model", connectionId: value.connectionId, modelKey: value.modelKey } : undefined;

@@ -9,7 +9,7 @@ fn main() {
     // relationship from the generated directory, so name the source assets
     // here: a changed shared UI must rebuild the embedded Desktop bytes.
     let mut ui_fingerprint = 0xcbf29ce484222325_u64;
-    let assets = ["index.html", "app.js", "desktop-connection-panel.js", "desktop-source-pickers.js", "render.js", "styles.css", "refresh-controller.js"];
+    let assets = ["index.html", "app.js", "agentcard-panel.js", "channel-panel.js", "desktop-connection-panel.js", "desktop-source-pickers.js", "render.js", "styles.css", "refresh-controller.js"];
     let mut ui_digest = Sha256::new();
     for (index, asset) in assets.iter().enumerate() {
         let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src").join(asset);
