@@ -13,7 +13,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
 import { childSettlementBudget, layeredDeadline, createLifecycleScope, runOwnedCommand, spawnOwnedChild, terminateOwnedChild, requestText, settlementHealthy } from "./bounded-io.mjs";
-import { launchChromeObserver, navigateAndObserve } from "./observe-public-ui.mjs";
+import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./observe-public-ui.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const requiredAgents = ["pi", "hermes", "claude-code", "codex", "opencode", "grok-build", "kimi-code", "kilo-code", "cursor-cli", "droid", "deepseek-harness"];
@@ -175,9 +175,15 @@ const replayC2State = async (socket, scope) => {
   const observer = await launchChromeObserver({ headless: true, scope });
   try {
     await navigateAndObserve(observer, `${ticket.origin}/#ticket=${ticket.ticket}`, ["Connections"], scope);
-    await waitFor("C2 preset catalogue", () => observer.cdp.evaluate("Number(document.getElementById('tool-preset')?.options.length ?? 0)"), (count) => count === 87, 120_000, scope?.signal);
     let page = await pageState(observer);
     if (!page.sources.some((row) => row.includes(config.model.name))) {
+      await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"], scope });
+      const selected = await observer.cdp.evaluate(`(() => {
+        const button = [...document.querySelectorAll("#model-provider-options button")].find((candidate) => candidate.textContent?.includes("Custom / advanced"));
+        button?.click();
+        return button !== undefined;
+      })()`);
+      if (selected !== true) throw new Error("C2 model panel did not offer the custom provider");
       const modelFields = { "model-provider": config.model.provider, "model-endpoint": config.model.endpoint, "model-name": config.model.name };
       if (config.key !== undefined) modelFields["model-key"] = config.key;
       await fill(observer, modelFields);
@@ -185,15 +191,20 @@ const replayC2State = async (socket, scope) => {
       await waitFor("C2 model review", () => pageState(observer), (value) => value.modelPlan, 120_000, scope?.signal);
       await observer.cdp.evaluate("document.getElementById('model-approve')?.click()");
       await waitFor("C2 model connection", () => pageState(observer), (value) => { if (value.modelMessage && !value.modelMessage.startsWith("Saving") && !value.modelMessage.startsWith("Connected.")) throw new Error(`C2 model connection failed: ${value.modelMessage}`); return value.modelMessage.startsWith("Connected."); }, 120_000, scope?.signal);
+      await navigateAndObserve(observer, ticket.origin, ["Connections"], scope);
       await waitFor("C2 model projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.model.name)), 120_000, scope?.signal);
     }
     page = await pageState(observer);
     if (!page.sources.some((row) => row.includes(config.tool.name))) {
-      await fill(observer, { "tool-source": config.tool.source, "tool-name": config.tool.name });
+      await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
+      await waitFor("C2 source form", () => observer.cdp.evaluate("document.getElementById('tool-preset') !== null"), (present) => present === true, 120_000, scope?.signal);
+      await fill(observer, { "tool-protocol": "openapi", "tool-source": config.tool.source, "tool-name": config.tool.name, "tool-credential-kind": "none" });
+      await observer.cdp.evaluate("document.getElementById('tool-credential-kind')?.dispatchEvent(new Event('change', { bubbles: true }))");
       await observer.cdp.evaluate("document.getElementById('tool-review')?.click()");
       await waitFor("C2 tool review", () => pageState(observer), (value) => value.toolPlan, 120_000, scope?.signal);
       await observer.cdp.evaluate("document.getElementById('tool-approve')?.click()");
       await waitFor("C2 tool connection", () => pageState(observer), (value) => { if (value.toolMessage && !value.toolMessage.startsWith("Saving") && !value.toolMessage.startsWith("Connected.")) throw new Error(`C2 tool connection failed: ${value.toolMessage}`); return value.toolMessage.startsWith("Connected."); }, 120_000, scope?.signal);
+      await navigateAndObserve(observer, ticket.origin, ["Connections"], scope);
       await waitFor("C2 tool projection", () => pageState(observer), (value) => value.sources.some((row) => row.includes(config.tool.name)), 120_000, scope?.signal);
     }
     page = await pageState(observer);
