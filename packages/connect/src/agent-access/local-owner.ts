@@ -904,7 +904,7 @@ export const createLocalAgentAccess = ({
               // MCP server and the configured model must still be exactly the
               // planned ones; only its safe, read-only probe is re-read.
               const proveCurrentTool = async (): Promise<CanaryOutcomeV1> => {
-                const current = surfaceNow(true);
+                const current = surfaceNow(true, capabilities(adapter).model);
                 if (current === undefined || current === "model_selection_required" || current.toolKey === undefined
                   || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) return "fail";
                 const toolSurface = {
