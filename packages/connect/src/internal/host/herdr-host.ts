@@ -1,9 +1,10 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 import { promisify } from "node:util";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { access, readFile, realpath, stat } from "node:fs/promises";
 import type { WorkbenchSnapshotV1 } from "../../contracts/types.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 
@@ -435,9 +436,10 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       try {
         folder = await realpath(resolve(folderPath));
         if (!(await stat(folder)).isDirectory()) return { status: "unavailable", reason: "folder_not_directory" };
+        await access(folder, constants.R_OK | constants.X_OK);
       } catch (error) {
         const code = (error as { code?: string }).code;
-        return { status: "unavailable", reason: code === "EACCES" ? "folder_access_denied" : "folder_missing_or_replaced" };
+        return { status: "unavailable", reason: code === "EACCES" || code === "EPERM" ? "folder_access_denied" : "folder_missing_or_replaced" };
       }
       const handle = randomUUID();
       handles.set(handle, { path: folder, expiresAt: Date.now() + FOLDER_HANDLE_TTL_MS });
@@ -448,8 +450,8 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       const handle = handles.get(folderHandle);
       if (handle === undefined || handle.expiresAt <= Date.now()) return { status: "unavailable", reason: "folder_handle_expired" };
       handles.delete(folderHandle);
-      try { if (!(await stat(handle.path)).isDirectory() || await realpath(handle.path) !== handle.path) return { status: "unavailable", reason: "folder_missing_or_replaced" }; }
-      catch (error) { return { status: "unavailable", reason: (error as { code?: string }).code === "EACCES" ? "folder_access_denied" : "folder_missing_or_replaced" }; }
+      try { if (!(await stat(handle.path)).isDirectory() || await realpath(handle.path) !== handle.path) return { status: "unavailable", reason: "folder_missing_or_replaced" }; await access(handle.path, constants.R_OK | constants.X_OK); }
+      catch (error) { const code = (error as { code?: string }).code; return { status: "unavailable", reason: code === "EACCES" || code === "EPERM" ? "folder_access_denied" : "folder_missing_or_replaced" }; }
       const herdrKind = herdrKindFor(agentKind);
       if (herdrKind === undefined) return { status: "unsupported", reason: "native_session_incompatible" };
       const leaf = await options.attachmentLeaf?.(agentKind, handle.path);
