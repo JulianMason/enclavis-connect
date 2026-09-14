@@ -5,16 +5,18 @@ import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, par
 /**
  * Whether this approved provider needs the explicit Chat Completions seam.
  *
- * OpenCode exposes only Chat Completions, so it needs the seam for both the
- * Responses and Messages callers. A direct OpenAI connection already speaks
+ * OpenCode's ordinary endpoint exposes Chat Completions, so it needs the seam
+ * for both the Responses and Messages callers. OpenCode Go routes are
+ * model-specific: GLM 5.2 needs Chat Completions while models such as GPT 5.6
+ * Luna speak Responses directly. A direct OpenAI connection already speaks
  * Responses, but cannot receive an Anthropic Messages request; that one route
  * is translated to Chat Completions. Other provider labels retain the exact
  * protocol the owner chose when creating the connection.
  */
 export const needsChatCompatibility = (provider: string, path: string, request: WireObject): boolean => {
-  void request;
   const identity = provider.trim().toLowerCase();
   if (identity === "opencode" || identity === "opencode-zen") return path === "/v1/responses" || path === "/v1/messages";
+  if (identity === "opencode-go") return path === "/v1/messages" || path === "/v1/responses" && request.model === "glm-5.2";
   return identity === "openai" && path === "/v1/messages";
 };
 
