@@ -9,8 +9,8 @@ import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 
 const execFileAsync = promisify(execFile);
 const HERDR_VERSION = "0.8.2";
-const HERDR_PROTOCOL = 20;
-const HERDR_SHA256 = "3e0f0c2d5edc41f592963ef90f5d872db801cc7dbd0e01731023897ee428904a";
+const HERDR_PROTOCOL = 21;
+const HERDR_SHA256 = "8f7c60cf1a14f8d3d1f72d22edc6bc307fcaf6ae3884faea8f6d65de74ae02ce";
 const FOLDER_HANDLE_TTL_MS = 10 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = 30_000;
 const SERVER_START_TIMEOUT_MS = 5_000;
@@ -72,11 +72,13 @@ const startIsolatedServer = (binaryPath: string): Promise<void> => new Promise((
   child.once("error", reject);
 });
 
-const serverState = async (binaryPath: string, timeout: number = COMMAND_TIMEOUT_MS): Promise<"running" | "absent" | "unknown"> => {
+const serverState = async (binaryPath: string, timeout: number = COMMAND_TIMEOUT_MS): Promise<"running" | "absent" | "incompatible" | "unknown"> => {
   try {
     const status = await execFileAsync(binaryPath, ["status", "server", "--json"], { cwd: homedir(), env: commandEnvironment(), timeout, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
     const parsed = JSON.parse(status.stdout) as unknown;
-    if (isRecord(parsed) && parsed.running === true) return "running";
+    if (isRecord(parsed) && parsed.running === true) {
+      return parsed.version === HERDR_VERSION && parsed.protocol === HERDR_PROTOCOL && parsed.compatible === true ? "running" : "incompatible";
+    }
     if (isRecord(parsed) && parsed.running === false) return "absent";
     return "unknown";
   } catch {
@@ -84,10 +86,11 @@ const serverState = async (binaryPath: string, timeout: number = COMMAND_TIMEOUT
   }
 };
 
-type ServerReadiness = "already_running" | "started" | "unknown";
+type ServerReadiness = "already_running" | "started" | "incompatible" | "unknown";
 const ensureServer = async (binaryPath: string): Promise<ServerReadiness> => {
   const state = await serverState(binaryPath);
   if (state === "running") return "already_running";
+  if (state === "incompatible") return "incompatible";
   if (state === "unknown") return "unknown";
   try { await startIsolatedServer(binaryPath); } catch { return "unknown"; }
   const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
@@ -109,36 +112,40 @@ const launchVisibleHerdr = async (binaryPath: string): Promise<boolean> => {
   }
 };
 
-const knownExecutables = (): readonly string[] => ["/opt/homebrew/bin/herdr"];
-const findBinary = async (): Promise<string | undefined> => {
+const knownExecutables = (): readonly string[] => ["/opt/homebrew/bin/herdr", "/usr/local/bin/herdr"];
+const findBinaries = async (): Promise<readonly string[]> => {
+  const binaries: string[] = [];
+  const seen = new Set<string>();
   for (const candidate of knownExecutables()) {
     try {
       const resolved = await realpath(candidate);
-      if ((await stat(resolved)).isFile()) return resolved;
+      if ((await stat(resolved)).isFile() && !seen.has(resolved)) {
+        seen.add(resolved);
+        binaries.push(resolved);
+      }
     } catch {
       // A missing candidate is normal on machines using another package manager.
     }
   }
-  return undefined;
+  return binaries;
 };
 const digest = async (path: string): Promise<string> => createHash("sha256").update(await readFile(path)).digest("hex");
 
 type Inspection = { readonly path: string; readonly version: string; readonly protocol: number } | { readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported" | "herdr_response_unknown" };
-const inspectBinary = async (): Promise<Inspection> => {
-  const path = await findBinary();
-  if (path === undefined) return { reason: "herdr_not_installed" };
+type InspectionFailure = Extract<Inspection, { readonly reason: string }>;
+const inspectCandidate = async (path: string): Promise<Inspection> => {
   try {
-    const [versionOutput, schemaOutput, binaryDigest] = await Promise.all([
+    if (await digest(path) !== HERDR_SHA256) return { reason: "herdr_incompatible" };
+    const [versionOutput, schemaOutput] = await Promise.all([
       execFileAsync(path, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" }),
       execFileAsync(path, ["api", "schema", "--json"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" }),
-      digest(path),
     ]);
     const version = /herdr\s+(\d+\.\d+\.\d+)/i.exec(versionOutput.stdout)?.[1];
     let schema: unknown;
     try { schema = JSON.parse(schemaOutput.stdout) as unknown; } catch { return { reason: "herdr_response_unknown" }; }
     const protocol = isRecord(schema) && typeof schema.protocol === "number" ? schema.protocol : undefined;
     if (protocol === undefined) return { reason: "herdr_response_unknown" };
-    if (version !== HERDR_VERSION || binaryDigest !== HERDR_SHA256) return { reason: "herdr_incompatible" };
+    if (version !== HERDR_VERSION || await digest(path) !== HERDR_SHA256) return { reason: "herdr_incompatible" };
     if (protocol !== HERDR_PROTOCOL) return { reason: "herdr_protocol_unsupported" };
     return { path, version, protocol };
   } catch (error) {
@@ -152,6 +159,19 @@ const inspectBinary = async (): Promise<Inspection> => {
     }
     return { reason: "herdr_incompatible" };
   }
+};
+const inspectBinary = async (): Promise<Inspection> => {
+  const paths = await findBinaries();
+  if (paths.length === 0) return { reason: "herdr_not_installed" };
+  const failures: InspectionFailure[] = [];
+  for (const path of paths) {
+    const inspection = await inspectCandidate(path);
+    if (!("reason" in inspection)) return inspection;
+    failures.push(inspection);
+  }
+  return failures.find((failure) => failure.reason === "herdr_protocol_unsupported")
+    ?? failures.find((failure) => failure.reason === "herdr_response_unknown")
+    ?? { reason: "herdr_incompatible" };
 };
 const recordsFrom = (value: unknown, key: string): readonly JsonRecord[] => {
   const result = responseResult(value);
@@ -267,6 +287,7 @@ const waitForAutoResume = async (binaryPath: string, target: string, folder: str
 
 const openInPane = async (binaryPath: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, ensureReady: () => Promise<ServerReadiness>): Promise<HerdrOpenOutcome> => {
   const readiness = await ensureReady();
+  if (readiness === "incompatible") return { status: "unavailable", reason: "agent_or_herdr_version_drift" };
   if (readiness === "unknown") return { status: "unknown", reason: "herdr_server_start_unknown" };
   let workspaces: readonly JsonRecord[];
   try { workspaces = workspacesFrom(await runHerdr(binaryPath, ["workspace", "list"])); }

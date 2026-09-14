@@ -1,9 +1,9 @@
 import { createServer } from "node:http";
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { childSettlementBudget, settlementBudgetFromEnvironment, createLifecycleScope, requestText, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild, settlementHealthy } from "./bounded-io.mjs";
@@ -67,10 +67,21 @@ const opencodeTextParts = (transcript) => transcript.split("\n").flatMap((line) 
 });
 staging = mkdtempSync(join(tmpdir(), "ec-oauth-browser-"));
 scope.register("OAuth staging directory", () => { if (staging !== undefined) rmSync(staging, { recursive: true, force: true }); });
+const c3hHome = join(staging, "opencode-human-home");
+const opencodeXdgConfigHome = join(c3hHome, ".config");
+const opencodeConfigDir = join(opencodeXdgConfigHome, "opencode");
+const opencodeConfigPath = join(opencodeConfigDir, "opencode.jsonc");
+const opencodeXdgDataHome = join(c3hHome, "xdg-data");
+const opencodeXdgStateHome = join(c3hHome, "xdg-state");
+const opencodeTestHome = c3hHome;
+const herdrSocketPath = join(tmpdir(), `ec-herdr-${process.pid}.sock`);
 const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exerciseOpenCodeHuman = process.env.C2_LIVE_OPENCODE_HUMAN === "1";
+const exerciseC3hHold = process.env.C3H_LIVE_HOLD_STATE === "1";
+const c3hHerdrPath = process.env.C3H_LIVE_HERDR_PATH;
+if (exerciseC3hHold) mkdirSync(opencodeConfigDir, { recursive: true, mode: 0o700 });
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exerciseCodex = process.env.C3_LIVE_CODEX === "1";
 const exerciseClaude = process.env.C3_LIVE_CLAUDE === "1";
@@ -147,6 +158,9 @@ const exerciseModelAgents = exerciseAgents && !exerciseCursor
   ? true
   : exerciseCodex || exerciseClaude || exerciseOpenCode || exercisePi || exerciseHermes || exerciseOpenClaw || exerciseGrok || exerciseKimi || exerciseKilo || exerciseDroid;
 if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCODE_HUMAN=1 requires C2_LIVE_OPENCODE=1");
+if (exerciseC3hHold && !exerciseOpenCodeHuman) throw new Error("C3H_LIVE_HOLD_STATE=1 requires C2_LIVE_OPENCODE_HUMAN=1");
+if (exerciseC3hHold && externalOAuth) throw new Error("C3H_LIVE_HOLD_STATE=1 does not permit external OAuth");
+if (exerciseC3hHold && (c3hHerdrPath === undefined || !isAbsolute(c3hHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute C3H_LIVE_HERDR_PATH");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (exercisePiConductor && !exercisePi) throw new Error("C3_LIVE_PI_CONDUCTOR=1 requires C2_LIVE_PI=1");
@@ -348,7 +362,7 @@ const daemonError = boundedCollector(16 * 1024);
 const startDaemon = async () => {
   scope.throwIfCancelled();
   const daemonBudget = childSettlementBudget(scope, { label: "OAuth browser daemon", workMs: scope.remainingMs(), cleanupMs: Math.max(1, Math.floor(scope.cleanupMs * 0.75)) });
-  const child = spawnOwnedChild(daemonBinary, [], { cwd: staging, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"], label: "OAuth browser daemon" });
+  const child = spawnOwnedChild(daemonBinary, [], { cwd: staging, env: { ...process.env, ...(exerciseC3hHold ? { OPENCODE_CONFIG_DIR: opencodeConfigDir, XDG_CONFIG_HOME: opencodeXdgConfigHome, XDG_DATA_HOME: opencodeXdgDataHome, XDG_STATE_HOME: opencodeXdgStateHome, OPENCODE_TEST_HOME: opencodeTestHome, HERDR_SOCKET_PATH: herdrSocketPath } : {}), ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: exerciseC3hHold ? opencodeConfigPath : join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"], label: "OAuth browser daemon" });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError.append(chunk); });
   const registration = scope.register("OAuth browser daemon", async () => { await terminateOwnedCleanly(child, "OAuth browser daemon", daemonBudget); });
   if (registration.cancelled) await registration.settled;
@@ -421,6 +435,54 @@ const killPiDuringModelWork = () => support.killPiDuringModelWork(supportDeadlin
 const openCodeHumanCommand = () => support.openCodeHumanCommand(supportDeadline());
 const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   const openClawHumanCommand = () => support.openClawHumanCommand(supportDeadline());
+const holdC3hState = async () => {
+  if (!exerciseC3hHold) return;
+  const statePath = process.env.C3H_LIVE_STATE_FILE ?? join(tmpdir(), `enclavis-c3h-hold-${process.pid}.json`);
+  const releaseMarkerPath = process.env.C3H_LIVE_RELEASE_MARKER ?? join(tmpdir(), `enclavis-c3h-release-${process.pid}.marker`);
+  if (!isAbsolute(statePath) || !isAbsolute(releaseMarkerPath)) throw new Error("C3H hold state and release marker paths must be absolute");
+  if (existsSync(releaseMarkerPath)) throw new Error("C3H release marker already exists");
+  mkdirSync(dirname(statePath), { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(releaseMarkerPath), { recursive: true, mode: 0o700 });
+  let attachmentGeneration;
+  try {
+    const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
+    try {
+      const row = database.prepare("SELECT generation FROM attachments WHERE agent_id = 'opencode' AND lifecycle_state = 'attached' ORDER BY generation DESC LIMIT 1").get();
+      if (Number.isSafeInteger(row?.generation)) attachmentGeneration = row.generation;
+    } finally { database.close(); }
+  } catch {}
+  const state = {
+    schema: "C3hHoldStateV1",
+    staging,
+    state_path: statePath,
+    home: c3hHome,
+    data,
+    socket,
+    daemon_pid: Number.isSafeInteger(daemon?.pid) ? daemon.pid : undefined,
+    provider_origin: origin,
+    provider_port: providerPort,
+    opencode_home: c3hHome,
+    opencode_config_path: opencodeConfigPath,
+    xdg_state_home: opencodeXdgStateHome,
+    herdr_path: c3hHerdrPath,
+    herdr_socket_path: herdrSocketPath,
+    attachment_generation: attachmentGeneration,
+    release_marker_path: releaseMarkerPath,
+  };
+  const stateText = `${JSON.stringify(state)}\n`;
+  if (Buffer.byteLength(stateText) > 16 * 1024) throw new Error("C3H hold state exceeded its bounded size");
+  writeFileSync(statePath, stateText, { mode: 0o600, flag: "wx" });
+  await new Promise((resolve, reject) => {
+    let watcher;
+    let finished = false;
+    const onAbort = () => finish();
+    const finish = (error) => { if (finished) return; finished = true; watcher?.close(); scope.signal.removeEventListener("abort", onAbort); error === undefined ? resolve() : reject(error); };
+    watcher = watch(dirname(releaseMarkerPath), () => { if (existsSync(releaseMarkerPath)) finish(); });
+    watcher.on("error", finish);
+    scope.signal.addEventListener("abort", onAbort, { once: true });
+    if (scope.signal.aborted || existsSync(releaseMarkerPath)) finish();
+  });
+};
   if (releaseBinding.error !== undefined) {
     liveStage = "runtime_binding";
     throw new Error("daemon release binding failed");
@@ -655,6 +717,8 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
       const transcript = humanSession.output;
       const answers = opencodeTextParts(transcript);
       if (!answers.some((answer) => answer.trim() === "42")) throw new Error(`OpenCode did not return the correct human-style model answer through Connect: ${stableDiagnostic(JSON.stringify(answers))}; transcript=${stableDiagnostic(transcript.slice(0, 4_096))}; daemon=${daemonDiagnostic(4_096)}`);
+      if (exerciseC3hHold) execFileSync(c3hHerdrPath, ["integration", "install", "opencode"], { cwd: staging, env: { ...process.env, HOME: c3hHome, XDG_CONFIG_HOME: opencodeXdgConfigHome, XDG_DATA_HOME: opencodeXdgDataHome, XDG_STATE_HOME: opencodeXdgStateHome, HERDR_SOCKET_PATH: herdrSocketPath }, stdio: "ignore" });
+      await holdC3hState();
     }
   }
   if (exercisePi) {

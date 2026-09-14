@@ -243,7 +243,14 @@ export const createOAuthBrowserLifecycleSupport = ({ control, staging, releaseRo
   const openCodeHumanCommand = async (deadline) => {
     const agentHome = join(staging, "opencode-human-home");
     mkdirSync(agentHome, { recursive: true, mode: 0o700 });
-    return humanCommand("opencode", "opencode", () => ["run", "--format", "json", "--model", `enclavis-connect/${localModelName}`, "A user asks: what is 17 plus 25? Reply with only the number."], (grant) => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), XDG_CONFIG_HOME: join(agentHome, ".config"), XDG_DATA_HOME: join(agentHome, ".local", "share"), OPENCODE_TEST_HOME: agentHome, OPENCODE_DISABLE_PROJECT_CONFIG: "true", ENCLAVIS_CONNECT_TOKEN: grant.token, OPENCODE_CONFIG: join(staging, "opencode.jsonc") }), "OpenCode human-style model session", deadline);
+    const holdHome = process.env.C3H_LIVE_HOLD_STATE === "1";
+    const xdgConfigHome = join(agentHome, ".config");
+    const xdgDataHome = holdHome ? join(agentHome, "xdg-data") : join(agentHome, ".local", "share");
+    const xdgStateHome = holdHome ? join(agentHome, "xdg-state") : undefined;
+    const configDir = join(xdgConfigHome, "opencode");
+    const configPath = holdHome ? join(configDir, "opencode.jsonc") : join(staging, "opencode.jsonc");
+    if (holdHome) mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    return humanCommand("opencode", "opencode", () => ["run", "--format", "json", "--model", `enclavis-connect/${localModelName}`, "A user asks: what is 17 plus 25? Reply with only the number."], (grant) => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), XDG_CONFIG_HOME: xdgConfigHome, XDG_DATA_HOME: xdgDataHome, ...(xdgStateHome === undefined ? {} : { XDG_STATE_HOME: xdgStateHome }), OPENCODE_TEST_HOME: agentHome, OPENCODE_DISABLE_PROJECT_CONFIG: "true", ENCLAVIS_CONNECT_TOKEN: grant.token, OPENCODE_CONFIG: configPath, OPENCODE_CONFIG_DIR: holdHome ? configDir : staging }), "OpenCode human-style model session", deadline);
   };
   const hermesHumanCommand = (deadline) => humanCommand("hermes", "hermes", () => ["-z", "A user asks: what is 17 plus 25? Reply with only the number.", "--provider", "enclavis-connect", "--model", localModelName, "--toolsets", "hermes-cli"], (grant) => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "", TMPDIR: tmpdir(), HERMES_HOME: join(staging, "hermes"), ENCLAVIS_CONNECT_TOKEN: grant.token }), "Hermes human-style model session", deadline);
   const openClawHumanCommand = (deadline) => humanCommand("openclaw", "openclaw", () => ["agent", "--local", "--json", "--session-key", "agent:main:enclavis-connect-human-proof", "--message", "A user asks: what is 17 plus 25? Reply with only the number.", "--model", `enclavis-connect/${localModelName}`], (grant) => ({ PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: process.env.HOME ?? "", TMPDIR: tmpdir(), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), ENCLAVIS_CONNECT_TOKEN: grant.token }), "OpenClaw human-style model session", deadline);
