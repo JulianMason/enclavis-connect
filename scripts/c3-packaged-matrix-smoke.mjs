@@ -183,7 +183,9 @@ const replayC2State = async (socket, scope) => {
         button?.click();
         return button !== undefined;
       })()`);
-      if (selected !== true) throw new Error("C2 model panel did not offer the custom provider");
+      // Accepted C2 releases expose the direct fields without provider cards;
+      // newer candidates require choosing their editable custom profile first.
+      if (selected !== true) await waitFor("C2 direct model fields", () => observer.cdp.evaluate("document.getElementById('model-provider') !== null && document.getElementById('model-endpoint') !== null"), (present) => present === true, 20_000, scope?.signal);
       const modelFields = { "model-provider": config.model.provider, "model-endpoint": config.model.endpoint, "model-name": config.model.name };
       if (config.key !== undefined) modelFields["model-key"] = config.key;
       await fill(observer, modelFields);
