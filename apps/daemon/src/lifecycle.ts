@@ -379,7 +379,7 @@ const writeC0HandoffResult = (value: Record<string, unknown>): void => {
 
 const handoffPlist = (label: string, action: ReturnType<typeof lifecycleAction>): string => {
   const path = handoffLaunchAgentPath(label);
-  const environment = {
+  const environment: Record<string, string> = {
     ENCLAVIS_CONNECT_SIDECAR: sidecarPath(),
     ENCLAVIS_CONNECT_DATA_DIR: dataDirectory(),
     ENCLAVIS_CONNECT_SOCKET: socketPath(),

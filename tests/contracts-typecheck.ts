@@ -14,6 +14,7 @@ const model: ConnectionModelSummaryV1 = {
   label: "Model",
   enabled: true,
   generation: 1,
+  reauthorizable: false,
 };
 const description: ResourceDescriptionV1 = {
   schema: "ResourceDescriptionV1",
