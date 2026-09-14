@@ -133,6 +133,12 @@ export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBindin
   };
   if (latestPrepareEvidence !== undefined && !liveStage.startsWith("oauth_refresh_")) failure.prepare = latestPrepareEvidence;
   if (latestTerminalDiagnostic !== undefined) failure.terminal_diagnostic = latestTerminalDiagnostic;
+  if (typeof error?.code === "string" && /^BROWSER_OBSERVER_(?:UNAVAILABLE|STARTUP_(?:TIMEOUT|EXIT|ERROR))$/.test(error.code)) {
+    failure.reason = error.code;
+    if (["Chrome", "Brave"].includes(error.browser)) failure.browser = error.browser;
+    if (Number.isSafeInteger(error.browserExitCode) && error.browserExitCode >= 0) failure.browser_exit_code = error.browserExitCode;
+    if (["none", "SIGINT", "SIGTERM", "SIGKILL", "other"].includes(error.childSignal)) failure.child_signal = error.childSignal;
+  }
   return {
     primaryFailure: error,
     result: {

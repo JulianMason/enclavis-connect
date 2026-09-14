@@ -491,8 +491,12 @@ const holdC3hState = async () => {
   daemon = await startDaemon();
   liveStage = "daemon_startup";
   await eventually(async () => (await status()).status === 200, "packaged daemon did not start");
-  liveStage = "daemon_started";
-  const ticket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
+  liveStage = "browser_ticket";
+  const ticketResponse = await control("/v1/control/browser-ticket", "POST");
+  let ticket;
+  try { ticket = JSON.parse(ticketResponse.body); } catch { throw new Error("Connect returned an invalid browser ticket response"); }
+  if (ticketResponse.status !== 200 || typeof ticket?.origin !== "string" || !/^http:\/\/127\.0\.0\.1:\d+$/.test(ticket.origin) || typeof ticket?.ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(ticket.ticket)) throw new Error("Connect returned an invalid browser ticket response");
+  liveStage = "browser_observer_startup";
   observer = await launchChromeObserver({ scope });
   const agentPrepareResponses = [];
   const prepareText = (value) => {

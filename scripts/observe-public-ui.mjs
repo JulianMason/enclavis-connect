@@ -4,11 +4,20 @@ import { join } from "node:path";
 import { assertOwnedDirectory, requestJson, removeOwnedDirectory, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
 import { z } from "zod";
 
-const chromeCandidates = [
-  ...(process.env.ENCLAVIS_CONNECT_CHROME_OBSERVER_PATH ? [process.env.ENCLAVIS_CONNECT_CHROME_OBSERVER_PATH] : []),
+const builtInChromeCandidates = [
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
 ];
+const configuredChromeCandidates = () => process.env.ENCLAVIS_CONNECT_CHROME_OBSERVER_PATH
+  ? [process.env.ENCLAVIS_CONNECT_CHROME_OBSERVER_PATH]
+  : builtInChromeCandidates;
+const browserName = (executable) => executable.includes("Brave") ? "Brave" : "Chrome";
+const startupFailure = (reason, executable, child) => Object.assign(new Error("Chrome observer startup failed"), {
+  code: reason,
+  browser: browserName(executable),
+  browserExitCode: Number.isSafeInteger(child?.exitCode) && child.exitCode >= 0 ? child.exitCode : undefined,
+  childSignal: ["SIGINT", "SIGTERM", "SIGKILL"].includes(child?.signalCode) ? child.signalCode : child?.signalCode ? "other" : "none",
+});
 const boundedText = (limit) => {
   let value = "";
   return { append: (chunk) => { value += String(chunk); if (value.length > limit) value = value.slice(-limit); }, text: () => value };
@@ -129,7 +138,10 @@ const waitFor = async (predicate, timeoutMs, intervalMs = 100, signal) => {
   let lastError;
   while (Date.now() < deadline) {
     if (signal?.aborted) throw new Error("Chrome observer startup cancelled", { cause: signal.reason });
-    try { last = await predicate(); if (last) return last; } catch (error) { lastError = error; }
+    try { last = await predicate(); if (last) return last; } catch (error) {
+      if (typeof error?.code === "string" && error.code.startsWith("BROWSER_OBSERVER_STARTUP_")) throw error;
+      lastError = error;
+    }
     await waitWithSignal(intervalMs, signal);
   }
   throw new Error("Chrome observer timed out", { cause: lastError });
@@ -148,9 +160,10 @@ const ownedChildStartIdentity = async (pid) => {
   return identity || undefined;
 };
 
-export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
-  const executable = chromeCandidates.find((candidate) => existsSync(candidate));
-  if (!executable) throw new Error("Chrome observer requires Google Chrome or Brave Browser in /Applications");
+export const launchChromeObserver = async ({ headless = true, scope, candidates = configuredChromeCandidates() } = {}) => {
+  const available = candidates.filter((candidate) => existsSync(candidate));
+  const executable = available[0];
+  if (!executable) throw startupFailure("BROWSER_OBSERVER_UNAVAILABLE", candidates[0] ?? "Chrome", undefined);
   const profile = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-")), "enclavis-connect-cdp-profile-");
   const child = spawnOwnedChild(executable, [ ...(headless ? ["--headless=new"] : []), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: userInfo().homedir }, label: "Chrome observer" });
   let startupIdentity;
@@ -179,7 +192,10 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
   let cdp;
   let startIdentity;
   try {
-    const port = await waitFor(() => Number(stderr.text().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined, 10_000, 100, scope?.signal);
+    const port = await waitFor(() => {
+      if (child.exitCode !== null || child.signalCode !== null) throw startupFailure("BROWSER_OBSERVER_STARTUP_EXIT", executable, child);
+      return Number(stderr.text().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined;
+    }, 10_000, 100, scope?.signal);
     const targets = await waitFor(() => getJson(port, "/json/list", scope?.signal).then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000, 100, scope?.signal);
     cdp = await new CdpConnection(targets.webSocketDebuggerUrl, { signal: scope?.signal }).connect();
     startIdentity = await ownedChildStartIdentity(child.pid);
@@ -192,8 +208,13 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   } catch (error) {
     cdp?.close();
-    await startupLease.close();
-    throw new Error("Chrome observer startup failed", { cause: error });
+    try { await startupLease.close(); } catch { throw startupFailure("BROWSER_OBSERVER_STARTUP_ERROR", executable, child); }
+    const failure = typeof error?.code === "string" && error.code.startsWith("BROWSER_OBSERVER_STARTUP_")
+      ? error
+      : startupFailure(error?.message === "Chrome observer timed out" ? "BROWSER_OBSERVER_STARTUP_TIMEOUT" : "BROWSER_OBSERVER_STARTUP_ERROR", executable, child);
+    const remaining = available.slice(1);
+    if (process.env.ENCLAVIS_CONNECT_CHROME_OBSERVER_PATH === undefined && remaining.length > 0) return launchChromeObserver({ headless, scope, candidates: remaining });
+    throw failure;
   }
   const lifecycleEvents = [];
   const targetDetachments = [];
@@ -293,7 +314,7 @@ export const launchChromeObserver = async ({ headless = true, scope } = {}) => {
   })();
   if (startupRegistration?.active) startupRegistration.replace(() => close());
   else if (scope?.signal.aborted) throw new Error("Chrome observer startup cancelled", { cause: scope.signal.reason });
-  const observer = { browser: executable.includes("Brave") ? "Brave" : "Chrome", profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, lifecycleResponses, close };
+  const observer = { browser: browserName(executable), profile, child, start_identity: startIdentity, isolated_profile: true, owned_child: true, cdp, lifecycleEvents, targetDetachments, requestTrace, statusResponses, lifecycleResponses, close };
   return observer;
 };
 
