@@ -461,7 +461,10 @@ const executeLifecycleAction = async (action: ReturnType<typeof lifecycleAction>
     await withLifecycleLock(async () => {
       await stop(true);
       removeLaunchAgentRegistration();
-      prepareOwnerDatabaseForPreservation(databasePath());
+      // A corrupt database must remain untouched for recovery. Service
+      // registration cleanup is still safe because ownership is established by
+      // the data-directory marker and this branch removes no data-local bytes.
+      if (isConnectDatabase(databasePath())) prepareOwnerDatabaseForPreservation(databasePath());
     });
   } else {
     await stop(owned);
