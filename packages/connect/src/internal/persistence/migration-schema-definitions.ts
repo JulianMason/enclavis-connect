@@ -1,4 +1,4 @@
-import { initialInvocationsTable, invocationsWithApprovalTable as approvalTable, invocationsWithConductorChildrenTable as conductorChildrenTable, invocationsWithModelRouteRequestCapacityTable as modelRouteInvocationRequestCapacityTable, invocationsWithModelRouteTable as modelRouteInvocationTable, invocationsWithModelRouteV35Table as modelRouteInvocationV35Table, invocationsWithToolkitPolicyTable as toolkitPolicyTable } from "./invocation-migration-tables.js";
+import { initialInvocationsTable, invocationsWithApprovalTable as approvalTable, invocationsWithCancellationTable as cancellationTable, invocationsWithConductorChildrenTable as conductorChildrenTable, invocationsWithModelRouteRequestCapacityTable as modelRouteInvocationRequestCapacityTable, invocationsWithModelRouteTable as modelRouteInvocationTable, invocationsWithModelRouteV35Table as modelRouteInvocationV35Table, invocationsWithToolkitPolicyTable as toolkitPolicyTable } from "./invocation-migration-tables.js";
 
 export const maximumSafeInteger = "9007199254740991";
 export const invocationsTable = initialInvocationsTable(maximumSafeInteger);
@@ -8,6 +8,7 @@ export const invocationsWithToolkitPolicyTable = toolkitPolicyTable(maximumSafeI
 export const invocationsWithModelRouteTable = modelRouteInvocationTable(maximumSafeInteger);
 export const invocationsWithModelRouteRequestCapacityTable = modelRouteInvocationRequestCapacityTable(maximumSafeInteger);
 export const invocationsWithModelRouteV35Table = modelRouteInvocationV35Table(maximumSafeInteger);
+export const invocationsWithCancellationTable = cancellationTable(maximumSafeInteger);
 /** Safe model metadata only; credential bytes stay in the OS store. Staging and plan digests make the two-store write recoverable and idempotent. */
 export const modelConnectionsTable = `
 CREATE TABLE model_connections (
