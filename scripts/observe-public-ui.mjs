@@ -5,6 +5,7 @@ import { assertOwnedDirectory, requestJson, removeOwnedDirectory, runBounded, ru
 import { z } from "zod";
 
 const chromeCandidates = [
+  ...(process.env.ENCLAVIS_CONNECT_CHROME_OBSERVER_PATH ? [process.env.ENCLAVIS_CONNECT_CHROME_OBSERVER_PATH] : []),
   "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
   "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
 ];
