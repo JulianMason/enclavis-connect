@@ -30,6 +30,8 @@ export interface AgentAccess {
    * responsibility.
    */
   packageProjectionTargets?(manifest: import("../contracts/types.js").PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[]>;
+  /** Certified portable Channel start seam. Implementations must refuse unproved agent launch forms. */
+  channelWake?(request: { readonly agentId: string; readonly attachmentGeneration: number; readonly toolkitId: string; readonly message: string; readonly idempotencyKey: string }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }>;
 }
 
 export interface AgentAttachmentLeafV1 {

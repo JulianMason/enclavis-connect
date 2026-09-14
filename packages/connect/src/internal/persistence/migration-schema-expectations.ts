@@ -110,6 +110,8 @@ const toolkitGenerationColumns: readonly string[] = ["toolkit_id", "generation",
 const toolkitGenerationColumnsWithCapabilities: readonly string[] = [...toolkitGenerationColumns, "capabilities_json"];
 const modelRouteGenerationColumns: readonly string[] = ["route_id", "generation", "revision", "label", "model_id", "targets_json", "policy_json", "lifecycle_state", "plan_id", "plan_digest", "created_at"];
 const channelDeliveryColumns: readonly string[] = ["delivery_id", "provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id", "agent_id", "attachment_generation", "toolkit_id", "ingress_cursor", "recent_event_ids_json", "receipt_json", "status", "lifecycle_state", "created_at", "updated_at"];
+const channelDeliveryColumnsWithRecovery: readonly string[] = [...channelDeliveryColumns, "recovery_state"];
+const channelDeliveryColumnsWithRecoveryPayload: readonly string[] = [...channelDeliveryColumnsWithRecovery, "pending_outbound_json"];
 const currentTables: readonly TableExpectation[] = [
   { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
   { name: "tool_catalogue", columns: toolCatalogueAppColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
@@ -470,6 +472,8 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 53, tables: currentTablesWithProviderEffects, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 54, tables: currentTablesWithModelAttemptFormat, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 55, tables: currentTablesWithModelAttemptFormat, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 56, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRecovery } : table), indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 57, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRecoveryPayload } : table), indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

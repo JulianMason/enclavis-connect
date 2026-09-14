@@ -49,7 +49,7 @@ import { controlSocketPath } from "../internal/control/control-client.js";
 import { createPackageProjectionOwner } from "./package-projection-owner.js";
 import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
-
+import { wakeCurrentCertifiedAgent } from "./channel-wake.js";
 /**
  * The one attachment transition.
  *
@@ -66,7 +66,6 @@ import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
  */
 import { binaryIdentity, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestRestorableSource, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan, type PreparedPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
-
 export const createLocalAgentAccess = ({
   database,
   adapters,
@@ -94,14 +93,12 @@ export const createLocalAgentAccess = ({
   const answered = new Map<string, AgentResultV1>();
   const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
-
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
   const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) pending.delete(planId); };
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
-
   /**
    * One transition at a time.
    *
@@ -117,7 +114,6 @@ export const createLocalAgentAccess = ({
     writes = run.then(() => undefined, () => undefined);
     return run.finally(() => { changing -= 1; });
   };
-
   /**
    * A change, and then the tidying up after it.
    *
@@ -142,7 +138,6 @@ export const createLocalAgentAccess = ({
     run.then(tidy, tidy);
     return run;
   };
-
   /**
    * Undoes an unfinished change, unless one is running.
    *
@@ -156,7 +151,6 @@ export const createLocalAgentAccess = ({
    * what a change left behind.
    */
   const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recoverStaged); };
-
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin });
   /**
    * Puts an agent's file back exactly as Connect found it.
@@ -203,7 +197,6 @@ export const createLocalAgentAccess = ({
     // fragment-only removal is not a file Connect decides about.
     return sourceDigest(await adapter.readSource(installation)) === sourceDigest(bytesToRestore) ? "restored" : "changed";
   };
-
   /**
    * Finishes what a stopped daemon left half done.
    *
@@ -244,9 +237,7 @@ export const createLocalAgentAccess = ({
         }
       } catch { /* left staged, so the next call tries again */ }
     }
-
   };
-
   /**
    * Reconcile the one legacy case where an old daemon released a row after
    * writing its fragment. It is invoked only for the requested agent, so an
@@ -544,11 +535,12 @@ export const createLocalAgentAccess = ({
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
 
+  let attachmentLeaf: NonNullable<AgentAccess["attachmentLeaf"]>;
   return {
     recover: async () => { await initialDiscovery; await serialize(recoverStaged); await rehydrateAttachmentCredentials(); },
     packageProjectionTargets,
 
-    attachmentLeaf: async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
+    attachmentLeaf: attachmentLeaf = async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
       const adapter = byId.get(agentId);
       const row = findLiveAttachment(database, agentId);
       if (adapter === undefined || row?.lifecycleState !== "attached"
@@ -587,6 +579,8 @@ export const createLocalAgentAccess = ({
           : { ...withEnvironment, grantTokenEnvironmentVariable };
       } catch { return undefined; }
     },
+
+    channelWake: (request) => wakeCurrentCertifiedAgent({ database, attachmentLeaf, grants, ...request }),
 
     readAttachmentCredential: cachedAttachmentCredential,
 

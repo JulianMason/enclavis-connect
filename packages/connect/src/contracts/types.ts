@@ -740,6 +740,13 @@ export interface ChannelDeliverySummaryV1 {
   readonly attachmentGeneration: number;
   readonly toolkitId: string;
   readonly status: "ready" | "degraded";
+  /**
+   * A failed send is safe to replay. An uncertain send is retained for a
+   * provider receipt or an explicit owner decision, never blindly replayed.
+   */
+  readonly recoveryState: "idle" | "provider_unavailable" | "inbound_invocation_uncertain" | "inbound_invocation_failed" | "outbound_delivery_uncertain" | "outbound_delivery_failed";
+  /** Routing limits are explicit so unsupported fan-out/scheduling is never implied. */
+  readonly routing: Readonly<{ readonly senderConversationPairing: "supported"; readonly allFanout: "unsupported"; readonly quietHours: "unsupported"; readonly rateLimit: "20_per_minute" }>;
 }
 export interface EmptyChannelDeliverySnapshotV1 { readonly schema: "ChannelDeliverySnapshotV1"; readonly status: "empty"; readonly deliveries: readonly [] }
 export interface AvailableChannelDeliverySnapshotV1 { readonly schema: "ChannelDeliverySnapshotV1"; readonly status: "ready" | "degraded"; readonly deliveries: readonly ChannelDeliverySummaryV1[] }

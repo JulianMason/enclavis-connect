@@ -14,6 +14,7 @@
         <a class="home-action" href="#agents-panel">Attach agents</a>
         <a class="home-action" href="#workbench-panel">Workbench</a>
         <a class="home-action" href="#toolkits-panel">Manage Toolkits</a>
+        <a class="home-action" href="#channels-panel">Configure Channels</a>
         <a class="home-action" href="#packages-panel" data-package-state="enabled">Enable Skills</a>
         <a class="home-action" href="#add-tool">Connect apps &amp; data</a>
         <a class="home-action" href="#packages-panel" data-package-state="enabled">Install Packages</a>
@@ -50,6 +51,22 @@
         <p class="hint">Connect pauses a non-read tool before it reaches the source. Approving continues the same request once; denying sends nothing.</p>
         <ul id="approval-list" class="row-list"><li>No approvals are waiting.</li></ul>
         <p id="approval-message" class="hint" role="status"></p>
+      </section>
+      <section class="connections" id="channels-panel" aria-label="Message channels">
+        <h2>Message channels</h2>
+        <p class="hint">Connect uses only local iMessage, Telegram Bot API, and WhatsApp Business transports. The selected connection keeps its credential in Keychain; this form binds only opaque connection and agent generations. One sender and conversation are paired to one agent; @all fan-out and quiet-hours scheduling are currently unavailable. Each pair is limited to 20 inbound messages per minute.</p>
+        <form id="channel-form" autocomplete="off">
+          <label>Transport<select id="channel-provider"><option value="imessage">iMessage (local Messages database and Messages app)</option><option value="telegram">Telegram Bot API</option><option value="whatsapp_business">WhatsApp Business webhook</option></select></label>
+          <label>Transport connection<select id="channel-connection" required=""><option value="">Choose a connected transport</option></select></label>
+          <label>Account ID<input id="channel-account" required="" maxlength="512" placeholder="Bot account or WhatsApp phone-number ID"></label>
+          <label>Conversation ID<input id="channel-conversation" required="" maxlength="512" placeholder="Approved chat or sender conversation"></label>
+          <label>Allowed sender ID<input id="channel-sender" required="" maxlength="512" placeholder="One approved sender"></label>
+          <label>Attached agent<select id="channel-agent" required=""><option value="">Choose an attached agent</option></select></label>
+          <button type="submit" class="primary">Review channel binding</button>
+        </form>
+        <div id="channel-plan" class="plan" hidden=""><p class="plan-title">Connect will bind this exact conversation.</p><ul id="channel-plan-changes"></ul><div class="plan-actions"><button id="channel-approve" type="button" class="primary">Approve</button><button id="channel-cancel" type="button">Cancel</button></div></div>
+        <ul id="channel-list" class="row-list"><li>No message channels are configured.</li></ul>
+        <p id="channel-message" class="hint" role="status"></p>
       </section>
       <section class="connections" aria-label="Surface sharing">
         <h2>Share this Connect surface</h2>

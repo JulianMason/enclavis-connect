@@ -483,6 +483,18 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "DROP TABLE model_catalogue_v55",
     ],
   },
+  {
+    // Retain an honest recovery condition without retaining prompts, replies,
+    // provider tokens, or another invocation ledger.
+    version: 56,
+    statements: ["ALTER TABLE channel_deliveries ADD COLUMN recovery_state TEXT NOT NULL DEFAULT 'idle' CHECK (recovery_state IN ('idle', 'provider_unavailable', 'inbound_invocation_uncertain', 'inbound_invocation_failed', 'outbound_delivery_uncertain', 'outbound_delivery_failed'))"],
+  },
+  {
+    // This is a short-lived delivery retry payload, not another session or
+    // transcript. It is cleared as soon as the provider has accepted it.
+    version: 57,
+    statements: ["ALTER TABLE channel_deliveries ADD COLUMN pending_outbound_json TEXT CHECK (pending_outbound_json IS NULL OR length(pending_outbound_json) BETWEEN 2 AND 16384)"],
+  },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

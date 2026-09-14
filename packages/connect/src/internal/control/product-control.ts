@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { canonicalJson } from "../canonical-json.js";
 import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
 import type { ChannelDelivery } from "../../channels/index.js";
+import type { ChannelBindingCommandV1 } from "../../channels/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Connections } from "../../connections/index.js";
@@ -11,6 +12,7 @@ import type { Toolkits } from "../../toolkits/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import { parseAgentCommand } from "./agent-commands.js";
 import { parseConnectionCommand, type CommandResponse } from "./connection-commands.js";
+import { parseChannelCommand } from "./channel-commands.js";
 import { parsePackageCommand } from "./package-commands.js";
 import { parsePackageRecipeReference } from "./package-recipe-commands.js";
 import { parseToolkitCommand } from "./toolkit-commands.js";
@@ -76,7 +78,7 @@ type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: st
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -90,6 +92,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.workbench, version: 1, effect: "owner.query", owner: "Herdr", legalOperations: ["query"], inputContract: "WorkbenchSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.toolkits, version: 1, effect: "owner.query", owner: "Toolkits", legalOperations: ["query"], inputContract: "ToolkitSnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.channels, version: 1, effect: "owner.query", owner: "ChannelDelivery", legalOperations: ["query"], inputContract: "ChannelDeliverySnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
+  { actionId: "channels.configure", version: 1, effect: "owner.command", owner: "ChannelDelivery", legalOperations: ["prepare", "commit"], inputContract: "ChannelBindingCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/channels" },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.productState, version: 1, effect: "owner.query", owner: "ProductState", legalOperations: ["query"], inputContract: "ProductStateQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "product_state.patch", version: 1, effect: "owner.command", owner: "ProductState", legalOperations: ["commit"], inputContract: "ProductStatePatchV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "product_state.clear", version: 1, effect: "owner.command", owner: "ProductState", legalOperations: ["commit"], inputContract: "ProductStateClearV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
@@ -202,7 +205,7 @@ const policyFor = (id: string): ProductStateDraftPolicyV1 | undefined => {
   return item === undefined ? undefined : { actionId: item.actionId, version: 1, classification: item.draftPersistence.classification, fields: item.draftPersistence.fields, credentialReferences: item.draftPersistence.credentialReferences };
 };
 const action = (id: string, operation: ProductControlOperationV1, value: WireValue | undefined, draftPolicy?: ProductStateDraftPolicyV1): ProductControlActionV1 | undefined => {
-  if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.reauthorize", "connections.disconnect", "connections.select_model", "connections.configure_model_route", "agents.attach", "toolkits.configure", "packages.install"].includes(id)) return confirmation(value);
+  if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.reauthorize", "connections.disconnect", "connections.select_model", "connections.configure_model_route", "agents.attach", "toolkits.configure", "packages.install", "channels.configure"].includes(id)) return confirmation(value);
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation && operation === "query") {
     const query = parsePolicyExplanationQuery(value);
     return query === undefined ? undefined : { kind: "catalogue_explain_policy", query };
@@ -220,6 +223,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     const state = parseProductState(item.state, draftPolicy); if (!Object.keys(item).every((key) => ["state", "authority", "expectedGeneration"].includes(key)) || state === undefined) return undefined; const result: ProductStatePatchV1 = { kind: "product_state_patch", state }; if (authority !== undefined) result.authority = authority; if (expected !== undefined) result.expectedGeneration = Number(expected); return result;
   }
   if (id === "connections.add" || id === "connections.add_tool_source" || id === "connections.reauthorize" || id === "connections.disconnect" || id === "connections.select_model" || id === "connections.configure_model_route") return parseConnectionCommand(value);
+  if (id === "channels.configure") return parseChannelCommand(value);
   if (id === "agents.attach") return parseAgentCommand(value);
   if (id === "toolkits.configure") return parseToolkitCommand(value);
   if (id === "packages.install") return parsePackageCommand(value);

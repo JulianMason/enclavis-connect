@@ -49,6 +49,8 @@ import { createProductControlQuery } from "../control/product-control.js";
 import { createLocalChannelDelivery } from "../../channels/local-owner.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import { createRuntimeIdentity } from "../host/runtime-identity.js";
+import { readConnectionSecret } from "../credentials/connection-secret.js";
+import { listToolConnections } from "../persistence/tool-connection-store.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -182,7 +184,6 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const acquisitionRoot = join(dataDirectory(), "agents");
     const adapters = createAgentAdapters({ acquiredCodexBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "codex"), acquiredKimiBinDirectory: () => installedAcquisitionBinaryDirectory(database.database, acquisitionRoot, "kimi-code") });
     const toolkits: Toolkits = createLocalToolkits({ database: database.database });
-    const channels: ChannelDelivery = createLocalChannelDelivery({ database: database.database });
     const productState = createProductState(database.database);
     const agentAccess = createLocalAgentAccess({
       database: database.database,
@@ -194,6 +195,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       acquisitionRoot,
       credentials,
       toolkits,
+    });
+    const channels: ChannelDelivery = createLocalChannelDelivery({
+      database: database.database,
+      agents: agentAccess,
+      credentialFor: async ({ connectionId, generation }) => {
+        const connection = listToolConnections(database.database).find((row) => row.connectionId === connectionId && row.generation === generation && row.lifecycleState === "connected" && row.enabled);
+        return connection === undefined ? undefined : readConnectionSecret(credentials, connection);
+      },
     });
     const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: createdPackageHost });
     // Workbench observes the user's running Herdr session and remains fail-closed
@@ -211,12 +220,13 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // is served. An agent's file is never left holding a fragment from a change
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
+    await channels.recover();
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();
     const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity);
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId) });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId) });
     control = startedControl;
 
     return {
@@ -242,7 +252,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
         // terminated. A failed Package-host close is retryable and must not
         // release the serving identity while an executable child remains.
         grants.revokeAll();
-        const closings = await Promise.allSettled([startedControl.close(), startedBrowser.close(), startedAgent.close(), oauthCallback.close(), createdPackageHost.close()]);
+        const closings = await Promise.allSettled([channels.close(), startedControl.close(), startedBrowser.close(), startedAgent.close(), oauthCallback.close(), createdPackageHost.close()]);
         const refused = closings.find((closing) => closing.status === "rejected");
         if (refused !== undefined) throw refused.reason;
         closed = true;

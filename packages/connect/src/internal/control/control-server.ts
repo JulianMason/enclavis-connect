@@ -10,6 +10,7 @@ import type { GrantRegister } from "../agents/grants.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { Toolkits } from "../../toolkits/index.js";
+import type { ChannelDelivery } from "../../channels/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
@@ -94,6 +95,7 @@ export interface ControlServerParts {
   readonly packages?: Packages;
   /** Optional for narrow control-server fixtures; production always supplies it. */
   readonly toolkits?: Toolkits;
+  readonly channels?: ChannelDelivery;
   readonly herdr?: HerdrHost;
   readonly productState?: ProductState;
   /**
@@ -122,6 +124,7 @@ export const startControlServer = async ({
   catalogue,
   packages,
   toolkits,
+  channels,
   herdr,
   productState,
   agentIds,
@@ -135,6 +138,7 @@ export const startControlServer = async ({
     catalogue,
     packages,
     toolkits,
+    channels,
     herdr,
     productState,
     presentation: browser.presentation,

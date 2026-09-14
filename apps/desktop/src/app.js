@@ -4,9 +4,8 @@ import { createVisibleRefreshController } from "./refresh-controller.js";
 import { createAgentPanel, createPolicyExplanationPanel, isJsonRecord, mcpAppReadRequest, policyExplanationTemplate, validMcpApp, validMcpAppArtifact } from "./render.js";
 import { modelProviderProfiles, oauthSubscriptionProfiles, createPackagePanel, createToolkitPanel } from "./render.js";
 import { render } from "./render.js";
-
+import { createChannelPanel } from "./channel-panel.js";
 const invoke = window.__TAURI__?.core?.invoke;
-
 // A call to the daemon is bounded in both directions. The window must not hang
 // for ever on a daemon that stopped answering, and must not buffer a body
 // without end. The clock is what the daemon holds itself to: connecting an
@@ -15,7 +14,6 @@ const invoke = window.__TAURI__?.core?.invoke;
 // minute for its turn is given up on rather than started late.
 const callTimeoutMs = 420_000;
 const maximumAnswerBytes = 1024 * 1024;
-
 const boundedText = async (response) => {
   if (!response.body) return response.text();
   const reader = response.body.getReader();
@@ -31,7 +29,6 @@ const boundedText = async (response) => {
   }
   return text + decoder.decode();
 };
-
 const requestJson = async (path, options = {}) => {
   const controller = new AbortController();
   const deadline = setTimeout(() => controller.abort(), callTimeoutMs);
@@ -48,14 +45,12 @@ const requestJson = async (path, options = {}) => {
     clearTimeout(deadline);
   }
 };
-
 const answered = (result) => {
   if (!result.ok) throw new Error(result.body || `HTTP ${result.status}`);
   if (result.value === undefined) throw new Error("Connect answered with something this window could not read.");
   return result.value;
 };
 const controlErrorCode = (error) => { try { const value = JSON.parse(error?.message ?? error); return isJsonRecord(value) && Object.prototype.toString.call(value.error) === "[object String]" ? value.error : undefined; } catch { return undefined; } };
-
 const browserHost = async () => {
   let session = sessionStorage.getItem("enclavis-connect-session");
   let surface;
@@ -102,6 +97,7 @@ const browserHost = async () => {
     explainPolicy: (query) => control("catalogue.explain_policy", "query", query),
     prepareToolkit: (command) => control("toolkits.configure", "prepare", command),
     applyToolkit: (planId, planDigest, decision) => control("toolkits.configure", "commit", { planId, planDigest, decision }),
+    prepareChannel: (command) => control("channels.configure", "prepare", command), applyChannel: (planId, planDigest, decision) => control("channels.configure", "commit", { planId, planDigest, decision }),
     preparePackage: (command) => control("packages.install", "prepare", command),
     applyPackage: (planId, planDigest, decision, recoveryChoice) => {
       const confirmation = { planId, planDigest, decision };
@@ -151,6 +147,7 @@ const host = invoke
       explainPolicy: (query) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "catalogue.explain_policy", operation: "query", input: query } }),
       prepareToolkit: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "toolkits.configure", operation: "prepare", input: command } }),
       applyToolkit: (planId, planDigest, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "toolkits.configure", operation: "commit", input: { planId, planDigest, decision } } }),
+      prepareChannel: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "channels.configure", operation: "prepare", input: command } }), applyChannel: (planId, planDigest, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "channels.configure", operation: "commit", input: { planId, planDigest, decision } } }),
       preparePackage: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.install", operation: "prepare", input: command } }),
       applyPackage: (planId, planDigest, decision, recoveryChoice) => {
         const confirmation = { planId, planDigest, decision };
@@ -290,6 +287,7 @@ const renderApprovals = (items = []) => {
   }));
 };
 let refreshCount = 0;
+const channelPanel = createChannelPanel({ host, reconcile: () => refreshController.reconcile() });
 const refresh = async () => {
   let frameStatus;
   let projection;
@@ -300,6 +298,7 @@ const refresh = async () => {
     if (presentation?.status === "applied" && canonicalPanel(presentation.viewId) === selectedPanel) focusPanel();
     workbenchPanel(value);
     renderApprovals(value.pendingApprovals);
+    channelPanel.render(value);
     policyExplanationPanel.setAgents(value.product?.agentAccess?.agents ?? []);
     policyExplanationPanel.setCatalogueRevision(value.product?.catalogue?.authorityRevision);
     // render() replaces the agent rows whenever their projection changes.
@@ -316,6 +315,7 @@ const refresh = async () => {
     projection = render();
     workbenchPanel(undefined);
     renderApprovals([]);
+    channelPanel.render(undefined);
     toolkitPanel.render([]);
     reflectPanels();
     frameStatus = { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
