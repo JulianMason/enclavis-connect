@@ -1,0 +1,23 @@
+{
+  "schema": "ConnectReleaseCompatibilityMatrixV1",
+  "release_line": "0.1.0-c3.15",
+  "support_policy": {
+    "supported_os": "macOS 14 or later",
+    "supported_architectures": ["arm64"],
+    "unsupported_architectures": ["x86_64"],
+    "unsupported_platforms": ["windows", "linux"]
+  },
+  "artifacts": [
+    { "kind": "dmg", "platform": "darwin", "architecture": "arm64", "minimum_os": "14.0" },
+    { "kind": "npm", "platform": "darwin", "architecture": "arm64", "minimum_node": "24.19.0", "maximum_node_exclusive": "25.0.0" }
+  ],
+  "certified_agents": [
+    { "agent": "OpenCode", "version": "1.18.20", "status": "certified", "model_protocol": "openai-compatible", "tool_protocol": "mcp" },
+    { "agent": "Kilo Code", "version": "7.4.23", "status": "certified", "model_protocol": "openai-compatible", "tool_protocol": "mcp" },
+    { "agent": "Pi", "version": "0.80.3", "status": "certified", "model_protocol": "openai-compatible", "tool_protocol": "mcp" },
+    { "agent": "Codex CLI", "version": null, "status": "unproven", "reason": "active user installation is excluded from live testing" },
+    { "agent": "Claude Code CLI", "version": null, "status": "unproven", "reason": "active user installation is excluded from live testing" }
+  ],
+  "release_channels": ["developer_preview", "public_signed"],
+  "generated_from": ["docs/PLAN.md", "artifacts/release-inventory.json", "tasks/traces/20260907-075949-local-parity-release"]
+}

@@ -1,0 +1,28 @@
+{
+  "schema": "ConnectUpdateRollbackPolicyV1",
+  "channel": "same-dmg-and-npm-release-path",
+  "staging": "versioned Connect-owned runtime directory",
+  "activation": "write-and-fsync new bytes, verify digest, then atomically switch the active runtime pointer",
+  "rollback": {
+    "invalid_signature": "reject before activation and retain the prior active generation",
+    "interrupted_download": "discard incomplete staging bytes and retain the prior active generation",
+    "post_activation_start_failure": "restore the prior active generation and report a visible recovery error",
+    "daemon_crash": "launchd restarts the same active generation; no second database owner is created"
+  },
+  "lifecycle_operations": [
+    "fresh_install",
+    "first_launch",
+    "normal_update",
+    "invalid_update_rollback",
+    "interrupted_update_rollback",
+    "daemon_crash_restart",
+    "credential_store_denial",
+    "database_corruption",
+    "offline_startup",
+    "sign_out",
+    "uninstall_preserve",
+    "uninstall_remove",
+    "reinstall"
+  ],
+  "ownership": "apps/daemon/src/lifecycle.ts and the existing Connect-owned runtime directory"
+}

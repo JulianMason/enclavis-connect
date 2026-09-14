@@ -1,0 +1,14 @@
+{
+  "schema": "ConnectTelemetryDefaultsV1",
+  "default_enabled": false,
+  "collection": "none",
+  "remote_endpoints": [],
+  "user_controls": [],
+  "evidence": {
+    "tauri_plugins": [],
+    "background_watchers": [],
+    "release_config": "apps/desktop/src-tauri/tauri.conf.json",
+    "source_checks": ["scripts/lightweight-guard.mjs", "scripts/source-scan.mjs"]
+  },
+  "policy": "Connect does not collect or transmit telemetry unless a future release adds an explicit, user-visible, opt-in contract."
+}

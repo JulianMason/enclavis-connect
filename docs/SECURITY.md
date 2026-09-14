@@ -1,5 +1,22 @@
 # Security boundary
 
+## Vulnerability reporting
+
+Please report a suspected vulnerability privately through the repository's
+[GitHub Security Advisories](https://github.com/JulianMason/enclavis-connect/security/advisories/new)
+form. Include the affected release, macOS and arm64 version, reproduction
+steps, impact, and any redacted logs needed to reproduce it. Do not include
+upstream access tokens, OS credential-store material, Connect attachment
+credentials, or private user data in a report. Reports are triaged privately;
+public disclosure should wait until a fix or mitigation is available and a
+coordinated disclosure date has been agreed.
+
+The release process records the exact source commit, artifact hashes, bundled
+licence inventory, SBOM and provenance document. Production packaging fails
+closed when any of those publication inputs are missing or do not match the
+published bytes. Telemetry is disabled by default; the release evidence for
+that policy is [docs/release/telemetry-defaults.json](release/telemetry-defaults.json).
+
 C0 exposes the daemon control contract only over a Unix-domain socket with owner-only permissions. The socket and database live below the per-user application-data directory. The CLI and Desktop receive redacted empty snapshots only.
 
 No upstream credential, bearer token, private registry URL, Clavis import, or durable Connect token is accepted or persisted by C0. The credential adapter reports platform capability without reading or writing secret material.

@@ -29,7 +29,7 @@ const ENV_ALLOWLIST = Object.freeze(["CARGO_ENCODED_RUSTFLAGS"]);
 export const buildArgs = (root) => Object.freeze([
   "--filter", "@enclavis/desktop", "exec", "tauri", "build",
   "--features", "shipping",
-  "--config", join(root, "apps/desktop/src-tauri/tauri.conf.json"),
+  "--config", process.env.ENCLAVIS_TAURI_CONFIG ?? join(root, "apps/desktop/src-tauri/tauri.conf.json"),
 ]);
 
 // buildEnv returns the environment variables the shipping build is allowed to
