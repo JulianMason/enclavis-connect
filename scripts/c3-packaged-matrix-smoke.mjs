@@ -265,7 +265,12 @@ const c3Flag = { "codex": "C3_LIVE_CODEX", "claude-code": "C3_LIVE_CLAUDE", "pi"
 export const c3CanaryFlagsFor = (agents) => Object.fromEntries(agents.filter((agent) => c3AcceptanceAgents.includes(agent.agentId) && c3Flag[agent.agentId]).map((agent) => [c3Flag[agent.agentId], "1"]));
 export const applyCanaryResult = (agents, result) => {
   if (result?.status === "blocked") return agents.map((agent) => agent.status === "available" ? { ...agent, status: "blocked", reason: result.reason ?? "packaged C3 canary was blocked" } : agent);
-  if (result?.status !== "pass") return agents.map((agent) => agent.status === "available" ? { ...agent, status: "failed", executed: true, reason: "the packaged C3 agent canary did not complete" } : agent);
+  if (result?.status !== "pass") {
+    const failedAgent = typeof result?.live_stage === "string" ? result.live_stage.match(/^(opencode|pi|kilo_code)_(?:prepare|apply)$/)?.[1]?.replace("kilo_code", "kilo-code") : undefined;
+    return agents.map((agent) => agent.status !== "available" ? agent
+      : agent.agentId === failedAgent ? { ...agent, status: "failed", executed: true, reason: `the packaged C3 agent canary failed at ${result.live_stage}` }
+        : { ...agent, status: "blocked", executed: false, reason: failedAgent === undefined ? "the packaged C3 agent canary did not complete" : `the packaged C3 journey stopped at ${result.live_stage} before this agent was adjudicated` });
+  }
   const attached = new Set(result.attached_agents ?? []);
   return agents.map((agent) => agent.status !== "available" ? agent : attached.has(agent.displayName) || attached.has(agent.agentId) ? { ...agent, status: "pass", model_canary: agent.agentId !== "cursor-cli", tool_canary: true } : { ...agent, status: "failed", reason: "the packaged C3 canary did not report this agent attached" });
 };
@@ -290,8 +295,11 @@ const runAgentCanaries = async (agents, sidecar, inventoryPath, scope) => {
     const line = output.trim().split("\n").reverse().find((value) => value.trim().length > 0);
     try { result = JSON.parse(line ?? "{}"); }
     catch { failure = new Error("the packaged C3 agent canary returned invalid JSON"); }
-  } catch {
-    failure = new Error("the packaged C3 agent canary journey did not complete");
+  } catch (error) {
+    const childOutput = textValue(error?.stdout) ?? error?.stdout?.toString?.("utf8") ?? "";
+    const line = childOutput.trim().split("\n").reverse().find((value) => value.trim().length > 0);
+    try { result = JSON.parse(line ?? "{}"); }
+    catch { failure = new Error("the packaged C3 agent canary journey did not complete"); }
   }
   if (failure !== undefined) return scopedAgents.map((agent) => agent.status === "available" ? { ...agent, status: "failed", executed: true, reason: failure.message } : agent);
   return applyCanaryResult(scopedAgents, result);

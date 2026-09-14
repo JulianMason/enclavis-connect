@@ -118,7 +118,7 @@ export const settleOAuthFailure = ({ result, liveStage, primaryFailure, teardown
     : { schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: failureStage, reason: "SMOKE_BOUNDARY_FAILURE", failure: { live_stage: failureStage, reason: "SMOKE_BOUNDARY_FAILURE" }, cleanup_failures: cleanupFailures };
   return { result: failed, failures };
 };
-export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBinding, latestPrepareEvidence }) => {
+export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBinding, latestPrepareEvidence, latestTerminalDiagnostic }) => {
   const diagnostics = observer === undefined ? undefined : {
     browser_exit_code: Number.isSafeInteger(observer.child.exitCode) ? observer.child.exitCode : null,
     browser_signal: textValue(observer.child.signalCode) ?? null,
@@ -132,6 +132,7 @@ export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBindin
     diagnostics,
   };
   if (latestPrepareEvidence !== undefined && !liveStage.startsWith("oauth_refresh_")) failure.prepare = latestPrepareEvidence;
+  if (latestTerminalDiagnostic !== undefined) failure.terminal_diagnostic = latestTerminalDiagnostic;
   return {
     primaryFailure: error,
     result: {

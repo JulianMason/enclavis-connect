@@ -35,6 +35,32 @@ import { currentModelAttempt } from "../persistence/invocation-store.js";
 import { EndpointRefusal, asks, toolNamed, refuses, bodyRefuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, usageFromEventValue, mergeUsage, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, passShape, bearer, readBody, beforeDeadline, waitForRoom, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 export type { ModelEndpoint, ModelEndpointOptions } from "./model-endpoint-primitives.js";
 
+const requestHeader = (request: IncomingMessage, name: string): string | undefined => {
+  const value = request.headers[name];
+  return typeof value === "string" && affinityPattern.test(value) ? value : undefined;
+};
+
+/**
+ * OpenCode uses generic session-affinity headers for custom providers such as
+ * Connect. Its own Zen service requires the same identity under the native
+ * x-opencode-session name, so translate it only for that exact approved
+ * upstream. Other agents receive one delivery-local fallback.
+ */
+const openCodeSessionHeaders = (connection: ModelConnectionRow, request: IncomingMessage, invocationId: string): Readonly<Record<string, string>> => {
+  let endpoint: URL;
+  try { endpoint = new URL(connection.endpoint); } catch { return {}; }
+  const provider = connection.provider.trim().toLowerCase();
+  if (!["opencode", "opencode-zen", "opencode-go"].includes(provider)
+    || endpoint.protocol !== "https:"
+    || endpoint.hostname !== "opencode.ai"
+    || !/^\/zen\/(?:go\/)?v1\/?$/.test(endpoint.pathname)) return {};
+  const session = requestHeader(request, "x-opencode-session")
+    ?? requestHeader(request, "x-session-id")
+    ?? requestHeader(request, "x-session-affinity")
+    ?? `enclavis-connect-${invocationId}`;
+  return { "x-opencode-session": session };
+};
+
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, modelDelivery, artifacts, witness, addressFile, isAgentCurrent }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
    * The owner's own name for each tool source.
@@ -706,7 +732,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 if (geminiRequest === undefined) return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" };
               }
               const nativeGeminiStreaming = nativeGemini && asked.stream === true && path === "/v1/chat/completions";
-              const call: UpstreamCallV1 = { connection: targetConnection, requestPath: path, path: nativeGemini ? `/models/${encodeURIComponent(lease.target.upstreamModelId)}:${nativeGeminiStreaming ? "streamGenerateContent" : "generateContent"}` : codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: nativeGeminiStreaming ? "?alt=sse" : nativeGemini ? "" : askedUrl.search, body: JSON.stringify(nativeGemini ? geminiRequest : codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : upstreamRequest), carried: nativeGemini || compatibility ? {} : carriedFrom(request), anthropic: !nativeGemini && !compatibility && anthropicDialect(path) };
+              const call: UpstreamCallV1 = { connection: targetConnection, requestPath: path, path: nativeGemini ? `/models/${encodeURIComponent(lease.target.upstreamModelId)}:${nativeGeminiStreaming ? "streamGenerateContent" : "generateContent"}` : codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: nativeGeminiStreaming ? "?alt=sse" : nativeGemini ? "" : askedUrl.search, body: JSON.stringify(nativeGemini ? geminiRequest : codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : upstreamRequest), carried: nativeGemini ? {} : { ...(compatibility ? {} : carriedFrom(request)), ...openCodeSessionHeaders(targetConnection, request, invocationId) }, anthropic: !nativeGemini && !compatibility && anthropicDialect(path) };
               carrying += 1;
               try {
               if (nativeGemini) {

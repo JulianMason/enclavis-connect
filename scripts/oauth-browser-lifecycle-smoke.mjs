@@ -29,6 +29,7 @@ let liveStage = "initialization";
 let staging;
 let latestPrepareEvidence;
 let latestAuthorizationUrl;
+let latestTerminalDiagnostic;
 let result;
 let primaryFailure;
 const teardownFailures = [];
@@ -599,7 +600,10 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
     await eventually(async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
       if (message?.includes(`${displayName} is connected.`)) return true;
-      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) throw new TerminalOutcomeError("terminal agent apply outcome");
+      if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) {
+        latestTerminalDiagnostic = { agentId, phase: "apply", message: message.slice(0, 512) };
+        throw new TerminalOutcomeError("terminal agent apply outcome");
+      }
       return false;
     }, `${displayName} did not complete its real model and tool canaries`, attachBudgetMs);
     const applied = await eventually(() => {
@@ -976,7 +980,7 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   if (c3RepairRollback !== undefined) result.c3_repair_rollback = c3RepairRollback;
   if (c3FailureIsolation !== undefined) result.c3_failure_isolation = c3FailureIsolation;
 } catch (error) {
-  ({ primaryFailure, result } = oauthFailureBoundary({ error, observer, liveStage, releaseBinding, latestPrepareEvidence }));
+  ({ primaryFailure, result } = oauthFailureBoundary({ error, observer, liveStage, releaseBinding, latestPrepareEvidence, latestTerminalDiagnostic }));
 } finally {
   const settlement = await scope.dispose();
   for (const failure of settlement.failures) teardownFailures.push(failure);
