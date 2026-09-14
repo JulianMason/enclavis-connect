@@ -738,7 +738,7 @@ export const createLocalConnections = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
-      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route") return rejectedPlan(planId, "unsupported_in_c0");
+      if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "add_agentcard" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody
       // meant to type a space into is more likely a paste accident than a key.
