@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { join } from "node:path";
 import { assertOwnedDirectory, requestJson, removeOwnedDirectory, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild } from "./bounded-io.mjs";
@@ -165,10 +165,11 @@ export const launchChromeObserver = async ({ headless = true, scope, candidates 
   const executable = available[0];
   if (!executable) throw startupFailure("BROWSER_OBSERVER_UNAVAILABLE", candidates[0] ?? "Chrome", undefined);
   const profile = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-cdp-profile-")), "enclavis-connect-cdp-profile-");
-  const child = spawnOwnedChild(executable, [ ...(headless ? ["--headless=new"] : []), "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: userInfo().homedir }, label: "Chrome observer" });
+  const child = spawnOwnedChild(executable, [ ...(headless ? ["--headless=new"] : []), "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=0", `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "about:blank"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, HOME: userInfo().homedir }, label: "Chrome observer" });
   let startupIdentity;
   let startupClosed = false;
   let startupClosePromise;
+  let startupCleanupEscalated = false;
   const startupLease = {
     child,
     profile,
@@ -178,7 +179,8 @@ export const launchChromeObserver = async ({ headless = true, scope, candidates 
       if (startupIdentity !== undefined && identity !== startupIdentity) {
         throw new Error("Chrome observer process identity changed before cleanup");
       }
-      await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 1_000, hardMs: 1_000 });
+      const settlement = await terminateOwnedChild(child, { label: "Chrome observer", gracefulMs: 1_000, hardMs: 1_000 });
+      startupCleanupEscalated = settlement?.escalated === true;
       if (await ownedChildStartIdentity(child.pid) !== undefined) throw new Error("Chrome observer process remained after cleanup");
       removeOwnedDirectory(profile, "enclavis-connect-cdp-profile-");
       startupClosed = true;
@@ -192,11 +194,25 @@ export const launchChromeObserver = async ({ headless = true, scope, candidates 
   let cdp;
   let startIdentity;
   try {
+    const activePortPath = join(profile, "DevToolsActivePort");
     const port = await waitFor(() => {
       if (child.exitCode !== null || child.signalCode !== null) throw startupFailure("BROWSER_OBSERVER_STARTUP_EXIT", executable, child);
-      return Number(stderr.text().match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//)?.[1] ?? 0) || undefined;
+      const portStat = lstatSync(activePortPath, { throwIfNoEntry: false });
+      if (portStat === undefined) return undefined;
+      if (!portStat.isFile() || portStat.isSymbolicLink() || portStat.size < 1 || portStat.size > 512) throw startupFailure("BROWSER_OBSERVER_STARTUP_ERROR", executable, child);
+      const lines = readFileSync(activePortPath, "utf8").trim().split(/\r?\n/);
+      const parsedPort = Number(lines[0]);
+      if (!Number.isSafeInteger(parsedPort) || parsedPort < 1 || parsedPort > 65_535 || !/^\/devtools\/browser\/[0-9a-f-]{36}$/i.test(lines[1] ?? "")) throw startupFailure("BROWSER_OBSERVER_STARTUP_ERROR", executable, child);
+      return parsedPort;
     }, 10_000, 100, scope?.signal);
-    const targets = await waitFor(() => getJson(port, "/json/list", scope?.signal).then((items) => items.find((item) => item.type === "page" && item.webSocketDebuggerUrl)), 5_000, 100, scope?.signal);
+    const targets = await waitFor(() => getJson(port, "/json/list", scope?.signal).then((items) => {
+      if (!Array.isArray(items)) return undefined;
+      return items.find((item) => {
+        if (item?.type !== "page" || typeof item.webSocketDebuggerUrl !== "string") return false;
+        try { const endpoint = new URL(item.webSocketDebuggerUrl); return endpoint.protocol === "ws:" && endpoint.hostname === "127.0.0.1" && endpoint.port === String(port); }
+        catch { return false; }
+      });
+    }), 5_000, 100, scope?.signal);
     cdp = await new CdpConnection(targets.webSocketDebuggerUrl, { signal: scope?.signal }).connect();
     startIdentity = await ownedChildStartIdentity(child.pid);
     if (!startIdentity) throw new Error("Chrome observer start identity was empty");
@@ -208,10 +224,11 @@ export const launchChromeObserver = async ({ headless = true, scope, candidates 
     await cdp.send("Emulation.setFocusEmulationEnabled", { enabled: true });
   } catch (error) {
     cdp?.close();
-    try { await startupLease.close(); } catch { throw startupFailure("BROWSER_OBSERVER_STARTUP_ERROR", executable, child); }
     const failure = typeof error?.code === "string" && error.code.startsWith("BROWSER_OBSERVER_STARTUP_")
       ? error
       : startupFailure(error?.message === "Chrome observer timed out" ? "BROWSER_OBSERVER_STARTUP_TIMEOUT" : "BROWSER_OBSERVER_STARTUP_ERROR", executable, child);
+    try { await startupLease.close(); } catch { throw startupFailure("BROWSER_OBSERVER_STARTUP_ERROR", executable, child); }
+    failure.cleanupEscalationCount = startupCleanupEscalated ? 1 : 0;
     const remaining = available.slice(1);
     if (process.env.ENCLAVIS_CONNECT_CHROME_OBSERVER_PATH === undefined && remaining.length > 0) return launchChromeObserver({ headless, scope, candidates: remaining });
     throw failure;

@@ -138,6 +138,7 @@ export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBindin
     if (["Chrome", "Brave"].includes(error.browser)) failure.browser = error.browser;
     if (Number.isSafeInteger(error.browserExitCode) && error.browserExitCode >= 0) failure.browser_exit_code = error.browserExitCode;
     if (["none", "SIGINT", "SIGTERM", "SIGKILL", "other"].includes(error.childSignal)) failure.child_signal = error.childSignal;
+    if (Number.isSafeInteger(error.cleanupEscalationCount) && error.cleanupEscalationCount >= 0) failure.cleanup_escalation_count = error.cleanupEscalationCount;
   }
   return {
     primaryFailure: error,
