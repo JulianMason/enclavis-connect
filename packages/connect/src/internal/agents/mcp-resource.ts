@@ -154,6 +154,7 @@ const catalogueTools = [
   { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
   { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
   { name: "result", description: "Read the durable result of an invocation after its Desktop approval decision. This never approves, denies, or re-runs work.", inputSchema: { type: "object", required: ["invocationId", "continuationId"], properties: { invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
+  { name: "skills", description: "Read named guidance for Connect's catalogue, artifacts, and bounded composition tools. This is read-only guidance; it cannot grant access or change Toolkit policy.", inputSchema: { type: "object", properties: { name: { enum: ["catalogue", "artifacts", "composition"] } }, additionalProperties: false } },
   { name: "execute", description: "Run one bounded JavaScript program. Its only API is catalogue.search(input), catalogue.describe({ address, catalogueRevision }), and catalogue.invoke({ address, catalogueRevision, input }); use those exact names. catalogue.search(...) returns { items, authorityRevision, ... }; pass address: page.items[n].address and catalogueRevision: page.authorityRevision to describe/invoke. Its child calls are durably replayable.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 } }, additionalProperties: false } },
   { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
   { name: "artifact_show", description: "Read an artifact through its authenticated localhost link.", inputSchema: { type: "object", required: ["artifactId"], properties: { artifactId: { type: "string" } }, additionalProperties: false } },
@@ -267,6 +268,16 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       if (typeof invocationId !== "string" || !/^[0-9a-f]{64}$/.test(invocationId) || typeof continuationId !== "string" || !/^[0-9a-f]{64}$/.test(continuationId)) return error(id, -32602, "result arguments are invalid.");
       const outcome = await catalogue.result(invocationId, continuationId, attachmentId);
       return content(id, outcome, outcome.status !== "completed");
+    }
+    if (asked === "skills") {
+      const name = arguments_.name;
+      if (name !== undefined && name !== "catalogue" && name !== "artifacts" && name !== "composition") return error(id, -32602, "skills arguments are invalid.");
+      const skills = [
+        { name: "catalogue", guidance: "Use search to obtain the current authority-qualified address and revision, describe it when you need its input shape, then invoke it with that exact revision. A stale address must be searched again." },
+        { name: "artifacts", guidance: "Use artifact_create, artifact_show, artifact_update, and artifact_delete for durable local artifacts. Updates create immutable lineage versions; deletion tombstones the current version." },
+        { name: "composition", guidance: "Use execute for bounded JavaScript that calls only catalogue.search, catalogue.describe, and catalogue.invoke. Child calls retain the attached Toolkit and durable parent/ordinal identity; an approval pauses before dispatch." },
+      ];
+      return content(id, { schema: "ConnectSkillsV1", skills: name === undefined ? skills : skills.filter((skill) => skill.name === name) });
     }
     if (asked === "execute") {
       const clientRequestId = arguments_.clientRequestId;

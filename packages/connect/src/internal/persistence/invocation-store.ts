@@ -364,6 +364,26 @@ export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly in
   const settled = row(db, input.invocationId); return changed === 1 && settled !== undefined ? { status: "settled", outcome: replay(settled) } : { status: "invalid" };
 };
 
+/**
+ * Cancellation is truthful only before dispatch. A Conductor parent and its
+ * currently pending child are one paused operation, so cancelling either one
+ * settles both rows and never leaves a child that a later resume could spend.
+ */
+export const cancelInvocationApproval = (db: DatabaseSync, input: { readonly invocationId: string; readonly continuationId: string }, at: string): InvocationOutcomeV1 | undefined => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const selected = row(db, input.invocationId);
+    if (selected === undefined || selected.lifecycle_state !== "approval_pending" || selected.continuation_kind !== "approval" || selected.continuation_id !== input.continuationId) { db.exec("ROLLBACK"); return undefined; }
+    const parentInvocationId = selected.parent_invocation_id ?? selected.invocation_id;
+    const pending = db.prepare("SELECT invocation_id FROM invocations WHERE lifecycle_state = 'approval_pending' AND (invocation_id = ? OR parent_invocation_id = ?)").all(parentInvocationId, parentInvocationId) as Array<{ invocation_id: string }>;
+    for (const item of pending) {
+      db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'cancelled', failure_message = 'the pending invocation was cancelled before dispatch', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending'").run(at, item.invocation_id);
+    }
+    db.exec("COMMIT");
+    return replayInvocation(db, input.invocationId);
+  } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
+};
+
 export const rejectInvocationForPolicyChange = (db: DatabaseSync, input: { readonly invocationId: string; readonly continuationId: string }, at: string): InvocationOutcomeV1 | undefined => {
   const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'policy_changed', failure_message = 'the Toolkit policy became more restrictive while this approval was pending', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes;
   return changed === 1 ? replayInvocation(db, input.invocationId) : undefined;

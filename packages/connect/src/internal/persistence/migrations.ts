@@ -495,6 +495,20 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     version: 57,
     statements: ["ALTER TABLE channel_deliveries ADD COLUMN pending_outbound_json TEXT CHECK (pending_outbound_json IS NULL OR length(pending_outbound_json) BETWEEN 2 AND 16384)"],
   },
+  {
+    // Pending approval cancellation is a durable terminal fact, distinct from
+    // denial and unavailable once any source effect can have begun.
+    version: 58,
+    statements: [
+      invocationsWithModelRouteRequestCapacityTable,
+      "INSERT INTO invocations_v53 SELECT * FROM invocations",
+      "DROP TABLE invocations",
+      "ALTER TABLE invocations_v53 RENAME TO invocations",
+      "CREATE INDEX invocations_state ON invocations (lifecycle_state)",
+      "CREATE UNIQUE INDEX invocations_parent_ordinal ON invocations (parent_invocation_id, child_ordinal) WHERE parent_invocation_id IS NOT NULL",
+      "CREATE UNIQUE INDEX invocations_continuation ON invocations (continuation_id) WHERE continuation_id IS NOT NULL",
+    ],
+  },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

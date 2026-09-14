@@ -474,6 +474,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 55, tables: currentTablesWithModelAttemptFormat, indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 56, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRecovery } : table), indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 57, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRecoveryPayload } : table), indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 58, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRecoveryPayload } : table), indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

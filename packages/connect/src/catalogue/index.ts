@@ -24,7 +24,8 @@ export interface Catalogue {
   execute(request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
   inspect(request: InvocationInspectRequestV1): Promise<InvocationInspectionV1>;
-  cancel(request: InvocationInspectRequestV1): Promise<InvocationContinuationUnsupportedV1>;
+  /** Cancels only work that is still pending approval; dispatched work remains settled or reconcilable. */
+  cancel(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
   retry(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
   result(invocationId: string, continuationId: string, attachmentId: string): Promise<InvocationOutcomeV1>;
 }

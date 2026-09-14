@@ -130,7 +130,7 @@ CREATE TABLE invocations_v31 (
   result_sha256        TEXT             CHECK (result_sha256 IS NULL OR length(result_sha256) = 64),
   result_media_type    TEXT             CHECK (result_media_type IS NULL OR length(result_media_type) BETWEEN 1 AND 128),
   result_size          INTEGER          CHECK (result_size IS NULL OR result_size BETWEEN 0 AND 1073741824),
-  failure_reason       TEXT             CHECK (failure_reason IS NULL OR failure_reason IN ('invalid_request', 'stale_address', 'dispatch_failed', 'permission_denied', 'policy_changed', 'unsupported_in_c0')),
+  failure_reason       TEXT             CHECK (failure_reason IS NULL OR failure_reason IN ('invalid_request', 'stale_address', 'dispatch_failed', 'permission_denied', 'policy_changed', 'cancelled', 'unsupported_in_c0')),
   failure_message      TEXT             CHECK (failure_message IS NULL OR length(failure_message) BETWEEN 1 AND 2048),
   reconciliation_id    TEXT             CHECK (reconciliation_id IS NULL OR length(reconciliation_id) = 64),
   effect_reason        TEXT             CHECK (effect_reason IS NULL OR effect_reason IN ('provider_timeout', 'connection_lost', 'process_crash')),
