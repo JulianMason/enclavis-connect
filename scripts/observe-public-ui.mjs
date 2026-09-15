@@ -358,6 +358,7 @@ export const selectPublicPanel = async (observer, { href, expectedText = [], sco
   if (typeof href !== "string" || !href.startsWith("#")) throw new Error("Desktop panel selection requires a home-action hash");
   try {
     await waitFor(() => observer.cdp.evaluate(`Boolean(sessionStorage.getItem("enclavis-connect-session")) && document.querySelector("#startup-error")?.hidden !== false`).then((ready) => ready === true ? ready : undefined), 20_000, 100, scope?.signal);
+    const previousDocumentTimeOrigin = await observer.cdp.evaluate("performance.timeOrigin");
     const clicked = await observer.cdp.evaluate(`(() => {
       const action = [...document.querySelectorAll("a.home-action")].find((candidate) => candidate.getAttribute("href") === ${JSON.stringify(href)});
       if (!action) return false;
@@ -365,7 +366,10 @@ export const selectPublicPanel = async (observer, { href, expectedText = [], sco
       return true;
     })()`);
     if (clicked !== true) throw new Error(`Desktop home action ${href} was unavailable`);
-    return await waitFor(() => observer.cdp.evaluate(`document.body?.innerText ?? ""`).then((text) => expectedText.every((expected) => text.includes(expected)) ? text : undefined), 20_000, 100, scope?.signal);
+    return await waitFor(() => observer.cdp.evaluate(`JSON.stringify({ ready: document.readyState, documentTimeOrigin: performance.timeOrigin, panel: document.querySelector("#dynamic-panels")?.innerText ?? "" })`).then((value) => {
+      const observation = JSON.parse(value);
+      return observation.ready === "complete" && observation.documentTimeOrigin !== previousDocumentTimeOrigin && expectedText.every((expected) => observation.panel.includes(expected)) ? observation.panel : undefined;
+    }), 20_000, 100, scope?.signal);
   } catch (error) {
     const diagnostic = await observer.cdp.evaluate(`JSON.stringify({ title: document.title, panel: document.querySelector("#dynamic-panels")?.innerText?.slice(0, 256) ?? "", startup: document.querySelector("#startup-error")?.textContent?.slice(0, 256) ?? "", transport: document.querySelector("#transport")?.textContent?.slice(0, 128) ?? "", actions: [...document.querySelectorAll("a.home-action")].map((action) => action.getAttribute("href")) })`).catch(() => undefined);
     throw new Error(`Desktop home action ${href} did not render its panel${typeof diagnostic === "string" ? `: ${diagnostic}` : ""}`, { cause: error });
