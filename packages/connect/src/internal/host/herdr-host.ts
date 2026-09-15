@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import type { WorkbenchSnapshotV1, WorkbenchUpdatePlanV1, WorkbenchUpdateResultV1 } from "../../contracts/types.js";
@@ -19,7 +19,10 @@ const HERDR_LEGACY_SHA256 = new Set(["8f7c60cf1a14f8d3d1f72d22edc6bc307fcaf6ae38
 const UPDATE_INSPECTION_TTL_MS = 15_000;
 const FOLDER_HANDLE_TTL_MS = 10 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = 30_000;
+const AGENT_START_TIMEOUT_MS = 30_000;
+const AGENT_START_PROCESS_TIMEOUT_MS = AGENT_START_TIMEOUT_MS + 5_000;
 const SERVER_START_TIMEOUT_MS = 5_000;
+const SYSTEM_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
 const HERDR_KINDS = { opencode: "opencode" } as const;
 const herdrKindFor = (agentId: string): string | undefined => agentId === "opencode" ? HERDR_KINDS.opencode : undefined;
 type FolderHandle = { readonly path: string; readonly expiresAt: number };
@@ -63,26 +66,34 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 const responseResult = (value: unknown): JsonRecord | undefined => isRecord(value) && isRecord(value.result) ? value.result : undefined;
 const responseErrorCode = (value: unknown): string | undefined => isRecord(value) && isRecord(value.error) && text(value.error.code) ? value.error.code : undefined;
 const responseError = (value: unknown): string | undefined => isRecord(value) && isRecord(value.error) && text(value.error.message) ? value.error.message : undefined;
+const commandErrorCode = (error: unknown): string | undefined => {
+  if (!(error instanceof HerdrCommandError)) return undefined;
+  for (const source of [error.stdout, error.stderr]) {
+    try { const code = responseErrorCode(JSON.parse(source) as unknown); if (code !== undefined) return code; }
+    catch { /* Herdr may include a non-JSON diagnostic on the other stream. */ }
+  }
+  return undefined;
+};
 
 class HerdrCommandError extends Error {
   constructor(readonly stdout: string, readonly stderr: string, readonly exitCode: number | undefined, message: string) { super(message); }
 }
 
-const commandEnvironment = (): NodeJS.ProcessEnv => {
+const commandEnvironment = (additional: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv => {
   const environment: NodeJS.ProcessEnv = {
     HOME: homedir(),
-    PATH: "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
+    PATH: SYSTEM_PATH,
     LANG: "en_US.UTF-8",
   };
   for (const key of ["HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) {
     const value = process.env[key];
     if (value) environment[key] = value;
   }
-  return environment;
+  return { ...environment, ...additional };
 };
-const runHerdr = async (binaryPath: string, args: readonly string[], environment?: Readonly<Record<string, string>>): Promise<unknown> => {
+const runHerdr = async (binaryPath: string, args: readonly string[], environment: Readonly<Record<string, string>> = {}, timeout = COMMAND_TIMEOUT_MS): Promise<unknown> => {
   try {
-    const { stdout } = await execFileAsync(binaryPath, [...args], { cwd: homedir(), env: { ...commandEnvironment(), ...(environment ?? {}) }, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
+    const { stdout } = await execFileAsync(binaryPath, [...args], { cwd: homedir(), env: commandEnvironment(environment), timeout, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
     return JSON.parse(stdout);
   } catch (error) {
     const failure = error as { stdout?: string; stderr?: string; code?: number; message?: string };
@@ -90,10 +101,10 @@ const runHerdr = async (binaryPath: string, args: readonly string[], environment
   }
 };
 
-const startIsolatedServer = (binaryPath: string): Promise<void> => new Promise((resolve, reject) => {
+const startIsolatedServer = (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<void> => new Promise((resolve, reject) => {
   const child = spawn(binaryPath, ["server"], {
     cwd: homedir(),
-    env: commandEnvironment(),
+    env: commandEnvironment(environment),
     detached: true,
     stdio: "ignore",
   });
@@ -102,9 +113,9 @@ const startIsolatedServer = (binaryPath: string): Promise<void> => new Promise((
   child.once("error", reject);
 });
 
-const serverState = async (binaryPath: string, timeout: number = COMMAND_TIMEOUT_MS): Promise<"running" | "absent" | "incompatible" | "unknown"> => {
+const serverState = async (binaryPath: string, timeout: number = COMMAND_TIMEOUT_MS, environment: Readonly<Record<string, string>> = {}): Promise<"running" | "absent" | "incompatible" | "unknown"> => {
   try {
-    const status = await execFileAsync(binaryPath, ["status", "server", "--json"], { cwd: homedir(), env: commandEnvironment(), timeout, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
+    const status = await execFileAsync(binaryPath, ["status", "server", "--json"], { cwd: homedir(), env: commandEnvironment(environment), timeout, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
     const parsed = JSON.parse(status.stdout) as unknown;
     if (isRecord(parsed) && parsed.running === true) {
       const capabilities = isRecord(parsed.capabilities) ? parsed.capabilities : undefined;
@@ -120,23 +131,23 @@ const serverState = async (binaryPath: string, timeout: number = COMMAND_TIMEOUT
 };
 
 type ServerReadiness = "already_running" | "started" | "incompatible" | "unknown";
-const ensureServer = async (binaryPath: string): Promise<ServerReadiness> => {
-  const state = await serverState(binaryPath);
+const ensureServer = async (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<ServerReadiness> => {
+  const state = await serverState(binaryPath, COMMAND_TIMEOUT_MS, environment);
   if (state === "running") return "already_running";
   if (state === "incompatible") return "incompatible";
   if (state === "unknown") return "unknown";
-  try { await startIsolatedServer(binaryPath); } catch { return "unknown"; }
+  try { await startIsolatedServer(binaryPath, environment); } catch { return "unknown"; }
   const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 100));
-    if (await serverState(binaryPath, 500) === "running") return "started";
+    if (await serverState(binaryPath, 500, environment) === "running") return "started";
   }
   return "unknown";
 };
 
-const launchVisibleHerdr = async (binaryPath: string): Promise<boolean> => {
+const launchVisibleHerdr = async (binaryPath: string, additional: Readonly<Record<string, string>>): Promise<boolean> => {
   try {
-    const environment = commandEnvironment();
+    const environment = commandEnvironment(additional);
     const args = ["-n", "-b", "com.apple.Terminal", ...Object.entries(environment).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]), binaryPath];
     await execFileAsync("/usr/bin/open", args, { cwd: homedir(), env: environment, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
     return true;
@@ -273,11 +284,11 @@ const decodeForegroundProcesses = (value: unknown): readonly ForegroundProcess[]
   });
   return result.every((entry): entry is ForegroundProcess => entry !== undefined) ? result : undefined;
 };
-const processInfoIsShell = async (binaryPath: string, pane: JsonRecord): Promise<boolean | undefined> => {
+const processInfoIsShell = async (binaryPath: string, pane: JsonRecord, environment: Readonly<Record<string, string>> = {}): Promise<boolean | undefined> => {
   const target = paneId(pane);
   if (target === undefined) return undefined;
   try {
-    const processInfo = responseResult(await runHerdr(binaryPath, ["pane", "process-info", "--pane", target]))?.process_info;
+    const processInfo = responseResult(await runHerdr(binaryPath, ["pane", "process-info", "--pane", target], environment))?.process_info;
     const processes = isRecord(processInfo) && processInfo.pane_id === target && typeof processInfo.shell_pid === "number" ? decodeForegroundProcesses(processInfo.foreground_processes) : undefined;
     if (processes === undefined || processes.length === 0) return undefined;
     const shells = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "login"]);
@@ -286,11 +297,11 @@ const processInfoIsShell = async (binaryPath: string, pane: JsonRecord): Promise
     return undefined;
   }
 };
-const processInfo = async (binaryPath: string, pane: JsonRecord): Promise<readonly ForegroundProcess[] | undefined> => {
+const processInfo = async (binaryPath: string, pane: JsonRecord, environment: Readonly<Record<string, string>> = {}): Promise<readonly ForegroundProcess[] | undefined> => {
   const target = paneId(pane);
   if (target === undefined) return undefined;
   try {
-    const info = responseResult(await runHerdr(binaryPath, ["pane", "process-info", "--pane", target]))?.process_info;
+    const info = responseResult(await runHerdr(binaryPath, ["pane", "process-info", "--pane", target], environment))?.process_info;
     return isRecord(info) && info.pane_id === target ? decodeForegroundProcesses(info.foreground_processes) : undefined;
   } catch { return undefined; }
 };
@@ -313,8 +324,8 @@ const processIsAttachment = async (process: ForegroundProcess, leaf: HerdrAttach
   try { return await realpath(process.cwd) === folder && await textExecutable(process.pid) === leaf.executablePath; } catch { return false; }
 };
 type ProcessState = "live" | "resumed" | "shell" | "unknown";
-const processState = async (binaryPath: string, pane: JsonRecord, leaf: HerdrAttachmentLeaf, folder: string, sessionId?: string): Promise<ProcessState> => {
-  const processes = await processInfo(binaryPath, pane);
+const processState = async (binaryPath: string, pane: JsonRecord, leaf: HerdrAttachmentLeaf, folder: string, sessionId?: string, environment: Readonly<Record<string, string>> = {}): Promise<ProcessState> => {
+  const processes = await processInfo(binaryPath, pane, environment);
   if (processes === undefined || processes.length === 0) return "unknown";
   const ordinaryTail = leaf.argv.slice(1);
   const resumeTail = sessionId === undefined ? undefined : ["--session", sessionId];
@@ -337,13 +348,51 @@ const sameFolder = async (pane: JsonRecord, folder: string): Promise<boolean> =>
   try { return await realpath(candidate) === folder; } catch { return false; }
 };
 
-const waitForAutoResume = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, sessionId: string): Promise<"resumed" | "unknown"> => {
+const agentLaunchEnvironment = async (kind: string, leaf: HerdrAttachmentLeaf): Promise<Readonly<Record<string, string>> | undefined> => {
+  if (basename(leaf.executablePath) !== kind) return undefined;
+  const directory = dirname(leaf.executablePath);
+  try {
+    if (await realpath(join(directory, kind)) !== leaf.executablePath) return undefined;
+  } catch { return undefined; }
+  return { PATH: `${directory}:${SYSTEM_PATH}` };
+};
+
+const startedAgent = (value: unknown): JsonRecord | undefined => {
+  const result = responseResult(value);
+  return result?.type === "agent_started" && isRecord(result.agent) ? result.agent : undefined;
+};
+
+const freshPaneRemainsAvailable = async (binaryPath: string, target: string, folder: string, environment: Readonly<Record<string, string>>): Promise<boolean> => {
+  try {
+    const pane = responseResult(await runHerdr(binaryPath, ["pane", "get", target], environment))?.pane;
+    return isRecord(pane)
+      && paneId(pane) === target
+      && paneAgent(pane) === undefined
+      && paneSession(pane).status === "absent"
+      && await sameFolder(pane, folder)
+      && await processInfoIsShell(binaryPath, pane, environment) === true;
+  } catch { return false; }
+};
+
+const startFreshAgent = async (binaryPath: string, target: string, folder: string, kind: string, name: string, argv: readonly string[], environment: Readonly<Record<string, string>>): Promise<JsonRecord | undefined> => {
+  const args = ["agent", "start", name, "--kind", kind, "--pane", target, "--timeout", String(AGENT_START_TIMEOUT_MS), "--", ...argv];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try { return startedAgent(await runHerdr(binaryPath, args, environment, AGENT_START_PROCESS_TIMEOUT_MS)); }
+    catch (error) {
+      const retryable = new Set(["timeout", "agent_start_failed", "agent_name_not_found"]).has(commandErrorCode(error) ?? "");
+      if (attempt !== 0 || !retryable || !await freshPaneRemainsAvailable(binaryPath, target, folder, environment)) throw error;
+    }
+  }
+  return undefined;
+};
+
+const waitForAutoResume = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, sessionId: string, environment: Readonly<Record<string, string>>): Promise<"resumed" | "unknown"> => {
   const deadline = Date.now() + COMMAND_TIMEOUT_MS;
   while (Date.now() < deadline) {
     try {
-      const pane = responseResult(await runHerdr(binaryPath, ["pane", "get", target]))?.pane;
+      const pane = responseResult(await runHerdr(binaryPath, ["pane", "get", target], environment))?.pane;
       if (!isRecord(pane) || paneId(pane) !== target || paneSessionId(pane) !== sessionId || (paneAgent(pane) !== undefined && paneAgent(pane) !== kind) || !(await sameFolder(pane, folder))) return "unknown";
-      const state = await processState(binaryPath, pane, leaf, folder, sessionId);
+      const state = await processState(binaryPath, pane, leaf, folder, sessionId, environment);
       if (state === "resumed") return "resumed";
     } catch { /* bounded retry while Herdr restores the client */ }
     await new Promise((resolve) => setTimeout(resolve, 100));
@@ -351,12 +400,12 @@ const waitForAutoResume = async (binaryPath: string, target: string, folder: str
   return "unknown";
 };
 
-const openInPane = async (binaryPath: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, ensureReady: () => Promise<ServerReadiness>): Promise<HerdrOpenOutcome> => {
+const openInPane = async (binaryPath: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, ensureReady: () => Promise<ServerReadiness>): Promise<HerdrOpenOutcome> => {
   const readiness = await ensureReady();
   if (readiness === "incompatible") return { status: "unavailable", reason: "agent_or_herdr_version_drift" };
   if (readiness === "unknown") return { status: "unknown", reason: "herdr_server_start_unknown" };
   let workspaces: readonly JsonRecord[];
-  try { workspaces = workspacesFrom(await runHerdr(binaryPath, ["workspace", "list"])); }
+  try { workspaces = workspacesFrom(await runHerdr(binaryPath, ["workspace", "list"], environment)); }
   catch (error) {
     if (error instanceof HerdrCommandError && error.stdout) {
       try { if (responseErrorCode(JSON.parse(error.stdout) as unknown) === "protocol_mismatch") return { status: "unavailable", reason: "herdr_protocol_unsupported" }; } catch { /* bounded fallback */ }
@@ -368,7 +417,7 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
     const workspaceId = text(workspace.workspace_id) ? workspace.workspace_id : undefined;
     if (workspaceId === undefined) continue;
     let panes: readonly JsonRecord[];
-    try { panes = panesFrom(await runHerdr(binaryPath, ["pane", "list", "--workspace", workspaceId])); } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
+    try { panes = panesFrom(await runHerdr(binaryPath, ["pane", "list", "--workspace", workspaceId], environment)); } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
     for (const pane of panes) if (await sameFolder(pane, folder)) matchingPanes.push(pane);
   }
   if (matchingPanes.some((pane) => !hasValidAgentMetadata(pane))) return { status: "unknown", reason: "open_outcome_unknown" };
@@ -388,19 +437,19 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
   if (sessionCandidate !== undefined) {
     const target = paneId(sessionCandidate.pane);
     if (target === undefined) return { status: "unknown", reason: "open_outcome_unknown" };
-    let state = await processState(binaryPath, sessionCandidate.pane, leaf, folder, sessionCandidate.id);
-    if (readiness === "started") state = await waitForAutoResume(binaryPath, target, folder, kind, leaf, sessionCandidate.id);
+    let state = await processState(binaryPath, sessionCandidate.pane, leaf, folder, sessionCandidate.id, environment);
+    if (readiness === "started") state = await waitForAutoResume(binaryPath, target, folder, kind, leaf, sessionCandidate.id, environment);
     if (state === "resumed" || (state === "live" && readiness === "already_running")) {
-      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, sessionCandidate.id);
+      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
       return reconciled === "live" ? { status: readiness === "started" ? "resumed" : "focused", paneId: target } : { status: "unknown", reason: "focus_failed" };
     }
     if (state === "live") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
     if (state === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
     try {
-      const resumed = await runHerdr(binaryPath, ["agent", "start", `connect-resume-${randomUUID().replaceAll("-", "").slice(0, 12)}`, "--kind", kind, "--pane", target, "--timeout", "30000", "--", "--session", sessionCandidate.id], leaf.environment);
-      const agent = responseResult(resumed)?.agent;
+      const resumed = await runHerdr(binaryPath, ["agent", "start", `connect-resume-${randomUUID().replaceAll("-", "").slice(0, 12)}`, "--kind", kind, "--pane", target, "--timeout", String(AGENT_START_TIMEOUT_MS), "--", "--session", sessionCandidate.id], environment, AGENT_START_PROCESS_TIMEOUT_MS);
+      const agent = startedAgent(resumed);
       if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target) return { status: "unknown", reason: "open_outcome_unknown" };
-      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, sessionCandidate.id);
+      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
       return reconciled === "live" ? { status: "resumed", paneId: target } : { status: "unknown", reason: "open_outcome_unknown" };
     } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
   }
@@ -408,10 +457,10 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
   if (existing.length === 1) {
     const target = paneId(existing[0]);
     if (target === undefined) return { status: "unknown", reason: "open_outcome_unknown" };
-    const state = await processState(binaryPath, existing[0], leaf, folder);
+    const state = await processState(binaryPath, existing[0], leaf, folder, undefined, environment);
     if (state === "unknown" || state === "resumed") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
     if (state === "live") {
-      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf);
+      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment);
       return reconciled === "live" ? { status: "focused", paneId: target } : { status: "unknown", reason: "focus_failed" };
     }
     return { status: "unavailable", reason: "native_session_absent" };
@@ -419,26 +468,24 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
   const shells: JsonRecord[] = [];
   for (const pane of matchingPanes) {
     if (paneAgent(pane) !== undefined) continue;
-    const isShell = await processInfoIsShell(binaryPath, pane);
+    const isShell = await processInfoIsShell(binaryPath, pane, environment);
     if (isShell === undefined) return { status: "unknown", reason: "open_outcome_unknown" };
     if (isShell) shells.push(pane);
   }
   if (shells.length > 1) return { status: "unavailable", reason: "workspace_or_pane_ambiguous" };
-  let targetPane: JsonRecord | undefined = shells[0];
-  const fresh = targetPane === undefined;
-  if (targetPane === undefined) {
-    try { const created = responseResult(await runHerdr(binaryPath, ["workspace", "create", "--cwd", folder, "--label", "Enclavis Connect", "--no-focus"])); targetPane = created && isRecord(created.root_pane) ? created.root_pane : undefined; }
-    catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
-  }
+  let targetPane: JsonRecord | undefined;
+  try {
+    const created = responseResult(await runHerdr(binaryPath, ["workspace", "create", "--cwd", folder, "--label", "Enclavis Connect", "--env", `PATH=${environment.PATH ?? SYSTEM_PATH}`, "--no-focus"], environment));
+    targetPane = created?.type === "workspace_created" && isRecord(created.root_pane) ? created.root_pane : undefined;
+  } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
   const target = targetPane === undefined ? undefined : paneId(targetPane);
   if (target === undefined) return { status: "unknown", reason: "open_outcome_unknown" };
   const name = `connect-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
   try {
-    const started = await runHerdr(binaryPath, ["agent", "start", name, "--kind", kind, "--pane", target, "--timeout", "30000", "--", ...leaf.argv.slice(1)], leaf.environment);
-    const agent = responseResult(started)?.agent;
+    const agent = await startFreshAgent(binaryPath, target, folder, kind, name, leaf.argv.slice(1), environment);
     if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target) return { status: "unknown", reason: "open_outcome_unknown" };
-    const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf);
-    return reconciled === "live" ? { status: fresh ? "fresh_start" : "started", paneId: target } : { status: "unknown", reason: "open_outcome_unknown" };
+    const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment);
+    return reconciled === "live" ? { status: "fresh_start", paneId: target } : { status: "unknown", reason: "open_outcome_unknown" };
   } catch (error) {
     if (error instanceof HerdrCommandError && error.stdout) {
       try { const response = JSON.parse(error.stdout) as unknown; if (responseErrorCode(response) === "protocol_mismatch") return { status: "unavailable", reason: "herdr_protocol_unsupported" }; if (responseError(response)?.includes("ambiguous") === true) return { status: "unavailable", reason: "workspace_or_pane_ambiguous" }; } catch { /* bounded fallback */ }
@@ -447,25 +494,25 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
   }
 };
 
-const reconcilePane = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, sessionId?: string): Promise<"live" | "unknown"> => {
+const reconcilePane = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<"live" | "unknown"> => {
   try {
-    const process = await runHerdr(binaryPath, ["pane", "get", target]);
+    const process = await runHerdr(binaryPath, ["pane", "get", target], environment);
     const pane = responseResult(process)?.pane;
     if (!isRecord(pane)) return "unknown";
     const agentMatches = paneAgent(pane) === kind;
     const sessionMatches = sessionId !== undefined && paneSessionId(pane) === sessionId && (paneAgent(pane) === undefined || agentMatches);
     if (paneId(pane) !== target || !(sessionId === undefined ? agentMatches : sessionMatches) || pane.focused !== true || !(await sameFolder(pane, folder))) return "unknown";
-    const state = await processState(binaryPath, pane, leaf, folder, sessionId);
+    const state = await processState(binaryPath, pane, leaf, folder, sessionId, environment);
     return state === "live" || state === "resumed" ? "live" : "unknown";
   } catch { return "unknown"; }
 };
-const focusAndReconcile = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, sessionId?: string): Promise<"live" | "unknown"> => {
+const focusAndReconcile = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<"live" | "unknown"> => {
   try {
-    const focused = await runHerdr(binaryPath, ["agent", "focus", target]);
+    const focused = await runHerdr(binaryPath, ["agent", "focus", target], environment);
     const agent = responseResult(focused)?.agent;
     if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || agent.focused !== true) return "unknown";
-    if (await reconcilePane(binaryPath, target, folder, kind, leaf, sessionId) !== "live") return "unknown";
-    return await launchVisibleHerdr(binaryPath) ? "live" : "unknown";
+    if (await reconcilePane(binaryPath, target, folder, kind, leaf, environment, sessionId) !== "live") return "unknown";
+    return await launchVisibleHerdr(binaryPath, environment) ? "live" : "unknown";
   } catch { return "unknown"; }
 };
 
@@ -485,8 +532,8 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
   const updates = new Map<string, Extract<HerdrUpdatePlan, { readonly status: "ready" }>>();
   let snapshotCache: { readonly at: number; readonly value: WorkbenchSnapshotV1 } | undefined;
   let serverStartAttempt: Promise<ServerReadiness> | undefined;
-  const ensureInstanceServer = (binaryPath: string): Promise<ServerReadiness> => {
-    serverStartAttempt ??= ensureServer(binaryPath).finally(() => { serverStartAttempt = undefined; });
+  const ensureInstanceServer = (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<ServerReadiness> => {
+    serverStartAttempt ??= ensureServer(binaryPath, environment).finally(() => { serverStartAttempt = undefined; });
     return serverStartAttempt;
   };
   const purgeExpiredHandles = () => { const now = Date.now(); for (const [key, handle] of handles) if (handle.expiresAt <= now) handles.delete(key); };
@@ -561,9 +608,11 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       if (herdrKind === undefined) return { status: "unsupported", reason: "native_session_incompatible" };
       const leaf = await options.attachmentLeaf?.(agentKind, handle.path);
       if (!await isAttachmentLeaf(leaf, agentKind, handle.path) || leaf === undefined) return { status: "unavailable", reason: "attachment_not_active" };
+      const environment = await agentLaunchEnvironment(herdrKind, leaf);
+      if (environment === undefined) return { status: "unavailable", reason: "agent_or_herdr_version_drift" };
       const inspection = await inspectBinary();
       if ("reason" in inspection) return inspection.reason === "herdr_response_unknown" ? { status: "unknown", reason: "open_outcome_unknown" } : { status: "unavailable", reason: inspection.reason };
-      return openInPane(inspection.path, handle.path, herdrKind, leaf, () => ensureInstanceServer(inspection.path));
+      return openInPane(inspection.path, handle.path, herdrKind, leaf, environment, () => ensureInstanceServer(inspection.path, environment));
     },
   };
 };
