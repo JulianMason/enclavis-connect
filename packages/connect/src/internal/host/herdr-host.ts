@@ -5,7 +5,8 @@ import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { access, readFile, realpath, stat } from "node:fs/promises";
+import { access, lstat, readFile, realpath, stat } from "node:fs/promises";
+import JSON5 from "json5";
 import type { WorkbenchSnapshotV1, WorkbenchUpdatePlanV1, WorkbenchUpdateResultV1 } from "../../contracts/types.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import { sendOutbound } from "../upstream/http-request.js";
@@ -25,7 +26,10 @@ const AGENT_START_PROCESS_TIMEOUT_MS = AGENT_START_TIMEOUT_MS + 5_000;
 const SERVER_START_TIMEOUT_MS = 5_000;
 const SYSTEM_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
 const HERDR_API_RESPONSE_LIMIT = 256 * 1024;
-const HERDR_INTEGRATION_FILES = ["plugins/herdr-agent-state.js", "herdr-tui-session.js", "tui.jsonc"] as const;
+const HERDR_OPENCODE_INTEGRATION_V11 = [
+  { path: "plugins/herdr-agent-state.js", sha256: "754c596c5b809ef0427859ea463923cd1989b43f9baf21be34f4b6399e050342", marker: "// HERDR_INTEGRATION_ID=opencode\n// HERDR_INTEGRATION_VERSION=11\n" },
+  { path: "herdr-tui-session.js", sha256: "1b636d770ec9fed34e1735b232f6e5f94d90fa6d709d6a4aa8a542bf5f04e3fe", marker: "// HERDR_INTEGRATION_ID=opencode-tui\n// HERDR_INTEGRATION_VERSION=11\n" },
+] as const;
 const HERDR_KINDS = { opencode: "opencode" } as const;
 const herdrKindFor = (agentId: string): string | undefined => agentId === "opencode" ? HERDR_KINDS.opencode : undefined;
 type FolderHandle = { readonly path: string; readonly expiresAt: number };
@@ -138,23 +142,27 @@ const runHerdrApi = (method: string, params: Readonly<Record<string, never>>, ti
   });
 });
 
-const sameBytes = async (left: string, right: string): Promise<boolean> => {
+const certifiedIntegrationFile = async (path: string, sha256: string, marker: string): Promise<boolean> => {
   try {
-    const [leftBytes, rightBytes] = await Promise.all([readFile(left), readFile(right)]);
-    return leftBytes.equals(rightBytes);
+    const file = await lstat(path);
+    if (!file.isFile() || file.isSymbolicLink() || await realpath(path) !== resolve(path)) return false;
+    const bytes = await readFile(path);
+    return createHash("sha256").update(bytes).digest("hex") === sha256 && bytes.toString("utf8").includes(marker);
   } catch { return false; }
 };
 
 const hasCurrentOpenCodeIntegration = async (leaf: HerdrAttachmentLeaf): Promise<boolean> => {
   try {
-    const result = responseResult(await runHerdrApi("integration.list", {}));
-    const integrations = result?.type === "integration_list" && Array.isArray(result.integrations) && result.integrations.every(isRecord) ? result.integrations : undefined;
-    const openCode = integrations?.find((entry) => entry.target === "opencode");
-    if (openCode?.available !== true || openCode.state !== "current") return false;
-    const installedRoot = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "opencode");
     const effectiveRoot = dirname(leaf.configPath);
-    const comparisons = await Promise.all(HERDR_INTEGRATION_FILES.map((relative) => sameBytes(join(installedRoot, relative), join(effectiveRoot, relative))));
-    return comparisons.every(Boolean);
+    const root = await lstat(effectiveRoot);
+    if (!root.isDirectory() || root.isSymbolicLink() || await realpath(effectiveRoot) !== resolve(effectiveRoot)) return false;
+    const certified = await Promise.all(HERDR_OPENCODE_INTEGRATION_V11.map((file) => certifiedIntegrationFile(join(effectiveRoot, file.path), file.sha256, file.marker)));
+    if (!certified.every(Boolean)) return false;
+    const configPath = join(effectiveRoot, "tui.jsonc");
+    const configFile = await lstat(configPath);
+    if (!configFile.isFile() || configFile.isSymbolicLink() || await realpath(configPath) !== resolve(configPath)) return false;
+    const config: unknown = JSON5.parse(await readFile(configPath, "utf8"));
+    return isRecord(config) && Array.isArray(config.plugin) && config.plugin.includes("./herdr-tui-session.js");
   } catch { return false; }
 };
 
@@ -627,10 +635,10 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       const leaf = "reason" in inspection ? undefined : await options.attachmentLeaf?.("opencode");
       const leafCurrent = leaf !== undefined && await isAttachmentLeaf(leaf, "opencode");
       const server = "reason" in inspection ? undefined : await serverState(inspection.path, 1_000);
-      const integrationCurrent = leafCurrent && server === "running" ? await hasCurrentOpenCodeIntegration(leaf) : undefined;
+      const integrationCurrent = leafCurrent ? await hasCurrentOpenCodeIntegration(leaf) : undefined;
       const value: WorkbenchSnapshotV1 = "reason" in inspection
         ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: inspection.reason === "herdr_response_unknown" ? "herdr_incompatible" : inspection.reason, desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.reason === "herdr_update_available" ? { updateAvailable: true as const } : {}) }
-        : leafCurrent && server === "running" && integrationCurrent === false
+        : leafCurrent && integrationCurrent === false
           ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_integration_unavailable", desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version }
           : server === "absent"
             ? { schema: "WorkbenchSnapshotV1", status: "unchecked", reason: "open_to_check", desktopOnly: true }
