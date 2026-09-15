@@ -347,6 +347,17 @@ const paneAttachmentGeneration = (pane: JsonRecord): number | undefined => {
   return Number.isSafeInteger(generation) ? generation : undefined;
 };
 const paneHasCurrentAttachmentGeneration = (pane: JsonRecord, leaf: HerdrAttachmentLeaf): boolean => paneAttachmentGeneration(pane) === leaf.attachmentGeneration;
+type PaneAttachmentGenerationState = "current" | "stale" | "unknown";
+const paneAttachmentGenerationState = async (binaryPath: string, pane: JsonRecord, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>): Promise<PaneAttachmentGenerationState> => {
+  const target = paneId(pane);
+  if (target === undefined) return "unknown";
+  try {
+    const agents = recordsFrom(await runHerdr(binaryPath, ["agent", "list"], environment), "agents").filter((agent) => paneId(agent) === target);
+    if (agents.length !== 1 || paneAgent(agents[0]) !== kind) return "unknown";
+    const generation = paneAttachmentGeneration(agents[0]);
+    return generation === undefined ? "unknown" : generation === leaf.attachmentGeneration ? "current" : "stale";
+  } catch { return "unknown"; }
+};
 type PaneSession = { readonly status: "absent" } | { readonly status: "invalid" } | { readonly status: "valid"; readonly id: string };
 const paneSession = (pane: JsonRecord): PaneSession => {
   const session = pane.agent_session;
@@ -482,7 +493,10 @@ const waitForAutoResume = async (binaryPath: string, target: string, folder: str
       const pane = responseResult(await runHerdr(binaryPath, ["pane", "get", target], environment))?.pane;
       if (!isRecord(pane) || paneId(pane) !== target || paneSessionId(pane) !== sessionId || (paneAgent(pane) !== undefined && paneAgent(pane) !== kind) || !(await sameFolder(pane, folder))) return "unknown";
       const state = await processState(binaryPath, pane, leaf, folder, sessionId, environment);
-      if (state === "resumed") return paneHasCurrentAttachmentGeneration(pane, leaf) ? "resumed" : "stale";
+      if (state === "resumed") {
+        const generation = await paneAttachmentGenerationState(binaryPath, pane, kind, leaf, environment);
+        return generation === "current" ? "resumed" : generation;
+      }
     } catch { /* bounded retry while Herdr restores the client */ }
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -533,7 +547,9 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
       state = resumed;
     }
     if (state === "resumed" || (state === "live" && readiness === "already_running")) {
-      if (!paneHasCurrentAttachmentGeneration(sessionCandidate.pane, leaf)) return { status: "unavailable", reason: "attachment_generation_stale" };
+      const generation = await paneAttachmentGenerationState(binaryPath, sessionCandidate.pane, kind, leaf, environment);
+      if (generation === "stale") return { status: "unavailable", reason: "attachment_generation_stale" };
+      if (generation === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
       const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
       return reconciled === "live" ? { status: readiness === "started" ? "resumed" : "focused", paneId: target } : { status: "unknown", reason: "focus_failed" };
     }
@@ -554,7 +570,9 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
     const state = await processState(binaryPath, existing[0], leaf, folder, undefined, environment);
     if (state === "unknown" || state === "resumed") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
     if (state === "live") {
-      if (!paneHasCurrentAttachmentGeneration(existing[0], leaf)) return { status: "unavailable", reason: "attachment_generation_stale" };
+      const generation = await paneAttachmentGenerationState(binaryPath, existing[0], kind, leaf, environment);
+      if (generation === "stale") return { status: "unavailable", reason: "attachment_generation_stale" };
+      if (generation === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
       const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment);
       return reconciled === "live" ? { status: "focused", paneId: target } : { status: "unknown", reason: "focus_failed" };
     }
@@ -596,15 +614,15 @@ const reconcilePane = async (binaryPath: string, target: string, folder: string,
     if (!isRecord(pane)) return "unknown";
     const agentMatches = paneAgent(pane) === kind;
     const sessionMatches = sessionId !== undefined && paneSessionId(pane) === sessionId && (paneAgent(pane) === undefined || agentMatches);
-    if (paneId(pane) !== target || !(sessionId === undefined ? agentMatches : sessionMatches) || pane.focused !== true || !(await sameFolder(pane, folder)) || !paneHasCurrentAttachmentGeneration(pane, leaf)) return "unknown";
+    if (paneId(pane) !== target || !(sessionId === undefined ? agentMatches : sessionMatches) || pane.focused !== true || !(await sameFolder(pane, folder))) return "unknown";
     const state = await processState(binaryPath, pane, leaf, folder, sessionId, environment);
-    return state === "live" || state === "resumed" ? "live" : "unknown";
+    return (state === "live" || state === "resumed") && await paneAttachmentGenerationState(binaryPath, pane, kind, leaf, environment) === "current" ? "live" : "unknown";
   } catch { return "unknown"; }
 };
 const focusAndReconcile = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<"live" | "unknown"> => {
   try {
     const current = responseResult(await runHerdr(binaryPath, ["pane", "get", target], environment))?.pane;
-    if (!isRecord(current) || !paneHasCurrentAttachmentGeneration(current, leaf)) return "unknown";
+    if (!isRecord(current) || await paneAttachmentGenerationState(binaryPath, current, kind, leaf, environment) !== "current") return "unknown";
     const focused = await runHerdr(binaryPath, ["agent", "focus", target], environment);
     const agent = responseResult(focused)?.agent;
     if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || agent.focused !== true || !paneHasCurrentAttachmentGeneration(agent, leaf)) return "unknown";
