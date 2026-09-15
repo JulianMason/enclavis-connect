@@ -28,7 +28,7 @@ const environment = {
   ENCLAVIS_CONNECT_DATA_DIR: data,
   ENCLAVIS_CONNECT_SOCKET: socketPath,
   ENCLAVIS_CONNECT_LAUNCH_LABEL: `com.enclavis.connect.test.p9-sdk-${process.pid}`,
-  ENCLAVIS_CONNECT_RUNTIME_VERSION: "0.1.0-c3.16",
+  ENCLAVIS_CONNECT_RUNTIME_VERSION: "0.1.0-c4.0",
   ENCLAVIS_CONNECT_SIDECAR: daemonBinary,
   ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR: join(root, "artifacts"),
   ENCLAVIS_CONNECT_TEST_AGENT_PATH: "/usr/bin:/bin",

@@ -13,9 +13,9 @@ P8.2 distributes an unsigned/ad-hoc macOS arm64 DMG and an npm package from a Gi
 On macOS arm64 with Node 24.19.x:
 
 ```sh
-npm install enclavis-connect@0.1.0-c3.16
+npm install enclavis-connect@0.1.0-c4.0
 # or run the published CLI without a global install
-npx --yes enclavis-connect@0.1.0-c3.16
+npx --yes enclavis-connect@0.1.0-c4.0
 ```
 
 The package has no postinstall action. It installs the immutable Connect daemon into Connect-owned application data when the CLI is first used.
