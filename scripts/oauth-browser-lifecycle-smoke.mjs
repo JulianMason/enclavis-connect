@@ -75,8 +75,8 @@ const opencodeConfigPath = join(opencodeConfigDir, "opencode.jsonc");
 const opencodeXdgDataHome = join(c3hHome, "xdg-data");
 const opencodeXdgStateHome = join(c3hHome, "xdg-state");
 const opencodeTestHome = c3hHome;
-const herdrSocketPath = join(tmpdir(), `ec-herdr-${process.pid}.sock`);
 const data = join(staging, "data");
+const herdrSocketPath = join(data, "herdr.sock");
 const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exerciseOpenCodeHuman = process.env.C2_LIVE_OPENCODE_HUMAN === "1";
@@ -84,6 +84,7 @@ const exerciseC3hHold = c3hHoldRequested;
 const c3hHerdrPath = process.env.C3H_LIVE_HERDR_PATH;
 const c3hObservedHerdrPath = process.env.ENCLAVIS_CONNECT_TEST_HERDR_PATH;
 const c3hLaunchLabel = process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL;
+const c3hBrowserPort = process.env.ENCLAVIS_CONNECT_BROWSER_PORT === undefined ? undefined : Number(process.env.ENCLAVIS_CONNECT_BROWSER_PORT);
 if (exerciseC3hHold) mkdirSync(opencodeConfigDir, { recursive: true, mode: 0o700 });
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exerciseCodex = process.env.C3_LIVE_CODEX === "1";
@@ -166,6 +167,7 @@ if (exerciseC3hHold && externalOAuth) throw new Error("C3H_LIVE_HOLD_STATE=1 doe
 if (exerciseC3hHold && (c3hHerdrPath === undefined || !isAbsolute(c3hHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute C3H_LIVE_HERDR_PATH");
 if (exerciseC3hHold && (c3hObservedHerdrPath === undefined || !isAbsolute(c3hObservedHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute ENCLAVIS_CONNECT_TEST_HERDR_PATH");
 if (exerciseC3hHold && (c3hLaunchLabel === undefined || !/^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(c3hLaunchLabel))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an isolated ENCLAVIS_CONNECT_LAUNCH_LABEL");
+if (exerciseC3hHold && (!Number.isSafeInteger(c3hBrowserPort) || c3hBrowserPort < 1 || c3hBrowserPort > 65_535 || process.env.ENCLAVIS_CONNECT_RUNTIME_BINDING === undefined)) throw new Error("C3H_LIVE_HOLD_STATE=1 requires one fixed ENCLAVIS_CONNECT_BROWSER_PORT and ENCLAVIS_CONNECT_RUNTIME_BINDING");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (exercisePiConductor && !exercisePi) throw new Error("C3_LIVE_PI_CONDUCTOR=1 requires C2_LIVE_PI=1");
@@ -477,6 +479,7 @@ const holdC3hState = async () => {
     daemon_pid: Number.isSafeInteger(daemon?.pid) ? daemon.pid : undefined,
     provider_origin: origin,
     provider_port: providerPort,
+    browser_port: c3hBrowserPort,
     opencode_home: c3hHome,
     opencode_config_path: opencodeConfigPath,
     xdg_state_home: opencodeXdgStateHome,
