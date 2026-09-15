@@ -2,7 +2,7 @@ import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import type { WorkbenchSnapshotV1, WorkbenchUpdatePlanV1, WorkbenchUpdateResultV1 } from "../../contracts/types.js";
@@ -349,12 +349,13 @@ const sameFolder = async (pane: JsonRecord, folder: string): Promise<boolean> =>
 };
 
 const agentLaunchEnvironment = async (kind: string, leaf: HerdrAttachmentLeaf): Promise<Readonly<Record<string, string>> | undefined> => {
-  if (basename(leaf.executablePath) !== kind) return undefined;
-  const directory = dirname(leaf.executablePath);
-  try {
-    if (await realpath(join(directory, kind)) !== leaf.executablePath) return undefined;
-  } catch { return undefined; }
-  return { PATH: `${directory}:${SYSTEM_PATH}` };
+  const direct = basename(leaf.executablePath) === kind ? [dirname(leaf.executablePath)] : [];
+  const configured = (process.env.PATH ?? "").split(delimiter).filter((value) => value.length > 0);
+  for (const directory of new Set([...direct, ...configured, ...SYSTEM_PATH.split(delimiter)])) {
+    try { if (await realpath(join(directory, kind)) === leaf.executablePath) return { PATH: `${directory}:${SYSTEM_PATH}` }; }
+    catch { /* This search path entry does not own the certified executable. */ }
+  }
+  return undefined;
 };
 
 const startedAgent = (value: unknown): JsonRecord | undefined => {
