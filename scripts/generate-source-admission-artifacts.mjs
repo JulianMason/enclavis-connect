@@ -32,6 +32,7 @@ const sourceLeavesFor = (source, entry) => {
 const sources = verifiedPinnedSources();
 const executor = sourceFor(sources, "Executor");
 const cliProxyApi = sourceFor(sources, "CLIProxyAPI");
+const composio = sourceFor(sources, "Composio");
 if (!/^[0-9a-f]{40}$/.test(admissionBaseline)) throw new Error("invalid audited admission baseline");
 
 const candidateRecords = parsePresetDirectoryRecords(executor.checkout).map((record) => ({
@@ -173,10 +174,16 @@ for (const entry of parseCLIProxyAPISourceLeaves(cliProxyApi.checkout)) {
   addOutcome({ outcome_id: mapping.id, user_outcome: mapping.user, owner: mapping.owner, phase: mapping.phase, implementation_package: mapping.implementation_package, status: mapping.status, live_assertion: mapping.assertion, leaves: [{ source: cliProxyApi.repository, locators: [entry.locator], source_digest: entry.source_digest }], evidence: [evidenceUrl(cliProxyApi, entry.locator)] });
 }
 
-const composio = sourceFor(sources, "Composio");
-const composioCandidates = ["docs/kb/source/toolkits/hubspot/public.md", "docs/kb/source/toolkits/attio/public.md", "docs/kb/source/toolkits/tavily/public.md"];
-for (const path of composioCandidates) if (!existsSync(join(composio.checkout, path))) throw new Error(`missing admitted Composio candidate ${path}`);
-addOutcome({ outcome_id: "composio-source-candidates", user_outcome: "Explicit Composio source candidate metadata", owner: "Connections", phase: "C2", implementation_package: "P7.2", status: "genuine_gap", live_assertion: "Composio metadata remains source-only until an explicit Connect-owned recipe and live proof exists.", leaves: composioCandidates.map((path) => ({ source: composio.repository, locators: [`${path}#L1`], source_digest: sourceDigest(composio.checkout, path) })), evidence: composioCandidates.map((path) => evidenceUrl(composio, `${path}#L1`)) });
+const composioCandidates = [
+  { id: "hubspot", name: "HubSpot", summary: "HubSpot CRM tools with provider-owned authorization.", path: "docs/kb/source/toolkits/hubspot/public.md", source: "https://mcp.hubspot.com/anthropic", reason: "oauth_connection_required" },
+  { id: "attio", name: "Attio", summary: "Attio workspace tools with provider-owned authorization.", path: "docs/kb/source/toolkits/attio/public.md", source: "https://mcp.attio.com/mcp", reason: "oauth_connection_required" },
+  { id: "tavily", name: "Tavily", summary: "Tavily search tools with a separately reviewed provider connection.", path: "docs/kb/source/toolkits/tavily/public.md", source: "https://mcp.tavily.com/mcp", reason: "provider_connection_required" },
+];
+for (const candidate of composioCandidates) if (!existsSync(join(composio.checkout, candidate.path))) throw new Error(`missing admitted Composio candidate ${candidate.path}`);
+const composioRecords = composioCandidates.map((candidate) => ({ capability_id: `composio:${candidate.id}`, category: "composio", preset_id: candidate.id, protocol: "mcp", name: candidate.name, summary: candidate.summary, source: candidate.source, status: "setup_required", reason: candidate.reason, source_locator: `${candidate.path}#L1`, source_digest: sourceDigest(composio.checkout, candidate.path), attribution: { repository: composio.repository, commit: composio.commit, license_path: composio.license_path, evidence_ref: evidenceUrl(composio, `${candidate.path}#L1`) } }));
+const composioBase = { schema: "PackageSourceCandidateManifestV1", source_repository: composio.repository, source_commit: composio.commit, source_license_path: composio.license_path, source_license_digest: composio.license_digest, records: composioRecords };
+const composioManifest = { ...composioBase, directory_digest: hash(JSON.stringify(composioBase)) };
+addOutcome({ outcome_id: "composio-source-candidates", user_outcome: "Explicit Composio source candidate metadata", owner: "Connections", phase: "C2", implementation_package: "P7.2", status: "equivalent_unproven", live_assertion: "Packaged Package-source browsing exposes the three source-pinned Composio provider records as inert setup-required MCP recipes without a Composio runtime.", leaves: composioCandidates.map((candidate) => ({ source: composio.repository, locators: [`${candidate.path}#L1`], source_digest: sourceDigest(composio.checkout, candidate.path) })), evidence: composioCandidates.map((candidate) => evidenceUrl(composio, `${candidate.path}#L1`)) });
 
 try {
   execFileSync("git", ["cat-file", "-e", `${admissionBaseline}^{commit}`], { cwd: root, stdio: "ignore" });
@@ -196,6 +203,10 @@ const ledgerJson = `${JSON.stringify(ledger)}\n`;
 mkdirSync(join(root, "fixtures/source-admission"), { recursive: true });
 writeAtomically(join(root, "fixtures/executor/PackageSourceCandidateManifestV1.json"), candidateJson);
 writeAtomically(join(root, "docs/source/package-source-candidate-manifest.json"), candidateJson);
+const composioJson = `${JSON.stringify(composioManifest)}\n`;
+mkdirSync(join(root, "fixtures/composio"), { recursive: true });
+writeAtomically(join(root, "fixtures/composio/PackageSourceCandidateManifestV1.json"), composioJson);
+writeAtomically(join(root, "docs/source/composio-package-source-candidate-manifest.json"), composioJson);
 writeAtomically(join(root, "fixtures/source-admission/ParityOutcomeLedgerV1.json"), ledgerJson);
 writeAtomically(join(root, "docs/source/parity-outcome-ledger.json"), ledgerJson);
 const pickerPath = join(root, "apps/desktop/src/desktop-source-pickers.js");
@@ -207,4 +218,4 @@ if (pickerStart < 0 || pickerEnd < 0) throw new Error("Desktop preset directory 
 const embeddedDirectory = JSON.stringify(JSON.stringify(candidateManifest));
 const updatedPickers = pickers.slice(0, pickerStart) + "const presetDirectoryJson = " + embeddedDirectory + ";\n" + pickerMarker + pickers.slice(pickerEnd + pickerMarker.length);
 writeAtomically(pickerPath, updatedPickers);
-console.log(`generated ${candidateRecords.length} source candidates and ${ledger.outcomes.length} parity outcomes from ${sources.length} pinned sources`);
+console.log(`generated ${candidateRecords.length + composioRecords.length} source candidates and ${ledger.outcomes.length} parity outcomes from ${sources.length} pinned sources`);

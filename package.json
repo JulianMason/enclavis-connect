@@ -45,7 +45,7 @@
     "smoke:oauth-audience": "node scripts/oauth-audience-browser-smoke.mjs",
     "smoke:oauth-browser-lifecycle": "node scripts/oauth-browser-lifecycle-smoke.mjs",
     "inspect:desktop": "node scripts/inspect-desktop-artifact.mjs",
-    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && node scripts/validate-live-proof.mjs && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/package-source-candidate-manifest.json fixtures/executor/PackageSourceCandidateManifestV1.json docs/source/parity-outcome-ledger.json fixtures/source-admission/ParityOutcomeLedgerV1.json apps/desktop/src/app.js"
+    "ci": "pnpm run sources:verify && pnpm run generate:artifacts && pnpm run typecheck && pnpm run typecheck:contracts && pnpm run test && pnpm run guard && node scripts/validate-live-proof.mjs && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/package-source-candidate-manifest.json docs/source/composio-package-source-candidate-manifest.json fixtures/executor/PackageSourceCandidateManifestV1.json fixtures/composio/PackageSourceCandidateManifestV1.json docs/source/parity-outcome-ledger.json fixtures/source-admission/ParityOutcomeLedgerV1.json apps/desktop/src/app.js"
   },
   "devDependencies": {
     "@opencode-ai/plugin": "1.18.20",
