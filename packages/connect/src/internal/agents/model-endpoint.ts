@@ -32,6 +32,7 @@ import { createMcpOAuthIssuer } from "./mcp-oauth.js";
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelOutputObserverV1, type ModelPhysicalResultV1, type ModelUsageV1, type ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt } from "../persistence/invocation-store.js";
+import { externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
 
 import { EndpointRefusal, asks, toolNamed, refuses, bodyRefuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, usageFromEventValue, mergeUsage, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, passShape, bearer, readBody, beforeDeadline, waitForRoom, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 export type { ModelEndpoint, ModelEndpointOptions } from "./model-endpoint-primitives.js";
@@ -87,7 +88,7 @@ const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConv
   return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
 };
 
-export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
    * The owner's own name for each tool source.
    *
@@ -545,6 +546,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (request.headers.host !== new URL(origin).host) { send(response, 400, failure("This is not the address Connect serves.", "invalid_host")); return; }
       const askedUrl = new URL(request.url ?? "/", origin);
       const path = askedUrl.pathname;
+      const scopedToolkitMatch = /^\/mcp\/toolkits\/([A-Za-z0-9_-]{1,128})$/.exec(path);
+      const scopedToolkitId = scopedToolkitMatch?.[1];
+      const isMcpRequest = path === toolPath || scopedToolkitId !== undefined;
 
       if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
         const issued = mcpOAuth.protectedResource(); send(response, issued.status, issued.body); return;
@@ -580,7 +584,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
       const token = bearer(request);
-      const attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, () => liveAttachments(database), witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token));
+      const watchedStagingCredential = token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token);
+      let attachment = token === undefined ? undefined : await resolveCurrentAttachmentCredential(database, credentials, token, () => liveAttachments(database), true);
+      if (attachment?.lifecycleState === "staging" && !isExternalMcpAttachment(attachment) && !watchedStagingCredential) attachment = undefined;
       // A settled attachment must still point at this endpoint. A staging
       // attachment is different: its exact credential is admitted only while
       // the canary witness watches it, so the current-route probe must not
@@ -589,13 +595,22 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         send(response, 401, failure("This attachment no longer reaches the current Connect endpoint.", "invalid_grant"));
         return;
       }
+      if (attachment !== undefined && isExternalMcpAttachment(attachment)) {
+        if (!isMcpRequest || scopedToolkitId !== attachment.toolkitId || path !== externalMcpScopedPath(attachment.toolkitId)) {
+          send(response, 403, failure("This external client credential is valid only at its Toolkit-scoped MCP address.", "invalid_scope"));
+          return;
+        }
+      } else if (scopedToolkitId !== undefined) {
+        send(response, 403, failure("This Toolkit-scoped MCP address requires its external client attachment.", "invalid_scope"));
+        return;
+      }
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
           ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) };
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
         // A tool client is told where to ask, in the words its protocol uses.
-        const advertise = path === toolPath ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
+        const advertise = isMcpRequest ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
         response.writeHead(401, { ...headers, ...advertise, "content-length": Buffer.byteLength(body) });
         response.end(body);
@@ -608,7 +623,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
-      if (path === toolPath && request.method === "POST") {
+      if (isMcpRequest && request.method === "POST") {
         let message: unknown;
         try { message = JSON.parse(await readBody(request)) as unknown; }
         catch { send(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Connect could not read that message." } }); return; }
@@ -658,6 +673,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           const advertisedInvoke = canaryStage === "tools_list" && tools.some((tool) => isWireObject(tool) && tool.name === "invoke");
           const failureClass = canaryStage !== "tools_call" ? answered ? "none" : "refused" : completedInvocation ? "none" : answered ? "incomplete" : "refused";
           console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: attachment.agentId, canaryStage, authenticated: true, answered, advertisedInvoke, toolName: calledTool, completedInvocation, responseStatus: answer.status, failureClass, invocationOutcome }));
+          const externalStage = canaryStage === "initialize" && answered ? "initialize" : canaryStage === "tools_list" && answered && advertisedInvoke ? "tools_list" : undefined;
+          if (externalStage !== undefined && isExternalMcpAttachment(attachment) && observeExternalMcpHandshake !== undefined) {
+            try { await observeExternalMcpHandshake(attachment.attachmentId, attachment.generation, externalStage); }
+            catch { console.error(JSON.stringify({ event: "external_mcp_handshake_settlement_failed", generation: attachment.generation, stage: externalStage })); }
+          }
         }
         if (answered && completedInvocation && calledTool === "invoke") witness?.saw(token, "tool", calledTool);
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
@@ -671,7 +691,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       // that opens a stream to wait for messages Connect never sends is told
       // so, in the words its protocol uses, rather than told there is nothing
       // at this address.
-      if (path === toolPath && (request.method === "GET" || request.method === "DELETE")) {
+      if (isMcpRequest && (request.method === "GET" || request.method === "DELETE")) {
         const body = JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect answers on the request that asked. It holds no stream open." } });
         response.writeHead(405, { ...headers, allow: "POST", "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });
         response.end(body);

@@ -515,6 +515,8 @@ export type CatalogueSnapshotV1 = EmptyCatalogueSnapshotV1 | AvailableCatalogueS
 export interface AgentSummaryV1 {
   readonly agentId: string;
   readonly displayName: string;
+  /** Certified native agents and the one governed configurable MCP client are a closed union. */
+  readonly attachmentKind?: "certified_agent" | "external_mcp_client";
   /** Version and adapter certification observed by the daemon's public discovery owner. */
   readonly binaryVersion?: string;
   readonly supported?: boolean;
@@ -537,6 +539,8 @@ export interface AgentSummaryV1 {
     readonly detection?: string;
   };
   readonly attached: boolean;
+  /** The one-time external credential was issued and activation awaits initialize + tools/list. */
+  readonly configurationPending?: true;
   /** The durable row exists, but its current configuration no longer reaches Connect. */
   readonly needsRepair?: boolean;
   /** Present for an attached agent; false means an explicit model-only attachment can be upgraded with tools. */
@@ -691,6 +695,26 @@ export interface VendorAcquisitionPendingAgentResultV1 {
   readonly vendorJourneyUrl: string;
   readonly detection: string;
 }
+/**
+ * Returned exactly once after an owner approves the external MCP attachment.
+ * The credential is never persisted in SQLite or returned by a later snapshot
+ * or replay. Losing it requires an owner-approved repair and a new generation.
+ */
+export interface ExternalMcpConfigurationPendingAgentResultV1 {
+  readonly schema: "AgentResultV1";
+  readonly status: "external_configuration_pending";
+  readonly planId: string;
+  readonly planDigest: string;
+  readonly agentId: "external-mcp-client";
+  readonly currentGeneration: number;
+  readonly toolkitId: string;
+  readonly endpoint: string;
+  readonly headerName: "Authorization";
+  readonly authorizationScheme: "Bearer";
+  readonly credential?: string;
+  readonly credentialDelivered: boolean;
+  readonly activation: "initialize_and_tools_list";
+}
 /** A detach carries no canaries: nothing was verified, the agent's file was put back. */
 /**
  * `settingsLeftBehind` is set where Connect could not take its lines out,
@@ -702,7 +726,7 @@ export interface VendorAcquisitionPendingAgentResultV1 {
  * was, so they know whether to open the file themselves.
  */
 export interface DetachedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "detached"; readonly planId: string; readonly planDigest: string; readonly releasedGeneration: number; readonly restoredStateDigest: string; readonly settingsLeftBehind?: true }
-export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1 | UpdatedAgentResultV1 | VendorAcquisitionPendingAgentResultV1;
+export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1 | UpdatedAgentResultV1 | VendorAcquisitionPendingAgentResultV1 | ExternalMcpConfigurationPendingAgentResultV1;
 
 export interface AvailableResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "available"; readonly address: ResourceAddressV1; readonly label: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly outputSchema: Readonly<Record<string, unknown>> }
 export interface MissingResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "not_found"; readonly address: ResourceAddressV1; readonly reason: "unknown_address" | "stale_revision" }

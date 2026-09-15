@@ -91,7 +91,7 @@ const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
  * disconnected to restore its prior settings.
  */
 const agentRows = (agents, toolkits, unavailable) => {
-  const signature = unavailable ? "unavailable" : JSON.stringify([agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.acquisition, agent.updateAvailable, agent.update, agent.attached, agent.needsRepair, agent.toolkitId, agent.toolsAttached, agent.generation, agent.lastGeneration]), toolkits.map((toolkit) => [toolkit.toolkitId, toolkit.generation, toolkit.label, toolkit.lifecycleState])]);
+  const signature = unavailable ? "unavailable" : JSON.stringify([agents.map((agent) => [agent.agentId, agent.displayName, agent.attachmentKind, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.acquisition, agent.updateAvailable, agent.update, agent.attached, agent.configurationPending, agent.needsRepair, agent.toolkitId, agent.toolsAttached, agent.generation, agent.lastGeneration]), toolkits.map((toolkit) => [toolkit.toolkitId, toolkit.generation, toolkit.label, toolkit.lifecycleState])]);
   rows("#agent-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
@@ -102,10 +102,50 @@ const agentRows = (agents, toolkits, unavailable) => {
       name.textContent = agent.displayName;
       const state = document.createElement("span");
       state.className = "row-state";
-      state.textContent = agent.needsRepair ? "Repair required" : agent.detecting ? "Checking this machine…" : agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
+      state.textContent = agent.attachmentKind === "external_mcp_client"
+        ? agent.configurationPending ? "Waiting for MCP initialize and tool discovery" : agent.needsRepair ? "Repair required" : agent.attached ? "Connected" : "Ready to configure"
+        : agent.needsRepair ? "Repair required" : agent.detecting ? "Checking this machine…" : agent.attached ? (agent.installed ? "Connected" : "Connected, but its program is gone from this machine") : agent.installed ? "Found on this machine" : "Not found on this machine";
       const currentToolkit = (agent.attached || agent.needsRepair) && agent.toolkitId ? toolkits.find((item) => item.toolkitId === agent.toolkitId && item.lifecycleState === "active") : undefined;
       if ((agent.attached || agent.needsRepair) && agent.toolkitId) state.textContent += ` · Toolkit ${currentToolkit?.label ?? agent.toolkitId} (${agent.toolkitId})`;
       item.append(name, state);
+      if (agent.attachmentKind === "external_mcp_client") {
+        if (agent.generation > 0 && (agent.attached || agent.needsRepair || agent.configurationPending)) {
+          const repairToolkit = document.createElement("select");
+          repairToolkit.dataset.agentToolkitFor = agent.agentId;
+          repairToolkit.setAttribute("aria-label", `${agent.displayName} Toolkit for repair`);
+          const activeToolkits = toolkits.filter((entry) => entry.lifecycleState === "active");
+          repairToolkit.append(...activeToolkits.map((entry) => Object.assign(document.createElement("option"), { value: entry.toolkitId, textContent: entry.label })));
+          repairToolkit.value = activeToolkits.some((entry) => entry.toolkitId === agent.toolkitId) ? agent.toolkitId : activeToolkits.some((entry) => entry.toolkitId === "default") ? "default" : "";
+          const repair = document.createElement("button");
+          repair.type = "button";
+          repair.dataset.agentId = agent.agentId;
+          repair.dataset.agentName = agent.displayName;
+          repair.dataset.agentAction = "repair";
+          repair.dataset.agentExternal = "true";
+          repair.dataset.agentToolkitId = repairToolkit.value;
+          repair.textContent = "Rotate credential";
+          repairToolkit.addEventListener("change", () => { repair.dataset.agentToolkitId = repairToolkit.value; });
+          const detach = document.createElement("button");
+          detach.type = "button";
+          detach.dataset.agentId = agent.agentId;
+          detach.dataset.agentName = agent.displayName;
+          detach.dataset.agentAction = "detach";
+          detach.dataset.agentExternal = "true";
+          detach.textContent = "Disconnect";
+          item.append(repairToolkit, repair, detach);
+        } else {
+          const attach = document.createElement("button");
+          attach.type = "button";
+          attach.dataset.agentId = agent.agentId;
+          attach.dataset.agentName = agent.displayName;
+          attach.dataset.agentAction = "attach";
+          attach.dataset.agentExternal = "true";
+          attach.className = "primary";
+          attach.textContent = "Configure external MCP client";
+          item.append(attach);
+        }
+        return item;
+      }
       if (!agent.installed && agent.acquisitionAvailable === true) {
         const acquire = document.createElement("button");
         acquire.type = "button";
@@ -296,7 +336,7 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
     for (const button of list?.querySelectorAll("button") ?? []) {
       const busy = working !== undefined && button.dataset.agentId === working.agentId;
       button.disabled = working !== undefined;
-      button.textContent = busy ? working.label : button.dataset.agentAction === "update" ? "Update" : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "acquire" ? button.dataset.agentVendor === "true" ? `Get ${button.dataset.agentName} from its vendor` : `Install ${button.dataset.agentName}` : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
+      button.textContent = busy ? working.label : button.dataset.agentExternal === "true" && button.dataset.agentAction === "repair" ? "Rotate credential" : button.dataset.agentExternal === "true" && button.dataset.agentAction === "attach" ? "Configure external MCP client" : button.dataset.agentAction === "update" ? "Update" : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "acquire" ? button.dataset.agentVendor === "true" ? `Get ${button.dataset.agentName} from its vendor` : `Install ${button.dataset.agentName}` : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
     }
   };
   const setToolkits = (toolkits) => {
@@ -311,15 +351,33 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
     if (!pending || working !== undefined) return;
     if (!approve || !cancel || !message) return;
     const { planId, planDigest, agentId, name, kind } = pending;
+    const external = agentId === "external-mcp-client";
     approve.disabled = true; cancel.disabled = true;
-    working = { agentId, label: decision === "approve" ? (kind === "update" ? "Updating…" : kind === "detach" ? "Disconnecting…" : kind === "repair" ? "Repairing…" : kind === "acquire" ? "Installing…" : "Connecting…") : "Cancelling…" };
+    working = { agentId, label: decision === "approve" ? (kind === "update" ? "Updating…" : kind === "detach" ? "Disconnecting…" : external && kind === "repair" ? "Rotating…" : external ? "Creating…" : kind === "repair" ? "Repairing…" : kind === "acquire" ? "Installing…" : "Connecting…") : "Cancelling…" };
     reflect();
-    message.textContent = decision !== "approve" ? "Cancelling…" : kind === "update" ? `Applying the approved ${name} update and rechecking its owner state…` : kind === "detach" ? `Putting ${name}'s own settings back…` : kind === "repair" ? `Rechecking that ${name} can use your models and tools. Connect starts ${name} twice, so this can take a few minutes.` : kind === "acquire" ? `Downloading and verifying the official ${name} package. Connect will not attach it until you approve a separate connection.` : kind === "attach_model" ? `Checking that ${name} can use your model. Connect starts ${name} once, so this can take a few minutes.` : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a few minutes.`;
+    message.textContent = decision !== "approve" ? "Cancelling…" : kind === "update" ? `Applying the approved ${name} update and rechecking its owner state…` : kind === "detach" ? external ? "Revoking the external client credential and Toolkit binding…" : `Putting ${name}'s own settings back…` : external ? "Creating a new one-time external client credential…" : kind === "repair" ? `Rechecking that ${name} can use your models and tools. Connect starts ${name} twice, so this can take a few minutes.` : kind === "acquire" ? `Downloading and verifying the official ${name} package. Connect will not attach it until you approve a separate connection.` : kind === "attach_model" ? `Checking that ${name} can use your model. Connect starts ${name} once, so this can take a few minutes.` : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a few minutes.`;
     try {
       const result = await host.applyAgent(planId, planDigest, decision, kind);
       clearPlan();
       if (result.planId !== planId || (result.status !== "rejected" && result.planDigest !== planDigest)) { message.textContent = "That answer was about a different change. Review this one again."; return; }
       if (result.status === "applied") message.textContent = result.verification?.mcpToolCanary === "not_configured" ? `${name} is connected to your model. Add tools later with an explicit upgrade.` : `${name} is connected. Start it with the Connect launcher so it can reach your models and tools.`;
+      else if (result.status === "external_configuration_pending") {
+        if (result.credentialDelivered !== true || typeof result.credential !== "string") {
+          message.textContent = "This external client is waiting for configuration, but its one-time credential is no longer available. Rotate the credential to receive a new generation.";
+        } else {
+          const endpoint = Object.assign(document.createElement("code"), { textContent: result.endpoint });
+          const header = Object.assign(document.createElement("code"), { textContent: `${result.headerName}: ${result.authorizationScheme} ${result.credential}` });
+          const hide = Object.assign(document.createElement("button"), { type: "button", textContent: "Hide credential" });
+          hide.addEventListener("click", () => { message.textContent = "The one-time credential is hidden. The client will become connected after it completes MCP initialize and tool discovery; rotate the credential if you did not save it."; });
+          message.replaceChildren(
+            "Configure the client now. These values are shown once and are not available from later status reads.",
+            document.createElement("br"), "MCP URL: ", endpoint,
+            document.createElement("br"), "Header: ", header,
+            document.createElement("br"),
+            "Connect will activate this generation only after the client completes MCP initialize and tools/list. ", hide,
+          );
+        }
+      }
       else if (result.status === "acquired") message.textContent = `${name} is installed and verified. Connect can attach it when you are ready to connect models and tools.`;
       else if (result.status === "updated") message.textContent = `${name} is updated to ${result.version}. Its prior Connect-owned installation was preserved through verification and settlement.`;
       else if (result.status === "vendor_acquisition_pending") {

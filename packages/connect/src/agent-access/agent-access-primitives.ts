@@ -143,6 +143,8 @@ export interface LocalAgentAccess extends AgentAccess {
   recover(): Promise<void>;
   /** Daemon-private current attachment material for the local credential helper. */
   readAttachmentCredential(agentId: string, generation: number): Promise<string | undefined>;
+  /** Daemon-private handshake settlement for the fixed external MCP attachment. */
+  observeExternalMcpHandshake(attachmentId: string, generation: number, stage: "initialize" | "tools_list"): Promise<boolean>;
 }
 
 export interface LocalAgentAccessOptions {

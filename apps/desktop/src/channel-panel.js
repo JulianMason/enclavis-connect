@@ -14,7 +14,7 @@ export const createChannelPanel = ({ host, reconcile }) => {
   const render = (snapshot) => {
     if (!connection || !agent || !list) return;
     const sources = snapshot?.product?.connections?.toolSources ?? [];
-    const agents = (snapshot?.product?.agentAccess?.agents ?? []).filter((entry) => entry.attached);
+    const agents = (snapshot?.product?.agentAccess?.agents ?? []).filter((entry) => entry.attached && entry.attachmentKind !== "external_mcp_client");
     const selectedConnection = connection.value;
     connection.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Choose a connected transport" }), ...sources.map((source) => Object.assign(document.createElement("option"), { value: `${source.connectionId}:${source.generation}`, textContent: `${source.label} · generation ${source.generation}` })));
     if ([...connection.options].some((option) => option.value === selectedConnection)) connection.value = selectedConnection;

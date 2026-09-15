@@ -85,6 +85,8 @@ export interface ModelEndpointOptions {
   readonly addressFile?: string;
   /** AgentAccess's canonical current-route authority for attachment tokens. */
   readonly isAgentCurrent: (agentId: string) => Promise<boolean>;
+  /** AgentAccess settles the fixed external client only after its real MCP handshake. */
+  readonly observeExternalMcpHandshake?: (attachmentId: string, generation: number, stage: "initialize" | "tools_list") => Promise<boolean>;
 }
 
 /** Whether this message is a call of the named method. */

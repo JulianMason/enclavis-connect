@@ -235,7 +235,29 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
     const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, reason: "deployment_not_configured" }) });
     const projection = createProductProjection(productControlQuery);
-    const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, isAgentCurrent: (agentId) => agentAccess.isAttached(agentId), addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    const registrationsChanged = async (): Promise<void> => {
+      if (enclavis === undefined) return;
+      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.lifecycleState === "attached").flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
+      await enclavis.replaceRegistrations(registrations);
+    };
+    const startedAgent = await startModelEndpoint({
+      database: database.database,
+      credentials,
+      oauth,
+      grants,
+      catalogue,
+      enclavis,
+      modelDelivery,
+      artifacts,
+      witness,
+      isAgentCurrent: (agentId) => agentAccess.isAttached(agentId),
+      observeExternalMcpHandshake: async (attachmentId, generation, stage) => {
+        const settled = await agentAccess.observeExternalMcpHandshake(attachmentId, generation, stage);
+        if (settled) await registrationsChanged();
+        return settled;
+      },
+      addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json"),
+    });
     agent = startedAgent;
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
@@ -249,11 +271,6 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();
-    const registrationsChanged = async (): Promise<void> => {
-      if (enclavis === undefined) return;
-      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.lifecycleState === "attached").flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
-      await enclavis.replaceRegistrations(registrations);
-    };
     await registrationsChanged().catch(() => undefined);
     const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged);
     browser = startedBrowser;

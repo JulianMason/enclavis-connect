@@ -44,12 +44,13 @@ import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { findAgentAcquisition, findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease } from "./acquisition-registry.js";
 import type { VendorManagedAgentAcquisition } from "./acquisition-registry.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
-import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
 import { createPackageProjectionOwner } from "./package-projection-owner.js";
 import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
 import { wakeCurrentCertifiedAgent } from "./channel-wake.js";
+import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 /**
  * The one attachment transition.
  * Every supported agent goes through exactly this path: find the binary and the
@@ -91,6 +92,7 @@ export const createLocalAgentAccess = ({
   const acquisition = createAgentAcquisitionManager({ database, root: acquisitionRoot, now, newId });
   const refused = new Map<string, AgentResultV1>();
   const answered = new Map<string, AgentResultV1>();
+  const externalHandshakeStages = new Map<string, ReadonlySet<"initialize" | "tools_list">>();
   const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
   const arriving = new Map<string, readonly number[]>();
@@ -214,6 +216,10 @@ export const createLocalAgentAccess = ({
         // A vendor journey has not touched configuration yet. It is a durable
         // continuation, not a broken managed fragment to roll back.
         if (row.binaryPath.startsWith("vendor-acquisition:")) continue;
+        // A configurable MCP client intentionally remains staged until the
+        // client itself authenticates and completes initialize + tools/list.
+        // It has no native file to roll back on daemon restart.
+        if (isExternalMcpAttachment(row)) continue;
         const adapter = byId.get(row.agentId);
         if (adapter === undefined) continue;
         // The file to put back is the one the row names, not the one an agent
@@ -347,6 +353,7 @@ export const createLocalAgentAccess = ({
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
         displayName: adapter.displayName,
+        attachmentKind: "certified_agent",
         binaryVersion: installation?.binaryVersion,
         supported: installation?.supported,
         certified: installation?.supported === true,
@@ -371,8 +378,52 @@ export const createLocalAgentAccess = ({
       if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" };
       agents.push(summary);
     }
+    const external = findLiveAttachment(database, externalMcpAgentId);
+    let externalAttached = external?.lifecycleState === "attached";
+    let externalNeedsRepair = false;
+    if (externalAttached) {
+      const secret = credentials === undefined || external?.verifierDigest === undefined
+        ? undefined
+        : await readAttachmentCredential(credentials, external.attachmentId, external.generation, external.verifierDigest).catch(() => undefined);
+      if (secret === undefined) { externalAttached = false; externalNeedsRepair = true; }
+    }
+    const externalSummary: AgentSummaryV1 = {
+      agentId: externalMcpAgentId,
+      displayName: externalMcpDisplayName,
+      attachmentKind: "external_mcp_client",
+      binaryVersion: "MCP Streamable HTTP",
+      supported: true,
+      certified: true,
+      installed: true,
+      attached: externalAttached,
+      generation: external?.generation ?? 0,
+      lastGeneration: lastAttachmentGeneration(database, externalMcpAgentId),
+      modelAttached: false,
+      toolsAttached: externalAttached,
+      attachmentMode: "mcp_only",
+      ...(external?.toolkitId === undefined ? {} : { toolkitId: external.toolkitId }),
+      ...(external?.lifecycleState === "staging" ? { configurationPending: true as const, needsRepair: true } : {}),
+      ...(externalNeedsRepair ? { needsRepair: true } : {}),
+    };
+    agents.push(externalSummary);
     return { agents, degraded, stale };
   };
+
+  const externalPendingResult = (row: AttachmentRow, credential?: string): AgentResultV1 => ({
+    schema: "AgentResultV1",
+    status: "external_configuration_pending",
+    planId: row.planId,
+    planDigest: row.planDigest,
+    agentId: externalMcpAgentId,
+    currentGeneration: row.generation,
+    toolkitId: row.toolkitId,
+    endpoint: `${modelOrigin()}${externalMcpScopedPath(row.toolkitId)}`,
+    headerName: "Authorization",
+    authorizationScheme: "Bearer",
+    ...(credential === undefined ? {} : { credential }),
+    credentialDelivered: credential !== undefined,
+    activation: "initialize_and_tools_list",
+  });
 
   /** The settled outcome of a plan that is already in the database. */
   const settledResult = (planId: string, planDigest: string): AgentResultV1 | undefined => {
@@ -381,6 +432,7 @@ export const createLocalAgentAccess = ({
     // The durable record answers only for the change the owner confirmed.
     if (row.planDigest !== planDigest) return rejectedResult(planId, "invalid_confirmation");
     if (row.lifecycleState === "staging") {
+      if (isExternalMcpAttachment(row)) return externalPendingResult(row);
       // A change still in progress has no outcome to give. One whose canaries
       // are already recorded is a rollback that could not put the file back:
       // the record is deliberately still open, and saying it was rolled back
@@ -401,9 +453,47 @@ export const createLocalAgentAccess = ({
    * What the owner would be agreeing to, without writing anything.
    *
    * Every reason a change cannot happen is found here, so a ready plan is a
-   * plan that can actually be applied.
-   */
+  * plan that can actually be applied.
+  */
   const planned = async (command: AgentCommandV1): Promise<PreparedPlan | { readonly reason: PlanRejectReasonV1 }> => {
+    if (command.agentId === externalMcpAgentId) {
+      if (command.kind !== "attach" && command.kind !== "repair" && command.kind !== "detach") return { reason: "invalid_command" };
+      if (credentials === undefined || modelOrigin().length === 0) return { reason: "conflict" };
+      const live = findLiveAttachment(database, externalMcpAgentId);
+      if (live !== undefined && !isExternalMcpAttachment(live)) return { reason: "conflict" };
+      if (command.kind === "attach" && live !== undefined) return { reason: "conflict" };
+      if (command.kind !== "attach" && live === undefined) return { reason: "conflict" };
+      const selectedToolkitId = command.kind === "detach" ? live!.toolkitId : command.toolkitId ?? live?.toolkitId ?? defaultToolkitId;
+      if (command.kind !== "detach") {
+        const selected = await toolkits.snapshot({ toolkitId: selectedToolkitId });
+        if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== selectedToolkitId || selected.toolkits[0].lifecycleState !== "active") return { reason: "conflict" };
+      }
+      const nextGeneration = command.kind === "detach" ? live!.generation : nextAttachmentGeneration(database, externalMcpAgentId);
+      const installation: AgentInstallationV1 = {
+        agentId: externalMcpAgentId,
+        displayName: externalMcpDisplayName,
+        binaryPath: externalMcpMarker,
+        binaryVersion: "MCP Streamable HTTP",
+        configPath: externalMcpMarker,
+        supported: true,
+      };
+      const action = command.kind === "detach" ? "Revoke this external client's current generation credential and remove its Toolkit binding."
+        : command.kind === "repair" ? `Rotate the external client's credential into generation ${nextGeneration}; the prior credential stops working immediately.`
+        : `Create external MCP attachment generation ${nextGeneration} and show its random credential once.`;
+      return {
+        command,
+        toolkitId: selectedToolkitId,
+        installation,
+        binaryIdentity: externalMcpMarker,
+        expectedGeneration: live?.generation ?? 0,
+        nextGeneration,
+        expectedSourceDigest: sourceDigest(undefined),
+        bytes: undefined,
+        restoreBytes: undefined,
+        changes: command.kind === "detach" ? [action] : [action, `Scope the client to Toolkit ${selectedToolkitId}.`, "Keep the attachment pending until the real client completes MCP initialize and tools/list."],
+        surface: undefined,
+      };
+    }
     const adapter = byId.get(command.agentId);
     if (adapter === undefined) return { reason: "invalid_command" };
     const discovered = await installationFor(adapter);
@@ -583,10 +673,32 @@ export const createLocalAgentAccess = ({
 
     channelWake: (request) => wakeCurrentCertifiedAgent({ database, attachmentLeaf, grants, ...request }),
 
-    readAttachmentCredential: cachedAttachmentCredential,
+    observeExternalMcpHandshake: async (attachmentId, generation, stage) => serialize(async () => {
+      const row = liveAttachments(database).find((candidate) => candidate.attachmentId === attachmentId && candidate.generation === generation);
+      if (row === undefined || row.lifecycleState !== "staging" || !isExternalMcpAttachment(row) || row.modelCanary !== "skipped" || row.toolCanary !== "pending") return false;
+      if (stage === "initialize") {
+        externalHandshakeStages.set(row.attachmentId, new Set(["initialize"]));
+        return false;
+      }
+      if (!externalHandshakeStages.get(row.attachmentId)?.has("initialize")) return false;
+      if (credentials === undefined || row.verifierDigest === undefined || await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest) === undefined) return false;
+      const selected = await toolkits.snapshot({ toolkitId: row.toolkitId });
+      if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== row.toolkitId || selected.toolkits[0].lifecycleState !== "active") return false;
+      verifyDatabaseIdentity();
+      settleStagedAttachment(database, row.attachmentId, "skipped", "pass", { restoreDigest: row.restoreDigest, restoreBytes: row.restoreBytes }, now().toISOString());
+      externalHandshakeStages.delete(row.attachmentId);
+      return true;
+    }),
+
+    readAttachmentCredential: async (agentId, generation) => {
+      if (agentId !== externalMcpAgentId) return cachedAttachmentCredential(agentId, generation);
+      const row = liveAttachments(database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && isExternalMcpAttachment(candidate));
+      return credentials === undefined || row?.verifierDigest === undefined ? undefined : readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
+    },
 
     isAttached: async (agentId: string): Promise<boolean> => {
       const row = findLiveAttachment(database, agentId);
+      if (agentId === externalMcpAgentId) return credentials !== undefined && row?.lifecycleState === "attached" && isExternalMcpAttachment(row) && row.verifierDigest !== undefined && await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest) !== undefined;
       if (row?.lifecycleState !== "attached" || (row.modelCanary !== "pass" && row.toolCanary !== "pass") || (row.modelCanary !== "pass" && row.modelCanary !== "skipped") || (row.toolCanary !== "pass" && row.toolCanary !== "skipped")) return false;
       const adapter = byId.get(agentId);
       if (adapter === undefined) return false;
@@ -697,7 +809,7 @@ export const createLocalAgentAccess = ({
         expectedSourceDigest: outcome.expectedSourceDigest,
         changeSummary,
       };
-      return command.kind === "attach" && byId.get(command.agentId)?.capabilities?.model === false
+      return command.kind === "attach" && (command.agentId === externalMcpAgentId || byId.get(command.agentId)?.capabilities?.model === false)
         ? { ...readyPlan, attachmentMode: "mcp_only" as const }
         : readyPlan;
     }) as AgentAccess["prepare"],
@@ -769,6 +881,65 @@ export const createLocalAgentAccess = ({
           const confirmedAtMs = Date.parse(confirmation.confirmedAt);
           if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
           if (confirmation.decision === "deny") { pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
+
+          if (plan.command.agentId === externalMcpAgentId) {
+            if (credentials === undefined || (plan.command.kind !== "attach" && plan.command.kind !== "repair" && plan.command.kind !== "detach")) return rejectedResult(planId, "invalid_confirmation");
+            const live = findLiveAttachment(database, externalMcpAgentId);
+            if ((live?.generation ?? 0) !== plan.expectedGeneration || (live !== undefined && !isExternalMcpAttachment(live))) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+            pending.delete(planId);
+            if (plan.command.kind === "detach") {
+              if (live === undefined) return rejectedResult(planId, "generation_conflict");
+              rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
+              releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+              externalHandshakeStages.delete(live.attachmentId);
+              try { await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)); }
+              catch { console.error(JSON.stringify({ event: "external_mcp_credential_cleanup_deferred", generation: live.generation })); }
+              return { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(undefined) };
+            }
+            const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
+            if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
+            if (lastAttachmentGeneration(database, externalMcpAgentId) !== plan.nextGeneration - 1) return rejectedResult(planId, "generation_conflict");
+            const secret = issueAttachmentCredential();
+            const attachmentId = newId();
+            const row: AttachmentRow = {
+              attachmentId,
+              toolkitId: plan.toolkitId,
+              agentId: externalMcpAgentId,
+              generation: plan.nextGeneration,
+              lifecycleState: "staging",
+              binaryPath: externalMcpMarker,
+              binaryVersion: "MCP Streamable HTTP",
+              configPath: externalMcpMarker,
+              sourceDigest: sourceDigest(undefined),
+              managedDigest: digest(JSON.stringify({ kind: "external_mcp_client", toolkitId: plan.toolkitId, generation: plan.nextGeneration })),
+              restoreDigest: sourceDigest(undefined),
+              restoreBytes: undefined,
+              modelCanary: "skipped",
+              toolCanary: "pending",
+              planId,
+              planDigest: plan.planDigest,
+              verifierDigest: credentialVerifierDigest(secret),
+              deliveryMode: externalMcpDeliveryMode,
+              credentialToolKey: "invoke",
+              credentialBindingDigest: attachmentCredentialBindingDigest({ schema: "AttachmentCredentialBindingV1", attachmentId, agentId: externalMcpAgentId, generation: plan.nextGeneration, toolkitId: plan.toolkitId, toolKey: "invoke" }),
+              managedEffectDigest: digest(JSON.stringify({ kind: "external_mcp_client", path: externalMcpScopedPath(plan.toolkitId), header: "Authorization", scheme: "Bearer" })),
+            };
+            try {
+              if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
+              else supersedeAttachment(database, live, row, at.toISOString());
+            } catch { return rejectedResult(planId, "generation_conflict"); }
+            try { await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), secret); }
+            catch {
+              console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
+              return rejectedResult(planId, "apply_failed");
+            }
+            if (live !== undefined) {
+              externalHandshakeStages.delete(live.attachmentId);
+              try { await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)); }
+              catch { console.error(JSON.stringify({ event: "external_mcp_prior_credential_cleanup_deferred", generation: live.generation })); }
+            }
+            return externalPendingResult(row, secret);
+          }
 
           const adapter = byId.get(plan.command.agentId);
           if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
