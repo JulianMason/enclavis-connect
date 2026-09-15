@@ -145,7 +145,7 @@ const hasCurrentOpenCodeIntegration = async (leaf: HerdrAttachmentLeaf): Promise
     const integrations = result?.type === "integration_list" && Array.isArray(result.integrations) && result.integrations.every(isRecord) ? result.integrations : undefined;
     const openCode = integrations?.find((entry) => entry.target === "opencode");
     if (openCode?.available !== true || openCode.state !== "current") return false;
-    const installedRoot = join(homedir(), ".config", "opencode");
+    const installedRoot = join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "opencode");
     const effectiveRoot = dirname(leaf.configPath);
     const comparisons = await Promise.all(HERDR_INTEGRATION_FILES.map((relative) => sameBytes(join(installedRoot, relative), join(effectiveRoot, relative))));
     return comparisons.every(Boolean);
