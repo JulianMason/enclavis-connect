@@ -14,7 +14,7 @@ import packageManifest from "../../../package.json" with { type: "json" };
 const productionLaunchAgentLabel = "com.enclavis.connect.connectd";
 const launchAgentLabel = (() => {
   const candidate = process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL;
-  if (!candidate) return productionLaunchAgentLabel;
+  if (!candidate || candidate === productionLaunchAgentLabel) return productionLaunchAgentLabel;
   if (!/^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(candidate)) throw new Error("test launch label must be com.enclavis.connect.test.<suffix>");
   return candidate;
 })();
