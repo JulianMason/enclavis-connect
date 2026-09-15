@@ -40,10 +40,17 @@ const declaredSafeInput = (tool: CanaryTool): ToolInvocationInputV1 | undefined 
   if (tool.deliveryRecipe === undefined) return undefined;
   try {
     // SAFETY: this view is read-only and every field used below is checked against its expected literal.
-    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly method?: unknown; readonly endpoint?: unknown; readonly path?: unknown; readonly server?: unknown; readonly kind?: unknown; readonly query?: unknown; readonly argumentNames?: unknown; readonly requiredArgumentNames?: unknown };
+    const recipe = JSON.parse(tool.deliveryRecipe) as { readonly schema?: unknown; readonly operationKey?: unknown; readonly method?: unknown; readonly endpoint?: unknown; readonly path?: unknown; readonly server?: unknown; readonly kind?: unknown; readonly query?: unknown; readonly argumentNames?: unknown; readonly requiredArgumentNames?: unknown; readonly parameters?: unknown; readonly body?: unknown; readonly bodyRequired?: unknown };
     if (tool.source === "https://mcp.deepwiki.com/mcp" && tool.operationKey === "read_wiki_structure" && recipe.schema === "McpDeliveryRecipeV1" && recipe.operationKey === "read_wiki_structure") return { repoName: "openai/codex" };
     if (recipe.schema === "OpenApiDeliveryRecipeV1" && recipe.operationKey === "rate-limit/get" && recipe.method === "GET" && recipe.path === "/rate_limit" && recipe.server === "https://api.github.com") return {};
     if (tool.source === "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml" && recipe.schema === "OpenApiDeliveryRecipeV1" && recipe.operationKey === tool.operationKey && recipe.method === "GET" && recipe.path === "/me" && recipe.server === "https://graph.microsoft.com/v1.0") return {};
+    const discoveryParameters = Array.isArray(recipe.parameters) && recipe.parameters.length === 2
+      ? recipe.parameters.filter((parameter): parameter is Record<string, unknown> => Object.prototype.toString.call(parameter) === "[object Object]" && Object.keys(parameter as object).sort().join(",") === "location,name,required")
+      : [];
+    const exactDiscoveryParameters = discoveryParameters.length === 2
+      && discoveryParameters.some((parameter) => parameter.name === "name" && parameter.location === "query" && parameter.required === false)
+      && discoveryParameters.some((parameter) => parameter.name === "preferred" && parameter.location === "query" && parameter.required === false);
+    if (tool.source === "https://www.googleapis.com/discovery/v1/apis/discovery/v1/rest" && tool.operationKey === "apis.list" && recipe.schema === "GoogleDiscoveryDeliveryRecipeV1" && recipe.operationKey === "apis.list" && recipe.method === "GET" && recipe.endpoint === "https://www.googleapis.com/discovery/v1" && recipe.path === "/apis" && exactDiscoveryParameters && recipe.body === false && recipe.bodyRequired === false) return { name: "discovery", preferred: true };
     // Countries is the pinned public GraphQL source used by the C2 journey.
     // Validate the complete adapter-owned recipe, including the generated
     // operation and argument declaration, before selecting it as a canary.
