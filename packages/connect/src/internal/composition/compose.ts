@@ -56,6 +56,7 @@ import { createFederatedCatalogue } from "../../catalogue/federated-owner.js";
 import { createFederatedConnections } from "../../connections/federated-owner.js";
 import { createLocalAuthorityAdapter } from "../adapters/local-authority-adapter.js";
 import { startEnclavisAccountSession } from "../adapters/enclavis/account-session.js";
+import { DEFAULT_ENCLAVIS_DEPLOYMENT } from "../adapters/enclavis/deployment.js";
 import { createEnclavisAuthorityAdapter, type EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
@@ -188,7 +189,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     let authorityCatalogue: Catalogue | undefined;
     const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, authorityCatalogue: () => authorityCatalogue ?? localCatalogue });
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
-    const deployment = process.env.ENCLAVIS_CONNECT_DEPLOYMENT;
+    const deployment = process.env.ENCLAVIS_CONNECT_DEPLOYMENT ?? DEFAULT_ENCLAVIS_DEPLOYMENT;
     if (deployment !== undefined && deployment.trim().length > 0) {
       const account = await startEnclavisAccountSession(credentials, deployment);
       enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId);

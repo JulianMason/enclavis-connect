@@ -4,6 +4,7 @@ import type { EnclavisAccountSnapshotV1, EnclavisAccountStateV1, EnclavisSignInC
 import type { CredentialStore } from "../../credentials/os-credential-store.js";
 import { credentialLocator } from "../../credentials/os-credential-store.js";
 import { sendOutbound } from "../../upstream/http-request.js";
+import { normalizeEnclavisDeployment } from "./deployment.js";
 
 interface StoredGrantV1 { readonly schema: "EnclavisAccountGrantV1"; readonly deployment: string; readonly principal: string; readonly sessionGeneration: number; readonly refreshToken: string }
 interface AccessGrantV1 { readonly accessToken: string; readonly expiresAtMs: number }
@@ -22,12 +23,6 @@ const timeoutMs = 15_000;
 const challengeLifetimeMs = 10 * 60_000;
 const maximumResponseBytes = 128 * 1024;
 const grantLocator = (deployment: string) => credentialLocator(createHash("sha256").update(deployment).digest("hex"), "account_session", 1);
-const normalizeDeployment = (raw: string): string => {
-  const url = new URL(raw);
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && (url.hostname === "127.0.0.1" || url.hostname === "localhost"))) throw new Error("Enclavis deployment must use HTTPS");
-  url.pathname = url.pathname.replace(/\/+$/, ""); url.search = ""; url.hash = "";
-  return url.toString().replace(/\/$/, "");
-};
 const object = (value: unknown): value is Record<string, unknown> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
 const parseStored = (raw: string | undefined, deployment: string): StoredGrantV1 | undefined => {
   if (raw === undefined) return undefined;
@@ -54,7 +49,7 @@ const revokeRemoteSession = async (deployment: string, grant: StoredGrantV1): Pr
 const closeServer = (server: Server): Promise<void> => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 
 export const startEnclavisAccountSession = async (credentials: CredentialStore, rawDeployment: string): Promise<EnclavisAccountSession> => {
-  const deployment = normalizeDeployment(rawDeployment);
+  const deployment = normalizeEnclavisDeployment(rawDeployment);
   let stored = parseStored(await credentials.read(grantLocator(deployment)), deployment);
   let state: EnclavisAccountStateV1 = stored === undefined ? "signed_out" : "ready";
   let reason: string | undefined;
