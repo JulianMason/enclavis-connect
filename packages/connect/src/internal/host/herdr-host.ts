@@ -220,10 +220,10 @@ const inspectBinary = async (): Promise<Inspection> => {
     ?? failures.find((failure) => failure.reason === "herdr_response_unknown")
     ?? { reason: "herdr_incompatible" };
 };
-const managedHerdrPath = (): string => `${homedir()}/.local/bin/herdr`;
+const managedHerdrPath = async (): Promise<string> => resolve(await realpath(homedir()), ".local", "bin", "herdr");
 const inspectUpdateCandidate = async (): Promise<{ readonly path: string; readonly version: string; readonly digest: string; readonly strategy: "direct_handoff" | "homebrew"; readonly command?: readonly string[] } | { readonly reason: string }> => {
-  const candidate = managedHerdrPath();
   try {
+    const candidate = await managedHerdrPath();
     if (await realpath(candidate) !== candidate || !(await stat(candidate)).isFile()) throw new Error("not direct");
     const { stdout } = await execFileAsync(candidate, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" });
     const version = /herdr\s+(\d+\.\d+\.\d+)/i.exec(stdout)?.[1];
@@ -521,7 +521,10 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
         const plan = updates.get(planId); updates.delete(planId);
         if (plan === undefined || plan.planDigest !== confirmation.planDigest || plan.planId !== confirmation.planId || Date.parse(plan.expiresAt) <= Date.now()) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_or_expired_update_plan" };
         if (confirmation.decision === "deny") return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "owner_denied" };
-        if ((plan.strategy === "direct_handoff" && plan.observedPath !== managedHerdrPath()) || await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
+        if (plan.strategy === "direct_handoff") {
+          const managed = await managedHerdrPath();
+          if (plan.observedPath !== managed || await realpath(plan.observedPath) !== managed || !(await stat(plan.observedPath)).isFile() || await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
+        } else if (await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
         if (plan.strategy === "direct_handoff") await execFileAsync(plan.observedPath, ["update", "--handoff"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
         else if (plan.command?.length === 3 && plan.command[1] === "upgrade" && plan.command[2] === "herdr") await execFileAsync(plan.command[0], [plan.command[1], plan.command[2]], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
         else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
