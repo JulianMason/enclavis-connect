@@ -477,7 +477,7 @@ const holdC3hState = async () => {
   await new Promise((resolve, reject) => {
     let watcher;
     let finished = false;
-    const onAbort = () => fail(scope.signal.reason ?? new Error("C3H hold state was cancelled"));
+    const onAbort = () => finish(scope.signal.reason ?? new Error("C3H hold state was cancelled"));
     const finish = (error) => { if (finished) return; finished = true; watcher?.close(); scope.signal.removeEventListener("abort", onAbort); error === undefined ? resolve() : reject(error); };
     watcher = watch(dirname(releaseMarkerPath), () => { if (existsSync(releaseMarkerPath)) finish(); });
     watcher.on("error", finish);
