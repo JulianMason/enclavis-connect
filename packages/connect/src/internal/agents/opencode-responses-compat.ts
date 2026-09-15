@@ -13,9 +13,21 @@ import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, par
  * is translated to Chat Completions. Other provider labels retain the exact
  * protocol the owner chose when creating the connection.
  */
+const zenResponsesModel = (value: WireValue | undefined): boolean => {
+  if (!isWireText(value)) return false;
+  const model = value.trim().toLowerCase();
+  return model.startsWith("gpt-")
+    || model === "grok-4.5"
+    || model.startsWith("grok-build-")
+    || model.startsWith("muse-spark-");
+};
+
 export const needsChatCompatibility = (provider: string, path: string, request: WireObject): boolean => {
   const identity = provider.trim().toLowerCase();
-  if (identity === "opencode" || identity === "opencode-zen") return path === "/v1/responses" || path === "/v1/messages";
+  if (identity === "opencode" || identity === "opencode-zen") {
+    if (path === "/v1/messages") return true;
+    return path === "/v1/responses" && !zenResponsesModel(request.model);
+  }
   if (identity === "opencode-go") return path === "/v1/messages" || path === "/v1/responses" && request.model === "glm-5.2";
   return identity === "openai" && path === "/v1/messages";
 };

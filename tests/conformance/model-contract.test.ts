@@ -11,7 +11,8 @@ describe("the internal model compatibility contract", () => {
   });
 
   it("uses the Chat compatibility seam only for the provider and inbound dialect that need it", () => {
-    expect(needsChatCompatibility("opencode-zen", "/v1/responses", {})).toBe(true);
+    expect(needsChatCompatibility("opencode-zen", "/v1/responses", { model: "gpt-5.6-sol" })).toBe(false);
+    expect(needsChatCompatibility("opencode-zen", "/v1/responses", { model: "glm-5.3" })).toBe(true);
     expect(needsChatCompatibility("opencode-zen", "/v1/messages", {})).toBe(true);
     expect(needsChatCompatibility("opencode-zen", "/v1/chat/completions", {})).toBe(false);
     expect(needsChatCompatibility("openai", "/v1/messages", {})).toBe(true);
