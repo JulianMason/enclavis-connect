@@ -1,11 +1,12 @@
 {
   "name": "@enclavis/connect-sdk",
-  "version": "0.1.0-c2.0",
-  "description": "Portable Enclavis Connect executable-integration contracts",
+  "version": "0.1.0-c4.0",
+  "description": "Portable Enclavis Connect Product Control and executable-integration SDK",
   "license": "MIT",
   "type": "module",
   "files": ["dist", "LICENSE", "README.md"],
   "exports": {
+    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
     "./admission": { "types": "./dist/admission/index.d.ts", "import": "./dist/admission/index.js" },
     "./contracts": { "types": "./dist/contracts/index.d.ts", "import": "./dist/contracts/index.js" },
     "./testing": { "types": "./dist/testing/index.d.ts", "import": "./dist/testing/index.js" },

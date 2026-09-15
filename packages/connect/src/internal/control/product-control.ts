@@ -1,5 +1,6 @@
 import * as AjvModule from "ajv/dist/2020.js";
 import { createHash } from "node:crypto";
+import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import { canonicalJson } from "../canonical-json.js";
 import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
 import type { ChannelDelivery } from "../../channels/index.js";
@@ -264,7 +265,7 @@ const validateAction = async (descriptor: ProductControlDescriptorV1, typed: Pro
 export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1, continuation?: ProductControlContinuationOwner, presentation?: (action: SurfacePresentationActionV1, caller: SurfaceCallerV1) => Promise<SurfacePresentationResultV1>, caller: SurfaceCallerV1 = { kind: "local-control" }): Promise<CommandResponse> => {
   const parsed = wire(raw); if (parsed === undefined) return error(400, "invalid_control_envelope");
   const operation = controlOperation(parsed.operation); if (operation === undefined) return error(400, "invalid_control_envelope");
-  if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: "connect.control.v1", descriptors: descriptors.filter((item) => !item.internal && available(item.owner)) }) };
+  if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: connectProductControlCompatibilityV1.contract, contractDigest: connectProductControlCompatibilityV1.contractDigest, releaseId: connectProductControlCompatibilityV1.releaseId, capabilities: connectProductControlCompatibilityV1.capabilities, descriptors: descriptors.filter((item) => !item.internal && available(item.owner)) }) };
   if (!isWireText(parsed.actionId)) return error(400, "unknown_action");
   const descriptor = descriptors.find((item) => item.actionId === parsed.actionId); if (descriptor === undefined) return error(404, "unknown_action");
   if (!available(descriptor.owner)) return error(503, "owner_unavailable");
