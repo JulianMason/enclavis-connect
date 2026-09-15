@@ -8,6 +8,7 @@ import { createChannelPanel } from "./channel-panel.js";
 import { mountAgentCardPanel } from "./agentcard-panel.js";
 import { createWorkbenchPanel } from "./workbench-panel.js";
 const invoke = window.__TAURI__?.core?.invoke;
+const failureText = (error) => (error instanceof Error ? error.message : String(error));
 // A call to the daemon is bounded in both directions. The window must not hang
 // for ever on a daemon that stopped answering, and must not buffer a body
 // without end. The clock is what the daemon holds itself to: connecting an
@@ -351,7 +352,6 @@ window.addEventListener("blur", () => refreshController.handleBlur());
 
 /** Optional credential-mode fields are absent from narrow host projections. */
 const value = (id) => document.querySelector(id)?.value ?? "";
-const failureText = (error) => (error instanceof Error ? error.message : String(error));
 const validAuthorizationUrl = (value) => {
   if (Object.prototype.toString.call(value) !== "[object String]" || value.length === 0) return false;
   try { const parsed = new URL(value); return parsed.protocol === "https:" || parsed.protocol === "http:"; } catch { return false; }
