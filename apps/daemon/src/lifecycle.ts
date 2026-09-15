@@ -72,6 +72,21 @@ const testHerdrPath = (name: "HERDR_SOCKET_PATH" | "HERDR_CONFIG_PATH" | "XDG_CO
   if (!isAbsolute(candidate) || !within(homedir()) && !within(dataDirectory())) throw new Error(`${name} for a test launch agent must stay under its test HOME or owned data directory`);
   return candidate;
 };
+const testHerdrOwnedPath = (name: "ENCLAVIS_CONNECT_TEST_HERDR_PATH" | "ENCLAVIS_CONNECT_TEST_HERDR_HOME"): string | undefined => {
+  if (launchAgentLabel === productionLaunchAgentLabel) return undefined;
+  const candidate = process.env[name];
+  if (candidate === undefined) return undefined;
+  const fromData = relative(dataDirectory(), candidate);
+  if (!isAbsolute(candidate) || fromData === ".." || fromData.startsWith("../") || isAbsolute(fromData)) throw new Error(`${name} for a test launch agent must stay under its owned data directory`);
+  return candidate;
+};
+const testHerdrDigest = (): string | undefined => {
+  if (launchAgentLabel === productionLaunchAgentLabel) return undefined;
+  const candidate = process.env.ENCLAVIS_CONNECT_TEST_HERDR_SHA256;
+  if (candidate === undefined) return undefined;
+  if (!/^[a-f0-9]{64}$/.test(candidate)) throw new Error("ENCLAVIS_CONNECT_TEST_HERDR_SHA256 for a test launch agent must be a SHA-256 digest");
+  return candidate;
+};
 const c0HandoffResultPath = (): string | undefined => {
   if (launchAgentLabel === productionLaunchAgentLabel) return undefined;
   const candidate = process.env.ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH;
@@ -113,6 +128,11 @@ export const launchAgentPlist = (): string => {
     const value = testHerdrPath(name);
     return value === undefined ? "" : `<key>${name}</key><string>${xml(value)}</string>`;
   }).join("");
+  const testHerdrBinary = testHerdrOwnedPath("ENCLAVIS_CONNECT_TEST_HERDR_PATH");
+  const testHerdrHome = testHerdrOwnedPath("ENCLAVIS_CONNECT_TEST_HERDR_HOME");
+  const testHerdrSha256 = testHerdrDigest();
+  if ([testHerdrBinary, testHerdrHome, testHerdrSha256].some((value) => value !== undefined) && [testHerdrBinary, testHerdrHome, testHerdrSha256].some((value) => value === undefined)) throw new Error("isolated Herdr launch requires path, HOME, and SHA-256 together");
+  const testHerdrInputs = testHerdrBinary === undefined || testHerdrHome === undefined || testHerdrSha256 === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_HERDR_PATH</key><string>${xml(testHerdrBinary)}</string><key>ENCLAVIS_CONNECT_TEST_HERDR_HOME</key><string>${xml(testHerdrHome)}</string><key>ENCLAVIS_CONNECT_TEST_HERDR_SHA256</key><string>${testHerdrSha256}</string>`;
   const runtimeBinding = process.env.ENCLAVIS_CONNECT_RUNTIME_BINDING;
   const browserPort = process.env.ENCLAVIS_CONNECT_BROWSER_PORT;
   const isolatedAgentPath = testAgentPath();
@@ -125,7 +145,7 @@ export const launchAgentPlist = (): string => {
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_LAUNCH_LABEL</key><string>${xml(launchAgentLabel)}</string><key>ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR</key><string>${xml(runtimeDirectory())}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${runtimeInputs}${herdrInputs}${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}${kiloHome === undefined ? "" : `<key>KILO_HOME</key><string>${xml(kiloHome)}</string>`}</dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_LAUNCH_LABEL</key><string>${xml(launchAgentLabel)}</string><key>ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR</key><string>${xml(runtimeDirectory())}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${runtimeInputs}${herdrInputs}${testHerdrInputs}${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}${kiloHome === undefined ? "" : `<key>KILO_HOME</key><string>${xml(kiloHome)}</string>`}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>1</integer>
