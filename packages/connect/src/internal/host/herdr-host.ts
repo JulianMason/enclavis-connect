@@ -98,7 +98,10 @@ const commandEnvironment = (additional: Readonly<Record<string, string>> = {}): 
     PATH: SYSTEM_PATH,
     LANG: "en_US.UTF-8",
   };
-  for (const key of ["HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"]) {
+  // OpenCode's explicit config path is part of the certified attachment leaf,
+  // not a credential. Preserve it across the Herdr server boundary so native
+  // launch resolves the same profile that direct launch and repair verified.
+  for (const key of ["HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG"]) {
     const value = process.env[key];
     if (value) environment[key] = value;
   }
