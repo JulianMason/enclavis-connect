@@ -14,7 +14,8 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import { parseAgentCommand } from "./agent-commands.js";
 import { parseConnectionCommand, type CommandResponse } from "./connection-commands.js";
 import { parseChannelCommand } from "./channel-commands.js";
-import { parsePackageCommand } from "./package-commands.js";
+import { parsePackageCommand, parsePackageSourceSearch } from "./package-commands.js";
+import type { PackageSourceSearchV1 } from "../../packages/index.js";
 import { parsePackageRecipeReference } from "./package-recipe-commands.js";
 import { parseToolkitCommand } from "./toolkit-commands.js";
 import { parseProductState, ProductStateConflictError, ProductStateValidationError, type ProductState, type ProductStateV1, type ProductStateSnapshotV1, type ProductStateDraftPolicyV1, type ProductStateDraftValidatorV1 } from "./product-state.js";
@@ -79,8 +80,9 @@ type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: st
 type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
+type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -109,6 +111,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "agents.update", version: 1, effect: "owner.command", owner: "AgentAccess", legalOperations: ["prepare", "commit"], inputContract: "AgentCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agents" },
   { actionId: "toolkits.configure", version: 1, effect: "owner.command", owner: "Toolkits", legalOperations: ["prepare", "commit"], inputContract: "ToolkitCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/toolkits" },
   { actionId: "packages.install", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare", "commit"], inputContract: "PackageCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/packages" },
+  { actionId: "packages.sources", version: 1, effect: "owner.query", owner: "Packages", legalOperations: ["query"], inputContract: "PackageSourceSearchV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/package-sources" },
   { actionId: "packages.recipe", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare"], inputContract: "PackageRecipeReferenceV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/package-recipes" },
   { actionId: "invocations.inspect", version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["inspect"], inputContract: "InvocationInspectRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
   { actionId: "invocations.resume", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["resume"], inputContract: "ResumeRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
@@ -220,6 +223,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     const query = parseCatalogueSearchQuery(value);
     return query === undefined ? undefined : { kind: "catalogue_search", query };
   }
+  if (id === "packages.sources" && operation === "query") { const query = parsePackageSourceSearch(value); return query === undefined ? undefined : { kind: "package_source_search", query }; }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.productState) { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
   if (id === "product_state.patch" || id === "product_state.clear") {
     const item = object(value); if (item === undefined) return undefined;
@@ -302,6 +306,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (continuation?.search === undefined) return error(503, "catalogue_unavailable");
     return { status: 200, body: JSON.stringify(await continuation.search(typed.query)) };
   }
+  if (typed.kind === "package_source_search") return (await execute("/package-sources/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "product_state_get") {
     try { return { status: 200, body: JSON.stringify(await productState!.get(typed.authority, policyFor, validateDraft)) }; } catch (cause) { return error(cause instanceof ProductStateValidationError ? 400 : 503, cause instanceof ProductStateValidationError ? cause.code : "product_state_unavailable"); }
   }

@@ -210,8 +210,10 @@ export interface GeneratedPackageDescriptorSourceV1 {
   readonly descriptorDigest: string;
   readonly descriptor: PackageSourceCandidateDescriptorV1;
 }
-export type PackageSourceInputV1 = LocalPackageSourceV1 | ClaudePluginDirectorySourceV1 | CodexPluginDirectorySourceV1 | GeneratedPackageDescriptorRequestV1 | ExternalPackageDescriptorRequestV1;
-export type PackageSourceV1 = LocalPackageSourceV1 | GeneratedPackageDescriptorSourceV1 | ExternalPackageDescriptorSourceV1;
+export interface PublishedIntegrationRequestV1 { readonly kind: "integrations_surface"; readonly domain: string; readonly surfaceSlug: string; readonly expectedDigest: string }
+export interface PublishedIntegrationSourceV1 extends PublishedIntegrationRequestV1 { readonly locator: string; readonly descriptor: { readonly kind: "mcp" | "openapi" | "graphql"; readonly name: string; readonly description: string; readonly source: string; readonly authStatus: "none" | "setup_required" | "unknown" } }
+export type PackageSourceInputV1 = LocalPackageSourceV1 | ClaudePluginDirectorySourceV1 | CodexPluginDirectorySourceV1 | GeneratedPackageDescriptorRequestV1 | PublishedIntegrationRequestV1 | ExternalPackageDescriptorRequestV1;
+export type PackageSourceV1 = LocalPackageSourceV1 | GeneratedPackageDescriptorSourceV1 | PublishedIntegrationSourceV1 | ExternalPackageDescriptorSourceV1;
 export interface PackageSourceCandidateRecordV1 {
   readonly capability_id: string;
   readonly category: string;
@@ -222,7 +224,7 @@ export interface PackageSourceCandidateRecordV1 {
   readonly source?: string;
   readonly oauth_audience?: string;
   readonly icon?: string;
-  readonly status: "ready" | "unsupported";
+  readonly status: "ready" | "setup_required" | "unsupported";
   readonly reason?: string;
   readonly source_locator: string;
   readonly source_digest: string;

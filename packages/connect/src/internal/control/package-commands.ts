@@ -1,16 +1,18 @@
 import type { PackageCommandV1, PackagePlanV1, PackageResultV1 } from "../../contracts/types.js";
 import { isAbsolute } from "node:path";
 import type { Packages } from "../../packages/index.js";
+import type { PackageSourceSearchV1 } from "../../packages/index.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { CommandResponse } from "./connection-commands.js";
 
-interface PackageSourceWire { readonly kind?: string; readonly rootPath?: string; readonly locator?: string; readonly descriptorPath?: string; readonly capabilityId?: string; readonly descriptor?: object; readonly descriptorDigest?: string; readonly manifest?: unknown; readonly unsupported?: unknown }
+interface PackageSourceWire { readonly kind?: string; readonly rootPath?: string; readonly locator?: string; readonly descriptorPath?: string; readonly capabilityId?: string; readonly domain?: string; readonly surfaceSlug?: string; readonly expectedDigest?: string; readonly descriptor?: object; readonly descriptorDigest?: string; readonly manifest?: unknown; readonly unsupported?: unknown }
 interface PackageWireObject { readonly kind?: string; readonly source?: PackageSourceWire; readonly label?: string; readonly license?: string; readonly desiredState?: string; readonly packageId?: string; readonly revision?: number; readonly targetAttachmentId?: string; readonly targetAttachmentGeneration?: number; readonly planId?: string; readonly planDigest?: string; readonly decision?: "approve" | "deny"; readonly recoveryChoice?: "complete_original_generation" | "rollback_original_generation"; readonly manifest?: unknown; readonly unsupported?: unknown }
 
 type PackageCommandResponse = PackagePlanV1 | PackageResultV1 | { readonly error: string };
 const json = (status: number, value: PackageCommandResponse): CommandResponse => ({ status, body: `${JSON.stringify(value)}\n` });
 const invalid = (error: string): CommandResponse => json(400, { error });
 const text = (value: string | undefined): value is string => value !== undefined && value.length > 0;
+const sourceKeys = (source: PackageSourceWire, allowed: readonly string[]): boolean => Object.keys(source).every((key) => allowed.includes(key));
 const parsed = (raw: string): PackageWireObject | undefined => {
   try {
     const value: unknown = JSON.parse(raw);
@@ -28,6 +30,7 @@ export const parsePackageCommand = (input: unknown): PackageCommandV1 | undefine
   if (value.kind === "install") {
     if (value.source === undefined || !text(value.label) || !text(value.license) || (value.desiredState !== "enabled" && value.desiredState !== "disabled")) return undefined;
     if (value.source.kind === "generated_descriptor" && text(value.source.capabilityId) && value.source.locator === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined) return { kind: "install", source: { kind: "generated_descriptor", capabilityId: value.source.capabilityId }, label: value.label, license: value.license, desiredState: value.desiredState };
+    if (value.source.kind === "integrations_surface" && sourceKeys(value.source, ["kind", "domain", "surfaceSlug", "expectedDigest"]) && text(value.source.domain) && text(value.source.surfaceSlug) && typeof value.source.expectedDigest === "string" && /^[a-f0-9]{64}$/.test(value.source.expectedDigest)) return { kind: "install", source: { kind: "integrations_surface", domain: value.source.domain, surfaceSlug: value.source.surfaceSlug, expectedDigest: value.source.expectedDigest }, label: value.label, license: value.license, desiredState: value.desiredState };
     if (value.source.kind === "claude_plugin_directory" && text(value.source.rootPath) && isAbsolute(value.source.rootPath) && text(value.source.locator) && value.source.locator.startsWith("file://") && value.source.capabilityId === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined && value.source.manifest === undefined && value.source.unsupported === undefined) return { kind: "install", source: { kind: "claude_plugin_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license, desiredState: value.desiredState };
     if (value.source.kind === "codex_plugin_directory" && text(value.source.rootPath) && isAbsolute(value.source.rootPath) && text(value.source.locator) && value.source.locator.startsWith("file://")) return { kind: "install", source: { kind: "codex_plugin_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license, desiredState: value.desiredState };
     if (value.source.kind === "external_descriptor" && text(value.source.descriptorPath) && isAbsolute(value.source.descriptorPath) && value.source.rootPath === undefined && value.source.locator === undefined && value.source.capabilityId === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined && value.source.manifest === undefined && value.source.unsupported === undefined) return { kind: "install", source: { kind: "external_descriptor", descriptorPath: value.source.descriptorPath }, label: value.label, license: value.license, desiredState: value.desiredState };
@@ -36,6 +39,7 @@ export const parsePackageCommand = (input: unknown): PackageCommandV1 | undefine
   }
   if (value.kind === "update") {
     if (value.source?.kind === "generated_descriptor" && text(value.source.capabilityId) && value.source.locator === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0 && text(value.label) && text(value.license)) return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "generated_descriptor", capabilityId: value.source.capabilityId }, label: value.label, license: value.license };
+    if (value.source?.kind === "integrations_surface" && sourceKeys(value.source, ["kind", "domain", "surfaceSlug", "expectedDigest"]) && text(value.source.domain) && text(value.source.surfaceSlug) && typeof value.source.expectedDigest === "string" && /^[a-f0-9]{64}$/.test(value.source.expectedDigest) && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0 && text(value.label) && text(value.license)) return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "integrations_surface", domain: value.source.domain, surfaceSlug: value.source.surfaceSlug, expectedDigest: value.source.expectedDigest }, label: value.label, license: value.license };
     if (value.source?.kind === "claude_plugin_directory" && text(value.source.rootPath) && isAbsolute(value.source.rootPath) && text(value.source.locator) && value.source.locator.startsWith("file://") && value.source.capabilityId === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined && value.source.manifest === undefined && value.source.unsupported === undefined && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0 && text(value.label) && text(value.license)) return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "claude_plugin_directory", rootPath: value.source.rootPath, locator: value.source.locator }, label: value.label, license: value.license };
     if (value.source?.kind === "external_descriptor" && text(value.source.descriptorPath) && isAbsolute(value.source.descriptorPath) && value.source.rootPath === undefined && value.source.locator === undefined && value.source.capabilityId === undefined && value.source.descriptor === undefined && value.source.descriptorDigest === undefined && value.source.manifest === undefined && value.source.unsupported === undefined && text(value.packageId) && value.revision !== undefined && Number.isSafeInteger(value.revision) && value.revision > 0 && text(value.label) && text(value.license)) return { kind: "update", packageId: value.packageId, revision: value.revision, source: { kind: "external_descriptor", descriptorPath: value.source.descriptorPath }, label: value.label, license: value.license };
     if (value.source === undefined || value.source.kind !== "local_directory" || !text(value.source.rootPath) || !text(value.source.locator) || !text(value.packageId) || value.revision === undefined || !Number.isSafeInteger(value.revision) || value.revision < 1 || !text(value.label) || !text(value.license)) return undefined;
@@ -51,6 +55,19 @@ export const handlePackagePrepare = async (packages: Packages, raw: string): Pro
   const command = parsePackageCommand(parsed(raw));
   if (command === undefined) return invalid("invalid_package_command");
   return json(200, await packages.prepare(command));
+};
+
+export const parsePackageSourceSearch = (input: unknown): PackageSourceSearchV1 | undefined => {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return undefined;
+  const value = input as Record<string, unknown>;
+  if (!Object.keys(value).every((key) => ["source", "query", "limit", "offset"].includes(key)) || (value.source !== "executor" && value.source !== "integrations") || typeof value.query !== "string" || value.query.length > 256 || !Number.isSafeInteger(value.limit) || Number(value.limit) < 1 || Number(value.limit) > 20 || !Number.isSafeInteger(value.offset) || Number(value.offset) < 0 || Number(value.offset) > 10_000) return undefined;
+  return { source: value.source, query: value.query, limit: Number(value.limit), offset: Number(value.offset) };
+};
+
+export const handlePackageSourceSearch = async (packages: Packages, raw: string): Promise<CommandResponse> => {
+  let input: unknown; try { input = JSON.parse(raw); } catch { return invalid("invalid_package_source_search"); }
+  const query = parsePackageSourceSearch(input); if (query === undefined) return invalid("invalid_package_source_search");
+  return { status: 200, body: JSON.stringify(await packages.searchSources(query)) };
 };
 
 export const handlePackageApply = async (packages: Packages, raw: string, confirmationContext: string): Promise<CommandResponse> => {

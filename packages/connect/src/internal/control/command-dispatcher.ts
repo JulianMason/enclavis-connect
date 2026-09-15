@@ -8,7 +8,7 @@ import { handleChannelApply, handleChannelPrepare } from "./channel-commands.js"
 import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
 import { handleMcpAppOpen, handleMcpAppRead, type McpAppBridge } from "./mcp-app-commands.js";
-import { handlePackageApply, handlePackagePrepare } from "./package-commands.js";
+import { handlePackageApply, handlePackagePrepare, handlePackageSourceSearch } from "./package-commands.js";
 import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
 import { handleToolkitApply, handleToolkitPrepare } from "./toolkit-commands.js";
 import type { HerdrHost } from "../host/herdr-host.js";
@@ -96,6 +96,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/agents/apply") return handleAgentApply(agents, raw, source);
     if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw);
     if (path === "/packages/apply") return packages === undefined ? unavailable("packages_unavailable") : handlePackageApply(packages, raw, source);
+    if (path === "/package-sources/query") return packages === undefined ? unavailable("packages_unavailable") : handlePackageSourceSearch(packages, raw);
     if (path === "/toolkits/prepare") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitPrepare(toolkits, raw);
     if (path === "/toolkits/apply") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitApply(toolkits, raw, source);
     if (path === "/channels/prepare") return channels === undefined ? unavailable("channels_unavailable") : handleChannelPrepare(channels, raw);

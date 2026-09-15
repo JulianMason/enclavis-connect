@@ -326,10 +326,11 @@ export const parsePresetDirectoryRecords = (checkout) => {
       const endpoint = category === "graphql" || category === "mcp"
         ? literal(object, "endpoint")
         : category === "google_discovery" ? googleDiscoveryUrl(object)
-          : category === "microsoft_graph" ? "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/master/openapi/v1.0/openapi.yaml"
+          : category === "microsoft_graph" ? "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/f54f11b60956ea7b185ca0447b2b80805836ec7b/openapi/v1.0/openapi.yaml"
             : literal(object, "url");
-      const reason = category === "microsoft_graph" || category === "google_discovery"
-        ? "provider_oauth_preset_not_yet_owned"
+      const setupRequired = category === "microsoft_graph" || category === "google_discovery";
+      const reason = setupRequired
+        ? "oauth_client_id_required"
         : literal(object, "transport") === "stdio"
           ? "local_stdio_transport_not_supported"
           : endpoint === undefined
@@ -337,7 +338,7 @@ export const parsePresetDirectoryRecords = (checkout) => {
             : !addressWithoutCredentials(endpoint)
               ? "preset_address_requires_query_or_fragment"
               : undefined;
-      const status = reason === undefined ? "ready" : "unsupported";
+      const status = setupRequired ? "setup_required" : reason === undefined ? "ready" : "unsupported";
       records.push({
         capability_id: capabilityId,
         category,
@@ -345,7 +346,7 @@ export const parsePresetDirectoryRecords = (checkout) => {
         protocol,
         name,
         summary,
-        ...(endpoint !== undefined && status === "ready" ? { source: endpoint } : {}),
+        ...(endpoint !== undefined && status !== "unsupported" ? { source: endpoint } : {}),
         ...(literal(object, "icon") === undefined ? {} : { icon: literal(object, "icon") }),
         ...(category === "google_discovery" ? { oauth_audience: literal(object, "oauthAudience") ?? "unknown" } : {}),
         status,

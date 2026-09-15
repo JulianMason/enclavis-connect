@@ -377,13 +377,14 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   readonly leaf: NativeSkillsLeafV1;
 }): PackageProjectionEffectV1 => {
   const leaf = options.leaf;
+  const sourceRoot = (manifest: PackageManifestV1): string => { if (!("rootPath" in manifest.source)) throw new Error("Native Package contribution has no local source root"); return manifest.source.rootPath; };
   const ensureDiscoveryRoot = (): void => { mkdirSync(leaf.discoveryRoot, { recursive: true, mode: 0o700 }); };
   return {
     prepare: async (manifest, installationId, installationGeneration, snapshotFiles, rollbackArtifact) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const files = rollbackArtifact !== undefined ? filesFromRollbackArtifact(rollbackArtifact) : snapshotFiles === undefined ? contribution.files.map((file) => {
         safePath(file.path);
-        const bytes = readFileSync(join(manifest.source.rootPath, file.path));
+        const bytes = readFileSync(join(sourceRoot(manifest), file.path));
         if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
         return { path: file.path, bytes, executable: file.executable };
       }) : snapshotFiles.filter((file) => file.contributionId === contribution.contributionId).map((file) => {
@@ -421,7 +422,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const beforeDigest = digestFiles(beforeFiles);
       const expectedFiles = snapshotFiles === undefined ? contribution.files.map((file) => {
         safePath(file.path);
-        const bytes = readFileSync(join(manifest.source.rootPath, file.path));
+        const bytes = readFileSync(join(sourceRoot(manifest), file.path));
         if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
         return { path: file.path, bytes, executable: file.executable === true };
       }) : snapshotFiles.filter((file) => file.contributionId === contribution.contributionId).map((file) => {

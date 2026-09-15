@@ -14,7 +14,8 @@ import { normalizePackageSourceCandidate } from "./package-source-candidate-norm
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
 import { normalizeCodexPluginDirectory } from "./codex-plugin-normalizer.js";
 import { admitExternalPackageDescriptor, type AdmittedExternalPackageV1 } from "./external-descriptor-normalizer.js";
-import { resolvePackageSourceCandidate } from "./source-candidate-directory.js";
+import { resolvePackageSourceCandidate, searchPackageSourceCandidates } from "./source-candidate-directory.js";
+import { normalizePublishedIntegrationSource, PublishedIntegrationSourceChangedError, searchPublishedIntegrationSources } from "./published-integration-source.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
@@ -47,11 +48,12 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
 };
 const resolveSource = async (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): Promise<ResolvedPackageSourceV1> => {
   if (source.kind === "generated_descriptor") return { manifest: normalizePackageSourceCandidate(resolvePackageSourceCandidate(source.capabilityId)) };
+  if (source.kind === "integrations_surface") return { manifest: await normalizePublishedIntegrationSource(source) };
   if (source.kind === "claude_plugin_directory") {
     const resolved = normalizeClaudePluginDirectory(source);
     return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };
   }
-  if (source.kind === "codex_plugin_directory") { const resolved = normalizeCodexPluginDirectory(source); return { manifest: resolved.manifest, snapshotRootPath: resolved.manifest.source.rootPath }; }
+  if (source.kind === "codex_plugin_directory") { const resolved = normalizeCodexPluginDirectory(source); if (!("rootPath" in resolved.manifest.source)) throw new Error("missing Codex Package source root"); return { manifest: resolved.manifest, snapshotRootPath: resolved.manifest.source.rootPath }; }
   if (source.kind === "external_descriptor") {
     const admitted = await admitExternalPackageDescriptor(source, { packageId: metadata.packageId, label: metadata.label, license: metadata.license });
     const manifest = admitted.manifest;
@@ -89,16 +91,16 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     if (command.kind === "install") {
       try {
         manifest = (await resolveSource(command.source, { label: command.label, license: command.license })).manifest;
-      } catch {
-        return rejected(planId, "invalid_command");
+      } catch (cause) {
+        return rejected(planId, cause instanceof PublishedIntegrationSourceChangedError ? "source_changed" : "invalid_command");
       }
     } else if (command.kind === "update") {
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && (row.lifecycleState === "enabled" || row.lifecycleState === "disabled"));
       if (installation === undefined || findPackageRevision(options.database, command.packageId, command.revision) === undefined) return rejected(planId, "conflict");
       try {
         manifest = (await resolveSource(command.source, { packageId: command.packageId, label: command.label, license: command.license })).manifest;
-      } catch {
-        return rejected(planId, "invalid_command");
+      } catch (cause) {
+        return rejected(planId, cause instanceof PublishedIntegrationSourceChangedError ? "source_changed" : "invalid_command");
       }
     } else {
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled");
@@ -627,5 +629,5 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       if (intents.length > 0 && inspectedAll) setPackageInstallationState(options.database, installation.installationId, settledAll ? intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled" : "recovery_required", installation.revision, clock());
     }
   };
-  return { snapshot, prepare, apply, resolveRecipe, reconcile };
+  return { snapshot, searchSources: async (query) => query.source === "executor" ? searchPackageSourceCandidates(query) : searchPublishedIntegrationSources(query), prepare, apply, resolveRecipe, reconcile };
 };
