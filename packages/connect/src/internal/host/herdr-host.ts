@@ -7,9 +7,12 @@ import { promisify } from "node:util";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 import type { WorkbenchSnapshotV1, WorkbenchUpdatePlanV1, WorkbenchUpdateResultV1 } from "../../contracts/types.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
+import { sendOutbound } from "../upstream/http-request.js";
 
 const execFileAsync = promisify(execFile);
 const HERDR_MANIFEST_URL = "https://herdr.dev/latest.json";
+const PRODUCTION_LAUNCH_AGENT_LABEL = "com.enclavis.connect.connectd";
+const TEST_LAUNCH_AGENT_LABEL = /^com\.enclavis\.connect\.test\.[a-z0-9-]+$/;
 const MINIMUM_HERDR_PROTOCOL = 22;
 const MINIMUM_ENDPOINT_GENERATION = 1;
 const HERDR_LEGACY_SHA256 = new Set(["8f7c60cf1a14f8d3d1f72d22edc6bc307fcaf6ae3884faea8f6d65de74ae02ce", "a5d4f4d504d8b309c91f811050559300faba31258425f53c50852fc96f6ae574"]);
@@ -40,9 +43,9 @@ const stableManifest = async (): Promise<HerdrManifest | undefined> => {
   if (cachedManifest !== undefined && Date.now() - cachedManifest.at < UPDATE_INSPECTION_TTL_MS) return cachedManifest.value;
   const value = await (async (): Promise<HerdrManifest | undefined> => {
   try {
-    const response = await fetch(HERDR_MANIFEST_URL, { signal: AbortSignal.timeout(COMMAND_TIMEOUT_MS) });
-    if (!response.ok) return undefined;
-    const value: unknown = await response.json();
+    const response = await sendOutbound({ url: HERDR_MANIFEST_URL, method: "GET", headers: { accept: "application/json" }, timeoutMs: 5_000, overallTimeoutMs: 10_000, maximumBytes: 256 * 1024 });
+    if (response.status !== 200) return undefined;
+    const value: unknown = JSON.parse(response.body);
     if (!isRecord(value) || !text(value.version) || typeof value.protocol !== "number" || typeof value.endpoint_generation !== "number" || !isRecord(value.assets) || !isRecord(value.sha256)) return undefined;
     const asset = value.assets["macos-aarch64"];
     const sha256 = value.sha256["macos-aarch64"];
@@ -142,7 +145,16 @@ const launchVisibleHerdr = async (binaryPath: string): Promise<boolean> => {
   }
 };
 
-const knownExecutables = (): readonly string[] => ["/opt/homebrew/bin/herdr", "/usr/local/bin/herdr", `${homedir()}/.local/bin/herdr`];
+const launchEnvironment = (): "production" | "isolated" | "invalid" => {
+  const label = process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL;
+  if (label === undefined || label === PRODUCTION_LAUNCH_AGENT_LABEL) return "production";
+  return TEST_LAUNCH_AGENT_LABEL.test(label) ? "isolated" : "invalid";
+};
+const knownExecutables = (): readonly string[] => {
+  const launch = launchEnvironment();
+  if (launch === "isolated") return [`${homedir()}/.local/bin/herdr`];
+  return launch === "production" ? ["/opt/homebrew/bin/herdr", "/usr/local/bin/herdr", `${homedir()}/.local/bin/herdr`] : [];
+};
 const findBinaries = async (): Promise<readonly string[]> => {
   const binaries: string[] = [];
   const seen = new Set<string>();
@@ -217,6 +229,7 @@ const inspectUpdateCandidate = async (): Promise<{ readonly path: string; readon
     const version = /herdr\s+(\d+\.\d+\.\d+)/i.exec(stdout)?.[1];
     return version === undefined ? { reason: "herdr_response_unknown" } : { path: candidate, version, digest: await digest(candidate), strategy: "direct_handoff" };
   } catch {
+    if (launchEnvironment() !== "production") return { reason: "herdr_update_requires_direct_install" };
     for (const [path, brew] of [["/opt/homebrew/bin/herdr", "/opt/homebrew/bin/brew"], ["/usr/local/bin/herdr", "/usr/local/bin/brew"]] as const) try {
       if (!(await stat(path)).isFile() || !(await stat(brew)).isFile()) continue;
       const { stdout } = await execFileAsync(path, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" });
