@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import type { Catalogue } from "../catalogue/index.js";
 import { connectTokenEnvName, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
@@ -8,9 +9,10 @@ import { currentAuthorityRevision } from "../internal/persistence/authority-revi
 interface AgentSurfaceResolverOptions {
   readonly database: DatabaseSync;
   readonly modelOrigin: () => string;
+  readonly catalogue?: Catalogue;
 }
 
-export const createAgentSurfaceResolver = ({ database, modelOrigin }: AgentSurfaceResolverOptions) => {
+export const createAgentSurfaceResolver = ({ database, modelOrigin, catalogue }: AgentSurfaceResolverOptions) => {
 /**
  * The address and names an agent is given.
  *
@@ -18,7 +20,7 @@ export const createAgentSurfaceResolver = ({ database, modelOrigin }: AgentSurfa
 * environment when it runs, so a configuration file Connect writes grants
 * nothing to anyone who copies it.
 */
-return (withTools: boolean, requiresModel = true): ConnectSurfaceV1 | "model_selection_required" | undefined => {
+return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | undefined> => {
   const models = listCatalogueModels(database);
   const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
   const route = readDefaultModelRoute(database);
@@ -41,14 +43,20 @@ return (withTools: boolean, requiresModel = true): ConnectSurfaceV1 | "model_sel
   const model = routed ?? named ?? (models.length === 1 ? models[0] : undefined);
   // The agent calls Connect's stable `invoke`; the source operation stays an
   // address argument, so catalogue breadth never changes its MCP vocabulary.
+  // The public MCP endpoint invokes the composed catalogue, whose revision is
+  // a federated token rather than the local database revision. Ask that exact
+  // owner for a current token before selecting the local canary candidate.
+  const toolPage = withTools && catalogue !== undefined ? await catalogue.search({ resourceKind: "tool" }) : undefined;
+  if (toolPage !== undefined && ((toolPage.status !== "ready" && toolPage.status !== "degraded") || toolPage.total < 1 || !Number.isSafeInteger(toolPage.authorityRevision) || toolPage.authorityRevision < 1)) return undefined;
   const selectedTool = withTools ? findCanaryTool(database) : undefined; const tool = selectedTool?.tool;
   if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
   if (withTools && tool === undefined) return undefined;
   const origin = modelOrigin();
   if (origin.length === 0) return undefined;
-  if (model === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+  const catalogueRevision = toolPage?.authorityRevision ?? currentAuthorityRevision(database);
+  if (model === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: "mcp-only", toolUrl: `${origin}/mcp`, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool!.connectionId, connectionGeneration: tool!.connectionGeneration, resourceKind: "tool", operationKey: tool!.operationKey }, catalogueRevision, input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
   if (tool === undefined) return { modelOrigin: origin, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey };
-  return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision: currentAuthorityRevision(database), input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
+  return { modelOrigin: origin, toolUrl: `${origin}/mcp`, tokenEnvName: connectTokenEnvName, modelKey: model.operationKey, toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: tool.connectionId, connectionGeneration: tool.connectionGeneration, resourceKind: "tool", operationKey: tool.operationKey }, catalogueRevision, input: selectedTool?.input ?? {} }, toolCanaryRetrySafe: selectedTool?.retrySafe === true };
 };
 
 };

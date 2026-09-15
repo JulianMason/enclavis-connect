@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
 import { realpathSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
+import type { Catalogue } from "../catalogue/index.js";
 import type { AgentAccess } from "./index.js";
 import type { Toolkits } from "../toolkits/index.js";
 import type { AgentCommandV1, AgentPlanV1, AgentResultV1, PlanRejectReasonV1, ResultRejectReasonV1 } from "../contracts/types.js";
@@ -146,6 +147,8 @@ export interface LocalAgentAccess extends AgentAccess {
 
 export interface LocalAgentAccessOptions {
   readonly database: DatabaseSync;
+  /** The composed catalogue whose revision namespace attached agents use. */
+  readonly catalogue?: Catalogue;
   readonly adapters: readonly AgentAdapter[];
   readonly grants: GrantRegister;
   readonly witness: CanaryWitness;

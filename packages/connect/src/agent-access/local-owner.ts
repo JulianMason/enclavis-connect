@@ -67,6 +67,7 @@ import { binaryIdentity, canaryDiagnosticDetail, canonicalExecutablePath, confir
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
+  catalogue,
   adapters,
   grants,
   witness,
@@ -150,7 +151,7 @@ export const createLocalAgentAccess = ({
    * what a change left behind.
    */
   const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recoverStaged); };
-  const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin });
+  const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
   /**
    * Puts an agent's file back exactly as Connect found it.
    *
@@ -506,7 +507,7 @@ export const createLocalAgentAccess = ({
     }
     // A model-first plan intentionally omits tools. It still runs a real model
     // canary; tool absence is recorded as `not_configured`, never as a pass.
-    const surface = surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
+    const surface = await surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
     if (surface === "model_selection_required") return { reason: "model_selection_required" };
     if (surface === undefined) return { reason: "conflict" };
     const credentialLeafFor = (generation: number) => adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(generation), "--socket", controlSocketPath()] };
@@ -909,7 +910,7 @@ export const createLocalAgentAccess = ({
               // MCP server and the configured model must still be exactly the
               // planned ones; only its safe, read-only probe is re-read.
               const proveCurrentTool = async (): Promise<CanaryOutcomeV1> => {
-                const current = surfaceNow(true, capabilities(adapter).model);
+                const current = await surfaceNow(true, capabilities(adapter).model);
                 if (current === undefined || current === "model_selection_required" || current.toolKey === undefined
                   || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
                   canaryDetail.tool = "the current tool surface was unavailable before the agent check";

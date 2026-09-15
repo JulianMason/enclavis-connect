@@ -546,17 +546,14 @@ const rowsForLabel = (label) => {
     return database.prepare("SELECT artifact_id, lineage_id, version, prior_artifact_id, lifecycle_state, sha256, media_type, size FROM artifacts WHERE label = ? ORDER BY version ASC").all(label);
   } finally { database.close(); }
 };
-const catalogueTargetFor = (label, operationKey) => {
-  const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
-  try {
-    const row = database.prepare("SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_catalogue.operation_key, tool_connections.revision FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id AND tool_connections.generation = tool_catalogue.connection_generation WHERE tool_connections.label = ? AND tool_connections.lifecycle_state = 'connected' AND tool_connections.enabled = 1" + (operationKey === undefined ? " ORDER BY tool_catalogue.operation_key LIMIT 1" : " AND tool_catalogue.operation_key = ?")).get(...(operationKey === undefined ? [label] : [label, operationKey]));
-    const connectionId = textValue(row?.connection_id);
-    const connectionGeneration = numberValue(row?.connection_generation);
-    const operation = textValue(row?.operation_key);
-    const revision = numberValue(row?.revision);
-    if (connectionId === undefined || connectionGeneration === undefined || operation === undefined || revision === undefined) throw new Error(`no ready catalogue target for ${label}`);
-    return { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId, connectionGeneration, resourceKind: "tool", operationKey: operation }, catalogueRevision: revision };
-  } finally { database.close(); }
+const catalogueTargetFor = async (label, operationKey) => {
+  const page = await cataloguePages({ resourceKind: "tool" });
+  const target = page.items.find((item) => item?.sourceLabel === label
+    && item?.address?.authorityId === "local"
+    && item.address.resourceKind === "tool"
+    && (operationKey === undefined || item.address.operationKey === operationKey));
+  if ((page.status !== "ready" && page.status !== "degraded") || !Number.isSafeInteger(page.authorityRevision) || page.authorityRevision < 1 || target === undefined) throw new Error(`no ready catalogue target for ${label}`);
+  return { address: target.address, catalogueRevision: page.authorityRevision };
 };
 const initializeOpenCodeProject = async (deadline = Date.now() + 10_000) => {
   const timeoutMs = Math.min(deadline - Date.now(), scope.remainingMs());
@@ -1014,7 +1011,7 @@ const holdC3hState = async () => {
   }
   if (exercisePiCatalogue) {
     if (directSource === undefined) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires a direct protocol source");
-    const target = catalogueTargetFor(directSource.label, directSource.agentOperationKey);
+    const target = await catalogueTargetFor(directSource.label, directSource.agentOperationKey);
     const sessions = [
       ["enclavis_connect_search", `Use enclavis_connect_search now to search connected tools for ${JSON.stringify(directSource.label)}. Do not use another tool. After it returns, reply only with ok.`],
       ["enclavis_connect_describe", `Use enclavis_connect_describe now with exactly ${JSON.stringify(target)}. Do not use another tool. After it returns, reply only with ok.`],
@@ -1029,7 +1026,7 @@ const holdC3hState = async () => {
   }
   if (exercisePiConductor) {
     if (directSource === undefined) throw new Error("C3_LIVE_PI_CODE_MODE=1 requires a direct protocol source");
-    const target = catalogueTargetFor(directSource.label, directSource.agentOperationKey);
+    const target = await catalogueTargetFor(directSource.label, directSource.agentOperationKey);
     const code = `
       const found = await catalogue.search({ resourceKind: "tool" });
       const chosen = found.items.find((item) => item.address.operationKey === ${JSON.stringify(target.address.operationKey)});
@@ -1045,7 +1042,7 @@ const holdC3hState = async () => {
     evidence?.record({ leg: "conductor", source: "agent", command: "Pi bounded Conductor composed three Google Discovery Directory reads", stdout: { protocol: directSource.evidenceProtocol ?? directSource.protocol, tool: "enclavis_conductor_run", tool_called: true, status_completed: true } });
   }
   if (exercisePiApproval) {
-    const target = catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
+    const target = await catalogueTargetFor(directSource?.label ?? "Desktop approval fixture", "write");
     const beforeWrite = approvedWriteCalls;
     const transcript = await piCatalogueCommand("enclavis_connect_invoke", `Use enclavis_connect_invoke now with exactly ${JSON.stringify({ ...target, input: { body: { message: "approval-visible-write" } } })}. Do not use another tool. After it returns, reply only with ok.`);
     if (!transcript.includes("enclavis_connect_invoke") || !transcript.includes("InvocationContinuationV1")) throw new Error(`Pi did not visibly pause the protected write for Desktop approval: ${stableDiagnostic(transcript.slice(-8_192))}; daemon=${daemonDiagnostic(4_096)}`);

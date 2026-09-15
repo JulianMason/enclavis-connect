@@ -210,6 +210,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const productState = createProductState(database.database);
     const agentAccess = createLocalAgentAccess({
       database: database.database,
+      catalogue,
       adapters,
       grants,
       witness,
