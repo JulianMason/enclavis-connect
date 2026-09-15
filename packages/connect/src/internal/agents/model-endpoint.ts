@@ -14,6 +14,7 @@ import { findLiveAttachment, liveAttachments } from "../persistence/attachment-s
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
 import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
+import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
@@ -39,6 +40,14 @@ const requestHeader = (request: IncomingMessage, name: string): string | undefin
   const value = request.headers[name];
   return typeof value === "string" && affinityPattern.test(value) ? value : undefined;
 };
+
+const invocationOutcomeClass = (outcome: InvocationOutcomeV1): string => outcome.status === "completed"
+  ? "completed"
+  : outcome.status === "continuation"
+    ? `continuation_${outcome.continuationKind}`
+    : outcome.status === "effect_unknown"
+      ? `effect_unknown_${outcome.reason}`
+      : `failed_${outcome.reason}`;
 
 /**
  * OpenCode uses generic session-affinity headers for custom providers such as
@@ -613,6 +622,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         carrying += 1;
         let answer: McpAnswer;
         let completedInvocation = false;
+        let invocationOutcome: string | undefined;
         try {
           // Every agent at this address is one caller for now. Telling them
           // apart is the attachment's job, and no part of a pass belongs in a
@@ -624,7 +634,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // The grant owner is the endpoint's authenticated agent identity. Use
           // its current durable attachment for Toolkit policy resolution; the
           // old literal was only a pre-Toolkit compatibility fallback.
-          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = token === undefined ? undefined : issueArtifactTicket(artifacts, artifactId, token, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; });
+          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = token === undefined ? undefined : issueArtifactTicket(artifacts, artifactId, token, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); });
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
@@ -647,7 +657,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           const canaryStage = asks(message, "initialize") ? "initialize" : asks(message, "tools/list") ? "tools_list" : asks(message, "tools/call") ? "tools_call" : "other";
           const advertisedInvoke = canaryStage === "tools_list" && tools.some((tool) => isWireObject(tool) && tool.name === "invoke");
           const failureClass = canaryStage !== "tools_call" ? answered ? "none" : "refused" : completedInvocation ? "none" : answered ? "incomplete" : "refused";
-          console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: attachment.agentId, canaryStage, authenticated: true, answered, advertisedInvoke, toolName: calledTool, completedInvocation, responseStatus: answer.status, failureClass }));
+          console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: attachment.agentId, canaryStage, authenticated: true, answered, advertisedInvoke, toolName: calledTool, completedInvocation, responseStatus: answer.status, failureClass, invocationOutcome }));
         }
         if (answered && completedInvocation && calledTool === "invoke") witness?.saw(token, "tool", calledTool);
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }

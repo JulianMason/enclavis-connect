@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
-import type { ResourceAddressV1 } from "../../contracts/types.js";
+import type { InvocationOutcomeV1, ResourceAddressV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 
 /**
@@ -207,7 +207,7 @@ const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined 
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -284,6 +284,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const code = arguments_.code;
       if (typeof code !== "string" || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "execute arguments are invalid.");
       const outcome = await catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs);
+      onInvocationOutcome?.(outcome);
       if (outcome.status !== "completed") return content(id, outcome, true);
       onCompletedInvocation?.();
       if (outcome.output.kind !== "inline_json") {
@@ -308,6 +309,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     const clientRequestId = arguments_.clientRequestId;
     if (input === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
     const outcome = await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input }), attachmentId, address, catalogueRevision, input }, budgetMs);
+    onInvocationOutcome?.(outcome);
     if (outcome.status !== "completed") return content(id, outcome, true);
     onCompletedInvocation?.();
     if (outcome.output.kind !== "inline_json") {
