@@ -142,10 +142,17 @@ const runHerdrApi = (method: string, params: Readonly<Record<string, never>>, ti
   });
 });
 
+const expectedCanonicalPath = (path: string): string => {
+  const absolute = resolve(path);
+  if (process.platform !== "darwin") return absolute;
+  return absolute === "/var" || absolute.startsWith("/var/") || absolute === "/tmp" || absolute.startsWith("/tmp/") ? `/private${absolute}` : absolute;
+};
+const hasExpectedCanonicalPath = async (path: string): Promise<boolean> => await realpath(path) === expectedCanonicalPath(path);
+
 const certifiedIntegrationFile = async (path: string, sha256: string, marker: string): Promise<boolean> => {
   try {
     const file = await lstat(path);
-    if (!file.isFile() || file.isSymbolicLink() || await realpath(path) !== resolve(path)) return false;
+    if (!file.isFile() || file.isSymbolicLink() || !await hasExpectedCanonicalPath(path)) return false;
     const bytes = await readFile(path);
     return createHash("sha256").update(bytes).digest("hex") === sha256 && bytes.toString("utf8").includes(marker);
   } catch { return false; }
@@ -155,12 +162,12 @@ const hasCurrentOpenCodeIntegration = async (leaf: HerdrAttachmentLeaf): Promise
   try {
     const effectiveRoot = dirname(leaf.configPath);
     const root = await lstat(effectiveRoot);
-    if (!root.isDirectory() || root.isSymbolicLink() || await realpath(effectiveRoot) !== resolve(effectiveRoot)) return false;
+    if (!root.isDirectory() || root.isSymbolicLink() || !await hasExpectedCanonicalPath(effectiveRoot)) return false;
     const certified = await Promise.all(HERDR_OPENCODE_INTEGRATION_V11.map((file) => certifiedIntegrationFile(join(effectiveRoot, file.path), file.sha256, file.marker)));
     if (!certified.every(Boolean)) return false;
     const configPath = join(effectiveRoot, "tui.jsonc");
     const configFile = await lstat(configPath);
-    if (!configFile.isFile() || configFile.isSymbolicLink() || await realpath(configPath) !== resolve(configPath)) return false;
+    if (!configFile.isFile() || configFile.isSymbolicLink() || !await hasExpectedCanonicalPath(configPath)) return false;
     const config: unknown = JSON5.parse(await readFile(configPath, "utf8"));
     return isRecord(config) && Array.isArray(config.plugin) && config.plugin.includes("./herdr-tui-session.js");
   } catch { return false; }
