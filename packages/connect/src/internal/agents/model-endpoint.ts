@@ -78,7 +78,7 @@ const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConv
   return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
 };
 
-export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, modelDelivery, artifacts, witness, addressFile, isAgentCurrent }: ModelEndpointOptions): Promise<ModelEndpoint> => {
+export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
    * The owner's own name for each tool source.
    *
@@ -92,6 +92,67 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   let carrying = 0;
   let reading = 0;
   const mcpOAuth = createMcpOAuthIssuer(database, credentials, () => origin);
+  const hostedModels = async () => {
+    if (enclavis === undefined) return { revision: 0, items: [] as const };
+    const items: import("../../contracts/types.js").ResourceSummaryV1[] = [];
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    let revision = 0;
+    while (items.length < 10_000) {
+      const page = await enclavis.catalogue.search({ resourceKind: "model", ...(cursor === undefined ? {} : { cursor }) });
+      if (page.status === "catalogue_changed" || revision !== 0 && page.authorityRevision !== revision) return { revision: page.authorityRevision, items: [] as readonly import("../../contracts/types.js").ResourceSummaryV1[] };
+      revision = page.authorityRevision;
+      items.push(...page.items.filter((item) => item.address.authorityId === "enclavis"));
+      if (page.nextCursor === null || cursors.has(page.nextCursor)) break;
+      cursors.add(page.nextCursor); cursor = page.nextCursor;
+    }
+    return { revision, items };
+  };
+  const hostedModelNamed = async (modelId: string) => {
+    const requested = modelId.startsWith("enclavis/") ? modelId.slice("enclavis/".length) : undefined;
+    if (requested === undefined) return undefined;
+    const page = await hostedModels();
+    const item = page.items.find((candidate) => candidate.address.operationKey === requested);
+    return item === undefined ? undefined : { item, revision: page.revision };
+  };
+
+  const relayHostedModel = async (response: ServerResponse, principal: AuthenticatedPrincipal, requestPath: string, search: string, asked: WireObject, modelId: string, token: string | undefined, idempotencyKey: string): Promise<void> => {
+    if (enclavis === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
+    const hosted = await hostedModelNamed(modelId);
+    if (hosted === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
+    const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
+    const body = JSON.stringify({ ...asked, model: hosted.item.address.operationKey });
+    const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
+    const inputDigest = createHash("sha256").update(body).digest("hex");
+    let started = false;
+    let streamedBytes = 0;
+    const terminal = await enclavis.streamModel({
+      schema: "RemoteAuthorityModelInvocationV1",
+      identity: { schema: "RemoteAuthorityInvocationIdentityV1", invocationId, attachmentId, clientRequestId: idempotencyKey.length > 0 ? idempotencyKey : invocationId, resourceAddress: hosted.item.address, catalogueRevision: hosted.revision, inputDigest },
+      attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
+      request: { path: requestPath, search, body },
+      stream: asked.stream === true,
+    } as unknown as import("@enclavis/connect-sdk/contracts").JsonV1, (event) => {
+      if (!principal.isCurrent()) throw new Error("Hosted model authority ended");
+      if (!isWireObject(event) || !isWireText(event.contentBase64)) throw new Error("Hosted model stream event is invalid");
+      const bytes = Buffer.from(event.contentBase64, "base64");
+      streamedBytes += bytes.byteLength;
+      if (streamedBytes > maximumStreamBytes) throw new Error("Hosted model stream exceeded its bound");
+      if (!started) { response.writeHead(200, { ...headers, "content-type": asked.stream === true ? "text/event-stream" : "application/json" }); started = true; }
+      response.write(bytes);
+    });
+    if (!isWireObject(terminal)) throw new Error("Hosted model terminal is invalid");
+    const status = isWireNumber(terminal.status) && Number.isSafeInteger(terminal.status) && terminal.status >= 100 && terminal.status <= 599 ? terminal.status : 200;
+    const terminalBody = isWireText(terminal.bodyBase64) ? Buffer.from(terminal.bodyBase64, "base64") : Buffer.alloc(0);
+    if (terminalBody.byteLength + streamedBytes > maximumStreamBytes) throw new Error("Hosted model answer exceeded its bound");
+    if (!started) {
+      const contentType = isWireText(terminal.contentType) && allowedContentType(terminal.contentType) !== undefined ? terminal.contentType : "application/json";
+      response.writeHead(status, { ...headers, "content-type": contentType, "content-length": terminalBody.byteLength });
+    }
+    if (terminalBody.byteLength > 0) response.write(terminalBody);
+    response.end();
+    witness?.saw(token, "model", modelId);
+  };
 
   /** The settled connection that serves this model, and the model's own name. */
   const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse = false, assertDispatchable?: () => void): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
@@ -600,6 +661,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (requestedModel !== null && request.method === "GET") {
         let modelId: string;
         try { modelId = decodeURIComponent(requestedModel[1]); } catch { send(response, 404, failure("That model is not available through Connect.", "unknown_model")); return; }
+        const hosted = await hostedModelNamed(modelId);
+        if (hosted !== undefined) { send(response, 200, { id: modelId, object: "model", owned_by: "enclavis", name: hosted.item.label }); return; }
         const model = listCatalogueModels(database).find((entry) => entry.operationKey === modelId);
         if (model === undefined) { send(response, 404, failure("That model is not available through Connect.", "unknown_model")); return; }
         send(response, 200, { id: model.operationKey, object: "model", owned_by: "enclavis-connect", name: model.operationKey });
@@ -634,13 +697,18 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           default_service_tier: null,
           additional_speed_tiers: [],
         };
-        const models = listCatalogueModels(database).map((row, priority) => ({
+        const hosted = await hostedModels();
+        const modelRows = [
+          ...listCatalogueModels(database).map((row) => ({ id: row.operationKey, label: row.operationKey, owner: "enclavis-connect" })),
+          ...hosted.items.map((item) => ({ id: `enclavis/${item.address.operationKey}`, label: item.label, owner: "enclavis" })),
+        ];
+        const models = modelRows.map((row, priority) => ({
           ...codexCardDefaults,
-          id: row.operationKey,
-          slug: row.operationKey,
+          id: row.id,
+          slug: row.id,
           object: "model",
-          owned_by: "enclavis-connect",
-          display_name: row.operationKey,
+          owned_by: row.owner,
+          display_name: row.label,
           description: "Available through Enclavis Connect.",
           default_reasoning_level: "medium",
           supported_reasoning_levels: reasoningLevels,
@@ -695,6 +763,17 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           ? attachment?.credentialModelKey ?? requestedModel
           : routedModel;
         if (model === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        if (model.startsWith("enclavis/")) {
+          if (counted) { send(response, 400, failure("Hosted token counting is not available through this contract.", "unsupported_model_dialect")); return; }
+          if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
+          const idempotencyKeyHeader = request.headers["idempotency-key"];
+          const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
+          carrying += 1;
+          try { await relayHostedModel(response, principal, path, askedUrl.search, asked, model, token, idempotencyKey); }
+          catch { if (!response.headersSent) send(response, 502, failure("The hosted model did not answer.", "upstream_unavailable")); else if (!response.writableEnded) response.destroy(); }
+          finally { carrying -= 1; }
+          return;
+        }
         const connection = countsTokensOnly(path) ? (() => {
           const offeredModels = listCatalogueModels(database).filter((row) => row.operationKey === model);
           const legacyRoute = readDefaultModelRoute(database);

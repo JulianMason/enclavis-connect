@@ -29,7 +29,7 @@ const chunkManifestPrefix = "enclavis-keychain-chunks-v1";
  * OAuth's short-lived PKCE/state material and its long-lived grant material
  * never share a locator with an API key or with each other.
  */
-export type CredentialKind = "api_key" | "oauth_operation" | "oauth_grant" | "onepassword_service" | "attachment_credential";
+export type CredentialKind = "api_key" | "oauth_operation" | "oauth_grant" | "onepassword_service" | "attachment_credential" | "account_session";
 
 export interface CredentialLocator {
   readonly kind: CredentialKind;

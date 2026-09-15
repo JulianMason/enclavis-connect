@@ -3,25 +3,27 @@ import { isWireText, parseWireObject, type WireInput, type WireObject } from "..
 
 const artifactIdPattern = /^[0-9a-f-]{36}$/;
 const bridgeTokenPattern = /^[A-Za-z0-9_-]{43}$/;
+const digestPattern = /^[a-f0-9]{64}$/;
 type ResponseValue = Parameters<typeof JSON.stringify>[0];
+export type McpAppReferenceV1 = { readonly artifactId: string; readonly authorityId?: "local" | "enclavis"; readonly sha256?: string; readonly mediaType?: string; readonly size?: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] };
 
 /** The command seam needs app capabilities, not browser-server ownership. */
 export interface McpAppBridge {
-  openMcpApp(artifactId: string): {
+  openMcpApp(reference: McpAppReferenceV1): Promise<{
     readonly schema: "McpAppOpenV1";
     readonly artifactId: string;
     readonly sha256: string;
     readonly declaredArtifactIds: readonly string[];
     readonly bridgeToken: string;
     readonly url: string;
-  } | undefined;
-  readMcpAppArtifact(bridgeToken: string, artifactId: string): {
+  } | undefined>;
+  readMcpAppArtifact(bridgeToken: string, artifactId: string): Promise<{
     readonly schema: "McpAppArtifactReadV1";
     readonly artifactId: string;
     readonly sha256: string;
     readonly mediaType: string;
     readonly contentBase64: string;
-  } | undefined;
+  } | undefined>;
 }
 
 const response = (status: number, value: ResponseValue): CommandResponse => ({ status, body: JSON.stringify(value) });
@@ -40,19 +42,24 @@ const artifactIdFrom = (request: WireObject | undefined): string | undefined => 
 };
 
 /** Opens exactly one immutable app artifact through the Desktop-only capability. */
-export const handleMcpAppOpen = (browser: Pick<McpAppBridge, "openMcpApp">, raw: string): CommandResponse => {
-  const artifactId = artifactIdFrom(parseRequest(raw));
+export const handleMcpAppOpen = async (browser: Pick<McpAppBridge, "openMcpApp">, raw: string): Promise<CommandResponse> => {
+  const request = parseRequest(raw);
+  const artifactId = artifactIdFrom(request);
   if (artifactId === undefined) return invalid("invalid_mcp_app_request");
-  const app = browser.openMcpApp(artifactId);
+  const authorityId = request?.authorityId;
+  const remote = authorityId === "enclavis";
+  if (authorityId !== undefined && authorityId !== "local" && !remote) return invalid("invalid_mcp_app_request");
+  if (remote && (!isWireText(request?.sha256) || !digestPattern.test(request.sha256) || !isWireText(request.mediaType) || !Number.isSafeInteger(request.size) || Number(request.size) < 1 || Number(request.size) > 512 * 1024 || request.mcpApp !== true || !Array.isArray(request.declaredArtifactIds) || !request.declaredArtifactIds.every((value) => isWireText(value) && artifactIdPattern.test(value)))) return invalid("invalid_mcp_app_request");
+  const app = await browser.openMcpApp(remote ? { artifactId, authorityId: "enclavis", sha256: request!.sha256 as string, mediaType: request!.mediaType as string, size: Number(request!.size), mcpApp: true, declaredArtifactIds: request!.declaredArtifactIds as string[] } : { artifactId, authorityId: "local" });
   return app === undefined ? response(404, { error: "mcp_app_unavailable" }) : response(200, app);
 };
 
 /** Reads one declared bundle member; the Desktop keeps the bridge capability. */
-export const handleMcpAppRead = (browser: Pick<McpAppBridge, "readMcpAppArtifact">, raw: string): CommandResponse => {
+export const handleMcpAppRead = async (browser: Pick<McpAppBridge, "readMcpAppArtifact">, raw: string): Promise<CommandResponse> => {
   const request = parseRequest(raw);
   const bridgeToken = request?.bridgeToken;
   const artifactId = artifactIdFrom(request);
   if (!isWireText(bridgeToken) || !bridgeTokenPattern.test(bridgeToken) || artifactId === undefined) return invalid("invalid_mcp_app_bridge_request");
-  const artifact = browser.readMcpAppArtifact(bridgeToken, artifactId);
+  const artifact = await browser.readMcpAppArtifact(bridgeToken, artifactId);
   return artifact === undefined ? response(404, { error: "mcp_app_bridge_unavailable" }) : response(200, artifact);
 };

@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://enclavis.ai/contracts/enclavis-remote-authority-v1.schema.json",
+  "title": "Enclavis Remote Authority v1",
+  "type": "object",
+  "oneOf": [
+    { "$ref": "#/$defs/clientEnvelope" },
+    { "$ref": "#/$defs/serverEnvelope" }
+  ],
+  "$defs": {
+    "requestId": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "generation": { "type": "integer", "minimum": 1 },
+    "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "handshakeRequest": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "releaseId", "contractDigest", "capabilities", "requestedHeartbeatMs"],
+      "properties": { "schema": { "const": "RemoteAuthorityHandshakeRequestV1" }, "releaseId": { "type": "string" }, "contractDigest": { "$ref": "#/$defs/digest" }, "capabilities": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }, "requestedHeartbeatMs": { "type": "integer", "minimum": 1000 } }
+    },
+    "handshakeResult": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "principal", "accountSessionGeneration", "protocolVersion", "capabilities", "maximumFrameBytes", "heartbeatMs", "maximumInflight"],
+      "properties": { "schema": { "const": "RemoteAuthorityHandshakeResultV1" }, "principal": { "type": "string" }, "accountSessionGeneration": { "$ref": "#/$defs/generation" }, "protocolVersion": { "const": "enclavis.remote-authority.v1" }, "capabilities": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }, "maximumFrameBytes": { "type": "integer", "minimum": 1024 }, "heartbeatMs": { "type": "integer", "minimum": 1000 }, "maximumInflight": { "type": "integer", "minimum": 1 } }
+    },
+    "registration": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "attachmentId", "attachmentGeneration", "toolkitId", "toolkitGeneration"],
+      "properties": { "schema": { "const": "RemoteAuthorityRegistrationV1" }, "attachmentId": { "type": "string" }, "attachmentGeneration": { "$ref": "#/$defs/generation" }, "toolkitId": { "type": "string" }, "toolkitGeneration": { "$ref": "#/$defs/generation" } }
+    },
+    "streamEvent": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "streamId", "sequence", "digest", "payload"],
+      "properties": { "schema": { "enum": ["RemoteAuthorityStreamEventV1", "RemoteAuthorityStreamTerminalV1"] }, "streamId": { "type": "string" }, "sequence": { "type": "integer", "minimum": 0 }, "digest": { "$ref": "#/$defs/digest" }, "payload": {}, "terminal": { "const": true } }
+    },
+    "invocationIdentity": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "invocationId", "attachmentId", "clientRequestId", "resourceAddress", "catalogueRevision", "inputDigest"],
+      "properties": { "schema": { "const": "RemoteAuthorityInvocationIdentityV1" }, "invocationId": { "type": "string" }, "attachmentId": { "type": "string" }, "clientRequestId": { "type": "string" }, "resourceAddress": {}, "catalogueRevision": { "type": "integer", "minimum": 0 }, "inputDigest": { "$ref": "#/$defs/digest" } }
+    },
+    "modelInvocation": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "identity", "attachmentGeneration", "request", "stream"],
+      "properties": { "schema": { "const": "RemoteAuthorityModelInvocationV1" }, "identity": { "$ref": "#/$defs/invocationIdentity" }, "attachmentGeneration": { "type": "integer", "minimum": 0 }, "request": { "type": "object", "additionalProperties": false, "required": ["path", "search", "body"], "properties": { "path": { "type": "string" }, "search": { "type": "string" }, "body": { "type": "string" } } }, "stream": { "type": "boolean" } }
+    },
+    "artifactReference": {
+      "type": "object", "additionalProperties": false,
+      "required": ["schema", "authorityId", "artifactId", "sha256", "mediaType", "size", "mcpApp", "declaredArtifactIds"],
+      "properties": { "schema": { "const": "RemoteAuthorityArtifactReferenceV1" }, "authorityId": { "const": "enclavis" }, "artifactId": { "type": "string" }, "sha256": { "$ref": "#/$defs/digest" }, "mediaType": { "type": "string" }, "size": { "type": "integer", "minimum": 0, "maximum": 16777216 }, "mcpApp": { "type": "boolean" }, "declaredArtifactIds": { "type": "array", "items": { "type": "string" }, "maxItems": 16, "uniqueItems": true } }
+    },
+    "clientEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "protocolVersion", "socketGeneration", "requestId", "kind", "payload"],
+      "properties": {
+        "schema": { "const": "RemoteAuthorityClientEnvelopeV1" },
+        "protocolVersion": { "const": "enclavis.remote-authority.v1" },
+        "socketGeneration": { "$ref": "#/$defs/generation" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "kind": { "enum": ["handshake", "registration.declare", "registration.undeclare", "connections.snapshot", "connections.command", "catalogue.search", "catalogue.describe", "invocation.start", "invocation.inspect", "invocation.resume", "invocation.cancel", "invocation.retry", "invocation.reconcile", "stream.replay", "artifact.open", "artifact.cancel", "ping"] },
+        "payload": {}
+      }
+    },
+    "serverEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "protocolVersion", "socketGeneration", "kind", "payload"],
+      "properties": {
+        "schema": { "const": "RemoteAuthorityServerEnvelopeV1" },
+        "protocolVersion": { "const": "enclavis.remote-authority.v1" },
+        "socketGeneration": { "$ref": "#/$defs/generation" },
+        "requestId": { "$ref": "#/$defs/requestId" },
+        "kind": { "enum": ["response", "stream.event", "stream.terminal", "pong", "auth.required", "overload", "protocol.error"] },
+        "payload": {}
+      }
+    }
+  }
+}

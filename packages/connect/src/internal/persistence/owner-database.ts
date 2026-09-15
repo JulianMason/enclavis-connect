@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { classifyOwnerSchema, latestSchemaVersion, migrateOwnerDatabase, verifyOwnerSchema } from "./migrations.js";
 import { homedir } from "node:os";
+import { assertLocalFilesystem } from "./local-filesystem.js";
 
 export interface OwnerDatabase {
   readonly path: string;
@@ -94,6 +95,7 @@ const fileIdentity = (path: string): string => {
 };
 
 export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
+  assertLocalFilesystem(dirname(path));
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   // The file is created here, exclusively, rather than by SQLite. Only that
   // proves a database this start writes to is one this start made: an existence

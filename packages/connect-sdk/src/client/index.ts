@@ -41,6 +41,7 @@ const contractShape = Object.freeze({
   operations: ["discover", "describe", "query", "validate", "prepare", "commit", "inspect", "resume", "cancel", "retry", "present"],
   transport: { kind: "unix_http", path: "/v1/control/action", maxRequestBytes: 8192 },
 });
+const requiredCapabilities = Object.freeze(["c3.local", "c3h.workbench"]);
 
 export const productControlContractDigestV1 = createHash("sha256").update(JSON.stringify(contractShape)).digest("hex");
 
@@ -91,7 +92,7 @@ const decodeDiscovery = (value: JsonV1): ProductControlDiscoveryV1 | undefined =
   return { schema: "ProductControlDiscoveryV1", contract: "connect.control.v1", contractDigest: value.contractDigest, releaseId: value.releaseId, capabilities: value.capabilities as string[], descriptors };
 };
 
-const sameCompatibility = (actual: ProductControlDiscoveryV1): boolean => actual.contractDigest === connectProductControlCompatibilityV1.contractDigest && actual.releaseId === connectProductControlCompatibilityV1.releaseId && connectProductControlCompatibilityV1.capabilities.every((capability) => actual.capabilities.includes(capability));
+const sameCompatibility = (actual: ProductControlDiscoveryV1): boolean => actual.contractDigest === connectProductControlCompatibilityV1.contractDigest && actual.releaseId === connectProductControlCompatibilityV1.releaseId && requiredCapabilities.every((capability) => actual.capabilities.includes(capability));
 
 const exchange = (socketPath: string, envelope: ProductControlEnvelopeV1, timeoutMs: number, maxResponseBytes: number): Promise<JsonV1> => new Promise((resolve, reject) => {
   const body = JSON.stringify(envelope);

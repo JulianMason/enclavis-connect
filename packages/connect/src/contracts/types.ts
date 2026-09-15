@@ -81,7 +81,7 @@ export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "webs
 /** What a plan, a result or a rendered surface may carry: the kind, never the material. */
 export type ConnectionCredentialRefV1 = { readonly kind: "api_key" | "agentcard_user_token" | "none" } | { readonly kind: "oauth"; readonly provider: string; readonly deliveryAudience?: string; readonly subscriptionProfile: OAuthSubscriptionProfile };
 
-export type ConnectionCommandV1 =
+export type ConnectionCommandV1 = (
   | { readonly kind: "add_model"; readonly provider: string; readonly endpoint: string; readonly label?: string; readonly modelKey?: string; readonly wireProfile?: ModelWireProfile; readonly credential: ConnectionCredentialInputV1 }
   | { readonly kind: "configure_model_route"; readonly routeId?: string; readonly label: string; readonly modelId: string; readonly targets: readonly ModelRouteTargetV1[]; readonly policy: ModelRoutePolicyV1 }
   | { readonly kind: "add_tool_source"; readonly protocol: ToolProtocolV1; readonly source: string; readonly label?: string; readonly credential: ConnectionCredentialInputV1 }
@@ -91,7 +91,7 @@ export type ConnectionCommandV1 =
   | { readonly kind: "reauthorize"; readonly connectionId: string }
   | { readonly kind: "enable"; readonly connectionId: string }
   | { readonly kind: "disable"; readonly connectionId: string }
-  | { readonly kind: "disconnect"; readonly connectionId: string };
+  | { readonly kind: "disconnect"; readonly connectionId: string }) & { readonly authorityId?: AuthorityIdV1 };
 
 /** The command as a plan records it. Structurally unable to hold credential material. */
 export type RedactedConnectionCommandV1 =
@@ -719,17 +719,17 @@ export interface ConductorRunRequestV1 { readonly schema: "ConductorRunRequestV1
 export interface ApprovalResumeV1 { readonly continuationKind: "approval"; readonly decision: OwnerDecisionV1; readonly decisionDigest: string }
 export interface AuthorizationResumeV1 { readonly continuationKind: "authorization"; readonly completionReference: string; readonly completionDigest: string }
 export type ContinuationCompletionV1 = ApprovalResumeV1 | AuthorizationResumeV1;
-export interface ResumeRequestV1 { readonly schema: "ResumeRequestV1"; readonly invocationId: string; readonly continuationId: string; readonly completion: ContinuationCompletionV1 }
-export interface InvocationInspectRequestV1 { readonly schema: "InvocationInspectRequestV1"; readonly invocationId?: string; readonly continuationId?: string }
+export interface ResumeRequestV1 { readonly schema: "ResumeRequestV1"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly completion: ContinuationCompletionV1 }
+export interface InvocationInspectRequestV1 { readonly schema: "InvocationInspectRequestV1"; readonly authorityId?: AuthorityIdV1; readonly invocationId?: string; readonly continuationId?: string }
 export interface InvocationInlineOutputV1 { readonly kind: "inline_json"; readonly canonicalJson: string; readonly sha256: string; readonly mediaType: "application/json"; readonly size: number }
-export interface InvocationArtifactOutputV1 { readonly kind: "artifact"; readonly artifactId: string; readonly sha256: string; readonly mediaType: string; readonly size: number }
+export interface InvocationArtifactOutputV1 { readonly kind: "artifact"; readonly authorityId?: AuthorityIdV1; readonly artifactId: string; readonly sha256: string; readonly mediaType: string; readonly size: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] }
 export type InvocationOutputV1 = InvocationInlineOutputV1 | InvocationArtifactOutputV1;
 export interface InvocationCompletedV1 { readonly schema: "InvocationResultV1"; readonly status: "completed"; readonly invocationId: string; readonly output: InvocationOutputV1 }
 export type InvocationFailureReasonV1 = "invalid_request" | "stale_address" | "dispatch_failed" | "permission_denied" | "policy_changed" | "cancelled" | "unsupported_in_c0";
 export interface InvocationFailedV1 { readonly schema: "InvocationResultV1"; readonly status: "failed"; readonly invocationId: string; readonly reason: InvocationFailureReasonV1; readonly message: string }
 export interface InvocationEffectUnknownV1 { readonly schema: "InvocationResultV1"; readonly status: "effect_unknown"; readonly invocationId: string; readonly reconciliationId: string; readonly reason: "provider_timeout" | "connection_lost" | "process_crash" }
 export type InvocationResultV1 = InvocationCompletedV1 | InvocationFailedV1 | InvocationEffectUnknownV1;
-export interface InvocationContinuationV1 { readonly schema: "InvocationContinuationV1"; readonly status: "continuation"; readonly invocationId: string; readonly continuationId: string; readonly continuationKind: "approval" | "authorization"; readonly decisionDigest: string; readonly prompt: string }
+export interface InvocationContinuationV1 { readonly schema: "InvocationContinuationV1"; readonly status: "continuation"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly continuationKind: "approval" | "authorization"; readonly decisionDigest: string; readonly prompt: string }
 export type InvocationOutcomeV1 = InvocationResultV1 | InvocationContinuationV1;
 
 export type ProductDaemonV1 =
@@ -808,8 +808,11 @@ export interface ChannelDeliverySummaryV1 {
 export interface EmptyChannelDeliverySnapshotV1 { readonly schema: "ChannelDeliverySnapshotV1"; readonly status: "empty"; readonly deliveries: readonly [] }
 export interface AvailableChannelDeliverySnapshotV1 { readonly schema: "ChannelDeliverySnapshotV1"; readonly status: "ready" | "degraded"; readonly deliveries: readonly ChannelDeliverySummaryV1[] }
 export type ChannelDeliverySnapshotV1 = EmptyChannelDeliverySnapshotV1 | AvailableChannelDeliverySnapshotV1;
-export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1; readonly toolkits: ToolkitSnapshotV1; readonly channels: ChannelDeliverySnapshotV1 }
-export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocationApprovalV1"; readonly invocationId: string; readonly continuationId: string; readonly decisionDigest: string; readonly prompt: string }
+export type EnclavisAccountStateV1 = "signed_out" | "authorizing" | "ready" | "reauth_required" | "unavailable";
+export interface EnclavisAccountSnapshotV1 { readonly schema: "EnclavisAccountSnapshotV1"; readonly state: EnclavisAccountStateV1; readonly deployment?: string; readonly principal?: string; readonly sessionGeneration: number; readonly channel?: { readonly state: string; readonly socketGeneration: number; readonly registrations: number; readonly reconnects: number; readonly roundTripMs?: number }; readonly reason?: string }
+export interface EnclavisSignInChallengeV1 { readonly schema: "EnclavisSignInChallengeV1"; readonly authorizationUrl: string; readonly expiresAt: string }
+export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly enclavisConnections: ConnectionSnapshotV1; readonly enclavisAccount: EnclavisAccountSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1; readonly toolkits: ToolkitSnapshotV1; readonly channels: ChannelDeliverySnapshotV1 }
+export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocationApprovalV1"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly decisionDigest: string; readonly prompt: string }
 export interface InvocationInspectionV1 { readonly schema: "InvocationInspectionV1"; readonly status: "ready"; readonly continuations: readonly PendingInvocationApprovalV1[] }
 export interface InvocationContinuationUnsupportedV1 { readonly schema: "InvocationContinuationResultV1"; readonly status: "unsupported"; readonly operation: "cancel" | "retry"; readonly reason: "owner_not_supported" }
 export interface RuntimeIdentityV1 { readonly schema_version: "enclavis-runtime-identity.v1"; readonly repo_path: string; readonly commit: string; readonly launch_config_digest: string; readonly public_entrypoints_digest: string; readonly executable_digest: string; readonly process_identity: { readonly kind: "pid"; readonly value: string } }

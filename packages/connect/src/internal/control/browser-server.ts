@@ -13,19 +13,21 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
-import { mcpAppCsp, readMcpAppArtifact } from "../artifacts/mcp-app.js";
+import { isMcpAppDocument, mcpAppCsp, readMcpAppArtifact } from "../artifacts/mcp-app.js";
+import type { McpAppReferenceV1 } from "./mcp-app-commands.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import type { ProductState } from "./product-state.js";
 import { createSurfaceSessionAuthority, type SurfaceSessionAuthority } from "./surface-session-authority.js";
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
+import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
 const maxBodyBytes = 8 * 1024;
 type Capability = { expiresAt: number };
-type AppCapability = Capability & { artifactId: string; sha256: string; declaredArtifactIds: readonly string[]; documentServed: boolean };
+type AppCapability = Capability & { artifactId: string; sha256: string; mediaType: string; declaredArtifactIds: readonly string[]; documentServed: boolean; remoteBytes?: Buffer };
 type SessionCapability = Capability & { surfaceSessionId: string; generation: number };
 type TicketReceipt = { issued_at: string; expiresAt: number; redeemed_at?: string; session_issued: boolean };
 export type IssuedBrowserTicket = { ticket: string; ticket_sha256: string; issued_at: string };
@@ -73,9 +75,9 @@ export interface BrowserServer {
   issueTicket(): IssuedBrowserTicket;
   receiptStatus(ticketSha256: string): BrowserReceiptStatus;
   /** A one-use URL for one immutable app bundle; it is never a Connect bearer. */
-  openMcpApp(artifactId: string): McpAppOpenV1 | undefined;
+  openMcpApp(reference: McpAppReferenceV1): Promise<McpAppOpenV1 | undefined>;
   /** Reads a bundle-declared artifact through an unforgeable, short-lived app scope. */
-  readMcpAppArtifact(bridgeToken: string, artifactId: string): McpAppArtifactReadV1 | undefined;
+  readMcpAppArtifact(bridgeToken: string, artifactId: string): Promise<McpAppArtifactReadV1 | undefined>;
   close(): Promise<void>;
 }
 
@@ -109,7 +111,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, SessionCapability>();
@@ -117,7 +119,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const appTickets = new Map<string, AppCapability>();
   const runtimeIdentity = suppliedRuntimeIdentity ?? createRuntimeIdentity(controlSocketPath());
   let origin = "";
-  const status = () => createControlStatus(projection, database, { origin, runtimeIdentity: runtimeIdentity.status }, agent);
+  const status = () => createControlStatus(projection, database, { origin, runtimeIdentity: runtimeIdentity.status }, agent, catalogue);
   const lifecycle = async (raw: string): Promise<CommandResponse> => {
     let action: unknown;
     try { action = JSON.parse(raw).action; } catch { return { status: 400, body: JSON.stringify({ error: "invalid_lifecycle_action" }) }; }
@@ -136,7 +138,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     connections,
     agents,
     apps: {
-      openMcpApp: (artifactId) => openMcpApp(artifactId),
+      openMcpApp: (reference) => openMcpApp(reference),
       readMcpAppArtifact: (bridgeToken, artifactId) => readAppArtifact(bridgeToken, artifactId),
     },
     catalogue,
@@ -147,6 +149,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
     presentation,
     status,
     lifecycle,
+    enclavis,
+    registrationsChanged,
   });
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;
@@ -167,7 +171,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
         if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }
         const capability = appTickets.get(app[1]);
         if (!capability || capability.expiresAt <= Date.now() || capability.documentServed) { if (capability !== undefined && capability.expiresAt <= Date.now()) appTickets.delete(app[1]); send(response, 404, JSON.stringify({ error: "mcp_app_unavailable" })); return; }
-        const artifact = readMcpAppArtifact(artifacts, capability.artifactId);
+        const artifact = capability.remoteBytes === undefined ? readMcpAppArtifact(artifacts, capability.artifactId) : { html: capability.remoteBytes.toString("utf8"), sha256: capability.sha256 };
         if (!artifact || artifact.sha256 !== capability.sha256) { send(response, 404, JSON.stringify({ error: "mcp_app_unavailable" })); return; }
         capability.documentServed = true;
         response.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(artifact.html), "content-security-policy": mcpAppCsp, "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "cache-control": "no-store" });
@@ -225,18 +229,25 @@ export const startBrowserServer = async (projection: ProductProjection, database
     const artifact = readMcpAppArtifact(artifacts, artifactId);
     if (!artifact) return undefined;
     const bridgeToken = randomBytes(32).toString("base64url");
-    appTickets.set(bridgeToken, { expiresAt: Date.now() + ticketTtlMs, artifactId, sha256: artifact.sha256, declaredArtifactIds: artifact.declaredArtifactIds, documentServed: false });
+    appTickets.set(bridgeToken, { expiresAt: Date.now() + ticketTtlMs, artifactId, sha256: artifact.sha256, mediaType: "text/html", declaredArtifactIds: artifact.declaredArtifactIds, documentServed: false });
     return { schema: "McpAppOpenV1", artifactId, sha256: artifact.sha256, declaredArtifactIds: artifact.declaredArtifactIds, bridgeToken, url: `${origin}/v1/apps/${bridgeToken}` };
   };
-  const readAppArtifact = (bridgeToken: string, artifactId: string): McpAppArtifactReadV1 | undefined => {
+  const readAppArtifact = async (bridgeToken: string, artifactId: string): Promise<McpAppArtifactReadV1 | undefined> => {
     const capability = appTickets.get(bridgeToken);
     if (!capability || capability.expiresAt <= Date.now() || !capability.documentServed || !capability.declaredArtifactIds.includes(artifactId)) return undefined;
+    if (capability.remoteBytes !== undefined) return artifactId === capability.artifactId ? { schema: "McpAppArtifactReadV1", artifactId, sha256: capability.sha256, mediaType: capability.mediaType, contentBase64: capability.remoteBytes.toString("base64") } : undefined;
     const artifact = artifacts?.readCurrent(artifactId);
     if (!artifact || artifact.bytes.byteLength > 512 * 1024) return undefined;
     return { schema: "McpAppArtifactReadV1", artifactId: artifact.artifactId, sha256: artifact.sha256, mediaType: artifact.mediaType, contentBase64: artifact.bytes.toString("base64") };
   };
-  const openMcpApp = (artifactId: string): McpAppOpenV1 | undefined => {
-    return mintMcpApp(artifactId);
+  const openMcpApp = async (reference: McpAppReferenceV1): Promise<McpAppOpenV1 | undefined> => {
+    if (reference.authorityId !== "enclavis") return mintMcpApp(reference.artifactId);
+    if (enclavis === undefined || reference.sha256 === undefined || reference.mediaType === undefined || reference.size === undefined || reference.mcpApp !== true || reference.declaredArtifactIds === undefined) return undefined;
+    const bytes = await enclavis.readArtifact({ schema: "RemoteAuthorityArtifactReferenceV1", authorityId: "enclavis", artifactId: reference.artifactId, sha256: reference.sha256, mediaType: reference.mediaType, size: reference.size, mcpApp: true, declaredArtifactIds: reference.declaredArtifactIds });
+    if (!isMcpAppDocument(bytes, reference.mediaType)) return undefined;
+    const bridgeToken = randomBytes(32).toString("base64url");
+    appTickets.set(bridgeToken, { expiresAt: Date.now() + ticketTtlMs, artifactId: reference.artifactId, sha256: reference.sha256, mediaType: reference.mediaType, declaredArtifactIds: reference.declaredArtifactIds, documentServed: false, remoteBytes: bytes });
+    return { schema: "McpAppOpenV1", artifactId: reference.artifactId, sha256: reference.sha256, declaredArtifactIds: reference.declaredArtifactIds, bridgeToken, url: `${origin}/v1/apps/${bridgeToken}` };
   };
   const expiry = setInterval(() => { const now = Date.now(); for (const [key, value] of tickets) if (value.expiresAt <= now) tickets.delete(key); for (const [key, value] of receipts) if (value.expiresAt <= now) { tickets.delete(key); receipts.delete(key); } for (const [key, value] of sessions) if (value.expiresAt <= now) { sessions.delete(key); presentation.close(value.surfaceSessionId); } for (const [key, value] of appTickets) if (value.expiresAt <= now) appTickets.delete(key); }, 30_000);
   expiry.unref();

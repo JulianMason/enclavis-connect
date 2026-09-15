@@ -24,8 +24,10 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
   snapshot: async () => {
     // ProductState is queried as part of the shared projection topology, but its
     // presentation context does not determine whether the product is active.
-    const [connectionSnapshot, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels] = await Promise.all([
-      control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections),
+    const [connectionSnapshot, enclavisConnections, enclavisAccount, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels] = await Promise.all([
+      control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections, { authorityId: "local" }),
+      control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections, { authorityId: "enclavis" }),
+      control.query(PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.agents),
@@ -41,11 +43,13 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
     // never heard of Connect, and that laptop is still empty. What counts is
     // an agent the owner attached.
     const anyAttached = agentSnapshot.agents.some((agent) => agent.attached);
-    const isEmpty = connectionSnapshot.status === "empty" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached && channels.status === "empty";
+    const isEmpty = connectionSnapshot.status === "empty" && enclavisAccount.state === "signed_out" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached && channels.status === "empty";
     return {
       schema: "ProductProjectionV1",
       daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain" },
       connections: connectionSnapshot,
+      enclavisConnections,
+      enclavisAccount,
       catalogue: catalogueSnapshot(modelPage, toolPage),
       agentAccess: agentSnapshot,
       packages: packageSnapshot,

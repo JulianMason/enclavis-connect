@@ -17,6 +17,7 @@ import type { ProductState } from "./product-state.js";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import { dispatchProductControl } from "./product-control.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
+import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 
 const handleWorkbenchOpen = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
   let input: unknown;
@@ -56,6 +57,8 @@ type DispatcherParts = {
   readonly status?: () => Promise<ControlStatusV1>;
   readonly lifecycle?: (raw: string) => Promise<CommandResponse>;
   readonly presentation?: SurfaceSessionAuthority;
+  readonly enclavis?: EnclavisAuthorityAdapter;
+  readonly registrationsChanged?: () => Promise<void>;
 };
 
 const unavailable = (error: string): CommandResponse => ({ status: 503, body: JSON.stringify({ error }) });
@@ -82,7 +85,7 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, lifecycle, presentation }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, lifecycle, presentation, enclavis, registrationsChanged }: DispatcherParts) => {
   const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply"].includes(path)) return undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
@@ -93,7 +96,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
     if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw);
     if (path === "/agents/prepare") return handleAgentPrepare(agents, raw);
-    if (path === "/agents/apply") return handleAgentApply(agents, raw, source);
+    if (path === "/agents/apply") { const result = await handleAgentApply(agents, raw, source); await registrationsChanged?.(); return result; }
     if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw);
     if (path === "/packages/apply") return packages === undefined ? unavailable("packages_unavailable") : handlePackageApply(packages, raw, source);
     if (path === "/package-sources/query") return packages === undefined ? unavailable("packages_unavailable") : handlePackageSourceSearch(packages, raw);
@@ -101,8 +104,11 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/toolkits/apply") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitApply(toolkits, raw, source);
     if (path === "/channels/prepare") return channels === undefined ? unavailable("channels_unavailable") : handleChannelPrepare(channels, raw);
     if (path === "/channels/apply") return channels === undefined ? unavailable("channels_unavailable") : handleChannelApply(channels, raw, source);
-    if (path === "/apps/open") return handleMcpAppOpen(apps, raw);
-    if (path === "/apps/read") return handleMcpAppRead(apps, raw);
+    if (path === "/apps/open") return await handleMcpAppOpen(apps, raw);
+    if (path === "/apps/read") return await handleMcpAppRead(apps, raw);
+    if (path === "/enclavis/account") return enclavis === undefined ? unavailable("enclavis_unavailable") : { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) };
+    if (path === "/enclavis/sign-in") return enclavis === undefined ? unavailable("enclavis_unavailable") : { status: 200, body: JSON.stringify(await enclavis.beginSignIn()) };
+    if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
     if (path === "/status") return status === undefined ? unavailable("projection_unavailable") : status().then((value) => ({ status: 200, body: JSON.stringify(value) }));
@@ -115,7 +121,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
         if (owner === "ProductState" && productState) { const snapshot = await productState.get(); return { diagnostics: [], prerequisites: [{ owner, status: "ready" as const, generation: snapshot.generation }] }; }
         if (owner === "Connections") {
           const snapshot = await connections.snapshot({});
@@ -124,6 +130,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
           if (connectionId === undefined || snapshot.models.some((item) => item.connectionId === connectionId) || snapshot.toolSources.some((item) => item.connectionId === connectionId) || snapshot.pendingAuthorizations?.some((item) => item.connectionId === connectionId)) return result;
           return { diagnostics: [...result.diagnostics, { code: "connection_not_found", message: "The requested connection is not present" }], prerequisites: [{ owner, status: "not_found" as const, reason: "connection_not_found" }] };
         }
+        if (owner === "EnclavisAuthorityAdapter" && enclavis) { const snapshot = enclavis.accountSnapshot(); return snapshotValidation(owner, snapshot.state === "ready" ? "ready" : snapshot.state === "signed_out" ? "empty" : "degraded"); }
         if (owner === "AgentAccess") { const snapshot = await agents.snapshot({}); return snapshotValidation(owner, snapshot.status); }
         if (owner === "Packages" && packages) { const snapshot = await packages.snapshot(); return snapshotValidation(owner, "ready", snapshot.packages.length); }
         if (owner === "Toolkits" && toolkits) { const snapshot = await toolkits.snapshot({}); return snapshotValidation(owner, "ready", snapshot.toolkits.length); }

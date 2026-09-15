@@ -83,11 +83,13 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "js-yaml": "4.1.1",
     "json5": "2.2.3",
-    "js-yaml": "4.1.1"
+    "ws": "8.18.3"
   },
   "devDependencies": {
     "@enclavis/connect-sdk": "workspace:*",
-    "@types/js-yaml": "4.0.9"
+    "@types/js-yaml": "4.0.9",
+    "@types/ws": "8.18.1"
   }
 }

@@ -51,6 +51,16 @@ import type { ChannelDelivery } from "../../channels/index.js";
 import { createRuntimeIdentity } from "../host/runtime-identity.js";
 import { readConnectionSecret } from "../credentials/connection-secret.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
+import { createEmptyCatalogue } from "../../catalogue/empty-owner.js";
+import { createFederatedCatalogue } from "../../catalogue/federated-owner.js";
+import { createFederatedConnections } from "../../connections/federated-owner.js";
+import { createLocalAuthorityAdapter } from "../adapters/local-authority-adapter.js";
+import { startEnclavisAccountSession } from "../adapters/enclavis/account-session.js";
+import { createEnclavisAuthorityAdapter, type EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
+import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
+import { liveAttachments } from "../persistence/attachment-store.js";
+import { currentToolkit } from "../../toolkits/local-owner.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -68,6 +78,7 @@ export interface ProductionHost {
   readonly grants: GrantRegister;
   readonly productState: ProductState;
   readonly oauthCallback: OAuthCallbackServer;
+  readonly enclavis?: EnclavisAuthorityAdapter;
   readonly lock: OwnerLock;
   close(): Promise<void>;
 }
@@ -141,6 +152,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
   let agent: ModelEndpoint | undefined;
   let browser: BrowserServer | undefined;
   let control: ControlServer | undefined;
+  let enclavis: EnclavisAuthorityAdapter | undefined;
   let closed = false;
   try {
     const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
@@ -155,7 +167,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     packageHost = createdPackageHost;
     const protocolRegistry = createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, createHttpToolCallChannel()), openapi: createOpenApiProtocolAdapter(), graphql: createGraphqlProtocolAdapter(), discovery: createGoogleDiscoveryProtocolAdapter(), custom: createCustomManifestProtocolAdapter(), website: createGovernedWebsiteProtocolAdapter(), executable: createExecutableIntegrationProtocolAdapter(executableIntegrations) });
-    const connections = createLocalConnections({
+    const localConnections = createLocalConnections({
       database: database.database,
       credentials,
       executableIntegrations,
@@ -173,8 +185,19 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       verifyDatabaseIdentity: () => database.verifyIdentity(),
       sourceRefreshMs: 5 * 60 * 1000,
     });
-    const catalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth });
-    const modelDelivery = createModelDelivery({ database: database.database, artifacts, eligibility: connections.modelTargetEligibility });
+    let authorityCatalogue: Catalogue | undefined;
+    const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, authorityCatalogue: () => authorityCatalogue ?? localCatalogue });
+    const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
+    const deployment = process.env.ENCLAVIS_CONNECT_DEPLOYMENT;
+    if (deployment !== undefined && deployment.trim().length > 0) {
+      const account = await startEnclavisAccountSession(credentials, deployment);
+      enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId);
+    }
+    const remoteConnections: Connections = enclavis?.connections ?? { snapshot: async () => ({ schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "empty", models: [], toolSources: [], generation: 0 }), prepare: async () => ({ schema: "ConnectionPlanV1", planId: "enclavis-unavailable", status: "rejected", reason: "not_authorized" }), apply: async () => ({ schema: "ConnectionResultV1", status: "rejected", planId: "enclavis-unavailable", reason: "unsupported_in_c0" }) };
+    const connections = createFederatedConnections(localAuthority.connections, remoteConnections);
+    const catalogue = createFederatedCatalogue(localAuthority.catalogue, enclavis?.catalogue ?? createEmptyCatalogue());
+    authorityCatalogue = catalogue;
+    const modelDelivery = createModelDelivery({ database: database.database, artifacts, eligibility: localConnections.modelTargetEligibility });
     // Grants live in this process only, so every one of them dies with it. That
     // is the restart rule the plan asks for, and it costs nothing to keep.
     const grants = createGrantRegister();
@@ -208,9 +231,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
-    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState });
+    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, reason: "deployment_not_configured" }) });
     const projection = createProductProjection(productControlQuery);
-    const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, modelDelivery, artifacts, witness, isAgentCurrent: (agentId) => agentAccess.isAttached(agentId), addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
+    const startedAgent = await startModelEndpoint({ database: database.database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, isAgentCurrent: (agentId) => agentAccess.isAttached(agentId), addressFile: join(connectDataRuntimeRoot(), "agent-endpoint.json") });
     agent = startedAgent;
     // An agent holds this address in its own configuration file. If another
     // program took it while Connect was stopped, the owner is told plainly
@@ -224,9 +247,15 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity);
+    const registrationsChanged = async (): Promise<void> => {
+      if (enclavis === undefined) return;
+      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.lifecycleState === "attached").flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
+      await enclavis.replaceRegistrations(registrations);
+    };
+    await registrationsChanged().catch(() => undefined);
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged);
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId) });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged });
     control = startedControl;
 
     return {
@@ -245,6 +274,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       grants,
       productState,
       oauthCallback,
+      ...(enclavis === undefined ? {} : { enclavis }),
       lock,
       close: async () => {
         if (closed) return;
@@ -252,7 +282,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
         // terminated. A failed Package-host close is retryable and must not
         // release the serving identity while an executable child remains.
         grants.revokeAll();
-        const closings = await Promise.allSettled([channels.close(), startedControl.close(), startedBrowser.close(), startedAgent.close(), oauthCallback.close(), createdPackageHost.close()]);
+        const closings = await Promise.allSettled([channels.close(), startedControl.close(), startedBrowser.close(), startedAgent.close(), oauthCallback.close(), enclavis?.close() ?? Promise.resolve(), createdPackageHost.close()]);
         const refused = closings.find((closing) => closing.status === "rejected");
         if (refused !== undefined) throw refused.reason;
         closed = true;
@@ -265,6 +295,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     if (control) await control.close().catch(() => undefined);
     if (browser) await browser.close().catch(() => undefined);
     if (agent) await agent.close().catch(() => undefined);
+    if (enclavis) await enclavis.close().catch(() => undefined);
     await oauthCallback.close().catch(() => undefined);
     if (packageHost) {
       try { await packageHost.close(); }

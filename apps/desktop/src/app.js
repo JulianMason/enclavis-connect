@@ -81,11 +81,13 @@ const browserHost = async () => {
     selectPanel: (view, expectedGeneration, current) => control("product_state.patch", "commit", { state: { ...current, view }, expectedGeneration }),
     status: () => control("product.status", "query", {}),
     lifecycle: (action) => control("product.lifecycle", "commit", { action }),
+    signInEnclavis: () => control("enclavis.sign_in", "commit", {}),
+    signOutEnclavis: () => control("enclavis.sign_out", "commit", {}),
     prepareConnection: (command) => control(command.kind === "disconnect" ? "connections.disconnect" : command.kind === "reauthorize" ? "connections.reauthorize" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_agentcard" ? "connections.add_agentcard" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", "prepare", command),
     prepareSelectModel: (command) => control("connections.select_model", "prepare", command),
     preparePackageRecipe: (command) => control("packages.recipe", "prepare", command),
     applyConnection: (planId, planDigest, decision, actionId = "connections.add") => control(actionId, "commit", { planId, planDigest, decision }),
-    resumeInvocation: (invocationId, continuationId, decision) => control("invocations.resume", "commit", { invocationId, continuationId, decision }),
+    resumeInvocation: (invocationId, continuationId, decision, authorityId) => control("invocations.resume", "resume", { invocationId, continuationId, decision, ...(authorityId ? { authorityId } : {}) }),
     openMcpApp: (artifactId) => control("mcp_apps.open", "present", { artifactId }),
       readMcpAppArtifact: (bridgeToken, artifactId) => control("mcp_apps.read", "query", { bridgeToken, artifactId }),
       openWorkbench: () => Promise.reject(new Error("unsupported_host")),
@@ -136,11 +138,13 @@ const host = invoke
       productState: () => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product_state.get", operation: "query", input: {} } }),
       selectPanel: (view, expectedGeneration, current) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product_state.patch", operation: "commit", input: { state: { ...current, view }, expectedGeneration } } }),
       lifecycle: (action) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action } } }),
+      signInEnclavis: () => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "enclavis.sign_in", operation: "commit", input: {} } }),
+      signOutEnclavis: () => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "enclavis.sign_out", operation: "commit", input: {} } }),
       prepareConnection: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: command.kind === "disconnect" ? "connections.disconnect" : command.kind === "reauthorize" ? "connections.reauthorize" : command.kind === "select_model" ? "connections.select_model" : command.kind === "add_agentcard" ? "connections.add_agentcard" : command.kind === "add_tool_source" ? "connections.add_tool_source" : "connections.add", operation: "prepare", input: command } }),
       prepareSelectModel: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "connections.select_model", operation: "prepare", input: command } }),
       preparePackageRecipe: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.recipe", operation: "prepare", input: command } }),
       applyConnection: (planId, planDigest, decision, actionId = "connections.add") => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId, operation: "commit", input: { planId, planDigest, decision } } }),
-      resumeInvocation: (invocationId, continuationId, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "invocations.resume", operation: "commit", input: { invocationId, continuationId, decision } } }),
+      resumeInvocation: (invocationId, continuationId, decision, authorityId) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "invocations.resume", operation: "resume", input: { invocationId, continuationId, decision, ...(authorityId ? { authorityId } : {}) } } }),
       openMcpApp: (artifactId) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "mcp_apps.open", operation: "present", input: { artifactId } } }),
       readMcpAppArtifact: (bridgeToken, artifactId) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "mcp_apps.read", operation: "query", input: { bridgeToken, artifactId } } }),
       openWorkbench: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "workbench.open", operation: "commit", input: command } }),
@@ -247,7 +251,7 @@ const renderApprovals = (items = []) => {
   // The shared panel is absent from narrow DOM harnesses. A missing optional
   // projection must not stop the normal status/connection panels from running.
   if (!approvalList || !approvalMessage) return;
-  const signature = JSON.stringify(items.map((item) => [item.invocationId, item.continuationId, item.prompt]));
+  const signature = JSON.stringify(items.map((item) => [item.authorityId ?? "local", item.invocationId, item.continuationId, item.prompt]));
   if (approvalList.dataset.signature === signature) return;
   approvalList.dataset.signature = signature;
   if (items.length === 0) { approvalList.replaceChildren(Object.assign(document.createElement("li"), { textContent: "No approvals are waiting." })); return; }
@@ -258,7 +262,7 @@ const renderApprovals = (items = []) => {
     const deny = document.createElement("button"); deny.type = "button"; deny.textContent = "Deny";
     const decide = async (decision) => {
       approve.disabled = true; deny.disabled = true; approvalMessage.textContent = decision === "approve" ? "Continuing the approved request…" : "Denying this request…";
-      try { const result = await host.resumeInvocation(item.invocationId, item.continuationId, decision); approvalMessage.textContent = result.status === "completed" ? "The approved request completed." : result.status === "failed" && result.reason === "permission_denied" ? "The request was denied before it reached the source." : "Connect could not complete that request."; refreshController.reconcile(); }
+      try { const result = await host.resumeInvocation(item.invocationId, item.continuationId, decision, item.authorityId); approvalMessage.textContent = result.status === "completed" ? "The approved request completed." : result.status === "failed" && result.reason === "permission_denied" ? "The request was denied before it reached the source." : "Connect could not complete that request."; refreshController.reconcile(); }
       catch (error) { approvalMessage.textContent = `Connect could not settle that approval: ${failureText(error)}`; refreshController.reconcile(); }
       finally { approve.disabled = false; deny.disabled = false; }
     };
@@ -268,12 +272,26 @@ const renderApprovals = (items = []) => {
 };
 let refreshCount = 0;
 const channelPanel = createChannelPanel({ host, reconcile: () => refreshController.reconcile() });
+const enclavisStatus = document.querySelector("#enclavis-account-status");
+const enclavisSignIn = document.querySelector("#enclavis-sign-in");
+const enclavisSignOut = document.querySelector("#enclavis-sign-out");
+const renderEnclavisAccount = (value) => {
+  const account = value?.product?.enclavisAccount;
+  if (!account) { enclavisStatus.textContent = "Hosted Enclavis access is unavailable in this build."; enclavisSignIn.hidden = true; enclavisSignOut.hidden = true; return; }
+  const channel = account.channel?.state ? ` · channel ${account.channel.state}` : "";
+  enclavisStatus.textContent = account.state === "ready" ? `Signed in as ${account.principal}${channel}` : account.state === "authorizing" ? "Finish sign-in in your system browser." : account.state === "reauth_required" ? "Your Enclavis session needs sign-in again." : account.state === "unavailable" ? "Set ENCLAVIS_CONNECT_DEPLOYMENT to enable hosted Enclavis access." : "Not signed in to Enclavis.";
+  enclavisSignIn.hidden = account.state === "ready" || account.state === "authorizing" || account.state === "unavailable";
+  enclavisSignOut.hidden = account.state !== "ready" && account.state !== "reauth_required";
+};
+enclavisSignIn?.addEventListener("click", () => { enclavisSignIn.disabled = true; void host.signInEnclavis().then(async (challenge) => { await host.openAuthorization(challenge.authorizationUrl); enclavisStatus.textContent = "Finish sign-in in your system browser."; refreshController.reconcile(); }).catch((error) => { enclavisStatus.textContent = `Enclavis sign-in could not start: ${failureText(error)}`; }).finally(() => { enclavisSignIn.disabled = false; }); });
+enclavisSignOut?.addEventListener("click", () => { enclavisSignOut.disabled = true; void host.signOutEnclavis().then(() => refreshController.reconcile()).catch((error) => { enclavisStatus.textContent = `Enclavis sign-out failed: ${failureText(error)}`; }).finally(() => { enclavisSignOut.disabled = false; }); });
 const refresh = async () => {
   let frameStatus;
   let projection;
   try {
     const value = await host.status();
     projection = render(value);
+    renderEnclavisAccount(value);
     const presentation = await host.receivePresentation();
     if (presentation?.status === "applied" && canonicalPanel(presentation.viewId) === selectedPanel) focusPanel();
     workbenchPanel(value);
@@ -293,6 +311,7 @@ const refresh = async () => {
     frameStatus = { kind: "healthy", statusSnapshot: value };
   } catch (error) {
     projection = render();
+    renderEnclavisAccount(undefined);
     workbenchPanel(undefined);
     renderApprovals([]);
     channelPanel.render(undefined);

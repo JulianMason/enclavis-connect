@@ -18,6 +18,7 @@ import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
+import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 
 const valueTag = (value: string | undefined) => Object.prototype.toString.call(value);
 const isText = (value: string | undefined): value is string => valueTag(value) === "[object String]";
@@ -108,6 +109,8 @@ export interface ControlServerParts {
   readonly agentIds: readonly string[];
   readonly credentials?: CredentialStore;
   readonly socketPath?: string;
+  readonly enclavis?: EnclavisAuthorityAdapter;
+  readonly registrationsChanged?: () => Promise<void>;
 }
 
 type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch?: AgentAttachmentLeafV1 } | { readonly error: string };
@@ -129,6 +132,8 @@ export const startControlServer = async ({
   productState,
   agentIds,
   credentials,
+  enclavis,
+  registrationsChanged,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
   const commands = createPostAuthenticationCommandDispatcher({
@@ -142,7 +147,9 @@ export const startControlServer = async ({
     herdr,
     productState,
     presentation: browser.presentation,
-    status: () => createControlStatus(projection, database, browser, agent),
+    status: () => createControlStatus(projection, database, browser, agent, catalogue),
+    enclavis,
+    registrationsChanged,
   });
   /**
    * Whether a pass may be issued for the agent this request names.

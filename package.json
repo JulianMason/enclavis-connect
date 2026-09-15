@@ -22,6 +22,7 @@
     "test:watch": "vitest",
     "lint": "oxlint packages apps scripts tests",
     "typecheck": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked && pnpm run build:types && pnpm --filter @enclavis/daemon typecheck",
+    "guard:c4-cutover": "node scripts/check-c4-cutover.mjs",
     "typecheck:contracts": "pnpm run build:types && tsc -p tsconfig.contracts.json --noEmit",
     "guard": "node scripts/architecture-guard.mjs && node scripts/lightweight-guard.mjs && node scripts/source-scan.mjs",
     "validate:live-proof": "node scripts/validate-live-proof.mjs",

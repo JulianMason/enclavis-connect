@@ -30,6 +30,7 @@ import { createMcpOAuthIssuer } from "./mcp-oauth.js";
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelOutputObserverV1, type ModelPhysicalResultV1, type ModelUsageV1, type ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt } from "../persistence/invocation-store.js";
+import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
@@ -63,6 +64,8 @@ export interface ModelEndpointOptions {
   readonly oauth?: OAuthOperations;
   readonly grants: GrantRegister;
   readonly catalogue: Catalogue;
+  /** Hosted authority transport. Its presence is the runtime capability gate. */
+  readonly enclavis?: EnclavisAuthorityAdapter;
   readonly modelDelivery: ModelDeliveryOwnerV1;
   /** Immutable tool results, served only through this grant-bound endpoint. */
   readonly artifacts?: ArtifactStore;

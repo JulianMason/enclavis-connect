@@ -60,6 +60,8 @@ export interface LocalCatalogueOptions {
   readonly artifacts?: ArtifactStore;
   /** Test seam; production derives policy solely from each durable recipe. */
   readonly toolPolicy?: (deliveryRecipe: string | undefined) => ToolPolicy;
+  /** Late-bound aggregate used only by Conductor callbacks after composition completes. */
+  readonly authorityCatalogue?: () => Catalogue;
 }
 
 /** The largest answer this build can hand back whole, as canonical JSON. */
@@ -253,7 +255,7 @@ const frozenAttachmentBound = (context: string): boolean => {
   } catch { return true; }
 };
 
-export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, toolPolicy = policyForToolRecipe }: LocalCatalogueOptions): Catalogue => {
+export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
@@ -598,7 +600,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           if (query.resourceKind !== undefined) canonicalQuery.resourceKind = query.resourceKind;
           if (query.sourceLabel !== undefined && query.sourceLabel.trim().length > 0) canonicalQuery.sourceLabel = query.sourceLabel;
           if (query.cursor !== undefined && query.cursor !== "") canonicalQuery.cursor = query.cursor;
-          return readCallback("search", canonicalQuery, () => owner.search(canonicalQuery));
+          return readCallback("search", canonicalQuery, () => (authorityCatalogue?.() ?? owner).search(canonicalQuery));
         },
         describe: async (input) => {
           const described = asRecord(input);
@@ -608,7 +610,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           if (address === undefined || !Number.isSafeInteger(revision)) throw new Error("describe needs an address and catalogueRevision");
           const catalogueRevision = Number(revision);
           const canonicalDescription = { address, catalogueRevision };
-          return readCallback("describe", canonicalDescription, () => owner.describe(address, catalogueRevision, request.attachmentId));
+          return readCallback("describe", canonicalDescription, () => (authorityCatalogue?.() ?? owner).describe(address, catalogueRevision, request.attachmentId));
         },
         invoke: async (input) => {
           const childOrdinal = nextOrdinal();
@@ -626,7 +628,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
             input: childInput,
           };
           conductorInvocationLineage.set(child, { parentInvocationId: invocationId, childOrdinal });
-          return owner.invoke(child, Math.max(1, deadline - Date.now()));
+          return (authorityCatalogue?.() ?? owner).invoke(child, Math.max(1, deadline - Date.now()));
         },
       });
       if (result.status === "continuation") {
@@ -695,7 +697,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       }
       const input = asRecord((() => { try { return JSON.parse(frozen.request_inline) as unknown; } catch { return undefined; } })());
       if (record?.schema !== "ResourceAddressV1" || input === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with unreadable frozen input");
-      return owner.invoke({ schema: "InvocationRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, address: record as unknown as ResourceAddressV1, catalogueRevision: frozen.catalogue_revision, input });
+      return (authorityCatalogue?.() ?? owner).invoke({ schema: "InvocationRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, address: record as unknown as ResourceAddressV1, catalogueRevision: frozen.catalogue_revision, input });
     },
     inspect: async (request: InvocationInspectRequestV1): Promise<InvocationInspectionV1> => {
       const continuations = listPendingInvocationApprovals(database).filter((item) => (request.invocationId === undefined || item.invocationId === request.invocationId) && (request.continuationId === undefined || item.continuationId === request.continuationId));

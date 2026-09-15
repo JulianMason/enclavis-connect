@@ -2,6 +2,7 @@ import { linkSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, 
 import { homedir } from "node:os";
 import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { dataDirectory } from "../persistence/owner-database.js";
+import { assertLocalFilesystem } from "../persistence/local-filesystem.js";
 
 export const ownershipMarkerName = ".connect-owner";
 export const ownershipMarker = "Enclavis Connect owned data directory v1\n";
@@ -73,6 +74,9 @@ const assertNarrowDataDirectory = (data = dataDirectory()): string => {
   return path;
 };
 
+/** Must run before mkdir or SQLite open, so a rejected remote mount is never mutated. */
+export const assertLocalDataDirectoryFilesystem = (data = dataDirectory()): void => assertLocalFilesystem(assertNarrowDataDirectory(data));
+
 export const inspectConnectDataDirectory = (): DataDirectoryOwnership => {
   const path = assertNarrowDataDirectory();
   if (!existsSync(path)) return "claimable";
@@ -95,6 +99,7 @@ const readMarker = (path: string): string => readFileSync(path, "utf8");
 
 export const ensureOwnedDataDirectory = (): void => {
   const path = assertNarrowDataDirectory();
+  assertLocalDataDirectoryFilesystem(path);
   if (existsSync(path) && !lstatSync(path).isDirectory()) throw new Error(`Connect data path is not a directory: ${path}`);
   mkdirSync(path, { recursive: true, mode: 0o700 });
   const state = inspectConnectDataDirectory();

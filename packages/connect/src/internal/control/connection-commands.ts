@@ -1,5 +1,5 @@
 import type { Connections } from "../../connections/index.js";
-import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicyV1, ModelRouteTargetV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
+import type { AuthorityIdV1, ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicyV1, ModelRouteTargetV1, OAuthAuthorizationParametersV1, ToolProtocolV1 } from "../../contracts/types.js";
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
@@ -78,12 +78,15 @@ const parseRoutePolicy = (value: unknown): ModelRoutePolicyV1 | undefined => {
  */
 export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | undefined => {
   if (!record(value)) return undefined;
+  const authorityId = value.authorityId === undefined ? undefined : value.authorityId === "local" || value.authorityId === "enclavis" ? value.authorityId : null;
+  if (authorityId === null) return undefined;
+  const authority: { readonly authorityId?: AuthorityIdV1 } = authorityId === undefined ? {} : { authorityId };
   switch (value.kind) {
     case "configure_model_route": {
       const targets = Array.isArray(value.targets) ? value.targets.flatMap((candidate) => { const target = parseRouteTarget(candidate); return target === undefined ? [] : [target]; }) : [];
       const policy = parseRoutePolicy(value.policy);
       if ((value.routeId !== undefined && !text(value.routeId)) || !text(value.label) || !text(value.modelId) || targets.length === 0 || policy === undefined) return undefined;
-      return { kind: "configure_model_route", ...(value.routeId === undefined ? {} : { routeId: value.routeId }), label: value.label, modelId: value.modelId, targets, policy };
+      return { kind: "configure_model_route", ...authority, ...(value.routeId === undefined ? {} : { routeId: value.routeId }), label: value.label, modelId: value.modelId, targets, policy };
     }
     case "add_model": {
       const credential = parseConnectionCredential(value.credential);
@@ -95,7 +98,7 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
       const base = value.label === undefined
         ? { kind: "add_model" as const, provider: value.provider, endpoint: value.endpoint, credential }
         : { kind: "add_model" as const, provider: value.provider, endpoint: value.endpoint, label: value.label, credential };
-      return { ...base, ...(value.modelKey === undefined ? {} : { modelKey: value.modelKey }), ...(wireProfile === undefined ? {} : { wireProfile }) };
+      return { ...base, ...authority, ...(value.modelKey === undefined ? {} : { modelKey: value.modelKey }), ...(wireProfile === undefined ? {} : { wireProfile }) };
     }
     case "add_tool_source": {
       const credential = parseConnectionCredential(value.credential);
@@ -106,22 +109,22 @@ export const parseConnectionCommand = (value: unknown): ConnectionCommandV1 | un
       if (value.label !== undefined && !text(value.label)) return undefined;
       const protocol = value.protocol as ToolProtocolV1;
       return value.label === undefined
-        ? { kind: "add_tool_source", protocol, source: value.source, credential }
-        : { kind: "add_tool_source", protocol, source: value.source, label: value.label, credential };
+        ? { kind: "add_tool_source", ...authority, protocol, source: value.source, credential }
+        : { kind: "add_tool_source", ...authority, protocol, source: value.source, label: value.label, credential };
     }
     case "add_agentcard": {
       const credential = parseConnectionCredential(value.credential);
       if (credential?.kind !== "agentcard_user_token") return undefined;
       if (value.label !== undefined && !text(value.label)) return undefined;
-      return value.label === undefined ? { kind: "add_agentcard", credential } : { kind: "add_agentcard", label: value.label, credential };
+      return value.label === undefined ? { kind: "add_agentcard", ...authority, credential } : { kind: "add_agentcard", ...authority, label: value.label, credential };
     }
     case "select_model":
-      return text(value.connectionId) && text(value.modelKey) ? { kind: "select_model", connectionId: value.connectionId, modelKey: value.modelKey } : undefined;
+      return text(value.connectionId) && text(value.modelKey) ? { kind: "select_model", ...authority, connectionId: value.connectionId, modelKey: value.modelKey } : undefined;
     case "reauthorize":
     case "enable":
     case "disable":
     case "disconnect":
-      return text(value.connectionId) ? { kind: value.kind, connectionId: value.connectionId } : undefined;
+      return text(value.connectionId) ? { kind: value.kind, ...authority, connectionId: value.connectionId } : undefined;
     default:
       return undefined;
   }

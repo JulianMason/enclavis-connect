@@ -93,6 +93,9 @@ export type {
   WorkbenchSnapshotV1,
   WorkbenchUpdatePlanV1,
   WorkbenchUpdateResultV1,
+  EnclavisAccountSnapshotV1,
+  EnclavisAccountStateV1,
+  EnclavisSignInChallengeV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
 export { createApprovalResume, createOwnerConfirmation, validateApprovalResume, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";

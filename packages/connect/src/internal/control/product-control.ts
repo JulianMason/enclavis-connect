@@ -2,7 +2,7 @@ import * as AjvModule from "ajv/dist/2020.js";
 import { createHash } from "node:crypto";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import { canonicalJson } from "../canonical-json.js";
-import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
+import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionQueryV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import type { ChannelBindingCommandV1 } from "../../channels/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
@@ -47,11 +47,12 @@ export const PRODUCT_CONTROL_QUERY_ACTIONS = {
   productState: "product_state.get",
   policyExplanation: "catalogue.explain_policy",
   catalogueSearch: "catalogue.search",
+  enclavisAccount: "enclavis.account",
 } as const;
 export type ProductControlQueryActionV1 = typeof PRODUCT_CONTROL_QUERY_ACTIONS[keyof typeof PRODUCT_CONTROL_QUERY_ACTIONS];
 export type ProductControlCatalogueSearchPageV1 = Awaited<ReturnType<Catalogue["search"]>>;
 export interface ProductControlQuery {
-  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.connections): Promise<ConnectionSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.connections, input?: ConnectionQueryV1): Promise<ConnectionSnapshotV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels | typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools): Promise<ProductControlCatalogueSearchPageV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.agents): Promise<AgentSnapshotV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.packages): Promise<PackageSnapshotV1>;
@@ -61,18 +62,19 @@ export interface ProductControlQuery {
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, input: PolicyExplanationQueryV1): Promise<PolicyExplanationV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueSearch, input: CatalogueSearchQueryV1): Promise<ProductControlCatalogueSearchPageV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount): Promise<EnclavisAccountSnapshotV1>;
 }
-export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; channels: ChannelDelivery; productState: ProductState }>;
+export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; channels: ChannelDelivery; productState: ProductState; enclavisAccount: () => EnclavisAccountSnapshotV1 }>;
 export type ProductControlContinuationOwner = Pick<Catalogue, "inspect" | "resume" | "cancel" | "retry" | "search" | "explainPolicy">;
 type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
 type ProductStateClearV1 = { kind: "product_state_clear"; authority?: string; expectedGeneration?: number };
 type ProductStateWriteV1 = ProductStatePatchV1 | ProductStateClearV1;
-type InvocationResumeV1 = { readonly kind: "invocation_resume"; readonly invocationId: string; readonly continuationId: string; readonly decision: "approve" | "deny" };
+type InvocationResumeV1 = { readonly kind: "invocation_resume"; readonly authorityId?: "local" | "enclavis"; readonly invocationId: string; readonly continuationId: string; readonly decision: "approve" | "deny" };
 type InvocationInspectV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_inspect" };
 type InvocationCancelV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_cancel"; readonly invocationId: string; readonly continuationId: string };
 type InvocationRetryV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_retry"; readonly invocationId: string; readonly continuationId: string };
-type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string };
+type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string; readonly authorityId?: "local" | "enclavis"; readonly sha256?: string; readonly mediaType?: string; readonly size?: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] };
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type ProductStatusV1 = { readonly kind: "product_status" };
@@ -81,12 +83,16 @@ type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
+type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_sign_out" };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | EnclavisAccountActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.connections, version: 1, effect: "owner.query", owner: "Connections", legalOperations: ["query"], inputContract: "ConnectionSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount, version: 1, effect: "owner.query", owner: "EnclavisAuthorityAdapter", legalOperations: ["query"], inputContract: "EnclavisAccountQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft },
+  { actionId: "enclavis.sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-in" },
+  { actionId: "enclavis.sign_out", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignOutV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-out" },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueModelsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueToolsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "PolicyExplanationQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
@@ -134,7 +140,7 @@ const workbenchSnapshot = (herdr: HerdrHost): Promise<WorkbenchSnapshotV1> => he
 
 /** The sole Product Control read boundary for the projection's owner facts. */
 export const createProductControlQueryDispatcher = (parts: ProductControlQueryOwners): ProductControlQuery["query"] => {
-  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.connections): Promise<ConnectionSnapshotV1>;
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.connections, input?: ConnectionQueryV1): Promise<ConnectionSnapshotV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels | typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools): Promise<ProductControlCatalogueSearchPageV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.agents): Promise<AgentSnapshotV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.packages): Promise<PackageSnapshotV1>;
@@ -144,8 +150,10 @@ export const createProductControlQueryDispatcher = (parts: ProductControlQueryOw
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.productState): Promise<ProductStateSnapshotV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, input: PolicyExplanationQueryV1): Promise<PolicyExplanationV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueSearch, input: CatalogueSearchQueryV1): Promise<ProductControlCatalogueSearchPageV1>;
-  async function query(action: ProductControlQueryActionV1, input?: PolicyExplanationQueryV1 | CatalogueSearchQueryV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ChannelDeliverySnapshotV1 | ProductStateSnapshotV1 | PolicyExplanationV1> {
-    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.connections) return parts.connections.snapshot({ authorityId: "local" });
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount): Promise<EnclavisAccountSnapshotV1>;
+  async function query(action: ProductControlQueryActionV1, input?: PolicyExplanationQueryV1 | CatalogueSearchQueryV1 | ConnectionQueryV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ChannelDeliverySnapshotV1 | ProductStateSnapshotV1 | PolicyExplanationV1 | EnclavisAccountSnapshotV1> {
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.connections) return parts.connections.snapshot((input as ConnectionQueryV1 | undefined) ?? { authorityId: "local" });
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount) return parts.enclavisAccount();
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels) return parts.catalogue.search({ resourceKind: "model" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools) return parts.catalogue.search({ resourceKind: "tool" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.agents) return parts.agents.snapshot({});
@@ -187,8 +195,9 @@ const boundedId = (value: WireValue | undefined): value is string => isWireText(
 const invocationDigest = (value: WireValue | undefined): value is string => isWireText(value) && /^[0-9a-f]{64}$/.test(value);
 const inspectInvocation = (value: WireValue | undefined): InvocationInspectV1 | undefined => {
   const item = object(value);
-  if (item === undefined || !exact(item, ["invocationId", "continuationId"]) || (item.invocationId !== undefined && !invocationDigest(item.invocationId)) || (item.continuationId !== undefined && !invocationDigest(item.continuationId))) return undefined;
-  const base = { kind: "invocation_inspect" as const, schema: "InvocationInspectRequestV1" as const };
+  if (item === undefined || !exact(item, ["authorityId", "invocationId", "continuationId"]) || (item.authorityId !== undefined && item.authorityId !== "local" && item.authorityId !== "enclavis") || (item.invocationId !== undefined && !invocationDigest(item.invocationId)) || (item.continuationId !== undefined && !invocationDigest(item.continuationId))) return undefined;
+  const authorityId: "local" | "enclavis" | undefined = item.authorityId === "local" || item.authorityId === "enclavis" ? item.authorityId : undefined;
+  const base: InvocationInspectV1 = { kind: "invocation_inspect", schema: "InvocationInspectRequestV1", ...(authorityId === undefined ? {} : { authorityId }) };
   if (item.invocationId === undefined && item.continuationId === undefined) return base;
   if (item.invocationId === undefined) return { ...base, continuationId: item.continuationId };
   if (item.continuationId === undefined) return { ...base, invocationId: item.invocationId };
@@ -196,8 +205,8 @@ const inspectInvocation = (value: WireValue | undefined): InvocationInspectV1 | 
 };
 const targetInvocation = (value: WireValue | undefined, kind: "invocation_cancel" | "invocation_retry"): InvocationCancelV1 | InvocationRetryV1 | undefined => {
   const item = object(value);
-  return item !== undefined && exact(item, ["invocationId", "continuationId"]) && invocationDigest(item.invocationId) && invocationDigest(item.continuationId)
-    ? { kind, schema: "InvocationInspectRequestV1", invocationId: item.invocationId, continuationId: item.continuationId }
+  return item !== undefined && exact(item, ["authorityId", "invocationId", "continuationId"]) && (item.authorityId === undefined || item.authorityId === "local" || item.authorityId === "enclavis") && invocationDigest(item.invocationId) && invocationDigest(item.continuationId)
+    ? { kind, schema: "InvocationInspectRequestV1", ...(item.authorityId === undefined ? {} : { authorityId: item.authorityId }), invocationId: item.invocationId, continuationId: item.continuationId }
     : undefined;
 };
 const confirmation = (value: WireValue | undefined): OwnerConfirmationV1 | undefined => {
@@ -223,6 +232,9 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     const query = parseCatalogueSearchQuery(value);
     return query === undefined ? undefined : { kind: "catalogue_search", query };
   }
+  if (id === PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_account_snapshot" };
+  if (id === "enclavis.sign_in" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_sign_in" };
+  if (id === "enclavis.sign_out" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_sign_out" };
   if (id === "packages.sources" && operation === "query") { const query = parsePackageSourceSearch(value); return query === undefined ? undefined : { kind: "package_source_search", query }; }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.productState) { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
   if (id === "product_state.patch" || id === "product_state.clear") {
@@ -242,10 +254,14 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "packages.recipe") { const parsed = parsePackageRecipeReference(JSON.stringify(value)); if (parsed === undefined) return undefined; return { kind: "package_recipe", packageId: parsed.reference.packageId, revision: parsed.reference.revision, contributionId: parsed.reference.contributionId, credential: parsed.credential }; }
   const item = object(value); if (item === undefined) return undefined;
   if (id === "invocations.inspect" && operation === "inspect") return inspectInvocation(value);
-  if (id === "invocations.resume" && operation === "resume" && exact(item, ["invocationId", "continuationId", "decision"]) && invocationDigest(item.invocationId) && invocationDigest(item.continuationId) && (item.decision === "approve" || item.decision === "deny")) return { kind: "invocation_resume", invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision };
+  if (id === "invocations.resume" && operation === "resume" && exact(item, ["authorityId", "invocationId", "continuationId", "decision"]) && (item.authorityId === undefined || item.authorityId === "local" || item.authorityId === "enclavis") && invocationDigest(item.invocationId) && invocationDigest(item.continuationId) && (item.decision === "approve" || item.decision === "deny")) return { kind: "invocation_resume", ...(item.authorityId === undefined ? {} : { authorityId: item.authorityId }), invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision };
   if (id === "invocations.cancel" && operation === "cancel") return targetInvocation(value, "invocation_cancel");
   if (id === "invocations.retry" && operation === "retry") return targetInvocation(value, "invocation_retry");
-  if (id === "mcp_apps.open" && operation === "present" && exact(item, ["artifactId"]) && boundedId(item.artifactId)) return { kind: "mcp_app_open", artifactId: item.artifactId };
+  if (id === "mcp_apps.open" && operation === "present" && exact(item, ["artifactId", "authorityId", "sha256", "mediaType", "size", "mcpApp", "declaredArtifactIds"]) && boundedId(item.artifactId)) {
+    if (item.authorityId === undefined || item.authorityId === "local") return { kind: "mcp_app_open", artifactId: item.artifactId, ...(item.authorityId === undefined ? {} : { authorityId: "local" }) };
+    if (item.authorityId !== "enclavis" || !isWireText(item.sha256) || !/^[a-f0-9]{64}$/.test(item.sha256) || !isWireText(item.mediaType) || !Number.isSafeInteger(item.size) || Number(item.size) < 1 || Number(item.size) > 512 * 1024 || item.mcpApp !== true || !Array.isArray(item.declaredArtifactIds) || !item.declaredArtifactIds.every((value) => boundedId(value))) return undefined;
+    return { kind: "mcp_app_open", artifactId: item.artifactId, authorityId: "enclavis", sha256: item.sha256, mediaType: item.mediaType, size: Number(item.size), mcpApp: true, declaredArtifactIds: item.declaredArtifactIds as string[] };
+  }
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
@@ -269,7 +285,7 @@ const validateAction = async (descriptor: ProductControlDescriptorV1, typed: Pro
 export const dispatchProductControl = async (raw: WireObject, execute: (path: string, body: string) => Promise<CommandResponse | undefined>, productState?: ProductState, available: (owner: string) => boolean = (owner) => owner === "ProductState" ? productState !== undefined : true, validateOwner?: ProductControlOwnerValidationV1, continuation?: ProductControlContinuationOwner, presentation?: (action: SurfacePresentationActionV1, caller: SurfaceCallerV1) => Promise<SurfacePresentationResultV1>, caller: SurfaceCallerV1 = { kind: "local-control" }): Promise<CommandResponse> => {
   const parsed = wire(raw); if (parsed === undefined) return error(400, "invalid_control_envelope");
   const operation = controlOperation(parsed.operation); if (operation === undefined) return error(400, "invalid_control_envelope");
-  if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: connectProductControlCompatibilityV1.contract, contractDigest: connectProductControlCompatibilityV1.contractDigest, releaseId: connectProductControlCompatibilityV1.releaseId, capabilities: connectProductControlCompatibilityV1.capabilities, descriptors: descriptors.filter((item) => !item.internal && available(item.owner)) }) };
+  if (operation === "discover") return { status: 200, body: JSON.stringify({ schema: "ProductControlDiscoveryV1", contract: connectProductControlCompatibilityV1.contract, contractDigest: connectProductControlCompatibilityV1.contractDigest, releaseId: connectProductControlCompatibilityV1.releaseId, capabilities: connectProductControlCompatibilityV1.capabilities.filter((capability) => capability !== "c4.remote-authority" || available("EnclavisAuthorityAdapter")), descriptors: descriptors.filter((item) => !item.internal && available(item.owner)) }) };
   if (!isWireText(parsed.actionId)) return error(400, "unknown_action");
   const descriptor = descriptors.find((item) => item.actionId === parsed.actionId); if (descriptor === undefined) return error(404, "unknown_action");
   if (!available(descriptor.owner)) return error(503, "owner_unavailable");
@@ -315,23 +331,26 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   }
   if (typed.kind === "invocation_inspect") {
     if (continuation === undefined) return error(503, "catalogue_unavailable");
-    const result = await continuation.inspect({ schema: typed.schema, invocationId: typed.invocationId, continuationId: typed.continuationId });
+    const result = await continuation.inspect({ schema: typed.schema, ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId });
     return { status: 200, body: JSON.stringify(result) };
   }
   if (typed.kind === "invocation_resume") {
     if (continuation === undefined) return error(503, "catalogue_unavailable");
-    const result = await continuation.resume({ schema: "ResumeRequestV1", invocationId: typed.invocationId, continuationId: typed.continuationId, completion: createApprovalResume({ invocationId: typed.invocationId, continuationId: typed.continuationId, decision: typed.decision }) });
+    const result = await continuation.resume({ schema: "ResumeRequestV1", ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId, completion: createApprovalResume({ invocationId: typed.invocationId, continuationId: typed.continuationId, decision: typed.decision }) });
     return { status: 200, body: JSON.stringify(result) };
   }
   if (typed.kind === "invocation_cancel" || typed.kind === "invocation_retry") {
     if (continuation === undefined) return error(503, "catalogue_unavailable");
     const result = typed.kind === "invocation_cancel"
-      ? await continuation.cancel({ schema: typed.schema, invocationId: typed.invocationId, continuationId: typed.continuationId })
-      : await continuation.retry({ schema: typed.schema, invocationId: typed.invocationId, continuationId: typed.continuationId });
+      ? await continuation.cancel({ schema: typed.schema, ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId })
+      : await continuation.retry({ schema: typed.schema, ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId });
     return { status: 200, body: JSON.stringify(result) };
   }
   if (typed.kind === "package_recipe") return (await execute("/package-recipes/prepare", JSON.stringify({ packageId: typed.packageId, revision: typed.revision, contributionId: typed.contributionId, credential: typed.credential }))) ?? error(404, "not_found");
-  if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify({ artifactId: typed.artifactId }))) ?? error(404, "not_found");
+  if (typed.kind === "enclavis_account_snapshot") return (await execute("/enclavis/account", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "enclavis_sign_in") return (await execute("/enclavis/sign-in", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "enclavis_sign_out") return (await execute("/enclavis/sign-out", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify(Object.fromEntries(Object.entries(typed).filter(([key]) => key !== "kind"))))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
   if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
