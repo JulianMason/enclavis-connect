@@ -19,7 +19,7 @@ import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./ar
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
+import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelConversionFailure, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { chatCompletionToSse, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
@@ -59,6 +59,23 @@ const openCodeSessionHeaders = (connection: ModelConnectionRow, request: Incomin
     ?? requestHeader(request, "x-session-affinity")
     ?? `enclavis-connect-${invocationId}`;
   return { "x-opencode-session": session };
+};
+
+const codexFailureStatus = (failure: ModelConversionFailure | undefined): number => {
+  const code = failure?.code?.toLowerCase();
+  const type = failure?.type.toLowerCase();
+  if (code === "rate_limit_exceeded" || code === "insufficient_quota" || type === "rate_limit_error") return 429;
+  if (code === "authentication_error" || code === "invalid_api_key" || type === "authentication_error") return 401;
+  if (code === "permission_denied" || type === "permission_error") return 403;
+  if (code === "invalid_request_error" || type === "invalid_request_error") return 400;
+  if (code === "server_error" || code === "overloaded_error" || type === "server_error" || type === "overloaded_error") return 503;
+  return 502;
+};
+
+const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConversionFailure | undefined): ProviderNoEffectEvidenceV1 | undefined => {
+  const code = failure?.code;
+  if (connection.subscriptionProfile !== "codex_subscription" || connection.endpoint !== "https://chatgpt.com/backend-api/codex" || code === undefined || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
+  return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
 };
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, modelDelivery, artifacts, witness, addressFile, isAgentCurrent }: ModelEndpointOptions): Promise<ModelEndpoint> => {
@@ -697,6 +714,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const halt = (): void => { if (!response.writableEnded) stop.abort(); };
         response.once("close", halt);
         if (!counted) {
+          let observedCodexFailure: ModelConversionFailure | undefined;
           const idempotencyKeyHeader = request.headers["idempotency-key"];
           const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
           const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
@@ -782,9 +800,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                     // The converter's bounded error is a controlled response,
                     // not a successful model output. End this buffered call
                     // before Catalogue's output observer or canary sees it.
-                    response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-                    response.end(body);
-                    return { outcome: "provider_rejected", status: answer.status, providerRequestId: answerProviderRequestId, usage: answerUsage };
+                    observedCodexFailure = conversion.failure;
+                    const status = codexFailureStatus(conversion.failure);
+                    return { outcome: "provider_rejected", status, retryAfterMs: answerRetryAfterMs ?? conversion.failure?.retryAfterMs, noEffectEvidence: codexFailureEvidence(targetConnection, conversion.failure), providerRequestId: answerProviderRequestId, usage: answerUsage };
                   }
                   response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
                   output.emit(bytes, () => response.write(bytes));
@@ -841,7 +859,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             const settled = currentModelAttempt(database, outcome.invocationId);
             const status = settled?.providerStatus ?? 503;
             const retry = settled?.providerRetryAfterMs;
-            const body = JSON.stringify(failure(outcome.message, outcome.reason));
+            const observed = observedCodexFailure;
+            const body = JSON.stringify(observed === undefined ? failure(outcome.message, outcome.reason) : { error: { message: observed.message, type: observed.type, ...(observed.code === undefined ? {} : { code: observed.code }), ...(retry === undefined ? {} : { retry_after_ms: retry }) } });
             if (retry === undefined) response.writeHead(status, { ...headers, "content-length": Buffer.byteLength(body) });
             else response.writeHead(status, { ...headers, "retry-after": String(Math.ceil(retry / 1000)), "content-length": Buffer.byteLength(body) });
             response.end(body);

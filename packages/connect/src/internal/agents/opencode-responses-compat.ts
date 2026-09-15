@@ -373,13 +373,49 @@ export interface ModelConversionState {
   done: boolean;
   succeeded: boolean;
   failed: boolean;
+  failure?: ModelConversionFailure;
 }
+
+export interface ModelConversionFailure {
+  readonly type: string;
+  readonly code?: string;
+  readonly message: string;
+  readonly retryAfterMs?: number;
+}
+
+const boundedProviderText = (value: WireValue | undefined, maximum: number): string | undefined => {
+  if (!isWireText(value)) return undefined;
+  const sanitized = value.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();
+  return sanitized.length === 0 ? undefined : sanitized.slice(0, maximum);
+};
+
+const responseFailure = (events: readonly ResponseEvent[]): ModelConversionFailure | undefined => {
+  for (const event of [...events].reverse()) {
+    if (event.name !== "response.failed" && event.name !== "response.error" && event.name !== "error" && event.payload?.type !== "error") continue;
+    const response = isWireObject(event.payload?.response) ? event.payload.response : undefined;
+    const nested = isWireObject(response?.error) ? response.error : isWireObject(event.payload?.error) ? event.payload.error : event.payload;
+    if (!isWireObject(nested)) continue;
+    const message = boundedProviderText(nested.message, 512) ?? "the model returned an error";
+    const type = boundedProviderText(nested.type, 64) ?? "upstream_invalid";
+    const code = boundedProviderText(nested.code, 64);
+    const retryAfterMsValue = nested.retry_after_ms;
+    const retryAfterSecondsValue = nested.retry_after;
+    const retryAfterMs = isWireNumber(retryAfterMsValue) && Number.isSafeInteger(retryAfterMsValue) && retryAfterMsValue > 0 && retryAfterMsValue <= 3_600_000
+      ? retryAfterMsValue
+      : isWireNumber(retryAfterSecondsValue) && Number.isFinite(retryAfterSecondsValue) && retryAfterSecondsValue > 0 && retryAfterSecondsValue <= 3_600
+        ? Math.ceil(retryAfterSecondsValue * 1_000)
+        : undefined;
+    return { type, ...(code === undefined ? {} : { code }), message, ...(retryAfterMs === undefined ? {} : { retryAfterMs }) };
+  }
+  return undefined;
+};
 
 export const responsesToChatCompletions = (body: string, asked: WireObject, state?: ModelConversionState): string => {
   const events = responseEvents(body);
-  const failed = events.some((source) => source.name === "error" || source.name === "response.failed");
+  const providerFailure = responseFailure(events);
+  const failed = providerFailure !== undefined;
   const terminal = events.some((source) => source.terminal);
-  if (state !== undefined) { state.done = terminal; state.succeeded = false; state.failed = failed || !terminal; }
+  if (state !== undefined) { state.done = terminal; state.succeeded = false; state.failed = failed || !terminal; state.failure = providerFailure; }
   const responseFromEvent = (event: ResponseEvent | undefined): WireObject | undefined => event === undefined || !isWireObject(event.payload?.response) ? undefined : event.payload.response;
   const completed = [...events].reverse().map(responseFromEvent).find((value): value is WireObject => value !== undefined);
   const created = events.find((event) => isWireObject(event.payload?.response));
@@ -430,8 +466,8 @@ export const responsesToChatCompletions = (body: string, asked: WireObject, stat
   const finish: WireObject = { id, object: "chat.completion.chunk", created: createdAt, model, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] };
   if (usage !== undefined) finish.usage = usage;
   output += event(finish);
-  if (failed || !terminal) return event({ error: { message: failed ? "the model returned an error" : "the model stream ended early", type: "upstream_invalid" } });
-  if (state !== undefined) { state.succeeded = true; state.failed = false; }
+  if (failed || !terminal) return event({ error: providerFailure === undefined ? { message: "the model stream ended early", type: "upstream_invalid" } : { message: providerFailure.message, type: providerFailure.type, ...(providerFailure.code === undefined ? {} : { code: providerFailure.code }), ...(providerFailure.retryAfterMs === undefined ? {} : { retry_after_ms: providerFailure.retryAfterMs }) } });
+  if (state !== undefined) { state.succeeded = true; state.failed = false; state.failure = undefined; }
   return output + "data: [DONE]\n\n";
 };
 
