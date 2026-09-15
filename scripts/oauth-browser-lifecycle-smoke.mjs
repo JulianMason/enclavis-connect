@@ -880,10 +880,13 @@ const holdC3hState = async () => {
     } finally { database.close(); }
   }
   const restartedTicket = JSON.parse((await control("/v1/control/browser-ticket", "POST")).body);
-  liveStage = "public_ui_ready";
+  liveStage = "public_ui_restart_navigation";
   await navigateAndObserve(observer, `${restartedTicket.origin}/#ticket=${restartedTicket.ticket}`, ["One local connection point."], scope);
+  liveStage = "public_ui_restart_tool_panel";
   await selectPublicPanel(observer, { href: "#add-tool", expectedText: ["Connect a tool source"], scope });
+  liveStage = "public_ui_restart_tool_directory";
   await eventually(sourceDirectoryReady, "restarted public application did not finish initializing");
+  liveStage = "public_ui_restart_agents_panel";
   await selectPublicPanel(observer, { href: "#agents-panel", expectedText: ["Your agents"], scope });
   if (exerciseCodex) await attach("codex", "Codex");
   if (exerciseClaude) await attach("claude-code", "Claude Code");
