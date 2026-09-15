@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
+import { canonicalJson } from "../packages/connect/dist/internal/canonical-json.js";
 import { childSettlementBudget, settlementBudgetFromEnvironment, createLifecycleScope, requestText, runBounded, runOwnedCommand, spawnOwnedChild, terminateOwnedChild, settlementHealthy } from "./bounded-io.mjs";
 import { productStatus } from "./control-status.mjs";
 import { openC2RawEvidence } from "./c2-raw-evidence.mjs";
@@ -167,7 +168,8 @@ if (exerciseC3hHold && externalOAuth) throw new Error("C3H_LIVE_HOLD_STATE=1 doe
 if (exerciseC3hHold && (c3hHerdrPath === undefined || !isAbsolute(c3hHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute C3H_LIVE_HERDR_PATH");
 if (exerciseC3hHold && (c3hObservedHerdrPath === undefined || !isAbsolute(c3hObservedHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute ENCLAVIS_CONNECT_TEST_HERDR_PATH");
 if (exerciseC3hHold && (c3hLaunchLabel === undefined || !/^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(c3hLaunchLabel))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an isolated ENCLAVIS_CONNECT_LAUNCH_LABEL");
-if (exerciseC3hHold && (!Number.isSafeInteger(c3hBrowserPort) || c3hBrowserPort < 1 || c3hBrowserPort > 65_535 || process.env.ENCLAVIS_CONNECT_RUNTIME_BINDING === undefined)) throw new Error("C3H_LIVE_HOLD_STATE=1 requires one fixed ENCLAVIS_CONNECT_BROWSER_PORT and ENCLAVIS_CONNECT_RUNTIME_BINDING");
+if (exerciseC3hHold && (!Number.isSafeInteger(c3hBrowserPort) || c3hBrowserPort < 1 || c3hBrowserPort > 65_535)) throw new Error("C3H_LIVE_HOLD_STATE=1 requires one fixed ENCLAVIS_CONNECT_BROWSER_PORT");
+if (exerciseC3hHold && process.env.ENCLAVIS_CONNECT_RUNTIME_BINDING !== undefined) throw new Error("C3H_LIVE_HOLD_STATE=1 owns its runtime binding; unset ENCLAVIS_CONNECT_RUNTIME_BINDING");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (exercisePiConductor && !exercisePi) throw new Error("C3_LIVE_PI_CONDUCTOR=1 requires C2_LIVE_PI=1");
@@ -257,6 +259,63 @@ releaseBinding = (() => {
     return { ...(observedBinding ?? { daemon_path: redactedDaemonPath }), error: "daemon release binding failed" };
   }
 })();
+let c3hRuntimeBindingPath;
+if (exerciseC3hHold && releaseBinding.error === undefined) {
+  const buildIdentity = requireJsonObject(
+    readFileSync(join(dirname(daemonBinary), "runtime-build-identity.json"), "utf8"),
+    "packaged runtime build identity",
+  );
+  const executableDigest = textValue(buildIdentity.executable_digest);
+  if (
+    buildIdentity.schema !== "EnclavisBuildIdentityV1"
+    || buildIdentity.source_commit !== releaseBinding.source_commit
+    || executableDigest === undefined
+    || !/^[0-9a-f]{64}$/.test(executableDigest)
+  ) throw new Error("packaged runtime build identity does not match the admitted release");
+  const publicEntrypoints = [
+    { kind: "http", value: `http://127.0.0.1:${c3hBrowserPort}` },
+    { kind: "product_control", value: socket },
+  ];
+  const launchConfig = {
+    schema: "EnclavisRuntimeLaunchConfigV1",
+    repo_path: root,
+    commit: releaseBinding.source_commit,
+    executable_digest: executableDigest,
+    executable_sha256: releaseBinding.daemon_sha256,
+    browser_port: c3hBrowserPort,
+    control_socket: socket,
+    public_entrypoints: publicEntrypoints,
+  };
+  const encodedLaunchConfig = canonicalJson(launchConfig);
+  if (encodedLaunchConfig === undefined) throw new Error("isolated C3H runtime launch configuration is not canonicalizable");
+  const runtimeBinding = {
+    schema: "EnclavisRuntimeBindingV1",
+    repo_path: launchConfig.repo_path,
+    commit: launchConfig.commit,
+    executable_digest: launchConfig.executable_digest,
+    executable_sha256: launchConfig.executable_sha256,
+    browser_port: launchConfig.browser_port,
+    control_socket: launchConfig.control_socket,
+    public_entrypoints: launchConfig.public_entrypoints,
+    launch_config_digest: createHash("sha256").update(encodedLaunchConfig).digest("hex"),
+  };
+  c3hRuntimeBindingPath = join(staging, "runtime-binding.json");
+  writeFileSync(c3hRuntimeBindingPath, `${JSON.stringify(runtimeBinding)}\n`, { mode: 0o600, flag: "wx" });
+  evidence?.record({
+    leg: "runtime_binding",
+    source: "system",
+    command: "generate isolated C3H runtime binding",
+    stdout: {
+      schema: runtimeBinding.schema,
+      commit: runtimeBinding.commit,
+      executable_digest: runtimeBinding.executable_digest,
+      executable_sha256: runtimeBinding.executable_sha256,
+      browser_port: runtimeBinding.browser_port,
+      control_socket: "[isolated]/connectd.sock",
+      launch_config_digest: runtimeBinding.launch_config_digest,
+    },
+  });
+}
 liveStage = "runtime_binding";
 const stableDiagnostic = () => "DETAILS_REDACTED";
 const boundedCollector = (limit) => {
@@ -366,7 +425,7 @@ const resumeProvider = async () => {
 };
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 const daemonError = boundedCollector(16 * 1024);
-const daemonEnvironment = () => ({ ...process.env, ...(exerciseC3hHold ? { ENCLAVIS_CONNECT_TEST_HERDR_HOME: c3hHome, OPENCODE_CONFIG_DIR: opencodeConfigDir, XDG_CONFIG_HOME: opencodeXdgConfigHome, XDG_DATA_HOME: opencodeXdgDataHome, XDG_STATE_HOME: opencodeXdgStateHome, OPENCODE_TEST_HOME: opencodeTestHome, HERDR_SOCKET_PATH: herdrSocketPath } : {}), ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: exerciseC3hHold ? opencodeConfigPath : join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") });
+const daemonEnvironment = () => ({ ...process.env, ...(exerciseC3hHold ? { ENCLAVIS_CONNECT_TEST_HERDR_HOME: c3hHome, OPENCODE_CONFIG_DIR: opencodeConfigDir, XDG_CONFIG_HOME: opencodeXdgConfigHome, XDG_DATA_HOME: opencodeXdgDataHome, XDG_STATE_HOME: opencodeXdgStateHome, OPENCODE_TEST_HOME: opencodeTestHome, HERDR_SOCKET_PATH: herdrSocketPath, ENCLAVIS_CONNECT_RUNTIME_BINDING: c3hRuntimeBindingPath } : {}), ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: exerciseC3hHold ? opencodeConfigPath : join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") });
 if (exerciseC3hHold) scope.register("isolated Connect lifecycle", async () => {
   await runOwnedCommand(daemonBinary, ["lifecycle", "uninstall", "--preserve"], { cwd: staging, env: daemonEnvironment(), stdio: ["ignore", "pipe", "pipe"], timeoutMs: 20_000, gracefulMs: 1_000, hardMs: 2_000, label: "isolated Connect lifecycle uninstall" });
   try {
@@ -485,6 +544,7 @@ const holdC3hState = async () => {
     xdg_state_home: opencodeXdgStateHome,
     herdr_path: c3hHerdrPath,
     herdr_socket_path: herdrSocketPath,
+    runtime_binding_path: c3hRuntimeBindingPath,
     attachment_generation: attachmentGeneration,
     release_marker_path: releaseMarkerPath,
     release_deadline: new Date(releaseDeadlineMs).toISOString(),
