@@ -143,6 +143,7 @@ export const createLifecycleScope = (options, legacyDeadlineMs, legacyOptions = 
   const suppliedBudget = config.settlementBudget ?? config.budget;
   const deadlineMs = positiveInteger(Number(suppliedBudget?.workDeadlineMs ?? config.workDeadlineMs ?? config.deadlineMs), `${label} absolute work deadline`);
   if (deadlineMs <= Date.now()) throw new RangeError(`${label} absolute work deadline has expired`);
+  const durationMs = deadlineMs - Date.now();
   const cleanupMs = positiveInteger(Number(suppliedBudget?.cleanupMs ?? config.cleanupMs ?? 5_000), `${label} cleanup allowance`);
   const scopeBudget = suppliedBudget === undefined
     ? createSettlementBudget({
@@ -168,7 +169,7 @@ export const createLifecycleScope = (options, legacyDeadlineMs, legacyOptions = 
   const remainingMs = () => Math.max(0, deadlineMs - Date.now());
   const throwIfCancelled = () => {
     if (controller.signal.aborted) throw abortError(label, controller.signal.reason);
-    if (remainingMs() <= 0) throw new BoundedOperationError(label, deadlineMs);
+    if (remainingMs() <= 0) throw new BoundedOperationError(label, durationMs);
   };
   const disposeEntry = (entry, reason, cleanupDeadline = terminalDeadlineMs) => {
     if (!entry.active) return entry.settled;
@@ -304,7 +305,7 @@ export const createLifecycleScope = (options, legacyDeadlineMs, legacyOptions = 
       process.on(name, handler);
     }
   };
-  deadlineTimer = setTimeout(() => { void cancel(new BoundedOperationError(label, deadlineMs)); }, remainingMs());
+  deadlineTimer = setTimeout(() => { void cancel(new BoundedOperationError(label, durationMs)); }, remainingMs());
   deadlineTimer.unref?.();
   if (config.handleSignals !== false) installSignals();
   return {

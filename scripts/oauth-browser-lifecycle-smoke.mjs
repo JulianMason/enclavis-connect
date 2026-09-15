@@ -16,7 +16,7 @@ import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 import { observeMicrosoftGraphRefresh } from "./oauth-refresh-probe-diagnostic.mjs";
 const main = async () => {
 const cleanupMs = Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000);
-const scopeBudget = settlementBudgetFromEnvironment(process.env, { label: "OAuth browser lifecycle", fallbackMs: process.env.C2_LIVE_EXTERNAL_OAUTH === "1" ? 130 * 60 * 1_000 : 45 * 60 * 1_000, cleanupMs });
+const scopeBudget = settlementBudgetFromEnvironment(process.env, { label: "OAuth browser lifecycle", fallbackMs: process.env.C2_LIVE_EXTERNAL_OAUTH === "1" || process.env.C3H_LIVE_HOLD_STATE === "1" ? 130 * 60 * 1_000 : 45 * 60 * 1_000, cleanupMs });
 const scope = createLifecycleScope({ label: "OAuth browser lifecycle", settlementBudget: scopeBudget }); let observer;
 let daemon;
 let provider;
@@ -477,12 +477,13 @@ const holdC3hState = async () => {
   await new Promise((resolve, reject) => {
     let watcher;
     let finished = false;
-    const onAbort = () => finish();
+    const onAbort = () => fail(scope.signal.reason ?? new Error("C3H hold state was cancelled"));
     const finish = (error) => { if (finished) return; finished = true; watcher?.close(); scope.signal.removeEventListener("abort", onAbort); error === undefined ? resolve() : reject(error); };
     watcher = watch(dirname(releaseMarkerPath), () => { if (existsSync(releaseMarkerPath)) finish(); });
     watcher.on("error", finish);
     scope.signal.addEventListener("abort", onAbort, { once: true });
-    if (scope.signal.aborted || existsSync(releaseMarkerPath)) finish();
+    if (scope.signal.aborted) onAbort();
+    else if (existsSync(releaseMarkerPath)) finish();
   });
 };
   if (releaseBinding.error !== undefined) {
