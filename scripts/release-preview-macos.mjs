@@ -9,12 +9,14 @@ import { currentResourceProfilePath } from "./resource-profile.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const packageManifest = JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8"));
+const sdkPackageManifest = JSON.parse(readFileSync(join(root, "packages/connect-sdk/package.json"), "utf8"));
 const version = packageManifest.version;
 const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app");
 const appSidecar = join(app, "Contents/MacOS/connectd");
 const dmg = join(root, `apps/desktop/src-tauri/target/release/bundle/dmg/Enclavis Connect_${version}_aarch64.dmg`);
 const artifacts = join(root, "artifacts");
 const npm = join(artifacts, `enclavis-connect-${version}.tgz`);
+const sdk = join(artifacts, `enclavis-connect-sdk-${sdkPackageManifest.version}.tgz`);
 const checksums = join(artifacts, "checksums-sha256.txt");
 const provenance = join(artifacts, "release-provenance.json");
 const canonicalSidecar = join(artifacts, "connectd-macos-arm64");
@@ -59,6 +61,7 @@ const verifyFreshInstall = () => {
 };
 const assertReleaseSourceContract = () => {
   const expectedVersion = version;
+  if (sdkPackageManifest.version !== expectedVersion) throw new Error("Connect and SDK release versions must match");
   const versionAuthorities = [
     join(root, "package.json"),
     join(root, "packages/connect/package.json"),
@@ -77,7 +80,7 @@ const assertReleaseSourceContract = () => {
   }
   if (packageManifest.publishConfig.access !== "public") throw new Error("npm package publishConfig must allow public publication");
 };
-const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, conductor_runtime_sha256: inventory.conductor_runtime_sha256, conductor_manifest_sha256: inventory.conductor_manifest_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
+const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, sdk_package: inventory.sdk_package, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, conductor_runtime_sha256: inventory.conductor_runtime_sha256, conductor_manifest_sha256: inventory.conductor_manifest_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 const prepareProductionConfig = () => {
   const required = ["ENCLAVIS_DEVELOPER_IDENTITY", "ENCLAVIS_NOTARY_PROFILE", "ENCLAVIS_UPDATER_PRIVATE_KEY", "ENCLAVIS_UPDATER_PUBLIC_KEY", "ENCLAVIS_UPDATER_ENDPOINT"];
   const missing = required.filter((name) => !process.env[name]);
@@ -96,6 +99,7 @@ if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !
 assertReleaseSourceContract();
 assertCleanTrackedTree(root, "before generation");
 rmSync(npm, { force: true });
+rmSync(sdk, { force: true });
 for (const stalePreviewArtifact of [checksums, provenance, join(artifacts, "preview-release-status.json"), join(artifacts, "release-inventory.json")]) rmSync(stalePreviewArtifact, { force: true });
 if (production) rmSync(join(artifacts, "c5-release-inventory.json"), { force: true });
 mkdirSync(artifacts, { recursive: true });
@@ -103,6 +107,8 @@ run("pnpm", ["run", "generate:artifacts"]);
 assertCleanTrackedTree(root, "after generation");
 run("pnpm", ["run", "package:daemon"]);
 assertCleanTrackedTree(root, "after daemon compilation");
+run("pnpm", ["--filter", "@enclavis/connect-sdk", "pack", "--pack-destination", "artifacts"]);
+if (!existsSync(sdk)) throw new Error("SDK preview tarball was not produced from the current release source");
 const packagedBuildIdentity = JSON.parse(readFileSync(canonicalBuildIdentity, "utf8"));
 if (packagedBuildIdentity.schema !== "EnclavisBuildIdentityV1" || !/^[0-9a-f]{40}$/.test(packagedBuildIdentity.source_commit ?? "") || !/^[0-9a-f]{64}$/.test(packagedBuildIdentity.executable_digest ?? "")) throw new Error("packaged runtime build identity is incomplete");
 run("pnpm", ["--filter", "@enclavis/desktop", "build"]);
@@ -146,6 +152,7 @@ const inventory = {
     { name: "Enclavis Connect macOS arm64 DMG", relative_path: `artifacts/${previewDmg.split("/").at(-1)}`, sha256: fileHash(previewDmg) },
     { name: "enclavis-connect npm tarball", relative_path: `artifacts/${npm.split("/").at(-1)}`, sha256: fileHash(npm) },
   ],
+  sdk_package: { name: "@enclavis/connect-sdk npm tarball", relative_path: `artifacts/${sdk.split("/").at(-1)}`, sha256: fileHash(sdk), bytes: fileSize(sdk) },
    app_executable_sha256: fileHash(join(app, "Contents/MacOS/enclavis-connect-desktop")),
   daemon_sidecar_sha256: fileHash(appSidecar),
   conductor_runtime_sha256: fileHash(canonicalConductorRuntime),
@@ -164,9 +171,9 @@ const inventory = {
 inventory.artifact_set_sha256 = digestInventory(inventory);
 writeFileSync(join(artifacts, "release-inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`);
 const distribution = production ? "Apple-signed publication" : "unsigned/ad-hoc web download";
-writeFileSync(join(artifacts, "preview-release-status.json"), `${JSON.stringify({ schema: "PreviewReleaseStatusV1", status: inventory.release_status, distribution, signing: inventory.signing, notarization: inventory.notarization, app_sha256: fileHash(app), dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, artifact_set_sha256: inventory.artifact_set_sha256 }, null, 2)}\n`);
-writeFileSync(checksums, `${fileHash(previewDmg)}  ${previewDmg.split("/").at(-1)}\n${fileHash(npm)}  ${npm.split("/").at(-1)}\n`);
-writeFileSync(provenance, `${JSON.stringify({ schema: "ConnectReleaseProvenanceV1", release_line: version, source_commit: sourceCommit, distribution, signing: inventory.signing, notarization: inventory.notarization, artifacts: { dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm) }, checksums_sha256: fileHash(checksums), source_provenance_sha256: fileHash(join(root, "docs/source/provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), generated_by: "scripts/release-preview-macos.mjs" }, null, 2)}\n`);
+writeFileSync(join(artifacts, "preview-release-status.json"), `${JSON.stringify({ schema: "PreviewReleaseStatusV1", status: inventory.release_status, distribution, signing: inventory.signing, notarization: inventory.notarization, app_sha256: fileHash(app), dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), sdk_sha256: fileHash(sdk), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, artifact_set_sha256: inventory.artifact_set_sha256 }, null, 2)}\n`);
+writeFileSync(checksums, `${fileHash(previewDmg)}  ${previewDmg.split("/").at(-1)}\n${fileHash(npm)}  ${npm.split("/").at(-1)}\n${fileHash(sdk)}  ${sdk.split("/").at(-1)}\n`);
+writeFileSync(provenance, `${JSON.stringify({ schema: "ConnectReleaseProvenanceV1", release_line: version, source_commit: sourceCommit, distribution, signing: inventory.signing, notarization: inventory.notarization, artifacts: { dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), sdk_sha256: fileHash(sdk) }, checksums_sha256: fileHash(checksums), source_provenance_sha256: fileHash(join(root, "docs/source/provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), generated_by: "scripts/release-preview-macos.mjs" }, null, 2)}\n`);
 run("pnpm", ["run", "generate:inherited-regressions"]);
 if (production) {
   const updaterSignaturePath = `${previewDmg}.sig`;
@@ -178,10 +185,10 @@ if (production) {
   writeFileSync(join(artifacts, "release-provenance.json"), `${JSON.stringify(provenance, null, 2)}\n`);
   const updater = { schema: "ConnectUpdaterManifestV1", version, public_key: process.env.ENCLAVIS_UPDATER_PUBLIC_KEY, platforms: { "darwin-aarch64": { url: process.env.ENCLAVIS_UPDATER_ENDPOINT, signature: readFileSync(updaterSignaturePath, "utf8").trim(), artifact_sha256: fileHash(previewDmg) } } };
   writeFileSync(join(artifacts, "latest.json"), `${JSON.stringify(updater, null, 2)}\n`);
-  const c5Inventory = { schema: "ReleaseArtifactInventoryV1", release_line: version, platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Public Release — signed and notarized", signing: "Developer ID Application", notarization: "stapled", artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sbom_sha256: fileHash(join(artifacts, "sbom.json")), provenance_sha256: fileHash(join(artifacts, "release-provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), updater: { status: "signed", endpoint: process.env.ENCLAVIS_UPDATER_ENDPOINT, public_key_sha256: hash(process.env.ENCLAVIS_UPDATER_PUBLIC_KEY), relative_path: `artifacts/${updaterSignaturePath.split("/").at(-1)}`, artifact_sha256: fileHash(previewDmg), updater_sha256: fileHash(updaterSignaturePath) }, update_policy: { path: "docs/release/update-policy.json", sha256: fileHash(join(root, "docs/release/update-policy.json")) }, compatibility_matrix: { path: "docs/release/compatibility-matrix.json", sha256: fileHash(join(root, "docs/release/compatibility-matrix.json")) }, telemetry_defaults: { path: "docs/release/telemetry-defaults.json", sha256: fileHash(join(root, "docs/release/telemetry-defaults.json")) } };
+  const c5Inventory = { schema: "ReleaseArtifactInventoryV1", release_line: version, platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Public Release — signed and notarized", signing: "Developer ID Application", notarization: "stapled", artifacts: inventory.artifacts, sdk_package: inventory.sdk_package, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sbom_sha256: fileHash(join(artifacts, "sbom.json")), provenance_sha256: fileHash(join(artifacts, "release-provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), updater: { status: "signed", endpoint: process.env.ENCLAVIS_UPDATER_ENDPOINT, public_key_sha256: hash(process.env.ENCLAVIS_UPDATER_PUBLIC_KEY), relative_path: `artifacts/${updaterSignaturePath.split("/").at(-1)}`, artifact_sha256: fileHash(previewDmg), updater_sha256: fileHash(updaterSignaturePath) }, update_policy: { path: "docs/release/update-policy.json", sha256: fileHash(join(root, "docs/release/update-policy.json")) }, compatibility_matrix: { path: "docs/release/compatibility-matrix.json", sha256: fileHash(join(root, "docs/release/compatibility-matrix.json")) }, telemetry_defaults: { path: "docs/release/telemetry-defaults.json", sha256: fileHash(join(root, "docs/release/telemetry-defaults.json")) } };
   c5Inventory.artifact_set_sha256 = hash(JSON.stringify(c5Inventory));
   writeFileSync(join(artifacts, "c5-release-inventory.json"), `${JSON.stringify(c5Inventory, null, 2)}\n`);
   writeFileSync(join(artifacts, "c5-release-status.json"), `${JSON.stringify({ schema: "C5ReleaseStatusV1", status: c5Inventory.release_status, signing: c5Inventory.signing, notarization: c5Inventory.notarization, artifact_set_sha256: c5Inventory.artifact_set_sha256 }, null, 2)}\n`);
   run("pnpm", ["run", "generate:inherited-regressions"]);
   console.log(JSON.stringify({ status: "c5-release-pass", release_status: c5Inventory.release_status, artifact_set_sha256: c5Inventory.artifact_set_sha256, dmg: previewDmg, npm, updater: updaterSignaturePath }, null, 2));
-} else console.log(JSON.stringify({ status: "preview-release-pass", release_status: inventory.release_status, artifact_set_sha256: inventory.artifact_set_sha256, dmg: previewDmg, npm, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256 }, null, 2));
+} else console.log(JSON.stringify({ status: "preview-release-pass", release_status: inventory.release_status, artifact_set_sha256: inventory.artifact_set_sha256, dmg: previewDmg, npm, sdk, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256 }, null, 2));

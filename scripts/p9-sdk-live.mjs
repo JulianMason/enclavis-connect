@@ -10,13 +10,21 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const root = new URL("..", import.meta.url).pathname;
-const tarball = resolve(process.argv[process.argv.indexOf("--sdk") + 1] ?? join(root, "artifacts/enclavis-connect-sdk-0.1.0-c4.0.tgz"));
-const daemonBinary = resolve(process.argv[process.argv.indexOf("--daemon") + 1] ?? join(root, "artifacts/connectd-macos-arm64"));
+const arg = (name) => { const index = process.argv.indexOf(name); return index < 0 ? undefined : process.argv[index + 1]; };
+const tarball = resolve(arg("--sdk") ?? join(root, "artifacts/enclavis-connect-sdk-0.1.0-c4.0.tgz"));
+const daemonBinary = resolve(arg("--daemon") ?? join(root, "artifacts/connectd-macos-arm64"));
+const inventoryPath = resolve(arg("--inventory") ?? join(root, "artifacts/release-inventory.json"));
 const sha256 = (value) => createHash("sha256").update(value).digest("hex");
+const inventoryDigest = (value) => sha256(JSON.stringify({ schema: value.schema, platform: value.platform, source_commit: value.source_commit, release_status: value.release_status, signing: value.signing, notarization: value.notarization, resource_profile_sha256: value.resource_profile_sha256, artifacts: value.artifacts, sdk_package: value.sdk_package, app_executable_sha256: value.app_executable_sha256, daemon_sidecar_sha256: value.daemon_sidecar_sha256, conductor_runtime_sha256: value.conductor_runtime_sha256, conductor_manifest_sha256: value.conductor_manifest_sha256, ui_build_sha256: value.ui_build_sha256, sizes: value.sizes }));
 const wait = (ms) => new Promise((resolveWait) => setTimeout(resolveWait, ms));
 const requireFile = (path, label) => { if (!existsSync(path)) throw new Error(`${label} missing: ${path}`); return path; };
 requireFile(tarball, "SDK tarball");
 requireFile(daemonBinary, "packaged daemon");
+requireFile(inventoryPath, "release inventory");
+const inventory = JSON.parse(readFileSync(inventoryPath, "utf8"));
+const sdkEntry = inventory.sdk_package;
+const currentCommit = (await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" })).stdout.trim();
+if (inventory.schema !== "ReleaseArtifactInventoryV3" || inventory.source_commit !== currentCommit || inventory.artifact_set_sha256 !== inventoryDigest(inventory) || sdkEntry?.relative_path !== `artifacts/${tarball.split("/").at(-1)}` || sdkEntry.sha256 !== sha256(readFileSync(tarball)) || sdkEntry.bytes !== readFileSync(tarball).byteLength || inventory.daemon_sidecar_sha256 !== sha256(readFileSync(daemonBinary))) throw new Error("SDK live inputs are not bound to the selected release inventory");
 
 const staging = mkdtempSync(join(tmpdir(), "enclavis-p9-sdk-live-"));
 const data = join(staging, "data");
@@ -33,6 +41,7 @@ const environment = {
   ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR: join(root, "artifacts"),
   ENCLAVIS_CONNECT_TEST_AGENT_PATH: "/usr/bin:/bin",
 };
+delete environment.ENCLAVIS_CONNECT_DEPLOYMENT;
 const daemon = spawn(daemonBinary, [], { cwd: staging, env: environment, stdio: ["ignore", "pipe", "pipe"] });
 let daemonError = "";
 daemon.stderr.on("data", (chunk) => { daemonError += chunk.toString("utf8"); });
@@ -125,7 +134,8 @@ try {
   const report = {
     schema: "P9SdkLiveEvidenceV1",
     status: "pass",
-    sdk: { tarball_sha256: sha256(readFileSync(tarball)), consumers: consumers.length, package_files: packageFiles, root_surface: rootSurface, unused_client_state: "none", owner_facets: "absent" },
+    artifact_set_sha256: inventory.artifact_set_sha256,
+    sdk: { tarball_sha256: sdkEntry.sha256, bytes: sdkEntry.bytes, consumers: consumers.length, package_files: packageFiles, root_surface: rootSurface, unused_client_state: "none", owner_facets: "absent" },
     product_control: { socket: "isolated-packaged-connectd", release_id: discovery.releaseId, contract_digest: discovery.contractDigest, descriptor_count: discovery.descriptors.length, daemon_owner: status.database.owner, package_source_results: packages.total },
     compatibility_preflight: mismatch,
     conductor: { semantic_sha256: sha256(localBytes), semantics_byte_identical: true, callbacks: local.semantics.transcript.map((entry) => entry.operation), local_host_evidence: local.hostEvidence, hosted_host_evidence: hosted.hostEvidence },
