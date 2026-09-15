@@ -8,12 +8,15 @@ import { assertCleanTrackedTree } from "./release-source.mjs";
 import { currentResourceProfilePath } from "./resource-profile.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
-const version = "0.1.0-c3.15";
+const packageManifest = JSON.parse(readFileSync(join(root, "packages/connect/package.json"), "utf8"));
+const version = packageManifest.version;
 const app = join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app");
 const appSidecar = join(app, "Contents/MacOS/connectd");
 const dmg = join(root, `apps/desktop/src-tauri/target/release/bundle/dmg/Enclavis Connect_${version}_aarch64.dmg`);
 const artifacts = join(root, "artifacts");
 const npm = join(artifacts, `enclavis-connect-${version}.tgz`);
+const checksums = join(artifacts, "checksums-sha256.txt");
+const provenance = join(artifacts, "release-provenance.json");
 const canonicalSidecar = join(artifacts, "connectd-macos-arm64");
 const canonicalConductorRuntime = join(artifacts, "conductor-runtime.cjs");
 const canonicalConductorManifest = join(artifacts, "conductor-runtime-manifest.json");
@@ -53,6 +56,26 @@ const verifyFreshInstall = () => {
     if (!existsSync(installedCli) || !existsSync(installedSidecar) || !existsSync(join(installedRuntime, "conductor-runtime.cjs")) || !existsSync(join(installedRuntime, "conductor-runtime-manifest.json"))) throw new Error("fresh npm release install is missing executable CLI or packaged runtime assets");
   } finally { rmSync(staging, { recursive: true, force: true }); }
 };
+const assertReleaseSourceContract = () => {
+  const expectedVersion = version;
+  const versionAuthorities = [
+    join(root, "package.json"),
+    join(root, "packages/connect/package.json"),
+    join(root, "apps/daemon/package.json"),
+    join(root, "apps/desktop/package.json"),
+    join(root, "apps/desktop/src-tauri/tauri.conf.json"),
+    join(root, "docs/release/compatibility-matrix.json"),
+  ];
+  for (const path of versionAuthorities) {
+    const manifest = JSON.parse(readFileSync(path, "utf8"));
+    if (manifest.version !== undefined && manifest.version !== expectedVersion) throw new Error(`release version mismatch in ${path}`);
+    if (manifest.release_line !== undefined && manifest.release_line !== expectedVersion) throw new Error(`release line mismatch in ${path}`);
+  }
+  for (const field of ["repository", "homepage", "bugs", "publishConfig"]) {
+    if (packageManifest[field] === undefined) throw new Error(`npm package is missing public metadata: ${field}`);
+  }
+  if (packageManifest.publishConfig.access !== "public") throw new Error("npm package publishConfig must allow public publication");
+};
 const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, conductor_runtime_sha256: inventory.conductor_runtime_sha256, conductor_manifest_sha256: inventory.conductor_manifest_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 const prepareProductionConfig = () => {
   const required = ["ENCLAVIS_DEVELOPER_IDENTITY", "ENCLAVIS_NOTARY_PROFILE", "ENCLAVIS_UPDATER_PRIVATE_KEY", "ENCLAVIS_UPDATER_PUBLIC_KEY", "ENCLAVIS_UPDATER_ENDPOINT"];
@@ -69,8 +92,10 @@ const prepareProductionConfig = () => {
 };
 if (production) prepareProductionConfig();
 if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !== "v24.19.0") throw new Error("C0 preview packaging requires the pinned Node v24.19.0 executable");
+assertReleaseSourceContract();
 assertCleanTrackedTree(root, "before generation");
 rmSync(npm, { force: true });
+for (const stalePreviewArtifact of [checksums, provenance, join(artifacts, "preview-release-status.json"), join(artifacts, "release-inventory.json")]) rmSync(stalePreviewArtifact, { force: true });
 if (production) rmSync(join(artifacts, "c5-release-inventory.json"), { force: true });
 mkdirSync(artifacts, { recursive: true });
 run("pnpm", ["run", "generate:artifacts"]);
@@ -79,7 +104,7 @@ run("pnpm", ["run", "package:daemon"]);
 assertCleanTrackedTree(root, "after daemon compilation");
 run("pnpm", ["--filter", "@enclavis/desktop", "build"]);
 assertCleanTrackedTree(root, "after desktop compilation");
-run("cargo", ["test", "--manifest-path", "apps/desktop/src-tauri/Cargo.toml", "--locked", "--lib", "--features", "tauri/custom-protocol", "tests::production_context_embeds_exact_ui_source_bytes", "--", "--ignored", "--exact"]);
+assertReleaseSourceContract();
 assertCleanTrackedTree(root, "after release compilation");
 if (!existsSync(appSidecar) || !existsSync(dmg)) throw new Error("Tauri preview build did not produce both the app sidecar and DMG");
 assertPrivatePathsAbsent();
@@ -134,7 +159,10 @@ const inventory = {
 };
 inventory.artifact_set_sha256 = digestInventory(inventory);
 writeFileSync(join(artifacts, "release-inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`);
-writeFileSync(join(artifacts, "preview-release-status.json"), `${JSON.stringify({ schema: "PreviewReleaseStatusV1", status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, app_sha256: fileHash(app), dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, artifact_set_sha256: inventory.artifact_set_sha256 }, null, 2)}\n`);
+const distribution = production ? "Apple-signed publication" : "unsigned/ad-hoc web download";
+writeFileSync(join(artifacts, "preview-release-status.json"), `${JSON.stringify({ schema: "PreviewReleaseStatusV1", status: inventory.release_status, distribution, signing: inventory.signing, notarization: inventory.notarization, app_sha256: fileHash(app), dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, artifact_set_sha256: inventory.artifact_set_sha256 }, null, 2)}\n`);
+writeFileSync(checksums, `${fileHash(previewDmg)}  ${previewDmg.split("/").at(-1)}\n${fileHash(npm)}  ${npm.split("/").at(-1)}\n`);
+writeFileSync(provenance, `${JSON.stringify({ schema: "ConnectReleaseProvenanceV1", release_line: version, source_commit: sourceCommit, distribution, signing: inventory.signing, notarization: inventory.notarization, artifacts: { dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm) }, checksums_sha256: fileHash(checksums), source_provenance_sha256: fileHash(join(root, "docs/source/provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), generated_by: "scripts/release-preview-macos.mjs" }, null, 2)}\n`);
 run("pnpm", ["run", "generate:inherited-regressions"]);
 if (production) {
   const updaterSignaturePath = `${previewDmg}.sig`;

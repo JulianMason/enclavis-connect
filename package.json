@@ -1,7 +1,7 @@
 {
   "name": "enclavis-connect-workspace",
   "private": true,
-  "version": "0.1.0-c3.15",
+  "version": "0.1.0-c3.16",
   "description": "Standalone Enclavis Connect workspace",
   "license": "MIT",
   "packageManager": "pnpm@10.33.0",

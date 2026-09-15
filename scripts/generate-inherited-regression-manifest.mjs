@@ -58,7 +58,7 @@ const missingHistoricalMilestones = milestoneNames.filter((milestone) => !passMa
 const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 const output = {
   schema: "InheritedRegressionManifestV1",
-  release_line: "0.1.0-c3.15",
+  release_line: readJson(join(root, "packages/connect/package.json")).version,
   source_commit: sourceCommit,
   current_artifact_set_sha256: inventory.artifact_set_sha256,
   historical_bundles: passManifests.map(({ milestone, manifest }) => ({ milestone, artifact_set_sha256: manifest.artifact_set_sha256, manifest_sha256: sha256(JSON.stringify(manifest)) })),

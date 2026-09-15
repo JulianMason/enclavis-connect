@@ -1,6 +1,6 @@
 {
   "schema": "ConnectReleaseCompatibilityMatrixV1",
-  "release_line": "0.1.0-c3.15",
+  "release_line": "0.1.0-c3.16",
   "support_policy": {
     "supported_os": "macOS 14 or later",
     "supported_architectures": ["arm64"],
