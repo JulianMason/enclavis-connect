@@ -75,10 +75,11 @@ type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: strin
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type ProductStatusV1 = { readonly kind: "product_status" };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
+type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -104,6 +105,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "connections.select_model", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/connections" },
   { actionId: "connections.configure_model_route", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/connections" },
   { actionId: "agents.attach", version: 1, effect: "owner.command", owner: "AgentAccess", legalOperations: ["prepare", "commit"], inputContract: "AgentCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agents" },
+  { actionId: "agents.update", version: 1, effect: "owner.command", owner: "AgentAccess", legalOperations: ["prepare", "commit"], inputContract: "AgentCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agents" },
   { actionId: "toolkits.configure", version: 1, effect: "owner.command", owner: "Toolkits", legalOperations: ["prepare", "commit"], inputContract: "ToolkitCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/toolkits" },
   { actionId: "packages.install", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare", "commit"], inputContract: "PackageCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/packages" },
   { actionId: "packages.recipe", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare"], inputContract: "PackageRecipeReferenceV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/package-recipes" },
@@ -116,6 +118,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/status" },
   { actionId: "workbench.open", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["commit"], inputContract: "WorkbenchOpenV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/open" },
+  { actionId: "workbench.update", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["prepare", "commit"], inputContract: "WorkbenchUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/update" },
   { actionId: "presentation.share_surface", version: 1, effect: "presentation.intent", owner: "SurfaceSessionAuthority", legalOperations: ["present"], inputContract: "PresentationShareSurfaceV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "presentation.revoke_surface", version: 1, effect: "presentation.intent", owner: "SurfaceSessionAuthority", legalOperations: ["present"], inputContract: "PresentationRevokeSurfaceV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
   { actionId: "presentation.reveal", version: 1, effect: "presentation.intent", owner: "SurfaceSessionAuthority", legalOperations: ["present"], inputContract: "PresentationRevealV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
@@ -206,7 +209,8 @@ const policyFor = (id: string): ProductStateDraftPolicyV1 | undefined => {
   return item === undefined ? undefined : { actionId: item.actionId, version: 1, classification: item.draftPersistence.classification, fields: item.draftPersistence.fields, credentialReferences: item.draftPersistence.credentialReferences };
 };
 const action = (id: string, operation: ProductControlOperationV1, value: WireValue | undefined, draftPolicy?: ProductStateDraftPolicyV1): ProductControlActionV1 | undefined => {
-  if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.add_agentcard", "connections.reauthorize", "connections.disconnect", "connections.select_model", "connections.configure_model_route", "agents.attach", "toolkits.configure", "packages.install", "channels.configure"].includes(id)) return confirmation(value);
+  if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.add_agentcard", "connections.reauthorize", "connections.disconnect", "connections.select_model", "connections.configure_model_route", "agents.attach", "agents.update", "toolkits.configure", "packages.install", "channels.configure"].includes(id)) return confirmation(value);
+  if (operation === "commit" && id === "workbench.update") return confirmation(value);
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation && operation === "query") {
     const query = parsePolicyExplanationQuery(value);
     return query === undefined ? undefined : { kind: "catalogue_explain_policy", query };
@@ -226,6 +230,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "connections.add" || id === "connections.add_tool_source" || id === "connections.add_agentcard" || id === "connections.reauthorize" || id === "connections.disconnect" || id === "connections.select_model" || id === "connections.configure_model_route") return parseConnectionCommand(value);
   if (id === "channels.configure") return parseChannelCommand(value);
   if (id === "agents.attach") return parseAgentCommand(value);
+  if (id === "agents.update") return parseAgentCommand({ ...(object(value) ?? {}), kind: "update" });
+  if (id === "workbench.update" && operation === "prepare" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "workbench_update" };
   if (id === "toolkits.configure") return parseToolkitCommand(value);
   if (id === "packages.install") return parsePackageCommand(value);
   if (id === "packages.recipe") { const parsed = parsePackageRecipeReference(JSON.stringify(value)); if (parsed === undefined) return undefined; return { kind: "package_recipe", packageId: parsed.reference.packageId, revision: parsed.reference.revision, contributionId: parsed.reference.contributionId, credential: parsed.credential }; }

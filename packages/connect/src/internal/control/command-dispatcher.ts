@@ -34,6 +34,13 @@ const handleWorkbenchFolder = async (herdr: HerdrHost, raw: string): Promise<Com
   const result = await herdr.issueFolderHandle(value.folderPath);
   return { status: 200, body: JSON.stringify(result) };
 };
+const handleWorkbenchUpdatePrepare = async (herdr: HerdrHost): Promise<CommandResponse> => ({ status: 200, body: JSON.stringify(await herdr.prepareUpdate()) });
+const handleWorkbenchUpdateApply = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
+  let value: unknown; try { value = JSON.parse(raw); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_owner_confirmation" }) }; }
+  const wire = parseWireObject(value);
+  if (wire === undefined || !isWireText(wire.planId) || !isWireText(wire.planDigest) || (wire.decision !== "approve" && wire.decision !== "deny")) return { status: 400, body: JSON.stringify({ error: "invalid_owner_confirmation" }) };
+  return { status: 200, body: JSON.stringify(await herdr.applyUpdate(wire.planId, { planId: wire.planId, planDigest: wire.planDigest, decision: wire.decision })) };
+};
 
 type CommandSource = "desktop-window" | "desktop-browser";
 type DispatcherParts = {
@@ -80,6 +87,8 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply"].includes(path)) return undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if (path === "/workbench/open" && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
+    if (path === "/workbench/update/prepare") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdatePrepare(herdr);
+    if (path === "/workbench/update/apply") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdateApply(herdr, raw);
     if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw);
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
     if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw);

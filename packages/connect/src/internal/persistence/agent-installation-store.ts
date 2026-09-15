@@ -9,6 +9,10 @@ export type AgentAcquisitionReceiptV1 = ConnectManagedAgentAcquisitionPlanV1 & {
   readonly artifactSha256: string;
   readonly ownershipMarker: string;
   readonly installedAt: string;
+  /** Present only while a receipt-owned installation is replacing this exact prior receipt. */
+  readonly previousInstallationId?: string;
+  /** The owner-visible update plan digest, retained for lost-response settlement. */
+  readonly updatePlanDigest?: string;
 };
 
 export type AgentInstallationReceipt = {
@@ -69,6 +73,8 @@ const receipt = (value: string | null): AgentAcquisitionReceiptV1 | undefined =>
     const artifactSha256 = stringField("artifactSha256");
     const ownershipMarker = stringField("ownershipMarker");
     const installedAt = stringField("installedAt");
+    const previousInstallationId = candidate.previousInstallationId === undefined ? undefined : stringField("previousInstallationId");
+    const updatePlanDigest = candidate.updatePlanDigest === undefined ? undefined : stringField("updatePlanDigest");
     const archiveUrl = stringField("archiveUrl"); const archiveVersion = stringField("archiveVersion"); const archiveSha256 = stringField("archiveSha256");
     const publisher = stringField("publisher"); const signingIdentity = stringField("signingIdentity"); const notarizationIdentity = stringField("notarizationIdentity"); const executableRelativePath = stringField("executableRelativePath");
     const common = [installationId, planId, agentId, displayName, officialUrl, targetDirectory, executablePath, artifactSha256, ownershipMarker, installedAt].every((field) => field !== undefined);
@@ -78,7 +84,8 @@ const receipt = (value: string | null): AgentAcquisitionReceiptV1 | undefined =>
     const generation = Number(candidate.generation);
     if (!Number.isSafeInteger(generation) || generation < 1) return undefined;
     const required = (field: string | undefined): string => field ?? "";
-    const base = { installationId: required(installationId), planId: required(planId), agentId: required(agentId), displayName: required(displayName), officialUrl: required(officialUrl), targetDirectory: required(targetDirectory), executablePath: required(executablePath), normalAttachmentRequired: true as const, generation, artifactSha256: required(artifactSha256), ownershipMarker: required(ownershipMarker), installedAt: required(installedAt), distribution };
+    if ((candidate.previousInstallationId !== undefined && previousInstallationId === undefined) || (candidate.updatePlanDigest !== undefined && (updatePlanDigest === undefined || !/^[a-f0-9]{64}$/.test(updatePlanDigest)))) return undefined;
+    const base = { installationId: required(installationId), planId: required(planId), agentId: required(agentId), displayName: required(displayName), officialUrl: required(officialUrl), targetDirectory: required(targetDirectory), executablePath: required(executablePath), normalAttachmentRequired: true as const, generation, artifactSha256: required(artifactSha256), ownershipMarker: required(ownershipMarker), installedAt: required(installedAt), ...(previousInstallationId === undefined ? {} : { previousInstallationId }), ...(updatePlanDigest === undefined ? {} : { updatePlanDigest }), distribution };
     if (npm) return { ...base, distribution: "npm" as const, registryUrl: required(registryUrl), packageIdentity: required(packageIdentity), packageVersion: required(packageVersion), packageIntegrity: packageIntegrity as `sha512-${string}`, platformPackageIdentity: required(platformPackageIdentity), platformPackageVersion: required(platformPackageVersion), platformPackageIntegrity: platformPackageIntegrity as `sha512-${string}` };
     return { ...base, distribution: "archive" as const, archiveUrl: required(archiveUrl), archiveVersion: required(archiveVersion), archiveSha256: required(archiveSha256), publisher: required(publisher), signingIdentity: required(signingIdentity), notarizationIdentity: required(notarizationIdentity), executableRelativePath: required(executableRelativePath) };
   } catch { return undefined; }
@@ -115,4 +122,27 @@ export const stageAgentInstallation = (database: DatabaseSync, receipt: AgentIns
 export const settleAgentInstallation = (database: DatabaseSync, installationId: string, state: "installed" | "failed", error: string | undefined, at: string): void => {
   const changed = database.prepare("UPDATE agent_installations SET lifecycle_state = ?, recovery_state = ?, last_error = ?, updated_at = ? WHERE installation_id = ? AND lifecycle_state = 'staged'").run(state, state === "installed" ? "complete" : "required", error ?? null, at, installationId).changes;
   if (changed !== 1) throw new Error("agent installation receipt is not staged");
+};
+
+/** Stages a replacement while retaining the current receipt as the recovery owner. */
+export const stageAgentUpdate = (database: DatabaseSync, previousInstallationId: string, receipt: AgentInstallationReceipt, at: string): void => {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const held = database.prepare("UPDATE agent_installations SET lifecycle_state = 'update_pending', updated_at = ? WHERE installation_id = ? AND agent_id = ? AND lifecycle_state = 'installed'").run(at, previousInstallationId, receipt.agentId).changes;
+    if (held !== 1) throw new Error("current agent installation changed before update staging");
+    stageAgentInstallation(database, receipt, at);
+    database.exec("COMMIT");
+  } catch (error) { database.exec("ROLLBACK"); throw error; }
+};
+
+/** Settles or restores the exact predecessor without deleting either owned directory. */
+export const settleAgentUpdate = (database: DatabaseSync, installationId: string, previousInstallationId: string, state: "installed" | "failed", error: string | undefined, at: string): void => {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const replacement = database.prepare("UPDATE agent_installations SET lifecycle_state = ?, recovery_state = ?, last_error = ?, updated_at = ? WHERE installation_id = ? AND lifecycle_state = 'staged'").run(state, state === "installed" ? "complete" : "required", error ?? null, at, installationId).changes;
+    if (replacement !== 1) throw new Error("agent update receipt is not staged");
+    const predecessor = database.prepare("UPDATE agent_installations SET lifecycle_state = ?, recovery_state = ?, last_error = ?, updated_at = ? WHERE installation_id = ? AND lifecycle_state = 'update_pending'").run(state === "installed" ? "removed" : "installed", state === "installed" ? "complete" : "required", error ?? null, at, previousInstallationId).changes;
+    if (predecessor !== 1) throw new Error("agent update predecessor is not pending");
+    database.exec("COMMIT");
+  } catch (error) { database.exec("ROLLBACK"); throw error; }
 };

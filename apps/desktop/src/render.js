@@ -91,7 +91,7 @@ const connectionRows = (models, toolSources, catalogueModels, unavailable) => {
  * disconnected to restore its prior settings.
  */
 const agentRows = (agents, toolkits, unavailable) => {
-  const signature = unavailable ? "unavailable" : JSON.stringify([agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.acquisition, agent.attached, agent.needsRepair, agent.toolkitId, agent.toolsAttached, agent.generation, agent.lastGeneration]), toolkits.map((toolkit) => [toolkit.toolkitId, toolkit.generation, toolkit.label, toolkit.lifecycleState])]);
+  const signature = unavailable ? "unavailable" : JSON.stringify([agents.map((agent) => [agent.agentId, agent.displayName, agent.detecting, agent.installed, agent.acquisitionAvailable, agent.acquisition, agent.updateAvailable, agent.update, agent.attached, agent.needsRepair, agent.toolkitId, agent.toolsAttached, agent.generation, agent.lastGeneration]), toolkits.map((toolkit) => [toolkit.toolkitId, toolkit.generation, toolkit.label, toolkit.lifecycleState])]);
   rows("#agent-list", signature, () => {
     if (unavailable) return [line("Unavailable while connectd is stopped")];
     if (agents.length === 0) return [line("No agents Connect knows about are installed on this machine.")];
@@ -127,6 +127,9 @@ const agentRows = (agents, toolkits, unavailable) => {
         vendor.textContent = `Get ${agent.displayName} from its vendor`;
         vendor.title = `${agent.acquisition.journey ?? "Official vendor journey"} ${agent.acquisition.detection ?? ""}`.trim();
         item.append(vendor);
+      }
+      if (agent.installed && agent.updateAvailable === true) {
+        const update = document.createElement("button"); update.type = "button"; update.dataset.agentId = agent.agentId; update.dataset.agentName = agent.displayName; update.dataset.agentAction = "update"; update.className = "primary"; update.textContent = "Update"; item.append(update);
       }
       // An agent the owner connected keeps its button even if its own program is
       // later moved or removed. Disconnecting only puts that agent's settings
@@ -293,7 +296,7 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
     for (const button of list?.querySelectorAll("button") ?? []) {
       const busy = working !== undefined && button.dataset.agentId === working.agentId;
       button.disabled = working !== undefined;
-      button.textContent = busy ? working.label : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "acquire" ? button.dataset.agentVendor === "true" ? `Get ${button.dataset.agentName} from its vendor` : `Install ${button.dataset.agentName}` : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
+      button.textContent = busy ? working.label : button.dataset.agentAction === "update" ? "Update" : button.dataset.agentAction === "detach" ? "Disconnect" : button.dataset.agentAction === "repair" ? "Repair" : button.dataset.agentAction === "acquire" ? button.dataset.agentVendor === "true" ? `Get ${button.dataset.agentName} from its vendor` : `Install ${button.dataset.agentName}` : button.dataset.agentAction === "attach_model" ? "Connect models" : button.dataset.agentUpgrade === "true" ? "Add tools" : "Connect models + tools";
     }
   };
   const setToolkits = (toolkits) => {
@@ -309,15 +312,16 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
     if (!approve || !cancel || !message) return;
     const { planId, planDigest, agentId, name, kind } = pending;
     approve.disabled = true; cancel.disabled = true;
-    working = { agentId, label: decision === "approve" ? (kind === "detach" ? "Disconnecting…" : kind === "repair" ? "Repairing…" : kind === "acquire" ? "Installing…" : "Connecting…") : "Cancelling…" };
+    working = { agentId, label: decision === "approve" ? (kind === "update" ? "Updating…" : kind === "detach" ? "Disconnecting…" : kind === "repair" ? "Repairing…" : kind === "acquire" ? "Installing…" : "Connecting…") : "Cancelling…" };
     reflect();
-    message.textContent = decision !== "approve" ? "Cancelling…" : kind === "detach" ? `Putting ${name}'s own settings back…` : kind === "repair" ? `Rechecking that ${name} can use your models and tools. Connect starts ${name} twice, so this can take a few minutes.` : kind === "acquire" ? `Downloading and verifying the official ${name} package. Connect will not attach it until you approve a separate connection.` : kind === "attach_model" ? `Checking that ${name} can use your model. Connect starts ${name} once, so this can take a few minutes.` : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a few minutes.`;
+    message.textContent = decision !== "approve" ? "Cancelling…" : kind === "update" ? `Applying the approved ${name} update and rechecking its owner state…` : kind === "detach" ? `Putting ${name}'s own settings back…` : kind === "repair" ? `Rechecking that ${name} can use your models and tools. Connect starts ${name} twice, so this can take a few minutes.` : kind === "acquire" ? `Downloading and verifying the official ${name} package. Connect will not attach it until you approve a separate connection.` : kind === "attach_model" ? `Checking that ${name} can use your model. Connect starts ${name} once, so this can take a few minutes.` : `Checking that ${name} can use your models and tools. Connect starts ${name} twice to do it, so this can take a few minutes.`;
     try {
-      const result = await host.applyAgent(planId, planDigest, decision);
+      const result = await host.applyAgent(planId, planDigest, decision, kind);
       clearPlan();
       if (result.planId !== planId || (result.status !== "rejected" && result.planDigest !== planDigest)) { message.textContent = "That answer was about a different change. Review this one again."; return; }
       if (result.status === "applied") message.textContent = result.verification?.mcpToolCanary === "not_configured" ? `${name} is connected to your model. Add tools later with an explicit upgrade.` : `${name} is connected. Start it with the Connect launcher so it can reach your models and tools.`;
       else if (result.status === "acquired") message.textContent = `${name} is installed and verified. Connect can attach it when you are ready to connect models and tools.`;
+      else if (result.status === "updated") message.textContent = `${name} is updated to ${result.version}. Its prior Connect-owned installation was preserved through verification and settlement.`;
       else if (result.status === "vendor_acquisition_pending") {
         const link = document.createElement("a");
         link.href = result.vendorJourneyUrl;
@@ -370,7 +374,7 @@ export const createAgentPanel = ({ host, failureText, rejectionText, reconcile }
           if (plan.status !== "ready") { message.textContent = rejectionText[plan.reason] ?? "Connect refused that change."; return; }
           message.textContent = "";
           pending = { planId: plan.planId, planDigest: plan.planDigest, agentId, name, kind };
-          if (generation) generation.textContent = plan.command.kind === "detach" ? "This will end the current attachment generation." : plan.command.kind === "acquire" ? "This installs only the pinned official agent package. Connecting its models and tools is a separate approval." : `This will use attachment generation ${plan.nextGeneration}.`;
+          if (generation) generation.textContent = plan.command.kind === "detach" ? "This will end the current attachment generation." : plan.command.kind === "acquire" ? "This installs only the pinned official agent package. Connecting its models and tools is a separate approval." : plan.command.kind === "update" ? "This updates the Connect-owned release. Your attachment generation does not change." : `This will use attachment generation ${plan.nextGeneration}.`;
           changes.replaceChildren(...plan.changeSummary.redactedChanges.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
           planBox.hidden = false;
         } catch (error) { message.textContent = `Connect could not prepare that change: ${failureText(error)}`; }

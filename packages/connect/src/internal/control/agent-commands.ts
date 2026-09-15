@@ -30,6 +30,7 @@ export const parseAgentCommand = (value: unknown): AgentCommandV1 | undefined =>
       if (value.toolkitId !== undefined && !toolkitId(value.toolkitId)) return undefined;
       return value.toolkitId === undefined ? { kind: value.kind, agentId: value.agentId } : { kind: value.kind, agentId: value.agentId, toolkitId: value.toolkitId };
     case "acquire":
+    case "update":
     case "attach_model":
     case "detach":
       if (value.toolkitId !== undefined) return undefined;

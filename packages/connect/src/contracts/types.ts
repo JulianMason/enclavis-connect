@@ -106,6 +106,8 @@ export type AgentCommandV1 =
   | { readonly kind: "attach"; readonly agentId: string; readonly toolkitId?: string }
   /** Prepare a user-approved acquisition from Connect's pinned official registry. */
   | { readonly kind: "acquire"; readonly agentId: string }
+  /** Prepare an explicit, user-approved update using the agent's owner route. */
+  | { readonly kind: "update"; readonly agentId: string }
   /** Configure and prove only the connected model surface. */
   | { readonly kind: "attach_model"; readonly agentId: string }
   | { readonly kind: "repair"; readonly agentId: string; readonly toolkitId?: string }
@@ -520,6 +522,9 @@ export interface AgentSummaryV1 {
   readonly installed: boolean;
   /** This machine can acquire a pinned official build with an explicit approval. */
   readonly acquisitionAvailable?: true;
+  /** An explicit owner-bound update is available; it is never implicit. */
+  readonly updateAvailable?: true;
+  readonly update?: { readonly management: "connect_managed" | "vendor_managed"; readonly targetVersion?: string; readonly journeyUrl?: string };
   /** The certified acquisition outcome for this platform leaf. */
   readonly acquisition?: {
     readonly kind: "connect_managed_install" | "vendor_managed_acquisition";
@@ -661,6 +666,18 @@ export interface AcquiredAgentResultV1 {
   /** Acquisition never changes an agent's configuration or attachment state. */
   readonly normalAttachmentRequired: true;
 }
+/** A verified Connect-owned installation was atomically advanced to a new release. */
+export interface UpdatedAgentResultV1 {
+  readonly schema: "AgentResultV1";
+  readonly status: "updated";
+  readonly planId: string;
+  readonly planDigest: string;
+  readonly agentId: string;
+  readonly version: string;
+  readonly executablePath: string;
+  readonly previousInstallationId: string;
+  readonly normalAttachmentRequired: true;
+}
 /** The vendor owns the binary; Connect persists only this attachment continuation. */
 export interface VendorAcquisitionPendingAgentResultV1 {
   readonly schema: "AgentResultV1";
@@ -683,7 +700,7 @@ export interface VendorAcquisitionPendingAgentResultV1 {
  * was, so they know whether to open the file themselves.
  */
 export interface DetachedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "detached"; readonly planId: string; readonly planDigest: string; readonly releasedGeneration: number; readonly restoredStateDigest: string; readonly settingsLeftBehind?: true }
-export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1 | VendorAcquisitionPendingAgentResultV1;
+export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1 | UpdatedAgentResultV1 | VendorAcquisitionPendingAgentResultV1;
 
 export interface AvailableResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "available"; readonly address: ResourceAddressV1; readonly label: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly outputSchema: Readonly<Record<string, unknown>> }
 export interface MissingResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "not_found"; readonly address: ResourceAddressV1; readonly reason: "unknown_address" | "stale_revision" }
@@ -720,7 +737,10 @@ export type ProductDaemonV1 =
 export interface WorkbenchUnavailableSnapshotV1 {
   readonly schema: "WorkbenchSnapshotV1";
   readonly status: "unavailable";
-  readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported";
+  readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported" | "herdr_update_available";
+  readonly observedVersion?: string;
+  readonly targetVersion?: string;
+  readonly updateAvailable?: true;
   readonly desktopOnly: true;
 }
 export interface WorkbenchUncheckedSnapshotV1 {
@@ -734,8 +754,29 @@ export interface WorkbenchReadySnapshotV1 {
   readonly status: "ready";
   readonly desktopOnly: true;
   readonly compatibleAgentIds: readonly string[];
+  readonly observedVersion?: string;
+  readonly targetVersion?: string;
+  readonly updateAvailable?: true;
 }
 export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUncheckedSnapshotV1 | WorkbenchReadySnapshotV1;
+export type WorkbenchUpdatePlanV1 = {
+  readonly schema: "WorkbenchUpdatePlanV1";
+  readonly status: "ready";
+  readonly planId: string;
+  readonly planDigest: string;
+  readonly expiresAt: string;
+  readonly observedPath: string;
+  readonly observedVersion: string;
+  readonly observedDigest: string;
+  readonly targetVersion: string;
+  readonly targetDigest: string;
+  readonly targetUrl: string;
+  readonly strategy: "direct_handoff" | "homebrew";
+  readonly command?: readonly string[];
+} | { readonly schema: "WorkbenchUpdatePlanV1"; readonly status: "unavailable"; readonly reason: string };
+export type WorkbenchUpdateResultV1 =
+  | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "settled"; readonly version: string; readonly digest: string }
+  | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "pending" | "failed"; readonly reason: string };
 /** Provider-safe Channel binding and delivery state. Message bodies and transport credentials never enter this contract. */
 export interface ChannelDeliverySummaryV1 {
   readonly deliveryId: string;

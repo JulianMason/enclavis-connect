@@ -38,10 +38,45 @@ export type VendorManagedAgentAcquisition = AgentAcquisitionBase & {
   readonly detection: string;
 };
 export type AgentAcquisition = ConnectManagedAgentAcquisition | VendorManagedAgentAcquisition;
+type AgentAcquisitionReleaseReceipt = {
+  readonly distribution: "npm";
+  readonly registryUrl: string;
+  readonly packageIdentity: string;
+  readonly packageVersion: string;
+  readonly packageIntegrity: string;
+  readonly platformPackageIdentity: string;
+  readonly platformPackageVersion: string;
+  readonly platformPackageIntegrity: string;
+} | {
+  readonly distribution: "archive";
+  readonly archiveUrl: string;
+  readonly archiveVersion: string;
+  readonly archiveSha256: string;
+  readonly publisher: string;
+  readonly signingIdentity: string;
+  readonly notarizationIdentity: string;
+  readonly executableRelativePath: string;
+};
 export const isSafeArchiveExecutablePath = (value: string): boolean => value.length > 0 && value !== "." && value !== ".." && !/^(?:[A-Za-z]:[\\/]|[\\/]|~)/.test(value) && !/[\\/\0]/.test(value);
 
 /** Pinned official acquisition records; an absent record is unsupported, never guessed. */
 const records: readonly AgentAcquisition[] = [{
+  agentId: "codex",
+  distribution: "npm",
+  displayName: "Codex CLI",
+  officialUrl: "https://github.com/openai/codex",
+  registryUrl: "https://registry.npmjs.org",
+  platform: "darwin",
+  architecture: "arm64",
+  packageIdentity: "@openai/codex",
+  packageVersion: "0.152.0",
+  packageIntegrity: "sha512-Vx0tg/J5SbxYYGJazTtL/XySK9Dlqc5KW1MZM71NMwVci/4F1ap+FfSKPFTlrICEtOTuq3KNcWSdv9oMGdPuRw==",
+  platformPackageIdentity: "@openai/codex",
+  platformPackageVersion: "0.152.0-darwin-arm64",
+  platformPackageIntegrity: "sha512-DOnDA6EKOs+aRytYH4ffIuUutok9ovpvCNax8aaTZvBB2bKUPjUleLrP1pk+hGarddqU1ySuvXMOfp6ufXyOVQ==",
+  installer: "official_npm_package",
+  detectionBinary: "codex"
+}, {
   agentId: "codex",
   distribution: "npm",
   displayName: "Codex CLI",
@@ -99,11 +134,18 @@ const records: readonly AgentAcquisition[] = [{
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://docs.factory.ai/harness", journey: "Factory's official Droid installation and entitlement journey", detection: "Connect re-runs Droid's version probe after the vendor journey."
 }];
 
-export const findAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): AgentAcquisition | undefined => records.find((record) => record.agentId === agentId && record.platform === platform && record.architecture === architecture);
-export const findConnectManagedAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): ConnectManagedAgentAcquisition | undefined => {
-  const record = findAgentAcquisition(agentId, platform, architecture);
-  return record !== undefined && "installer" in record ? record : undefined;
+export const findAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): AgentAcquisition | undefined => {
+  const matching = records.filter((record) => record.agentId === agentId && record.platform === platform && record.architecture === architecture);
+  return matching.find((record) => "acquisition" in record) ?? matching.filter((record): record is ConnectManagedAgentAcquisition => "installer" in record).at(-1);
 };
+/** The last admitted release is the target; older exact records remain receipt-verification data. */
+export const findConnectManagedAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): ConnectManagedAgentAcquisition | undefined => records.filter((record): record is ConnectManagedAgentAcquisition => record.agentId === agentId && record.platform === platform && record.architecture === architecture && "installer" in record).at(-1);
+export const findConnectManagedAgentAcquisitionRelease = (agentId: string, receipt: AgentAcquisitionReleaseReceipt, platform = process.platform, architecture = process.arch): ConnectManagedAgentAcquisition | undefined => records.find((record): record is ConnectManagedAgentAcquisition => {
+  if (record.agentId !== agentId || record.platform !== platform || record.architecture !== architecture || !("installer" in record) || record.distribution !== receipt.distribution) return false;
+  if (record.distribution === "npm" && receipt.distribution === "npm") return record.registryUrl === receipt.registryUrl && record.packageIdentity === receipt.packageIdentity && record.packageVersion === receipt.packageVersion && record.packageIntegrity === receipt.packageIntegrity && record.platformPackageIdentity === receipt.platformPackageIdentity && record.platformPackageVersion === receipt.platformPackageVersion && record.platformPackageIntegrity === receipt.platformPackageIntegrity;
+  if (record.distribution === "archive" && receipt.distribution === "archive") return record.archiveUrl === receipt.archiveUrl && record.archiveVersion === receipt.archiveVersion && record.archiveSha256 === receipt.archiveSha256 && record.publisher === receipt.publisher && record.signingIdentity === receipt.signingIdentity && record.notarizationIdentity === receipt.notarizationIdentity && record.executableRelativePath === receipt.executableRelativePath;
+  return false;
+});
 export const acquisitionRegistryDigest = (): string => createHash("sha256").update(JSON.stringify(records)).digest("hex");
 
 export type AcquisitionResult =
@@ -112,7 +154,7 @@ export type AcquisitionResult =
 
 /** Admission is data-only; installation is intentionally not implied by lookup. */
 export const prepareAgentAcquisition = (agentId: string): AcquisitionResult => {
-  const record = records.find((candidate) => candidate.agentId === agentId);
+  const record = findAgentAcquisition(agentId);
   if (record === undefined) return { status: "unsupported", reason: "no_pinned_official_record" };
   return record.platform === process.platform && record.architecture === process.arch
     ? { status: "available", record }

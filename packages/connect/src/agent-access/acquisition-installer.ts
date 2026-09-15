@@ -5,10 +5,10 @@ import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sendOutbound } from "../internal/upstream/http-request.js";
-import type { ConnectManagedAgentAcquisitionPlanV1, AcquiredAgentResultV1 } from "../contracts/types.js";
-import { findConnectManagedAgentAcquisition, isSafeArchiveExecutablePath, type ConnectManagedAgentAcquisition } from "./acquisition-registry.js";
+import type { ConnectManagedAgentAcquisitionPlanV1, AcquiredAgentResultV1, UpdatedAgentResultV1 } from "../contracts/types.js";
+import { findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease, isSafeArchiveExecutablePath, type ConnectManagedAgentAcquisition } from "./acquisition-registry.js";
 import { ownershipMarker } from "../internal/lifecycle/data-directory.js";
-import { currentAgentInstallation, findAgentInstallationByPlan, lastAgentInstallationGeneration, settleAgentInstallation, stageAgentInstallation, stagedAgentInstallations, type AgentAcquisitionReceiptV1 } from "../internal/persistence/agent-installation-store.js";
+import { currentAgentInstallation, findAgentInstallationByPlan, lastAgentInstallationGeneration, settleAgentInstallation, settleAgentUpdate, stageAgentInstallation, stageAgentUpdate, stagedAgentInstallations, type AgentAcquisitionReceiptV1 } from "../internal/persistence/agent-installation-store.js";
 
 const maxArchiveBytes = 400 * 1024 * 1024;
 const maxExtractedBytes = 450 * 1024 * 1024;
@@ -18,16 +18,16 @@ const ownershipFile = ".connect-agent-owner";
 const stagingPrefix = ".acquisition-";
 
 export interface AgentAcquisitionManager {
-  prepare(agentId: string, planId: string, expiresAt: string): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }>;
+  prepare(agentId: string, planId: string, expiresAt: string, mode?: "acquire" | "update"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }>;
   pending(planId: string): { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly planDigest: string; readonly expiresAtMs: number } | undefined;
   cancel(planId: string): void;
-  settled(planId: string, planDigest: string): AcquiredAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined;
-  apply(planId: string, planDigest: string): Promise<AcquiredAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }>;
+  settled(planId: string, planDigest: string): AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined;
+  apply(planId: string, planDigest: string): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }>;
   recover(): Promise<void>;
 }
 
 interface Options { readonly database: DatabaseSync; readonly root: string; readonly now: () => Date; readonly newId: () => string }
-interface Pending { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly record: ConnectManagedAgentAcquisition; readonly planDigest: string; readonly expiresAtMs: number }
+interface Pending { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly record: ConnectManagedAgentAcquisition; readonly planDigest: string; readonly expiresAtMs: number; readonly previous?: { readonly installationId: string; readonly generation: number; readonly version: string; readonly receiptDigest: string } }
 
 const digest = (parts: readonly Uint8Array[]): string => {
   const hash = createHash("sha256");
@@ -206,26 +206,21 @@ const extractZip = (archive: Uint8Array, destination: string, record: Extract<Co
 };
 
 const receiptRecord = (root: string, receipt: AgentAcquisitionReceiptV1): ConnectManagedAgentAcquisition | undefined => {
-  const record = findConnectManagedAgentAcquisition(receipt.agentId);
+  const record = findConnectManagedAgentAcquisitionRelease(receipt.agentId, receipt);
   if (record === undefined) return undefined;
-  const target = targetDirectory(root, record);
-  const matchesDistribution = record.distribution === "npm" && receipt.distribution === "npm"
-    ? receipt.registryUrl === record.registryUrl && receipt.packageIdentity === record.packageIdentity && receipt.platformPackageIdentity === record.platformPackageIdentity && receipt.packageVersion === record.packageVersion && receipt.packageIntegrity === record.packageIntegrity && receipt.platformPackageVersion === record.platformPackageVersion && receipt.platformPackageIntegrity === record.platformPackageIntegrity
-    : record.distribution === "archive" && receipt.distribution === "archive"
-      && receipt.archiveUrl === record.archiveUrl && receipt.archiveVersion === record.archiveVersion && receipt.archiveSha256 === record.archiveSha256 && receipt.publisher === record.publisher && receipt.signingIdentity === record.signingIdentity && receipt.notarizationIdentity === record.notarizationIdentity && receipt.executableRelativePath === record.executableRelativePath;
+  const receiptTarget = targetDirectory(root, record);
   return receipt.displayName === record.displayName
     && receipt.officialUrl === record.officialUrl
     && receipt.distribution === record.distribution
-    && matchesDistribution
-    && receipt.targetDirectory === target
-    && receipt.executablePath === executableFor(target, record)
+    && receipt.targetDirectory === receiptTarget
+    && receipt.executablePath === executableFor(receiptTarget, record)
     && receipt.ownershipMarker === ownershipMarker
     ? record
     : undefined;
 };
 
 const verifyOwnedTarget = async (root: string, receipt: AgentAcquisitionReceiptV1, record: ConnectManagedAgentAcquisition): Promise<void> => {
-  const target = targetDirectory(root, record);
+  const target = receipt.targetDirectory;
   directory(target, false);
   const marker = noFollow(join(target, ownershipFile));
   if (marker === undefined || !marker.isFile() || marker.isSymbolicLink() || readFileSync(join(target, ownershipFile), "utf8") !== `${ownershipMarker}${receipt.installationId}\n`) throw new Error("acquisition target ownership marker did not match its receipt");
@@ -245,7 +240,7 @@ export const installedAcquisitionBinaryDirectory = (database: DatabaseSync, root
     const canonicalRoot = canonicalAcquisitionRoot(root);
     const record = receiptRecord(canonicalRoot, installation.receipt);
     if (record === undefined) return undefined;
-    const target = targetDirectory(canonicalRoot, record);
+    const target = installation.receipt.targetDirectory;
     directory(target, false);
     const marker = noFollow(join(target, ownershipFile));
     if (marker === undefined || !marker.isFile() || marker.isSymbolicLink() || readFileSync(join(target, ownershipFile), "utf8") !== `${ownershipMarker}${installation.receipt.installationId}\n`) return undefined;
@@ -255,7 +250,7 @@ export const installedAcquisitionBinaryDirectory = (database: DatabaseSync, root
 
 /** Moves a proven Connect-owned target into a unique staging directory before removal. */
 const removeInvalidOwnedTarget = (root: string, receipt: AgentAcquisitionReceiptV1, record: ConnectManagedAgentAcquisition): boolean => {
-  const target = targetDirectory(root, record);
+  const target = receipt.targetDirectory;
   try {
     directory(join(root, record.agentId), false);
     const entry = noFollow(target);
@@ -295,10 +290,22 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     normalAttachmentRequired: plan.normalAttachmentRequired,
   })).digest("hex");
 
-  const prepare = async (agentId: string, planId: string, expiresAt: string): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }> => {
+  const prepare = async (agentId: string, planId: string, expiresAt: string, mode: "acquire" | "update" = "acquire"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }> => {
     const record = findConnectManagedAgentAcquisition(agentId);
     if (record === undefined || record.platform !== process.platform || record.architecture !== process.arch) return { reason: "unsupported_in_c0" };
-    if (currentAgentInstallation(database, agentId) !== undefined) return { reason: "conflict" };
+    const existing = currentAgentInstallation(database, agentId);
+    if (mode === "acquire" && existing !== undefined) return { reason: "conflict" };
+    if (mode === "update" && (existing?.lifecycleState !== "installed" || existing.receipt === undefined)) return { reason: "conflict" };
+    const previous = mode === "update" && existing?.receipt !== undefined ? (() => {
+      const source = receiptRecord(root, existing.receipt);
+      if (source === undefined || acquisitionVersion(source) === acquisitionVersion(record)) return undefined;
+      return { installationId: existing.installationId, generation: existing.generation, version: acquisitionVersion(source), receiptDigest: createHash("sha256").update(JSON.stringify(existing.receipt)).digest("hex") };
+    })() : undefined;
+    if (mode === "update" && previous === undefined) return { reason: "conflict" };
+    if (previous !== undefined) {
+      try { await verifyOwnedTarget(root, existing!.receipt!, receiptRecord(root, existing!.receipt!)!); }
+      catch { return { reason: "conflict" }; }
+    }
     const target = targetDirectory(root, record);
     try {
       directory(root, false);
@@ -322,16 +329,25 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       normalAttachmentRequired: true,
     } : { agentId: record.agentId, displayName: record.displayName, officialUrl: record.officialUrl, distribution: "archive", archiveUrl: record.archiveUrl, archiveVersion: record.archiveVersion, archiveSha256: record.archiveSha256, publisher: record.publisher, signingIdentity: record.signingIdentity, notarizationIdentity: record.notarizationIdentity, executableRelativePath: record.executableRelativePath, targetDirectory: target, executablePath: executableFor(target, record), normalAttachmentRequired: true };
     const expiresAtMs = Date.parse(expiresAt);
-    pending.set(planId, { plan, record, planDigest: planDigest(plan, planId), expiresAtMs });
+    const baseDigest = planDigest(plan, planId);
+    const updateDigest = previous === undefined ? baseDigest : createHash("sha256").update(JSON.stringify({ baseDigest, previous, targetRecord: record, nextGeneration: lastAgentInstallationGeneration(database, record.agentId) + 1 })).digest("hex");
+    pending.set(planId, { plan, record, planDigest: updateDigest, expiresAtMs, ...(previous === undefined ? {} : { previous }) });
     return plan;
   };
 
-  const apply = async (planId: string, confirmationDigest: string): Promise<AcquiredAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }> => {
+  const apply = async (planId: string, confirmationDigest: string): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }> => {
     const entry = pending.get(planId);
     if (entry === undefined || entry.planDigest !== confirmationDigest) return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict" };
     pending.delete(planId);
     if (!Number.isFinite(entry.expiresAtMs) || entry.expiresAtMs <= now().getTime()) return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     const { plan, record } = entry;
+    if (entry.previous !== undefined) {
+      const current = currentAgentInstallation(database, record.agentId);
+      if (current?.installationId !== entry.previous.installationId || current.generation !== entry.previous.generation || current.receipt === undefined || createHash("sha256").update(JSON.stringify(current.receipt)).digest("hex") !== entry.previous.receiptDigest) return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      const source = receiptRecord(root, current.receipt);
+      try { if (source === undefined || acquisitionVersion(source) !== entry.previous.version) throw new Error(); await verifyOwnedTarget(root, current.receipt, source); }
+      catch { return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict" }; }
+    }
     try {
       directory(root, true);
       directory(join(root, record.agentId), true);
@@ -344,8 +360,9 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     let promoted = false;
     try {
       if (record.distribution === "archive") {
-        const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256: record.archiveSha256, ownershipMarker, installedAt: now().toISOString() };
-        stageAgentInstallation(database, { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: record.publisher, version: acquisitionVersion(record), artifactSha256: record.archiveSha256, ownershipMarker, receipt }, now().toISOString());
+        const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256: record.archiveSha256, ownershipMarker, installedAt: now().toISOString(), ...(entry.previous === undefined ? {} : { previousInstallationId: entry.previous.installationId, updatePlanDigest: entry.planDigest }) };
+        const stagedReceipt = { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: record.publisher, version: acquisitionVersion(record), artifactSha256: record.archiveSha256, ownershipMarker, receipt };
+        if (entry.previous === undefined) stageAgentInstallation(database, stagedReceipt, now().toISOString()); else stageAgentUpdate(database, entry.previous.installationId, stagedReceipt, now().toISOString());
         staged = true;
       }
       const archive = record.distribution === "archive" ? await downloadArchive(record.archiveUrl, record.archiveSha256) : undefined;
@@ -353,23 +370,29 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       const platform = record.distribution === "npm" ? await download(fixedRegistryUrl(packageUrl(record, record.platformPackageIdentity, record.platformPackageVersion), record).toString(), record.platformPackageIntegrity) : undefined;
       const artifactSha256 = digest([...(main === undefined ? [] : [main]), ...(platform === undefined ? [] : [platform]), ...(archive === undefined ? [] : [archive])]);
       if (record.distribution === "npm") {
-        const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString() };
-        stageAgentInstallation(database, { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: "OpenAI", version: acquisitionVersion(record), artifactSha256, ownershipMarker, receipt }, now().toISOString());
+        const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString(), ...(entry.previous === undefined ? {} : { previousInstallationId: entry.previous.installationId, updatePlanDigest: entry.planDigest }) };
+        const stagedReceipt = { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: "OpenAI", version: acquisitionVersion(record), artifactSha256, ownershipMarker, receipt };
+        if (entry.previous === undefined) stageAgentInstallation(database, stagedReceipt, now().toISOString()); else stageAgentUpdate(database, entry.previous.installationId, stagedReceipt, now().toISOString());
         staged = true;
       }
       if (record.distribution === "npm") { extract(main!, join(staging, "main")); extract(platform!, join(staging, "platform")); } else { extractZip(archive!, staging, record); }
       await runVersion(record.distribution === "npm" ? packageTree(staging, record) : executableFor(staging, record), acquisitionVersion(record));
       mkdirSync(join(staging, "install"), { recursive: true, mode: 0o700 });
-      if (record.distribution === "npm") { renameSync(join(staging, "main"), join(staging, "install", "main")); renameSync(join(staging, "platform"), join(staging, "install", "platform")); } else { renameSync(join(staging, "kimi"), join(staging, "install", "kimi")); }
+      if (record.distribution === "npm") { renameSync(join(staging, "main"), join(staging, "install", "main")); renameSync(join(staging, "platform"), join(staging, "install", "platform")); } else { const executable = safeArchiveFilename(record.executableRelativePath); renameSync(join(staging, executable), join(staging, "install", executable)); }
       writeFileSync(join(staging, "install", ownershipFile), `${ownershipMarker}${installationId}\n`, { mode: 0o600 });
       directory(join(root, record.agentId), false);
       vacant(plan.targetDirectory);
       renameSync(join(staging, "install"), plan.targetDirectory);
       promoted = true;
-      settleAgentInstallation(database, installationId, "installed", undefined, now().toISOString());
-      return { schema: "AgentResultV1", status: "acquired", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: acquisitionVersion(record), executablePath: plan.executablePath, normalAttachmentRequired: true };
+      if (entry.previous === undefined) settleAgentInstallation(database, installationId, "installed", undefined, now().toISOString()); else settleAgentUpdate(database, installationId, entry.previous.installationId, "installed", undefined, now().toISOString());
+      return entry.previous === undefined
+        ? { schema: "AgentResultV1", status: "acquired", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: acquisitionVersion(record), executablePath: plan.executablePath, normalAttachmentRequired: true }
+        : { schema: "AgentResultV1", status: "updated", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: acquisitionVersion(record), executablePath: plan.executablePath, previousInstallationId: entry.previous.installationId, normalAttachmentRequired: true };
     } catch (error) {
-      if (staged && !promoted) settleAgentInstallation(database, installationId, "failed", error instanceof Error ? error.message.slice(0, 2048) : "acquisition failed", now().toISOString());
+      if (staged && !promoted) {
+        const message = error instanceof Error ? error.message.slice(0, 2048) : "acquisition failed";
+        if (entry.previous === undefined) settleAgentInstallation(database, installationId, "failed", message, now().toISOString()); else settleAgentUpdate(database, installationId, entry.previous.installationId, "failed", message, now().toISOString());
+      }
       return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     } finally { rmSync(staging, { recursive: true, force: true }); }
   };
@@ -388,22 +411,25 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       }
       try {
         await verifyOwnedTarget(root, receipt, record);
-        settleAgentInstallation(database, row.installationId, "installed", undefined, now().toISOString());
+        if (receipt.previousInstallationId === undefined) settleAgentInstallation(database, row.installationId, "installed", undefined, now().toISOString()); else settleAgentUpdate(database, row.installationId, receipt.previousInstallationId, "installed", undefined, now().toISOString());
       } catch (error) {
         const removed = removeInvalidOwnedTarget(root, receipt, record);
         const message = error instanceof Error ? error.message.slice(0, 2048) : "acquisition target verification failed";
-        settleAgentInstallation(database, row.installationId, "failed", `${message}; target ${removed ? "removed" : "retained"} after recovery`, now().toISOString());
+        const recoveryError = `${message}; target ${removed ? "removed" : "retained"} after recovery`;
+        if (receipt.previousInstallationId === undefined) settleAgentInstallation(database, row.installationId, "failed", recoveryError, now().toISOString()); else settleAgentUpdate(database, row.installationId, receipt.previousInstallationId, "failed", recoveryError, now().toISOString());
       }
     }
     sweepAcquisitionStaging(root);
   };
 
-  const settled = (planId: string, planDigestValue: string): AcquiredAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined => {
+  const settled = (planId: string, planDigestValue: string): AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined => {
     const row = findAgentInstallationByPlan(database, planId);
     if (row === undefined || row.receipt === undefined || row.receipt.planId !== planId) return undefined;
-    const expected = planDigest(row.receipt, planId);
+    const expected = row.receipt.updatePlanDigest ?? planDigest(row.receipt, planId);
     if (expected !== planDigestValue) return undefined;
-    if (row.lifecycleState === "installed") return { schema: "AgentResultV1", status: "acquired", planId, planDigest: expected, agentId: row.receipt.agentId, version: row.receipt.distribution === "npm" ? row.receipt.packageVersion : row.receipt.archiveVersion, executablePath: row.receipt.executablePath, normalAttachmentRequired: true };
+    if (row.lifecycleState === "installed") return row.receipt.previousInstallationId === undefined
+      ? { schema: "AgentResultV1", status: "acquired", planId, planDigest: expected, agentId: row.receipt.agentId, version: row.receipt.distribution === "npm" ? row.receipt.packageVersion : row.receipt.archiveVersion, executablePath: row.receipt.executablePath, normalAttachmentRequired: true }
+      : { schema: "AgentResultV1", status: "updated", planId, planDigest: expected, agentId: row.receipt.agentId, version: row.receipt.distribution === "npm" ? row.receipt.packageVersion : row.receipt.archiveVersion, executablePath: row.receipt.executablePath, previousInstallationId: row.receipt.previousInstallationId, normalAttachmentRequired: true };
     return row.lifecycleState === "failed" ? { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" } : undefined;
   };
 

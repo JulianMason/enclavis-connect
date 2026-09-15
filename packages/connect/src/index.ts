@@ -91,6 +91,8 @@ export type {
   AppliedToolkitResultV1,
   RejectedToolkitResultV1,
   WorkbenchSnapshotV1,
+  WorkbenchUpdatePlanV1,
+  WorkbenchUpdateResultV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
 export { createApprovalResume, createOwnerConfirmation, validateApprovalResume, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";

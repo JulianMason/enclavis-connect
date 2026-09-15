@@ -6,6 +6,7 @@ import { modelProviderProfiles, oauthSubscriptionProfiles, createPackagePanel, c
 import { render } from "./render.js";
 import { createChannelPanel } from "./channel-panel.js";
 import { mountAgentCardPanel } from "./agentcard-panel.js";
+import { createWorkbenchPanel } from "./workbench-panel.js";
 const invoke = window.__TAURI__?.core?.invoke;
 // A call to the daemon is bounded in both directions. The window must not hang
 // for ever on a daemon that stopped answering, and must not buffer a body
@@ -91,8 +92,10 @@ const browserHost = async () => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       if (!opened) throw new Error("Your browser blocked the provider sign-in window. Allow it, then try again.");
     },
-    prepareAgent: (command) => control("agents.attach", "prepare", command),
-    applyAgent: (planId, planDigest, decision) => control("agents.attach", "commit", { planId, planDigest, decision }),
+    prepareAgent: (command) => control(command.kind === "update" ? "agents.update" : "agents.attach", "prepare", command),
+    applyAgent: (planId, planDigest, decision, kind) => control(kind === "update" ? "agents.update" : "agents.attach", "commit", { planId, planDigest, decision }),
+    prepareHerdrUpdate: () => control("workbench.update", "prepare", {}),
+    applyHerdrUpdate: (planId, planDigest, decision) => control("workbench.update", "commit", { planId, planDigest, decision }),
     searchCatalogue: (query) => control("catalogue.search", "query", query),
     searchPackageSources: (input) => control("packages.sources", "query", input),
     explainPolicy: (query) => control("catalogue.explain_policy", "query", query),
@@ -141,8 +144,10 @@ const host = invoke
       readMcpAppArtifact: (bridgeToken, artifactId) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "mcp_apps.read", operation: "query", input: { bridgeToken, artifactId } } }),
       openWorkbench: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "workbench.open", operation: "commit", input: command } }),
       openAuthorization: (url) => invoke("connect_open_authorization", { url }),
-      prepareAgent: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: command } }),
-      applyAgent: (planId, planDigest, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "agents.attach", operation: "commit", input: { planId, planDigest, decision } } }),
+      prepareAgent: (command) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: command.kind === "update" ? "agents.update" : "agents.attach", operation: "prepare", input: command } }),
+      applyAgent: (planId, planDigest, decision, kind) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: kind === "update" ? "agents.update" : "agents.attach", operation: "commit", input: { planId, planDigest, decision } } }),
+      prepareHerdrUpdate: () => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "workbench.update", operation: "prepare", input: {} } }),
+      applyHerdrUpdate: (planId, planDigest, decision) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "workbench.update", operation: "commit", input: { planId, planDigest, decision } } }),
       searchCatalogue: (query) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "catalogue.search", operation: "query", input: query } }),
       searchPackageSources: (input) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input } }),
       explainPolicy: (query) => invoke("connect_control", { envelope: { schema: "connect.control.v1", actionId: "catalogue.explain_policy", operation: "query", input: query } }),
@@ -208,34 +213,7 @@ const persistPanelSelection = async (view) => {
   }
 };
 document.addEventListener("click", (event) => { const link = event.target.closest?.("a.home-action"); if (!link) return; const view = canonicalPanel(link.hash.slice(1)); if (!view) return; event.preventDefault(); const save = (snapshot) => { selectedPanel = view; productStateGeneration = snapshot.generation; productStateValue = snapshot.state; history.replaceState(null, document.title, window.location.pathname); window.location.reload(); }; void persistPanelSelection(view).then(save).catch(() => { const node = document.querySelector("#dynamic-panels"); if (node) node.insertAdjacentHTML("afterbegin", "<p role=\"alert\" class=\"hint\">The selected panel could not be saved. Please try again.</p>"); }); });
-const workbenchPanel = (() => {
-  const form = document.querySelector("#workbench-open");
-  const select = document.querySelector("#workbench-agent");
-  const status = document.querySelector("#workbench-status");
-  const message = document.querySelector("#workbench-message");
-  if (!form || !select || !message || !status) return () => undefined;
-  let busy = false;
-  return (value) => {
-    const wb = value?.product?.workbench;
-    const agents = value?.product?.agentAccess?.agents ?? [];
-    const ids = wb?.status === "ready"
-      ? wb.compatibleAgentIds.filter((id) => agents.some((a) => a.agentId === id && a.attached && a.installed))
-      : wb?.status === "unchecked"
-        ? agents.filter((agent) => agent.agentId === "opencode" && agent.attached && agent.installed).map((agent) => agent.agentId)
-        : [];
-    const selectedAgent = ids.includes(select.value) ? select.value : "";
-    status.textContent = wb?.status === "unchecked"
-      ? "Workbench checks the pinned Herdr build when you open a pane."
-      : wb?.status === "unavailable"
-        ? `Workbench unavailable: ${wb.reason}`
-        : ids.length > 0 ? "Choose a folder to open the certified OpenCode pane." : "Attach the certified OpenCode agent to use Workbench.";
-    form.hidden = ids.length === 0;
-    select.replaceChildren(Object.assign(document.createElement("option"), { value: "", textContent: "Choose an attached agent" }));
-    for (const agent of agents.filter((a) => ids.includes(a.agentId))) select.append(Object.assign(document.createElement("option"), { value: agent.agentId, textContent: agent.displayName }));
-    select.value = selectedAgent;
-    if (!form.dataset.bound) { form.dataset.bound = "true"; form.addEventListener("submit", (event) => { event.preventDefault(); if (busy || !select.value) return; busy = true; form.querySelector("button").disabled = true; message.textContent = "Choose a project folder…"; void host.openWorkbench({ agentKind: select.value }).then((result) => { message.textContent = result.status === "focused" ? "Agent pane focused." : result.status === "started" ? "Agent started in Workbench." : result.status === "fresh_start" ? "Fresh OpenCode pane started in Workbench." : result.status === "resumed" ? "OpenCode session resumed in Workbench." : `Workbench could not open the agent: ${result.reason}`; }).catch((error) => { message.textContent = `Workbench unavailable: ${failureText(error)}`; }).finally(() => { busy = false; form.querySelector("button").disabled = false; }); }); }
-  };
-})();
+const workbenchPanel = createWorkbenchPanel({ host, failureText });
 const status = document.querySelector("#daemon-status");
 const providerOptions = document.querySelector("#model-provider-options"); const providerInput = document.querySelector("#model-provider"); const endpointInput = document.querySelector("#model-endpoint"); let selectedModelProvider;
 const selectModelProvider = (profile) => {
