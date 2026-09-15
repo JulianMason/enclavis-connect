@@ -66,19 +66,29 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       const current = pending;
       if (url.pathname !== "/enclavis/auth/callback" || current === undefined || current.expiresAtMs <= Date.now() || returnedState !== current.state || code === null || code.length > 4096) { response.writeHead(400, headers); response.end("<p>This Enclavis sign-in is no longer valid. Return to Connect and start again.</p>"); return; }
       pending = undefined;
+      let replacement: StoredGrantV1;
+      let replacementAccess: AccessGrantV1;
       try {
         const token = await jsonRequest(`${deployment}/v1/connect/native/token`, { schema: "EnclavisNativeTokenRequestV1", grantType: "authorization_code", code, codeVerifier: current.verifier, redirectUri: `${origin}/enclavis/auth/callback` });
         const refreshToken = token.refreshToken; const accessToken = token.accessToken; const principal = token.principal; const sessionGeneration = token.accountSessionGeneration; const expiresIn = token.expiresIn;
         if (typeof refreshToken !== "string" || refreshToken.length === 0 || typeof accessToken !== "string" || accessToken.length === 0 || typeof principal !== "string" || principal.length === 0 || principal.length > 512 || !Number.isSafeInteger(sessionGeneration) || Number(sessionGeneration) < 1 || typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > 86400) throw new Error("Enclavis returned an invalid native account grant");
-        stored = { schema: "EnclavisAccountGrantV1", deployment, principal, sessionGeneration: Number(sessionGeneration), refreshToken };
-        await credentials.put(grantLocator(deployment), JSON.stringify(stored));
-        access = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 };
-        state = "ready"; reason = undefined;
-        response.writeHead(200, headers); response.end("<p>Enclavis sign-in completed. You can close this window.</p>");
+        replacement = { schema: "EnclavisAccountGrantV1", deployment, principal, sessionGeneration: Number(sessionGeneration), refreshToken };
+        replacementAccess = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 };
       } catch {
         state = "reauth_required"; reason = "token_exchange_failed";
         response.writeHead(502, headers); response.end("<p>Enclavis could not complete sign-in. Return to Connect and try again.</p>");
+        return;
       }
+      try {
+        await credentials.put(grantLocator(deployment), JSON.stringify(replacement));
+      } catch {
+        try { await revokeRemoteSession(deployment, replacement); } catch {}
+        access = undefined; state = "reauth_required"; reason = "credential_store_failed";
+        response.writeHead(502, headers); response.end("<p>Enclavis could not store sign-in securely. Return to Connect and try again.</p>");
+        return;
+      }
+      stored = replacement; access = replacementAccess; state = "ready"; reason = undefined;
+      response.writeHead(200, headers); response.end("<p>Enclavis sign-in completed. You can close this window.</p>");
     })().catch(() => { response.writeHead(500, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); response.end("Enclavis callback failed."); });
   });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ host: "127.0.0.1", port: 0 }, resolve); });
