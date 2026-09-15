@@ -283,7 +283,7 @@ export const createLocalAgentAccess = ({
    * convincing transcript without one call reaching connectd. Each canary gets
    * a fresh window, so a call the other one made can never stand in for it.
    */
-  const proves = async (adapter: AgentAdapter, request: CanaryRequestV1, kind: CanaryKindV1, operationKey: string): Promise<CanaryOutcomeV1> => {
+  const proves = async (adapter: AgentAdapter, request: CanaryRequestV1, kind: CanaryKindV1, operationKey: string): Promise<{ readonly outcome: CanaryOutcomeV1; readonly detail?: string }> => {
     witness.watch(request.grantToken);
     const report = await within(adapter.runCanary(request, kind), request.budgetMs);
     const observed = witness.sawCall(request.grantToken, kind, operationKey);
@@ -300,7 +300,7 @@ export const createLocalAgentAccess = ({
     // The child process is only a driver. A matching request observed by this
     // daemon is the proof; completion of its stderr/exit report can race the
     // bounded canary window after that request has already succeeded.
-    return observed ? "pass" : "fail";
+    return { outcome: observed ? "pass" : "fail", ...(report?.detail === undefined ? {} : { detail: canaryDiagnosticDetail(report.detail, request.grantToken) }) };
   };
 
   interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
@@ -871,6 +871,7 @@ export const createLocalAgentAccess = ({
 
           let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
+          const canaryDetail: { model?: string; tool?: string } = {};
           try {
             // The surface is the one the owner's plan was composed against. The
             // canaries must prove the model and the tool this file names, not
@@ -888,14 +889,18 @@ export const createLocalAgentAccess = ({
             //
             // The pass ends with its own check rather than five minutes later, so
             // nothing that ran for this proof keeps any authority.
-            const prove = async (kind: CanaryKindV1, operationKey: string, proofSurface = surface): Promise<CanaryOutcomeV1> => {
+            const prove = async (kind: CanaryKindV1, operationKey: string, proofSurface = surface): Promise<{ readonly outcome: CanaryOutcomeV1; readonly detail?: string }> => {
               const legacy = attachmentSecret === undefined ? grants.issue(plan.command.agentId) : undefined;
               const authority = attachmentSecret ?? legacy?.token;
-              if (authority === undefined) return "fail";
+              if (authority === undefined) return { outcome: "fail" };
               try { return await proves(adapter, { installation, surface: proofSurface, grantToken: authority, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
               finally { witness.forget(authority); if (legacy !== undefined) grants.revoke(legacy.token); }
             };
-            if (capabilities(adapter).model) model = await prove("model", surface.modelKey);
+            if (capabilities(adapter).model) {
+              const proof = await prove("model", surface.modelKey);
+              model = proof.outcome;
+              if (proof.detail !== undefined) canaryDetail.model = proof.detail;
+            }
             if (surface.toolKey !== undefined && (model === "pass" || model === "skipped")) {
               // A catalogue revision is intentionally a snapshot boundary. A
               // model canary is long enough for a background source refresh to
@@ -906,14 +911,19 @@ export const createLocalAgentAccess = ({
               const proveCurrentTool = async (): Promise<CanaryOutcomeV1> => {
                 const current = surfaceNow(true, capabilities(adapter).model);
                 if (current === undefined || current === "model_selection_required" || current.toolKey === undefined
-                  || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) return "fail";
+                  || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
+                  canaryDetail.tool = "the current tool surface was unavailable before the agent check";
+                  return "fail";
+                }
                 const toolSurface = {
                   ...surface,
                   toolKey: current.toolKey,
                   toolInvocation: current.toolInvocation,
                   toolCanaryRetrySafe: current.toolCanaryRetrySafe,
                 };
-                return await prove("tool", current.toolKey, toolSurface);
+                const proof = await prove("tool", current.toolKey, toolSurface);
+                if (proof.detail === undefined) delete canaryDetail.tool; else canaryDetail.tool = proof.detail;
+                return proof.outcome;
               };
               tool = await proveToolCanary(proveCurrentTool, surface.toolCanaryRetrySafe === true);
             }
@@ -983,7 +993,7 @@ export const createLocalAgentAccess = ({
             refused.set(planId, changed);
             return changed;
           }
-          return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest };
+          return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest, ...(Object.keys(canaryDetail).length === 0 ? {} : { canaryDetail }) };
         });
       } finally {
         // The hold ends with the wait, so a plan whose confirmation never came

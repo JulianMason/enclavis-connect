@@ -635,6 +635,18 @@ const holdC3hState = async () => {
     const text = textValue(value);
     return text !== undefined && /^[A-Za-z0-9_.-]{1,96}$/.test(text) ? text : undefined;
   };
+  const canaryFailureClass = (value) => {
+    const detail = textValue(value);
+    if (detail === undefined) return undefined;
+    if (detail.includes("OpenCodeCanaryTimeoutV1") || /timed out/i.test(detail)) return "timeout";
+    if (/would not start/i.test(detail)) return "agent_start";
+    if (/exited with code/i.test(detail)) return "agent_exit";
+    if (/returned a model reply/i.test(detail)) return "missing_tool_witness";
+    if (/api.?key|credential unavailable|invalid_grant/i.test(detail)) return "missing_api_key";
+    if (/plugin|extension/i.test(detail)) return "extension_load";
+    if (/provider|upstream|proxy/i.test(detail)) return "proxy_refusal";
+    return "unknown";
+  };
   const projectPrepareResponse = (value) => ({
     status: Number.isSafeInteger(value?.status) ? value.status : undefined,
     schema: prepareText(value?.schema),
@@ -644,6 +656,7 @@ const holdC3hState = async () => {
     operation: prepareText(value?.operation),
     commandKind: prepareText(value?.commandKind),
     agentId: prepareText(value?.agentId),
+    canary_failure: prepareText(value?.canaryFailure),
     plan_observed: value?.plan_observed === true,
   });
   const rememberPrepareResponse = (value) => {
@@ -695,7 +708,9 @@ const holdC3hState = async () => {
       const responsePlanId = prepareText(body.planId);
       const responseAgentId = prepareText(body.command?.agentId) ?? request.agentId ?? (request.planId === undefined ? undefined : agentPlanOwners.get(request.planId));
       if (request.actionId === "agents.attach" && request.operation === "prepare" && responsePlanId !== undefined && responseAgentId !== undefined) agentPlanOwners.set(responsePlanId, responseAgentId);
-      rememberPrepareResponse({ status: Number.isSafeInteger(request.status) ? request.status : undefined, schema: prepareText(body.schema), planStatus: prepareText(body.status), reason: prepareText(body.reason), actionId: request.actionId, operation: request.operation, commandKind: prepareText(body.command?.kind), agentId: responseAgentId, plan_observed: true });
+      const canaryDetail = objectValue(body.canaryDetail);
+      const failedDetail = body.reason === "mcp_canary_failed" ? canaryDetail?.tool : canaryDetail?.model ?? canaryDetail?.tool;
+      rememberPrepareResponse({ status: Number.isSafeInteger(request.status) ? request.status : undefined, schema: prepareText(body.schema), planStatus: prepareText(body.status), reason: prepareText(body.reason), actionId: request.actionId, operation: request.operation, commandKind: prepareText(body.command?.kind), agentId: responseAgentId, canaryFailure: canaryFailureClass(failedDetail), plan_observed: true });
     } catch { rememberPrepareResponse({ actionId: request?.actionId, operation: request?.operation, agentId: request?.agentId, plan_observed: false }); }
   });
   observer.cdp.on("Network.loadingFailed", (event) => {
@@ -822,7 +837,7 @@ const holdC3hState = async () => {
       const message = textValue(await observer.cdp.evaluate("document.getElementById('agent-message')?.textContent"));
       if (message?.includes(`${displayName} is connected.`)) return true;
       if (message !== undefined && message.length > 0 && !message.startsWith("Checking ") && !message.startsWith("Rechecking ")) {
-        latestTerminalDiagnostic = { agentId, phase: "apply", message: message.slice(0, 512) };
+        latestTerminalDiagnostic = { agentId, phase: "apply", message: message.split(" Diagnostic:")[0].slice(0, 512) };
         throw new TerminalOutcomeError("terminal agent apply outcome");
       }
       return false;

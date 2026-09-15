@@ -35,7 +35,7 @@ const enumPatterns = {
   ambient_storage: /^(?:allowed|blocked)$/,
   browser: /^(?:Chrome|Brave|Chrome CDP)$/,
   child_signal: /^(?:none|SIGINT|SIGTERM|SIGKILL|other)$/,
-  canary_failure: /^(?:timeout|agent_exit|agent_start|proxy_refusal|missing_api_key|provider_configuration|extension_load|unknown)$/,
+  canary_failure: /^(?:timeout|agent_exit|agent_start|proxy_refusal|missing_api_key|provider_configuration|extension_load|missing_tool_witness|unknown)$/,
   model_canary_state: /^(?:pending|pass|fail|skipped|unknown)$/,
   model_delivery_state: /^(?:not_observed|accepted|dispatching|completed|failed|effect_unknown|unknown)$/,
   model_terminal_class: /^(?:not_observed|pending|success|provider_refusal|provider_failure|local_failure|partial_stream|effect_unknown|unknown)$/,
