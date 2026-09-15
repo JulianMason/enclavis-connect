@@ -212,9 +212,13 @@ const launchEnvironment = (): "production" | "isolated" | "invalid" => {
   if (label === undefined || label === PRODUCTION_LAUNCH_AGENT_LABEL) return "production";
   return TEST_LAUNCH_AGENT_LABEL.test(label) ? "isolated" : "invalid";
 };
+const configuredIsolatedHerdrPath = (): string | undefined => {
+  const candidate = process.env.ENCLAVIS_CONNECT_TEST_HERDR_PATH;
+  return launchEnvironment() === "isolated" && candidate !== undefined && isAbsolute(candidate) ? candidate : undefined;
+};
 const knownExecutables = (): readonly string[] => {
   const launch = launchEnvironment();
-  if (launch === "isolated") return [`${homedir()}/.local/bin/herdr`];
+  if (launch === "isolated") return [configuredIsolatedHerdrPath() ?? `${homedir()}/.local/bin/herdr`];
   return launch === "production" ? ["/opt/homebrew/bin/herdr", "/usr/local/bin/herdr", `${homedir()}/.local/bin/herdr`] : [];
 };
 const findBinaries = async (): Promise<readonly string[]> => {
@@ -282,7 +286,10 @@ const inspectBinary = async (): Promise<Inspection> => {
     ?? failures.find((failure) => failure.reason === "herdr_response_unknown")
     ?? { reason: "herdr_incompatible" };
 };
-const managedHerdrPath = async (): Promise<string> => resolve(await realpath(homedir()), ".local", "bin", "herdr");
+const managedHerdrPath = async (): Promise<string> => {
+  const configured = configuredIsolatedHerdrPath();
+  return configured === undefined ? resolve(await realpath(homedir()), ".local", "bin", "herdr") : realpath(configured);
+};
 const inspectUpdateCandidate = async (): Promise<{ readonly path: string; readonly version: string; readonly digest: string; readonly strategy: "direct_handoff" | "homebrew"; readonly command?: readonly string[] } | { readonly reason: string }> => {
   try {
     const candidate = await managedHerdrPath();

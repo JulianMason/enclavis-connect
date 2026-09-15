@@ -81,6 +81,7 @@ const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exerciseOpenCodeHuman = process.env.C2_LIVE_OPENCODE_HUMAN === "1";
 const exerciseC3hHold = process.env.C3H_LIVE_HOLD_STATE === "1";
 const c3hHerdrPath = process.env.C3H_LIVE_HERDR_PATH;
+const c3hObservedHerdrPath = process.env.ENCLAVIS_CONNECT_TEST_HERDR_PATH;
 if (exerciseC3hHold) mkdirSync(opencodeConfigDir, { recursive: true, mode: 0o700 });
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exerciseCodex = process.env.C3_LIVE_CODEX === "1";
@@ -161,6 +162,7 @@ if (exerciseOpenCodeHuman && !exerciseOpenCode) throw new Error("C2_LIVE_OPENCOD
 if (exerciseC3hHold && !exerciseOpenCodeHuman) throw new Error("C3H_LIVE_HOLD_STATE=1 requires C2_LIVE_OPENCODE_HUMAN=1");
 if (exerciseC3hHold && externalOAuth) throw new Error("C3H_LIVE_HOLD_STATE=1 does not permit external OAuth");
 if (exerciseC3hHold && (c3hHerdrPath === undefined || !isAbsolute(c3hHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute C3H_LIVE_HERDR_PATH");
+if (exerciseC3hHold && (c3hObservedHerdrPath === undefined || !isAbsolute(c3hObservedHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute ENCLAVIS_CONNECT_TEST_HERDR_PATH");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (exercisePiConductor && !exercisePi) throw new Error("C3_LIVE_PI_CONDUCTOR=1 requires C2_LIVE_PI=1");
