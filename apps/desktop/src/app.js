@@ -275,16 +275,79 @@ const channelPanel = createChannelPanel({ host, reconcile: () => refreshControll
 const enclavisStatus = document.querySelector("#enclavis-account-status");
 const enclavisSignIn = document.querySelector("#enclavis-sign-in");
 const enclavisSignOut = document.querySelector("#enclavis-sign-out");
+const enclavisAuthorizationLink = document.querySelector("#enclavis-authorization-link");
+const enclavisAuthorizationKey = "enclavis-connect-account-authorization";
+let enclavisDeployment;
+let enclavisAuthorization;
+let enclavisAuthorizationExpiry;
+const clearEnclavisAuthorization = () => {
+  enclavisAuthorization = undefined;
+  if (enclavisAuthorizationExpiry !== undefined) clearTimeout(enclavisAuthorizationExpiry);
+  enclavisAuthorizationExpiry = undefined;
+  try { sessionStorage.removeItem(enclavisAuthorizationKey); } catch {}
+  if (enclavisAuthorizationLink) { enclavisAuthorizationLink.hidden = true; enclavisAuthorizationLink.removeAttribute("href"); }
+};
+const parseEnclavisAuthorization = (value, deployment) => {
+  if (!isJsonRecord(value) || Object.keys(value).sort().join("\0") !== ["authorizationUrl", "expiresAt", "schema"].sort().join("\0") || value.schema !== "EnclavisSignInChallengeV1" || typeof value.authorizationUrl !== "string" || typeof value.expiresAt !== "string" || typeof deployment !== "string") return undefined;
+  const expiresAtMs = Date.parse(value.expiresAt);
+  if (!Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now()) return undefined;
+  try {
+    const deploymentUrl = new URL(deployment);
+    const authorizationUrl = new URL(value.authorizationUrl);
+    const deploymentPath = deploymentUrl.pathname.replace(/\/+$/, "");
+    if (deploymentUrl.protocol !== "https:" || deploymentUrl.username || deploymentUrl.password || deploymentUrl.search || deploymentUrl.hash || authorizationUrl.protocol !== "https:" || authorizationUrl.origin !== deploymentUrl.origin || authorizationUrl.pathname !== `${deploymentPath}/v1/connect/native/authorize` || authorizationUrl.username || authorizationUrl.password || authorizationUrl.hash) return undefined;
+    return { schema: "EnclavisSignInChallengeV1", authorizationUrl: authorizationUrl.toString(), expiresAt: new Date(expiresAtMs).toISOString() };
+  } catch { return undefined; }
+};
+const bindEnclavisAuthorization = (value, deployment, persist = true) => {
+  const authorization = parseEnclavisAuthorization(value, deployment);
+  clearEnclavisAuthorization();
+  if (!authorization || !enclavisAuthorizationLink) return false;
+  enclavisAuthorization = authorization;
+  enclavisAuthorizationLink.href = authorization.authorizationUrl;
+  enclavisAuthorizationLink.hidden = false;
+  if (persist) try { sessionStorage.setItem(enclavisAuthorizationKey, JSON.stringify({ schema: authorization.schema, authorizationUrl: authorization.authorizationUrl, expiresAt: authorization.expiresAt })); } catch {}
+  enclavisAuthorizationExpiry = setTimeout(() => {
+    clearEnclavisAuthorization();
+    if (enclavisStatus) enclavisStatus.textContent = "This Enclavis sign-in expired. Start again to continue.";
+    if (enclavisSignIn) { enclavisSignIn.textContent = "Restart Enclavis sign-in"; enclavisSignIn.hidden = false; }
+  }, Math.min(Date.parse(authorization.expiresAt) - Date.now(), 2_147_483_647));
+  return true;
+};
+const restoreEnclavisAuthorization = (deployment) => {
+  if (enclavisAuthorization !== undefined) return true;
+  let saved;
+  try { saved = JSON.parse(sessionStorage.getItem(enclavisAuthorizationKey) ?? "null"); } catch { saved = undefined; }
+  return bindEnclavisAuthorization(saved, deployment);
+};
 const renderEnclavisAccount = (value) => {
   const account = value?.product?.enclavisAccount;
-  if (!account) { enclavisStatus.textContent = "Hosted Enclavis access is unavailable in this build."; enclavisSignIn.hidden = true; enclavisSignOut.hidden = true; return; }
+  if (!account) { clearEnclavisAuthorization(); enclavisStatus.textContent = "Hosted Enclavis access is unavailable in this build."; enclavisSignIn.hidden = true; enclavisSignOut.hidden = true; return; }
+  enclavisDeployment = account.deployment;
+  const hasAuthorization = account.state === "authorizing" && restoreEnclavisAuthorization(enclavisDeployment);
+  if (account.state !== "authorizing") clearEnclavisAuthorization();
   const channel = account.channel?.state ? ` · channel ${account.channel.state}` : "";
-  enclavisStatus.textContent = account.state === "ready" ? `Signed in as ${account.principal}${channel}` : account.state === "authorizing" ? "Finish sign-in in your system browser." : account.state === "reauth_required" ? "Your Enclavis session needs sign-in again." : account.state === "unavailable" ? "Set ENCLAVIS_CONNECT_DEPLOYMENT to enable hosted Enclavis access." : "Not signed in to Enclavis.";
-  enclavisSignIn.hidden = account.state === "ready" || account.state === "authorizing" || account.state === "unavailable";
+  enclavisStatus.textContent = account.state === "ready" ? `Signed in as ${account.principal}${channel}` : account.state === "authorizing" && hasAuthorization ? "Continue sign-in using the link below." : account.state === "authorizing" ? "This sign-in cannot be continued. Start again." : account.state === "reauth_required" ? "Your Enclavis session needs sign-in again." : account.state === "unavailable" ? "Set ENCLAVIS_CONNECT_DEPLOYMENT to enable hosted Enclavis access." : "Not signed in to Enclavis.";
+  enclavisSignIn.textContent = account.state === "authorizing" ? "Restart Enclavis sign-in" : "Sign in to Enclavis";
+  enclavisSignIn.hidden = account.state === "ready" || account.state === "unavailable" || account.state === "authorizing" && hasAuthorization;
   enclavisSignOut.hidden = account.state !== "ready" && account.state !== "reauth_required";
 };
-enclavisSignIn?.addEventListener("click", () => { enclavisSignIn.disabled = true; void host.signInEnclavis().then(async (challenge) => { await host.openAuthorization(challenge.authorizationUrl); enclavisStatus.textContent = "Finish sign-in in your system browser."; refreshController.reconcile(); }).catch((error) => { enclavisStatus.textContent = `Enclavis sign-in could not start: ${failureText(error)}`; }).finally(() => { enclavisSignIn.disabled = false; }); });
-enclavisSignOut?.addEventListener("click", () => { enclavisSignOut.disabled = true; void host.signOutEnclavis().then(() => refreshController.reconcile()).catch((error) => { enclavisStatus.textContent = `Enclavis sign-out failed: ${failureText(error)}`; }).finally(() => { enclavisSignOut.disabled = false; }); });
+enclavisSignIn?.addEventListener("click", () => {
+  enclavisSignIn.disabled = true;
+  clearEnclavisAuthorization();
+  void host.signInEnclavis().then((challenge) => {
+    if (!bindEnclavisAuthorization(challenge, enclavisDeployment)) throw new Error("Enclavis returned an invalid sign-in challenge.");
+    enclavisStatus.textContent = "Continue sign-in using the link below.";
+    refreshController.reconcile();
+    void Promise.resolve(host.openAuthorization(enclavisAuthorization.authorizationUrl)).catch(() => undefined);
+  }).catch((error) => { enclavisStatus.textContent = `Enclavis sign-in could not start: ${failureText(error)}`; enclavisSignIn.hidden = false; }).finally(() => { enclavisSignIn.disabled = false; });
+});
+enclavisAuthorizationLink?.addEventListener("click", (event) => {
+  const current = parseEnclavisAuthorization(enclavisAuthorization, enclavisDeployment);
+  if (!current) { event.preventDefault(); clearEnclavisAuthorization(); enclavisStatus.textContent = "This Enclavis sign-in expired. Start again to continue."; enclavisSignIn.hidden = false; return; }
+  if (invoke) { event.preventDefault(); void Promise.resolve(host.openAuthorization(current.authorizationUrl)).catch((error) => { enclavisStatus.textContent = `Enclavis sign-in could not open: ${failureText(error)}`; }); }
+});
+enclavisSignOut?.addEventListener("click", () => { enclavisSignOut.disabled = true; clearEnclavisAuthorization(); void host.signOutEnclavis().then(() => refreshController.reconcile()).catch((error) => { enclavisStatus.textContent = `Enclavis sign-out failed: ${failureText(error)}`; }).finally(() => { enclavisSignOut.disabled = false; }); });
 const refresh = async () => {
   let frameStatus;
   let projection;
