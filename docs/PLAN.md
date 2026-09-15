@@ -810,6 +810,48 @@ The following remaining-work graph extends the existing owners on that baseline.
 | P7.8 | P7.7 | Integration and live acceptance: exact current C2/C3/C3H bundles, isolated native agents, complete applicable Computer Use/UAL matrices and parity reconciliation; repair only through owning lanes |
 | P7.9 | P7.8 | C5 local public release: exact inventory, signing/notarization/updater/install/rollback and final artifact-bound regression; retain exact external account/certificate blockers |
 
+### Website/npm distribution and click-driven updates — 2026-09-15
+
+The user selected website downloads and npm as the active distribution channels
+and explicitly declined Apple Developer ID enrollment and notarization. The C5
+definition remains an honest signed/notarized gate and is not claimed by this
+lineage. Its unavailable Apple inputs do not block an ad-hoc macOS release whose
+status, checksums and Gatekeeper limitations are visible before download.
+
+The user also replaced the frozen Herdr 0.8.2 assumption with the latest stable
+Herdr release and required Herdr and supported-agent upgrades to be ordinary
+click-driven product actions. Connect therefore consumes Herdr's official stable
+release manifest and its platform SHA-256, binds update approval to the exact
+observed and target releases, invokes only the vendor's structured updater, and
+re-inspects the activated executable and API capabilities. Connect does not own
+Herdr's workspace, pane, process or session state and does not carry a Herdr fork.
+An incompatible protocol or missing endpoint capability disables Workbench while
+leaving the verified update action available.
+
+Agent updates remain owned by `AgentAccess`. The acquisition registry describes
+the next verified Connect-managed release or the vendor-owned update journey as
+data. `AgentAccess` stages an explicit `update_agent` generation, preserves the
+previous Connect-owned installation until activation and reattachment settle,
+and rolls back only bytes covered by its receipt. A pre-existing or vendor-owned
+agent is never overwritten or removed by Connect; its Update action opens the
+official vendor journey and then re-runs the existing deterministic inspection.
+Adding a supported release updates registry/provenance data and adapter
+certification rather than introducing a new lifecycle or UI workflow.
+
+This amendment starts from current `main` at
+`7e54c7f55e9f43ef37626acd2eb2d9e49ab0a529`. Earlier exact live evidence remains
+historical evidence. Only the affected update, Workbench resume and distribution
+journeys are rerun against the new exact package. No unit-test or routine review
+loop is admitted: a reproduced packaged live failure may trigger one fresh Sol
+xhigh investigation, the smallest owner repair, and an immediate return to the
+same Computer Use plus ProductControl/UAL journey.
+
+| ID | Dependency | Work |
+| --- | --- | --- |
+| P8.0 | None | Update ownership cutover: add one typed, approval-bound update lifecycle for Herdr through the existing Herdr host and for agents through `AgentAccess`; expose the same explicit Update action in the shared browser/Tauri UI; retain vendor ownership, exact manifest/digest verification, atomic activation, rollback and active-user isolation |
+| P8.1 | P8.0 | Latest-Herdr C3H certification: admit the latest stable Herdr manifest, artifact, protocol capabilities and OpenCode intersection; prove isolated start, focus, server-restart native resume, update availability/settlement, attachment generation, executable identity, no copied session truth and complete teardown |
+| P8.2 | P8.1 | Website/npm ad-hoc release: create exact DMG, npm tarball, checksums, provenance and download/install guidance; prove clean public install, update UI, Workbench and uninstall through packaged Computer Use plus ProductControl/UAL; publish no C5, warning-free Gatekeeper or App Store claim |
+
 P7.0 closes an observed internal live-admission gap: the current host status omits exact build identity and its browser listener always selects a dynamic port. The package must bind its source commit to shipped bytes; a proof launch must verify the running executable against its immutable launch manifest and report the actual PID. The same read-only identity is available through ProductControl and a narrow diagnostic GET on the declared loopback origin. This diagnostic GET is an explicit read-only host exemption, never a second product API or authority. Normal launches retain dynamic-port behavior; a configured proof port fails on collision rather than moving silently. No absolute build path is embedded into distributed binaries, no secret is included in identity, and missing or mismatched binding returns an explicit unavailable/failure outcome. Prove matching Desktop/UAL diagnostics plus stale executable, changed binding and occupied-port denial before treating P7.0 as complete. The already reviewed P7.1 source patch may be retained while this prerequisite is delivered; it grants no prior live acceptance.
 
 C4 remains optional hosted Enclavis scope and cannot block a local-only public release. AgentCard remains approved optional financial capability; unavailable sandbox/account proof blocks that financial claim and is recorded explicitly without suspending unrelated local work. No external blocker or protected-agent restriction is converted into equivalent_proven, and combined local parity cannot be claimed while a required outcome remains open.
