@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { build } from "esbuild";
 
 const root = new URL("..", import.meta.url).pathname;
+const fileDigest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
 // The desktop bundle consumes the same lockfile-derived licence inventory as
 // the daemon package. Generate its canonical resource directory here so a
 // clean package:daemon -> desktop build has no hidden checked-out prerequisite.
@@ -79,11 +80,18 @@ const config = join(artifacts, "sea-config.json");
 const executable = join(artifacts, "connectd-macos-arm64");
 const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 if (!/^[0-9a-f]{40}$/.test(sourceCommit)) throw new Error("packaging requires a concrete source commit");
-const executableDigest = process.env.ENCLAVIS_CONNECT_EXECUTABLE_DIGEST;
-if (executableDigest !== undefined && !/^[0-9a-f]{64}$/.test(executableDigest)) throw new Error("ENCLAVIS_CONNECT_EXECUTABLE_DIGEST must be a SHA-256 aggregate digest");
+const executableEntries = [
+  { path: bundleRelative, sha256: fileDigest(bundle) },
+  { path: "artifacts/conductor-runtime.cjs", sha256: fileDigest(conductorRuntime) },
+  { path: "artifacts/opencode-plugin-runtime.json", sha256: fileDigest(pluginRuntime) },
+  { path: "packages/connect/src/runtime/pi-connect-extension.mjs", sha256: fileDigest(join(root, "packages/connect/src/runtime/pi-connect-extension.mjs")) },
+  { path: "runtime/node-darwin-arm64", sha256: fileDigest(seaNode) },
+];
+const executableDigest = createHash("sha256").update(JSON.stringify(executableEntries)).digest("hex");
+const suppliedExecutableDigest = process.env.ENCLAVIS_CONNECT_EXECUTABLE_DIGEST;
+if (suppliedExecutableDigest !== undefined && suppliedExecutableDigest !== executableDigest) throw new Error("ENCLAVIS_CONNECT_EXECUTABLE_DIGEST does not match the packaged executable entries");
 const buildIdentityPath = join(artifacts, "runtime-build-identity.json");
-const buildIdentity = { schema: "EnclavisBuildIdentityV1", source_commit: sourceCommit };
-if (executableDigest !== undefined) buildIdentity.executable_digest = executableDigest;
+const buildIdentity = { schema: "EnclavisBuildIdentityV1", source_commit: sourceCommit, executable_digest: executableDigest };
 writeFileSync(buildIdentityPath, `${JSON.stringify(buildIdentity)}\n`);
 rmSync(executable, { force: true });
 // Keep the SEA daemon's V8 heap deterministic and within the packaged idle budget.
