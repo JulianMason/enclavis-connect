@@ -109,6 +109,22 @@ const records: readonly AgentAcquisition[] = [{
   installer: "official_archive",
   detectionBinary: "kimi"
 }, {
+  agentId: "kimi-code",
+  displayName: "Kimi Code",
+  officialUrl: "https://github.com/MoonshotAI/kimi-code",
+  platform: "darwin",
+  architecture: "arm64",
+  distribution: "archive",
+  archiveUrl: "https://github.com/MoonshotAI/kimi-code/releases/download/%40moonshot-ai%2Fkimi-code%400.43.0/kimi-code-darwin-arm64.zip",
+  archiveVersion: "0.43.0",
+  archiveSha256: "f5c18d9dc4fd5b0d3249ce70d6d23e9dd6c7aaee3e71cc9a49e8f64be8ceec22",
+  publisher: "Moonshot AI",
+  signingIdentity: "GitHub verified release commit ffa94fa (GPG B5690EEEBB952194)",
+  notarizationIdentity: "MoonshotAI/kimi-code release asset; notarization identity not published",
+  executableRelativePath: "kimi",
+  installer: "official_archive",
+  detectionBinary: "kimi"
+}, {
   agentId: "pi", displayName: "Pi", officialUrl: "https://github.com/badlogic/pi-mono", platform: "darwin", architecture: "arm64", detectionBinary: "pi",
   acquisition: "vendor_managed_acquisition", vendorJourneyUrl: "https://github.com/badlogic/pi-mono#installation", journey: "Pi's official installation journey", detection: "Connect re-runs Pi's version probe after the vendor journey."
 }, {
