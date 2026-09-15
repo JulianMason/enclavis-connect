@@ -15,8 +15,9 @@ import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthF
 import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 import { observeMicrosoftGraphRefresh } from "./oauth-refresh-probe-diagnostic.mjs";
 const main = async () => {
-const cleanupMs = Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000);
-const scopeBudget = settlementBudgetFromEnvironment(process.env, { label: "OAuth browser lifecycle", fallbackMs: process.env.C2_LIVE_EXTERNAL_OAUTH === "1" || process.env.C3H_LIVE_HOLD_STATE === "1" ? 130 * 60 * 1_000 : 45 * 60 * 1_000, cleanupMs });
+const c3hHoldRequested = process.env.C3H_LIVE_HOLD_STATE === "1";
+const cleanupMs = Math.max(Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000), c3hHoldRequested ? 45_000 : 1);
+const scopeBudget = settlementBudgetFromEnvironment({ ...process.env, C2_LIVE_CLEANUP_MS: String(cleanupMs) }, { label: "OAuth browser lifecycle", fallbackMs: process.env.C2_LIVE_EXTERNAL_OAUTH === "1" || c3hHoldRequested ? 130 * 60 * 1_000 : 45 * 60 * 1_000, cleanupMs });
 const scope = createLifecycleScope({ label: "OAuth browser lifecycle", settlementBudget: scopeBudget }); let observer;
 let daemon;
 let provider;
@@ -79,9 +80,10 @@ const data = join(staging, "data");
 const socket = join(data, "connectd.sock");
 const exerciseOpenCode = process.env.C2_LIVE_OPENCODE === "1";
 const exerciseOpenCodeHuman = process.env.C2_LIVE_OPENCODE_HUMAN === "1";
-const exerciseC3hHold = process.env.C3H_LIVE_HOLD_STATE === "1";
+const exerciseC3hHold = c3hHoldRequested;
 const c3hHerdrPath = process.env.C3H_LIVE_HERDR_PATH;
 const c3hObservedHerdrPath = process.env.ENCLAVIS_CONNECT_TEST_HERDR_PATH;
+const c3hLaunchLabel = process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL;
 if (exerciseC3hHold) mkdirSync(opencodeConfigDir, { recursive: true, mode: 0o700 });
 const exercisePi = process.env.C2_LIVE_PI === "1";
 const exerciseCodex = process.env.C3_LIVE_CODEX === "1";
@@ -163,6 +165,7 @@ if (exerciseC3hHold && !exerciseOpenCodeHuman) throw new Error("C3H_LIVE_HOLD_ST
 if (exerciseC3hHold && externalOAuth) throw new Error("C3H_LIVE_HOLD_STATE=1 does not permit external OAuth");
 if (exerciseC3hHold && (c3hHerdrPath === undefined || !isAbsolute(c3hHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute C3H_LIVE_HERDR_PATH");
 if (exerciseC3hHold && (c3hObservedHerdrPath === undefined || !isAbsolute(c3hObservedHerdrPath))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an absolute ENCLAVIS_CONNECT_TEST_HERDR_PATH");
+if (exerciseC3hHold && (c3hLaunchLabel === undefined || !/^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(c3hLaunchLabel))) throw new Error("C3H_LIVE_HOLD_STATE=1 requires an isolated ENCLAVIS_CONNECT_LAUNCH_LABEL");
 if (exercisePiArtifacts && !exercisePi) throw new Error("C2_LIVE_PI_ARTIFACTS=1 requires C2_LIVE_PI=1");
 if (exercisePiCatalogue && !exercisePi) throw new Error("C2_LIVE_PI_CATALOGUE=1 requires C2_LIVE_PI=1");
 if (exercisePiConductor && !exercisePi) throw new Error("C3_LIVE_PI_CONDUCTOR=1 requires C2_LIVE_PI=1");
@@ -361,10 +364,18 @@ const resumeProvider = async () => {
 };
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
 const daemonError = boundedCollector(16 * 1024);
+const daemonEnvironment = () => ({ ...process.env, ...(exerciseC3hHold ? { ENCLAVIS_CONNECT_TEST_HERDR_HOME: c3hHome, OPENCODE_CONFIG_DIR: opencodeConfigDir, XDG_CONFIG_HOME: opencodeXdgConfigHome, XDG_DATA_HOME: opencodeXdgDataHome, XDG_STATE_HOME: opencodeXdgStateHome, OPENCODE_TEST_HOME: opencodeTestHome, HERDR_SOCKET_PATH: herdrSocketPath } : {}), ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: exerciseC3hHold ? opencodeConfigPath : join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") });
+if (exerciseC3hHold) scope.register("isolated Connect lifecycle", async () => {
+  await runOwnedCommand(daemonBinary, ["lifecycle", "uninstall", "--preserve"], { cwd: staging, env: daemonEnvironment(), stdio: ["ignore", "pipe", "pipe"], timeoutMs: 20_000, gracefulMs: 1_000, hardMs: 2_000, label: "isolated Connect lifecycle uninstall" });
+  try {
+    execFileSync("/bin/launchctl", ["print", `gui/${process.getuid()}/${c3hLaunchLabel}`], { stdio: "ignore", timeout: 2_000 });
+  } catch { return; }
+  throw new Error("isolated Connect lifecycle registration remained loaded after uninstall");
+});
 const startDaemon = async () => {
   scope.throwIfCancelled();
   const daemonBudget = childSettlementBudget(scope, { label: "OAuth browser daemon", workMs: scope.remainingMs(), cleanupMs: Math.max(1, Math.floor(scope.cleanupMs * 0.75)) });
-  const child = spawnOwnedChild(daemonBinary, [], { cwd: staging, env: { ...process.env, ...(exerciseC3hHold ? { ENCLAVIS_CONNECT_TEST_HERDR_HOME: c3hHome, OPENCODE_CONFIG_DIR: opencodeConfigDir, XDG_CONFIG_HOME: opencodeXdgConfigHome, XDG_DATA_HOME: opencodeXdgDataHome, XDG_STATE_HOME: opencodeXdgStateHome, OPENCODE_TEST_HOME: opencodeTestHome, HERDR_SOCKET_PATH: herdrSocketPath } : {}), ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: exerciseC3hHold ? opencodeConfigPath : join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") }, stdio: ["ignore", "pipe", "pipe"], label: "OAuth browser daemon" });
+  const child = spawnOwnedChild(daemonBinary, [], { cwd: staging, env: daemonEnvironment(), stdio: ["ignore", "pipe", "pipe"], label: "OAuth browser daemon" });
   child.stderr.setEncoding("utf8"); child.stderr.on("data", (chunk) => { daemonError.append(chunk); });
   const registration = scope.register("OAuth browser daemon", async () => { await terminateOwnedCleanly(child, "OAuth browser daemon", daemonBudget); });
   if (registration.cancelled) await registration.settled;
@@ -439,6 +450,9 @@ const hermesHumanCommand = () => support.hermesHumanCommand(supportDeadline());
   const openClawHumanCommand = () => support.openClawHumanCommand(supportDeadline());
 const holdC3hState = async () => {
   if (!exerciseC3hHold) return;
+  const postReleaseReserveMs = 60_000;
+  const releaseDeadlineMs = scope.deadlineMs - postReleaseReserveMs;
+  if (releaseDeadlineMs <= Date.now()) throw new Error("C3H hold has no time left for its post-release journey");
   const statePath = process.env.C3H_LIVE_STATE_FILE ?? join(tmpdir(), `enclavis-c3h-hold-${process.pid}.json`);
   const releaseMarkerPath = process.env.C3H_LIVE_RELEASE_MARKER ?? join(tmpdir(), `enclavis-c3h-release-${process.pid}.marker`);
   if (!isAbsolute(statePath) || !isAbsolute(releaseMarkerPath)) throw new Error("C3H hold state and release marker paths must be absolute");
@@ -470,21 +484,26 @@ const holdC3hState = async () => {
     herdr_socket_path: herdrSocketPath,
     attachment_generation: attachmentGeneration,
     release_marker_path: releaseMarkerPath,
+    release_deadline: new Date(releaseDeadlineMs).toISOString(),
+    post_release_reserve_ms: postReleaseReserveMs,
   };
   const stateText = `${JSON.stringify(state)}\n`;
   if (Buffer.byteLength(stateText) > 16 * 1024) throw new Error("C3H hold state exceeded its bounded size");
   writeFileSync(statePath, stateText, { mode: 0o600, flag: "wx" });
   await new Promise((resolve, reject) => {
     let watcher;
+    let releaseTimer;
     let finished = false;
     const onAbort = () => finish(scope.signal.reason ?? new Error("C3H hold state was cancelled"));
-    const finish = (error) => { if (finished) return; finished = true; watcher?.close(); scope.signal.removeEventListener("abort", onAbort); error === undefined ? resolve() : reject(error); };
+    const finish = (error) => { if (finished) return; finished = true; watcher?.close(); clearTimeout(releaseTimer); scope.signal.removeEventListener("abort", onAbort); error === undefined ? resolve() : reject(error); };
     watcher = watch(dirname(releaseMarkerPath), () => { if (existsSync(releaseMarkerPath)) finish(); });
     watcher.on("error", finish);
+    releaseTimer = setTimeout(() => finish(new Error("C3H hold release deadline expired before the post-release reserve")), Math.max(1, releaseDeadlineMs - Date.now()));
     scope.signal.addEventListener("abort", onAbort, { once: true });
     if (scope.signal.aborted) onAbort();
     else if (existsSync(releaseMarkerPath)) finish();
   });
+  if (scope.remainingMs() < postReleaseReserveMs) throw new Error("C3H hold was released without its post-release reserve");
 };
   if (releaseBinding.error !== undefined) {
     liveStage = "runtime_binding";
