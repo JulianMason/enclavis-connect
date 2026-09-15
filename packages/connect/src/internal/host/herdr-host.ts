@@ -78,13 +78,19 @@ const commandErrorCode = (error: unknown): string | undefined => {
   return undefined;
 };
 
+const isolatedHerdrHome = (): string | undefined => {
+  const label = process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL;
+  const candidate = process.env.ENCLAVIS_CONNECT_TEST_HERDR_HOME;
+  return label !== undefined && TEST_LAUNCH_AGENT_LABEL.test(label) && candidate !== undefined && isAbsolute(candidate) ? candidate : undefined;
+};
+
 class HerdrCommandError extends Error {
   constructor(readonly stdout: string, readonly stderr: string, readonly exitCode: number | undefined, message: string) { super(message); }
 }
 
 const commandEnvironment = (additional: Readonly<Record<string, string>> = {}): NodeJS.ProcessEnv => {
   const environment: NodeJS.ProcessEnv = {
-    HOME: homedir(),
+    HOME: isolatedHerdrHome() ?? homedir(),
     PATH: SYSTEM_PATH,
     LANG: "en_US.UTF-8",
   };
