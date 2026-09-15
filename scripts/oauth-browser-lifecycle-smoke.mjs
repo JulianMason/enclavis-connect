@@ -485,8 +485,11 @@ const statusValue = async () => {
   latestStatusEvidence = { actionId: "product.status", operation: "query", status: 200 };
   return JSON.parse(response.body);
 };
-const cataloguePage = async (resourceKind) => {
-  const envelope = JSON.stringify({ schema: "connect.control.v1", actionId: "catalogue.search", operation: "query", input: { resourceKind } });
+const cataloguePage = async ({ resourceKind, text, cursor }) => {
+  const input = { resourceKind };
+  if (text !== undefined) input.text = text;
+  if (cursor !== undefined) input.cursor = cursor;
+  const envelope = JSON.stringify({ schema: "connect.control.v1", actionId: "catalogue.search", operation: "query", input });
   const response = await scopedRequestText({
     label: `OAuth browser catalogue ${resourceKind}`,
     timeoutMs: Math.min(2_000, scope.remainingMs()),
@@ -495,6 +498,24 @@ const cataloguePage = async (resourceKind) => {
   });
   if (response.status !== 200) throw new Error(`catalogue ${resourceKind} returned ${response.status}`);
   return requireJsonObject(response.body, `catalogue ${resourceKind}`);
+};
+const cataloguePages = async ({ resourceKind, text }) => {
+  const items = [];
+  const cursors = new Set();
+  let cursor;
+  let first;
+  for (let pageNumber = 0; pageNumber < 256; pageNumber += 1) {
+    const page = await cataloguePage({ resourceKind, text, cursor });
+    first ??= page;
+    if (!Array.isArray(page.items)) throw new Error(`catalogue ${resourceKind} returned invalid items`);
+    items.push(...page.items);
+    if (page.nextCursor === null) return { ...first, items };
+    const nextCursor = textValue(page.nextCursor);
+    if (nextCursor === undefined || cursors.has(nextCursor)) throw new Error(`catalogue ${resourceKind} returned an invalid cursor`);
+    cursors.add(nextCursor);
+    cursor = nextCursor;
+  }
+  throw new Error(`catalogue ${resourceKind} exceeded the page bound`);
 };
 const rowsForLabel = (label) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
@@ -690,20 +711,28 @@ const holdC3hState = async () => {
     localModelName = connectedModel.modelName;
     if (connectedModel.connectionId !== undefined && connectedModel.connectionGeneration !== undefined) localModelConnection = { connectionId: connectedModel.connectionId, connectionGeneration: connectedModel.connectionGeneration };
     liveStage = "model_catalogue_invariant";
-    const [modelPage, toolPage, projectedStatus] = await Promise.all([cataloguePage("model"), cataloguePage("tool"), statusValue()]);
+    const [modelPage, toolPage, projectedStatus] = await Promise.all([cataloguePages({ resourceKind: "model", text: localModelName }), cataloguePage({ resourceKind: "tool" }), statusValue()]);
+    const matchingModels = modelPage.items.filter((item) => item?.address?.authorityId === "local"
+      && item.address.connectionId === connectedModel.connectionId
+      && item.address.connectionGeneration === connectedModel.connectionGeneration
+      && item.address.resourceKind === "model"
+      && item.address.operationKey === localModelName);
+    const connectionMatches = projectedStatus.product?.connections?.models?.filter((connection) => connection.connectionId === connectedModel.connectionId && connection.generation === connectedModel.connectionGeneration && connection.provider === localModelProvider && connection.modelKey === localModelName).length ?? 0;
+    const catalogueObservation = { model_actions: modelActionEvidence, model_status: modelPage.status, tool_status: toolPage.status, model_authority_revision: modelPage.authorityRevision, tool_authority_revision: toolPage.authorityRevision, model_total: modelPage.total, tool_total: toolPage.total, configured_model_matches: matchingModels.length, product_status: 200, daemon_status: projectedStatus.product?.daemon?.status, daemon_mode: projectedStatus.product?.daemon?.mode, connections_status: projectedStatus.product?.connections?.status, selected_connection_matches: connectionMatches };
+    evidence?.record({ leg: "model_catalogue_invariant", source: "system", command: "query ProductControl after model commit", stdout: catalogueObservation });
     const catalogueInvariant = modelPage.status === "ready"
       && toolPage.status === "ready"
       && Number.isSafeInteger(modelPage.authorityRevision)
       && modelPage.authorityRevision > 0
       && modelPage.authorityRevision === toolPage.authorityRevision
-      && modelPage.total === 1
+      && modelPage.total >= 1
       && toolPage.total === 0
+      && matchingModels.length === 1
       && projectedStatus.product?.daemon?.status === "healthy"
       && projectedStatus.product?.daemon?.mode === "active"
       && projectedStatus.product?.connections?.status === "ready"
-      && projectedStatus.product.connections.models.some((connection) => connection.connectionId === connectedModel.connectionId && connection.provider === localModelProvider && connection.modelKey === localModelName);
+      && connectionMatches === 1;
     if (!catalogueInvariant) throw new Error("post-commit model catalogue invariant failed");
-    evidence?.record({ leg: "model_catalogue_invariant", source: "system", command: "query ProductControl after model commit", stdout: { model_actions: modelActionEvidence, model_status: modelPage.status, tool_status: toolPage.status, authority_revision: modelPage.authorityRevision, model_total: modelPage.total, tool_total: toolPage.total, product_status: 200, daemon_status: projectedStatus.product.daemon.status, daemon_mode: projectedStatus.product.daemon.mode, connections_status: projectedStatus.product.connections.status, configured_model_present: true } });
     support = createOAuthBrowserLifecycleSupport({ control, staging, releaseRoot, localModelName, scope });
     liveStage = "model_connection";
   }
