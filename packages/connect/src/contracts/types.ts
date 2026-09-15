@@ -795,8 +795,13 @@ export interface ChannelDeliverySummaryV1 {
    * provider receipt or an explicit owner decision, never blindly replayed.
    */
   readonly recoveryState: "idle" | "provider_unavailable" | "inbound_invocation_uncertain" | "inbound_invocation_failed" | "outbound_delivery_uncertain" | "outbound_delivery_failed";
-  /** Routing limits are explicit so unsupported fan-out/scheduling is never implied. */
-  readonly routing: Readonly<{ readonly senderConversationPairing: "supported"; readonly allFanout: "unsupported"; readonly quietHours: "unsupported"; readonly rateLimit: "20_per_minute" }>;
+  /** Routing limits and scheduling are explicit and belong to this binding. */
+  readonly routing: Readonly<{
+    readonly senderConversationPairing: "supported";
+    readonly allFanout: Readonly<{ readonly status: "supported"; readonly limit: number }>;
+    readonly quietHours: Readonly<{ readonly status: "disabled" } | { readonly status: "enabled"; readonly start: string; readonly end: string; readonly timeZone: string }>;
+    readonly rateLimit: "20_per_minute";
+  }>;
 }
 export interface EmptyChannelDeliverySnapshotV1 { readonly schema: "ChannelDeliverySnapshotV1"; readonly status: "empty"; readonly deliveries: readonly [] }
 export interface AvailableChannelDeliverySnapshotV1 { readonly schema: "ChannelDeliverySnapshotV1"; readonly status: "ready" | "degraded"; readonly deliveries: readonly ChannelDeliverySummaryV1[] }

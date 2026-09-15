@@ -112,6 +112,7 @@ const modelRouteGenerationColumns: readonly string[] = ["route_id", "generation"
 const channelDeliveryColumns: readonly string[] = ["delivery_id", "provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id", "agent_id", "attachment_generation", "toolkit_id", "ingress_cursor", "recent_event_ids_json", "receipt_json", "status", "lifecycle_state", "created_at", "updated_at"];
 const channelDeliveryColumnsWithRecovery: readonly string[] = [...channelDeliveryColumns, "recovery_state"];
 const channelDeliveryColumnsWithRecoveryPayload: readonly string[] = [...channelDeliveryColumnsWithRecovery, "pending_outbound_json"];
+const channelDeliveryColumnsWithRouting: readonly string[] = [...channelDeliveryColumnsWithRecoveryPayload, "all_fanout_limit", "quiet_hours_json"];
 const currentTables: readonly TableExpectation[] = [
   { name: "model_connections", columns: [...modelConnectionColumns, "revision"] }, { name: "tool_connections", columns: toolConnectionColumns },
   { name: "tool_catalogue", columns: toolCatalogueAppColumns }, { name: "model_catalogue", columns: modelCatalogueColumns },
@@ -214,6 +215,7 @@ const currentTablesWithFinancialToolkits: readonly TableExpectation[] = currentT
 const currentTablesWithProviderEffects: readonly TableExpectation[] = currentTablesWithFinancialToolkits.map((table) => table.name === "invocations" ? { ...table, columns: [...table.columns, "provider_effect_context"] } : table);
 const currentTablesWithModelAttemptFormat: readonly TableExpectation[] = currentTablesWithProviderEffects.map((table) => table.name === "invocations" ? { ...table, columns: [...table.columns, "model_attempt_format"] } : table);
 const currentIndexesWithChannels: readonly IndexExpectation[] = [...currentIndexesWithPooledModels, { name: "channel_deliveries_binding", table: "channel_deliveries", columns: ["provider", "connection_id", "connection_generation", "account_id", "conversation_id", "sender_id"], unique: true, where: "lifecycle_state = 'active'" }, { name: "channel_deliveries_agent", table: "channel_deliveries", columns: ["agent_id", "attachment_generation"], unique: false, where: "lifecycle_state = 'active'" }];
+const currentIndexesWithChannelFanout: readonly IndexExpectation[] = currentIndexesWithChannels.map((index) => index.name === "channel_deliveries_binding" ? { ...index, columns: [...index.columns, "agent_id"] } : index);
 const currentPackageTrustTriggers: readonly TriggerExpectation[] = [
   { name: "package_installations_trust_binding", table: "package_installations", statement: packageInstallationsTrustBindingTrigger },
   { name: "package_revisions_trust_immutable", table: "package_revisions", statement: packageRevisionsTrustImmutableTrigger },
@@ -475,6 +477,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 56, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRecovery } : table), indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 57, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRecoveryPayload } : table), indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
   { version: 58, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRecoveryPayload } : table), indexes: currentIndexesWithChannels, triggers: currentPackageTrustTriggersWithPredecessor },
+  { version: 59, tables: currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRouting } : table), indexes: currentIndexesWithChannelFanout, triggers: currentPackageTrustTriggersWithPredecessor },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

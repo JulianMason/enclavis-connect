@@ -509,6 +509,17 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "CREATE UNIQUE INDEX invocations_continuation ON invocations (continuation_id) WHERE continuation_id IS NOT NULL",
     ],
   },
+  {
+    // Fan-out stays bounded per binding and quiet-hours policy remains a small
+    // routing fact. Neither field stores a message, transcript or invocation.
+    version: 59,
+    statements: [
+      "ALTER TABLE channel_deliveries ADD COLUMN all_fanout_limit INTEGER NOT NULL DEFAULT 5 CHECK (all_fanout_limit BETWEEN 1 AND 10)",
+      "ALTER TABLE channel_deliveries ADD COLUMN quiet_hours_json TEXT NOT NULL DEFAULT '{\"status\":\"disabled\"}' CHECK (length(quiet_hours_json) BETWEEN 21 AND 512)",
+      "DROP INDEX channel_deliveries_binding",
+      "CREATE UNIQUE INDEX channel_deliveries_binding ON channel_deliveries (provider, connection_id, connection_generation, account_id, conversation_id, sender_id, agent_id) WHERE lifecycle_state = 'active'",
+    ],
+  },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

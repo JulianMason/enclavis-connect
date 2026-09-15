@@ -30,6 +30,8 @@ export interface ChannelBindingCommandV1 {
   readonly conversationId?: string;
   readonly senderId?: string;
   readonly agentId?: string;
+  readonly allFanoutLimit?: number;
+  readonly quietHours?: Readonly<{ readonly start: string; readonly end: string; readonly timeZone: string }>;
 }
 export type ChannelPlanV1 =
   | { readonly schema: "ChannelPlanV1"; readonly status: "ready"; readonly planId: string; readonly planDigest: string; readonly changes: readonly string[] }

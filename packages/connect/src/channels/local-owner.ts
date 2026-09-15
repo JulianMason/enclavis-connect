@@ -12,16 +12,20 @@ import { createIMessageAdapter, createTelegramAdapter, createWhatsAppBusinessAda
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const id = (value: unknown, maximum = 512): value is string => typeof value === "string" && /^[A-Za-z0-9._:@+\-]{1,512}$/.test(value) && value.length <= maximum;
 const eventText = (value: string): string | undefined => value.length > 0 && value.length <= 12_000 ? value : undefined;
-const now = (): string => new Date().toISOString();
+const validQuietHours = (value: ChannelBindingCommandV1["quietHours"]): boolean => {
+  if (value === undefined || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.start) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.end) || value.timeZone.length < 1 || value.timeZone.length > 128) return value === undefined;
+  try { new Intl.DateTimeFormat("en-GB", { timeZone: value.timeZone }).format(new Date(0)); return true; } catch { return false; }
+};
 type Pending = Readonly<{ readonly command: ChannelBindingCommandV1; readonly planDigest: string }>;
-export interface LocalChannelDeliveryOptions { readonly database: DatabaseSync; readonly agents: AgentAccess; readonly credentialFor: (reference: { readonly connectionId: string; readonly generation: number }) => Promise<string | undefined> }
+export interface LocalChannelDeliveryOptions { readonly database: DatabaseSync; readonly agents: AgentAccess; readonly credentialFor: (reference: { readonly connectionId: string; readonly generation: number }) => Promise<string | undefined>; readonly clock?: () => Date }
 
 /** The private owner persists a binding, cursor, event identities and receipt only. */
-export const createLocalChannelDelivery = ({ database, agents, credentialFor }: LocalChannelDeliveryOptions): ChannelDelivery => {
+export const createLocalChannelDelivery = ({ database, agents, credentialFor, clock = () => new Date() }: LocalChannelDeliveryOptions): ChannelDelivery => {
   const pending = new Map<string, Pending>();
   const polling = new Map<string, ReturnType<typeof setInterval>>();
   const pollingNow = new Set<string>();
   const rateWindows = new Map<string, number[]>();
+  const now = (): string => clock().toISOString();
   const adapterFor = async (binding: ChannelDeliveryBindingRow): Promise<ChannelAdapterV1 | undefined> => {
     if (binding.provider === "imessage") return createIMessageAdapter();
     const secret = await credentialFor({ connectionId: binding.connectionId, generation: binding.connectionGeneration });
@@ -39,40 +43,65 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor }: 
   };
   const reject = (reason: string): ChannelPlanV1 => ({ schema: "ChannelPlanV1", status: "rejected", reason });
   const receipt = (provider: ChannelProviderV1, eventId: string, status: ChannelDeliveryReceiptV1["status"], reason?: string): ChannelDeliveryReceiptV1 => ({ provider, eventId, status, ...(reason === undefined ? {} : { reason }) });
-  const dispatch = async (binding: ChannelDeliveryBindingRow, adapter: ChannelAdapterV1, message: ChannelMessageV1): Promise<ChannelDeliveryReceiptV1 | undefined> => {
-    if (message.provider !== binding.provider || message.accountId !== binding.accountId || message.conversationId !== binding.conversationId || message.senderId !== binding.senderId || !id(message.eventId) || eventText(message.text) === undefined) return undefined;
+  const sameRoute = (left: ChannelDeliveryBindingRow, right: ChannelDeliveryBindingRow): boolean => left.provider === right.provider && left.connectionId === right.connectionId && left.connectionGeneration === right.connectionGeneration && left.accountId === right.accountId && left.conversationId === right.conversationId && left.senderId === right.senderId;
+  const routeBindings = (binding: ChannelDeliveryBindingRow): readonly ChannelDeliveryBindingRow[] => listChannelDeliveries(database).map((item) => findChannelDelivery(database, item.deliveryId)).filter((item): item is ChannelDeliveryBindingRow => item !== undefined && sameRoute(binding, item)).sort((left, right) => left.deliveryId.localeCompare(right.deliveryId));
+  const minuteAt = (date: Date, timeZone: string): number | undefined => {
+    try {
+      const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+      const hour = Number(parts.find((part) => part.type === "hour")?.value); const minute = Number(parts.find((part) => part.type === "minute")?.value);
+      return Number.isInteger(hour) && Number.isInteger(minute) ? hour * 60 + minute : undefined;
+    } catch { return undefined; }
+  };
+  const clockMinute = (value: string): number => Number(value.slice(0, 2)) * 60 + Number(value.slice(3, 5));
+  const isQuiet = (binding: ChannelDeliveryBindingRow): boolean => {
+    if (binding.quietHours.status === "disabled") return false;
+    const minute = minuteAt(clock(), binding.quietHours.timeZone); if (minute === undefined) return true;
+    const start = clockMinute(binding.quietHours.start); const end = clockMinute(binding.quietHours.end);
+    return start === end || (start < end ? minute >= start && minute < end : minute >= start || minute < end);
+  };
+  const dispatchOne = async (binding: ChannelDeliveryBindingRow, adapter: ChannelAdapterV1, message: ChannelMessageV1, prompt: string, cursor: string | undefined): Promise<ChannelDeliveryReceiptV1> => {
     if (binding.recentEventIds.includes(message.eventId)) return receipt(binding.provider, message.eventId, "sent", "duplicate_already_checkpointed");
-    const at = Date.now(); const window = (rateWindows.get(binding.deliveryId) ?? []).filter((seen) => seen > at - 60_000);
-    if (window.length >= 20) { rateWindows.set(binding.deliveryId, window); return receipt(binding.provider, message.eventId, "failed", "rate_limited_retry_after_window"); }
-    rateWindows.set(binding.deliveryId, [...window, at]);
-    const mention = /^@([A-Za-z0-9_-]{1,64})\s+([\s\S]+)$/.exec(message.text);
-    if (mention?.[1] === "all" || (mention !== null && mention[1] !== binding.agentId)) {
-      const reason = mention?.[1] === "all" ? "all_fanout_not_configured" : "unknown_agent_route";
-      checkpointChannelDelivery(database, binding.deliveryId, message.eventId, await adapter.checkpoint(message.eventId), JSON.stringify(receipt(binding.provider, message.eventId, "failed", reason)), "degraded", "inbound_invocation_failed", now());
-      return receipt(binding.provider, message.eventId, "failed", reason);
+    if (isQuiet(binding)) {
+      const quiet = receipt(binding.provider, message.eventId, "failed", "quiet_hours_active");
+      checkpointChannelDelivery(database, binding.deliveryId, message.eventId, cursor, JSON.stringify(quiet), "ready", "idle", now());
+      return quiet;
     }
-    // The inbound identity is durable before AgentAccess starts work. A
-    // restart can therefore never start a second invocation for one provider
-    // event. The state is deliberately visible when a host stops mid-wake.
-    const cursor = await adapter.checkpoint(message.eventId);
     checkpointChannelDelivery(database, binding.deliveryId, message.eventId, cursor, JSON.stringify(receipt(binding.provider, message.eventId, "unknown", "inbound_invocation_started")), "degraded", "inbound_invocation_uncertain", now());
-    // ChannelDelivery has no model, tool, or policy authority. The attached
-    // agent verifies this frozen Toolkit identity, then uses its existing
-    // configured Catalogue endpoint and canonical invocation spine.
-    const wake = agents.channelWake === undefined ? { status: "unsupported" as const, reason: "agent_channel_wake_unavailable" } : await agents.channelWake({ agentId: binding.agentId, attachmentGeneration: binding.attachmentGeneration, toolkitId: binding.toolkitId, message: mention?.[2] ?? message.text, idempotencyKey: createHash("sha256").update(`${binding.deliveryId}\u0000${message.eventId}`).digest("hex") });
+    const wake = agents.channelWake === undefined ? { status: "unsupported" as const, reason: "agent_channel_wake_unavailable" } : await agents.channelWake({ agentId: binding.agentId, attachmentGeneration: binding.attachmentGeneration, toolkitId: binding.toolkitId, message: prompt, idempotencyKey: createHash("sha256").update(`${binding.deliveryId}\u0000${message.eventId}`).digest("hex") });
     if (wake.status !== "completed") {
       const failed = receipt(binding.provider, message.eventId, "failed", wake.reason);
       checkpointChannelDelivery(database, binding.deliveryId, message.eventId, cursor, JSON.stringify(failed), "degraded", "inbound_invocation_failed", now());
       return failed;
     }
-    // This temporary delivery payload is the only data needed to resume a
-    // known failed send. It belongs to ChannelDelivery and is cleared on the
-    // provider receipt; it is not a Channel transcript or second session.
     const outbound = { accountId: message.accountId, conversationId: message.conversationId, eventId: message.eventId, message: `[${binding.agentId}] ${wake.text}` };
     checkpointChannelDelivery(database, binding.deliveryId, message.eventId, cursor, JSON.stringify(receipt(binding.provider, message.eventId, "unknown", "outbound_delivery_pending")), "degraded", "outbound_delivery_uncertain", now(), JSON.stringify(outbound));
     const providerReceipt = await adapter.send(message, outbound.message);
     checkpointChannelDelivery(database, binding.deliveryId, message.eventId, cursor, JSON.stringify(providerReceipt), providerReceipt.status === "sent" ? "ready" : "degraded", providerReceipt.status === "sent" ? "idle" : "outbound_delivery_failed", now(), providerReceipt.status === "sent" ? undefined : JSON.stringify(outbound));
     return providerReceipt;
+  };
+  const dispatch = async (binding: ChannelDeliveryBindingRow, adapter: ChannelAdapterV1, message: ChannelMessageV1): Promise<ChannelDeliveryReceiptV1 | undefined> => {
+    if (message.provider !== binding.provider || message.accountId !== binding.accountId || message.conversationId !== binding.conversationId || message.senderId !== binding.senderId || !id(message.eventId) || eventText(message.text) === undefined) return undefined;
+    const routeKey = [binding.provider, binding.connectionId, binding.connectionGeneration, binding.accountId, binding.conversationId, binding.senderId].join("\u0000");
+    const at = clock().getTime(); const window = (rateWindows.get(routeKey) ?? []).filter((seen) => seen > at - 60_000);
+    if (window.length >= 20) { rateWindows.set(routeKey, window); return receipt(binding.provider, message.eventId, "failed", "rate_limited_retry_after_window"); }
+    rateWindows.set(routeKey, [...window, at]);
+    const mention = /^@([A-Za-z0-9_-]{1,64})\s+([\s\S]+)$/.exec(message.text);
+    const available = routeBindings(binding);
+    if (mention?.[1] === "all" && available.length > binding.allFanoutLimit) {
+      const limited = receipt(binding.provider, message.eventId, "failed", "all_fanout_limit_exceeded");
+      checkpointChannelDelivery(database, binding.deliveryId, message.eventId, await adapter.checkpoint(message.eventId), JSON.stringify(limited), "degraded", "inbound_invocation_failed", now());
+      return limited;
+    }
+    const targets = mention?.[1] === "all" ? available.slice(0, binding.allFanoutLimit) : mention === null ? [binding] : available.filter((candidate) => candidate.agentId === mention[1]);
+    if (targets.length === 0) {
+      const reason = "unknown_agent_route";
+      checkpointChannelDelivery(database, binding.deliveryId, message.eventId, await adapter.checkpoint(message.eventId), JSON.stringify(receipt(binding.provider, message.eventId, "failed", reason)), "degraded", "inbound_invocation_failed", now());
+      return receipt(binding.provider, message.eventId, "failed", reason);
+    }
+    const cursor = await adapter.checkpoint(message.eventId);
+    let latest: ChannelDeliveryReceiptV1 | undefined;
+    for (const target of targets) latest = await dispatchOne(target, adapter, message, mention?.[2] ?? message.text, cursor);
+    return latest;
   };
   const poll = async (deliveryId: string): Promise<void> => {
     if (pollingNow.has(deliveryId)) return;
@@ -84,30 +113,31 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor }: 
     } catch (cause) { checkpointChannelDelivery(database, binding.deliveryId, "channel_unavailable", binding.ingressCursor, JSON.stringify(receipt(binding.provider, "channel_unavailable", "failed", cause instanceof Error ? cause.message : "channel_poll_failed")), "degraded", "provider_unavailable", now()); }
     finally { pollingNow.delete(deliveryId); }
   };
-  const startPolling = (deliveryId: string): void => { const binding = findChannelDelivery(database, deliveryId); if (binding === undefined || binding.provider === "whatsapp_business" || polling.has(deliveryId)) return; void poll(deliveryId); const timer = setInterval(() => { void poll(deliveryId); }, 15_000); timer.unref(); polling.set(deliveryId, timer); };
+  const startPolling = (deliveryId: string): void => { const binding = findChannelDelivery(database, deliveryId); if (binding === undefined || binding.provider === "whatsapp_business") return; const primary = routeBindings(binding)[0]; if (primary?.deliveryId !== deliveryId || polling.has(deliveryId)) return; void poll(deliveryId); const timer = setInterval(() => { void poll(deliveryId); }, 15_000); timer.unref(); polling.set(deliveryId, timer); };
   const stopPolling = (deliveryId: string): void => { const timer = polling.get(deliveryId); if (timer !== undefined) clearInterval(timer); polling.delete(deliveryId); };
+  const reconcileRoutePolling = (binding: ChannelDeliveryBindingRow): void => { const group = routeBindings(binding); for (const item of group) stopPolling(item.deliveryId); if (group[0] !== undefined) startPolling(group[0].deliveryId); };
   return {
     snapshot,
     prepare: async (command) => {
       if (command.kind === "revoke") { if (!id(command.deliveryId, 128) || findChannelDelivery(database, command.deliveryId) === undefined) return reject("channel_delivery_not_found"); }
       else {
-        if (command.provider === undefined || !id(command.connectionId, 128) || !Number.isSafeInteger(command.connectionGeneration) || command.connectionGeneration! < 1 || !id(command.accountId) || !id(command.conversationId) || !id(command.senderId) || !id(command.agentId, 64)) return reject("invalid_channel_binding");
+        if (command.provider === undefined || !id(command.connectionId, 128) || !Number.isSafeInteger(command.connectionGeneration) || command.connectionGeneration! < 1 || !id(command.accountId) || !id(command.conversationId) || !id(command.senderId) || !id(command.agentId, 64) || !Number.isSafeInteger(command.allFanoutLimit ?? 5) || (command.allFanoutLimit ?? 5) < 1 || (command.allFanoutLimit ?? 5) > 10 || !validQuietHours(command.quietHours)) return reject("invalid_channel_binding");
         const connection = listToolConnections(database).find((row) => row.connectionId === command.connectionId && row.generation === command.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
         if (connection === undefined || (command.provider !== "imessage" && (connection.credentialKind !== "api_key" || connection.credentialLocator === undefined))) return reject("channel_connection_not_ready");
         const attachment = findLiveAttachment(database, command.agentId); if (attachment?.lifecycleState !== "attached" || attachment.modelCanary !== "pass") return reject("agent_not_attached");
       }
       const planId = randomUUID(); const planDigest = digest(command); pending.set(planId, { command, planDigest });
-      return { schema: "ChannelPlanV1", status: "ready", planId, planDigest, changes: [command.kind === "bind" ? `Bind ${command.provider} conversation to ${command.agentId}.` : `Revoke Channel delivery ${command.deliveryId}.`] };
+      return { schema: "ChannelPlanV1", status: "ready", planId, planDigest, changes: command.kind === "bind" ? [`Bind ${command.provider} conversation to ${command.agentId}.`, `Allow @all to reach at most ${command.allFanoutLimit ?? 5} paired agents.`, command.quietHours === undefined ? "Deliver at any hour." : `Pause delivery from ${command.quietHours.start} to ${command.quietHours.end} in ${command.quietHours.timeZone}.`] : [`Revoke Channel delivery ${command.deliveryId}.`] };
     },
     apply: async (planId: string, confirmation: OwnerConfirmationV1): Promise<ChannelResultV1> => {
       const plan = pending.get(planId); if (plan === undefined || !validateOwnerConfirmation(confirmation) || confirmation.planId !== planId || confirmation.planDigest !== plan.planDigest || confirmation.decision !== "approve") return { schema: "ChannelResultV1", status: "rejected", reason: "channel_plan_not_confirmed" };
       pending.delete(planId);
-      if (plan.command.kind === "revoke") { stopPolling(plan.command.deliveryId!); return revokeChannelDelivery(database, plan.command.deliveryId!, now()) ? { schema: "ChannelResultV1", status: "revoked", deliveryId: plan.command.deliveryId! } : { schema: "ChannelResultV1", status: "rejected", reason: "channel_delivery_not_found" }; }
+      if (plan.command.kind === "revoke") { const prior = findChannelDelivery(database, plan.command.deliveryId!); stopPolling(plan.command.deliveryId!); const revoked = revokeChannelDelivery(database, plan.command.deliveryId!, now()); if (revoked && prior !== undefined) { const remaining = routeBindings(prior); if (remaining[0] !== undefined) startPolling(remaining[0].deliveryId); } return revoked ? { schema: "ChannelResultV1", status: "revoked", deliveryId: plan.command.deliveryId! } : { schema: "ChannelResultV1", status: "rejected", reason: "channel_delivery_not_found" }; }
       const command = plan.command; const attachment = findLiveAttachment(database, command.agentId!); if (attachment?.lifecycleState !== "attached") return { schema: "ChannelResultV1", status: "rejected", reason: "agent_not_attached" };
       const deliveryId = randomUUID();
-      try { insertChannelDelivery(database, { deliveryId, provider: command.provider!, connectionId: command.connectionId!, connectionGeneration: command.connectionGeneration!, accountId: command.accountId!, conversationId: command.conversationId!, senderId: command.senderId!, agentId: command.agentId!, attachmentGeneration: attachment.generation, toolkitId: attachment.toolkitId }, now(), command.provider === "whatsapp_business" ? { status: "degraded", recoveryState: "provider_unavailable" } : undefined); }
+      try { insertChannelDelivery(database, { deliveryId, provider: command.provider!, connectionId: command.connectionId!, connectionGeneration: command.connectionGeneration!, accountId: command.accountId!, conversationId: command.conversationId!, senderId: command.senderId!, agentId: command.agentId!, attachmentGeneration: attachment.generation, toolkitId: attachment.toolkitId, allFanoutLimit: command.allFanoutLimit ?? 5, quietHours: command.quietHours === undefined ? { status: "disabled" } : { status: "enabled", ...command.quietHours } }, now(), command.provider === "whatsapp_business" ? { status: "degraded", recoveryState: "provider_unavailable" } : undefined); }
       catch { return { schema: "ChannelResultV1", status: "rejected", reason: "channel_binding_conflict" }; }
-      startPolling(deliveryId); return { schema: "ChannelResultV1", status: "applied", deliveryId };
+      const created = findChannelDelivery(database, deliveryId); if (created !== undefined) reconcileRoutePolling(created); return { schema: "ChannelResultV1", status: "applied", deliveryId };
     },
     receive: async (deliveryId, event, verifiedWebhook, webhookSignature) => {
       const binding = findChannelDelivery(database, deliveryId); if (binding === undefined) return undefined;

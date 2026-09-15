@@ -23,13 +23,15 @@ export const createChannelPanel = ({ host, reconcile }) => {
     if ([...agent.options].some((option) => option.value === selectedAgent)) agent.value = selectedAgent;
     const deliveries = snapshot?.product?.channels?.deliveries ?? [];
     list.replaceChildren(...(deliveries.length === 0 ? [Object.assign(document.createElement("li"), { textContent: "No message channels are configured." })] : deliveries.map((delivery) => {
-      const row = document.createElement("li"); row.textContent = `${delivery.provider} · ${delivery.conversationId} → ${delivery.agentId} · ${delivery.status === "ready" ? "Ready" : `Needs attention (${delivery.recoveryState})`}`; return row;
+      const row = document.createElement("li"); const quiet = delivery.routing?.quietHours?.status === "enabled" ? `quiet ${delivery.routing.quietHours.start}–${delivery.routing.quietHours.end} ${delivery.routing.quietHours.timeZone}` : "no quiet hours"; row.textContent = `${delivery.provider} · ${delivery.conversationId} → ${delivery.agentId} · @all ≤ ${delivery.routing?.allFanout?.limit ?? 1} · ${quiet} · ${delivery.status === "ready" ? "Ready" : `Needs attention (${delivery.recoveryState})`}`; return row;
     })));
   };
   form?.addEventListener("submit", (event) => {
     event.preventDefault();
     const [connectionId, rawGeneration] = value("#channel-connection").split(":"); const connectionGeneration = Number(rawGeneration);
-    const command = { kind: "bind", provider: value("#channel-provider"), connectionId, connectionGeneration, accountId: value("#channel-account"), conversationId: value("#channel-conversation"), senderId: value("#channel-sender"), agentId: value("#channel-agent") };
+    const quietEnabled = document.querySelector("#channel-quiet-enabled")?.checked === true;
+    const quietHours = quietEnabled ? { start: value("#channel-quiet-start"), end: value("#channel-quiet-end"), timeZone: value("#channel-quiet-time-zone") || Intl.DateTimeFormat().resolvedOptions().timeZone } : undefined;
+    const command = { kind: "bind", provider: value("#channel-provider"), connectionId, connectionGeneration, accountId: value("#channel-account"), conversationId: value("#channel-conversation"), senderId: value("#channel-sender"), agentId: value("#channel-agent"), allFanoutLimit: Number(value("#channel-fanout-limit")), ...(quietHours === undefined ? {} : { quietHours }) };
     if (!connectionId || !Number.isSafeInteger(connectionGeneration)) { if (message) message.textContent = "Choose a connected transport first."; return; }
     if (message) message.textContent = "Reviewing channel binding…";
     void host.prepareChannel(command).then((result) => {

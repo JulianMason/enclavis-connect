@@ -4,13 +4,26 @@ import type { GrantRegister } from "../internal/agents/grants.js";
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import type { AgentAttachmentLeafV1 } from "./index.js";
 
+const channelArguments = (agentId: string, message: string, idempotencyKey: string): readonly string[] | undefined => {
+  if (agentId === "opencode") return ["run", "--format", "json", message];
+  if (agentId === "pi") return ["--no-session", "--no-builtin-tools", "--tools", "enclavis_connect_invoke", "--mode", "json", "--print", message];
+  if (agentId === "kilo-code") return ["--print-logs", "--log-level", "ERROR", message];
+  if (agentId === "kimi-code") return ["--prompt", message, "--output-format", "stream-json"];
+  if (agentId === "hermes") return ["-z", message, "--toolsets", "enclavis-connect"];
+  if (agentId === "openclaw") return ["agent", "--local", "--json", "--session-key", `agent:main:enclavis-connect-channel-${idempotencyKey.slice(0, 32)}`, "--message", message];
+  if (agentId === "grok-build") return ["--no-auto-update", "-p", message, "--output-format", "json", "--always-approve"];
+  if (agentId === "cursor-cli") return ["-p", "--output-format", "text", "--approve-mcps", "--trust", "--force", message];
+  if (agentId === "droid") return ["--auto", "high", "--output-format", "json", message];
+  return undefined;
+};
+
 /** AgentAccess owns the only portable Channel start; ChannelDelivery never launches a CLI itself. */
 export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agentId: string, cwd?: string, supplied?: readonly string[]) => Promise<AgentAttachmentLeafV1 | undefined>; readonly grants: GrantRegister; readonly agentId: string; readonly attachmentGeneration: number; readonly message: string; readonly idempotencyKey: string }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }> => {
-  if ((input.agentId !== "claude-code" && input.agentId !== "codex") || !/^[A-Za-z0-9_-]{1,128}$/.test(input.idempotencyKey) || input.message.length === 0 || input.message.length > 12_000) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
-  // These are the documented non-interactive forms. They are deliberately
-  // passed through the existing attachment leaf, which rejects route or tool
-  // overrides and retains the attached Catalogue/Toolkit invocation spine.
-  const supplied = input.agentId === "codex" ? ["exec", "--", input.message] : ["-p", input.message];
+  if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.idempotencyKey) || input.message.length === 0 || input.message.length > 12_000) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
+  // Only the safe, version-gated adapters with documented non-interactive
+  // forms enter this map. Protected active-user clients are deliberately absent.
+  const supplied = channelArguments(input.agentId, input.message, input.idempotencyKey);
+  if (supplied === undefined) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
   const leaf = await input.attachmentLeaf(input.agentId, undefined, supplied);
   if (leaf === undefined || leaf.attachmentGeneration !== input.attachmentGeneration) return { status: "unsupported", reason: "attachment_not_current" };
   const grant = input.grants.issue(input.agentId);
