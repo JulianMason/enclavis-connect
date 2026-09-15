@@ -467,11 +467,25 @@ const agentLaunchEnvironment = async (kind: string, leaf: HerdrAttachmentLeaf): 
   const direct = basename(leaf.executablePath) === kind ? [dirname(leaf.executablePath)] : [];
   const configured = (process.env.PATH ?? "").split(delimiter).filter((value) => value.length > 0);
   for (const directory of new Set([...direct, ...configured, ...SYSTEM_PATH.split(delimiter)])) {
-    try { if (await realpath(join(directory, kind)) === leaf.executablePath) return { PATH: `${directory}:${SYSTEM_PATH}` }; }
+    try {
+      if (await realpath(join(directory, kind)) === leaf.executablePath) return {
+        PATH: `${directory}:${SYSTEM_PATH}`,
+        ...(kind === HERDR_KINDS.opencode ? {
+          OPENCODE_CONFIG: leaf.configPath,
+          OPENCODE_CONFIG_DIR: dirname(leaf.configPath),
+        } : {}),
+      };
+    }
     catch { /* This search path entry does not own the certified executable. */ }
   }
   return undefined;
 };
+
+const paneEnvironmentArguments = (environment: Readonly<Record<string, string>>): readonly string[] =>
+  ["PATH", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"].flatMap((key) => {
+    const value = environment[key];
+    return value === undefined ? [] : ["--env", `${key}=${value}`];
+  });
 
 const startedAgent = (value: unknown): JsonRecord | undefined => {
   const result = responseResult(value);
@@ -604,7 +618,7 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
   if (shells.length > 1) return { status: "unavailable", reason: "workspace_or_pane_ambiguous" };
   let targetPane: JsonRecord | undefined;
   try {
-    const created = responseResult(await runHerdr(binaryPath, ["workspace", "create", "--cwd", folder, "--label", "Enclavis Connect", "--env", `PATH=${environment.PATH ?? SYSTEM_PATH}`, "--no-focus"], environment));
+    const created = responseResult(await runHerdr(binaryPath, ["workspace", "create", "--cwd", folder, "--label", "Enclavis Connect", ...paneEnvironmentArguments(environment), "--no-focus"], environment));
     targetPane = created?.type === "workspace_created" && isRecord(created.root_pane) ? created.root_pane : undefined;
   } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
   const target = targetPane === undefined ? undefined : paneId(targetPane);
