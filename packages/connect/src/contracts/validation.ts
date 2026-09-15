@@ -79,10 +79,15 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   const empty = connectionsEmpty && projection.enclavisAccount.state === "signed_out" && catalogueEmpty && projection.packages.packages.length === 0 && !anyAttached && channels.status === "empty";
   const connectionItems = projection.connections.models.length + projection.connections.toolSources.length;
   const catalogueItems = projection.catalogue.models.length + projection.catalogue.tools.length;
+  const staleEmptyCatalogue = projection.catalogue.status === "degraded"
+    && projection.catalogue.degradation === "stale_projection"
+    && catalogueItems === 0
+    && projection.catalogue.modelCount === 0
+    && projection.catalogue.toolCount === 0;
   if (connectionsEmpty && (projection.connections.generation !== 0 || connectionItems !== 0)) return false;
   if (!connectionsEmpty && (!Number.isInteger(projection.connections.generation) || projection.connections.generation < 1 || connectionItems === 0)) return false;
   if (catalogueEmpty && (projection.catalogue.authorityRevision !== 0 || catalogueItems !== 0 || projection.catalogue.modelCount !== 0 || projection.catalogue.toolCount !== 0)) return false;
-  if (!catalogueEmpty && (!Number.isInteger(projection.catalogue.authorityRevision) || projection.catalogue.authorityRevision < 1 || catalogueItems === 0)) return false;
+  if (!catalogueEmpty && (!Number.isInteger(projection.catalogue.authorityRevision) || projection.catalogue.authorityRevision < 1 || catalogueItems === 0 && !staleEmptyCatalogue)) return false;
   if (agentsEmpty && projection.agentAccess.agents.length !== 0) return false;
   if (!agentsEmpty && projection.agentAccess.agents.length === 0) return false;
   if (!["empty", "ready", "degraded"].includes(projection.connections.status) || !["empty", "ready", "degraded"].includes(projection.catalogue.status) || !["empty", "ready", "degraded"].includes(projection.agentAccess.status)) return false;

@@ -118,7 +118,7 @@ export const settleOAuthFailure = ({ result, liveStage, primaryFailure, teardown
     : { schema: "OAuthBrowserLifecycleSmokeV1", status: "failed", live_stage: failureStage, reason: "SMOKE_BOUNDARY_FAILURE", failure: { live_stage: failureStage, reason: "SMOKE_BOUNDARY_FAILURE" }, cleanup_failures: cleanupFailures };
   return { result: failed, failures };
 };
-export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBinding, latestPrepareEvidence, latestTerminalDiagnostic }) => {
+export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBinding, latestPrepareEvidence, latestStatusEvidence, modelActionEvidence, latestTerminalDiagnostic }) => {
   const diagnostics = observer === undefined ? undefined : {
     browser_exit_code: Number.isSafeInteger(observer.child.exitCode) ? observer.child.exitCode : null,
     browser_signal: textValue(observer.child.signalCode) ?? null,
@@ -132,6 +132,10 @@ export const oauthFailureBoundary = ({ error, observer, liveStage, releaseBindin
     diagnostics,
   };
   if (latestPrepareEvidence !== undefined && !liveStage.startsWith("oauth_refresh_")) failure.prepare = latestPrepareEvidence;
+  if (latestStatusEvidence !== undefined) failure.status = latestStatusEvidence;
+  if (Array.isArray(modelActionEvidence) && modelActionEvidence.length > 0) failure.model_actions = modelActionEvidence;
+  const invariant = textValue(error?.invariant);
+  if (invariant !== undefined && /^[A-Za-z0-9 ._-]{1,160}$/.test(invariant)) failure.invariant = invariant;
   if (latestTerminalDiagnostic !== undefined) failure.terminal_diagnostic = latestTerminalDiagnostic;
   if (typeof error?.code === "string" && /^BROWSER_OBSERVER_(?:UNAVAILABLE|STARTUP_(?:TIMEOUT|EXIT|ERROR))$/.test(error.code)) {
     failure.reason = error.code;

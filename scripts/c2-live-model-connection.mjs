@@ -50,7 +50,7 @@ const selectDiscoveredModel = async ({ observer, eventually, status, provider })
   return { modelName, connectionId: selection.connectionId, connectionGeneration: connected.generation };
 };
 
-export const connectC2LiveModel = async ({ observer, config, status, eventually, browser = "Safari" }) => {
+export const connectC2LiveModel = async ({ observer, config, status, eventually, browser = "Safari", setStage = () => undefined }) => {
   if (!observer?.cdp || !callable(status) || !callable(eventually)) fail("requires the Desktop observer, status reader, and bounded waiter");
   if (config?.auth !== "api_key" && config?.auth !== "oauth") fail("requires auth=api_key or auth=oauth");
   const before = await status();
@@ -77,8 +77,10 @@ export const connectC2LiveModel = async ({ observer, config, status, eventually,
       ${config.key === undefined ? "" : `set("model-key", ${JSON.stringify(config.key)});`}
     })()`);
   }
+  setStage("model_review");
   await observer.cdp.evaluate('document.getElementById("model-review")?.click()');
   await eventually(async () => (await pageState(observer)).modelPlan === true ? true : undefined, "Desktop did not render the model review", 90_000);
+  setStage("model_commit");
   await observer.cdp.evaluate('document.getElementById("model-approve")?.click()');
   if (config.auth === "api_key") {
     await eventually(async () => {
@@ -87,6 +89,7 @@ export const connectC2LiveModel = async ({ observer, config, status, eventually,
       if (text(page.modelMessage) !== undefined && !page.modelMessage.startsWith("Saving")) fail(`Desktop refused the direct model: ${page.modelMessage.slice(0, 256)}`);
       return undefined;
     }, "Desktop could not connect the direct model", 90_000);
+    setStage("model_post_status");
     const connected = await eventually(async () => {
       const current = await status();
       const candidates = current.product?.connections?.models?.filter((connection) => !connectionIdsBefore.has(connection.connectionId) && connection.provider === provider && connection.modelKey === config.name) ?? [];
@@ -107,6 +110,7 @@ export const connectC2LiveModel = async ({ observer, config, status, eventually,
     return current.product?.connections?.pendingAuthorizations?.some((entry) => entry.planId === pending.planId && entry.planDigest === pending.planDigest && entry.state === "authorized") ? true : undefined;
   }, "subscription authorization did not complete", 10 * 60_000);
   await observer.cdp.evaluate('document.getElementById("model-authorization-complete")?.click()');
+  setStage("model_post_status");
   await eventually(async () => {
     const current = await status();
     const count = Array.isArray(current.product?.connections?.models) ? current.product.connections.models.length : 0;

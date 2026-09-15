@@ -30,6 +30,8 @@ let releaseBinding = { error: "daemon release binding unavailable" };
 let liveStage = "initialization";
 let staging;
 let latestPrepareEvidence;
+let latestStatusEvidence;
+const modelActionEvidence = [];
 let latestAuthorizationUrl;
 let latestTerminalDiagnostic;
 let result;
@@ -469,7 +471,31 @@ const agentStage = (agentId, phase) => `${agentId.replace(/[^a-z0-9_]/g, "_")}_$
 const scopedRequestText = (options) => requestText({ ...options, signal: scope.signal });
 const control = (path, method = "GET") => scopedRequestText({ label: `OAuth browser ${method} ${path}`, timeoutMs: Math.min(2_000, scope.remainingMs()), requestOptions: { socketPath: socket, path, method } });
 const status = () => productStatus({ requestText: scopedRequestText, socketPath: socket, label: "OAuth browser product status", timeoutMs: Math.min(2_000, scope.remainingMs()) });
-const statusValue = async () => { const response = await status(); if (response.status !== 200) throw new Error(`product status returned ${response.status}`); return JSON.parse(response.body); };
+const statusValue = async () => {
+  const response = await status();
+  if (response.status !== 200) {
+    let code = "unknown";
+    try { const body = objectValue(JSON.parse(response.body)); code = textValue(body?.error)?.slice(0, 96) ?? code; } catch {}
+    latestStatusEvidence = { actionId: "product.status", operation: "query", status: response.status, errorCode: code };
+    const error = new Error(`product status returned ${response.status}`);
+    error.code = "PRODUCT_STATUS_FAILED";
+    error.invariant = "product.status must return HTTP 200 with a valid ProductProjectionV1";
+    throw error;
+  }
+  latestStatusEvidence = { actionId: "product.status", operation: "query", status: 200 };
+  return JSON.parse(response.body);
+};
+const cataloguePage = async (resourceKind) => {
+  const envelope = JSON.stringify({ schema: "connect.control.v1", actionId: "catalogue.search", operation: "query", input: { resourceKind } });
+  const response = await scopedRequestText({
+    label: `OAuth browser catalogue ${resourceKind}`,
+    timeoutMs: Math.min(2_000, scope.remainingMs()),
+    requestOptions: { socketPath: socket, path: "/v1/control/action", method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope) } },
+    body: envelope,
+  });
+  if (response.status !== 200) throw new Error(`catalogue ${resourceKind} returned ${response.status}`);
+  return requireJsonObject(response.body, `catalogue ${resourceKind}`);
+};
 const rowsForLabel = (label) => {
   const database = new DatabaseSync(join(data, "connect.sqlite"), { readOnly: true });
   try {
@@ -601,7 +627,8 @@ const holdC3hState = async () => {
   });
   const rememberPrepareResponse = (value) => {
     const projected = projectPrepareResponse(value);
-    if (projected.actionId !== "presentation.receive") latestPrepareEvidence = projected;
+    if (projected.actionId !== "presentation.receive" && projected.operation !== "query") latestPrepareEvidence = projected;
+    if (projected.actionId === "connections.add" && ["prepare", "commit"].includes(projected.operation) && modelActionEvidence.length < 4) modelActionEvidence.push(projected);
     if (projected.actionId === "agents.attach" && agentPrepareResponses.length < 128) agentPrepareResponses.push(projected);
   };
   const agentPrepareRequests = new Map();
@@ -658,11 +685,25 @@ const holdC3hState = async () => {
   if (exerciseModelAgents) {
     await selectPublicPanel(observer, { href: "#add-model", expectedText: ["Connect a model"], scope });
     liveStage = "model_prepare";
-    liveStage = "model_apply";
-    const connectedModel = await connectC2LiveModel({ observer, config: { auth: localModelAuth, endpoint: localModelEndpoint, provider: localModelProvider, name: localModelName, key: localModelKey, oauthProfile: process.env.C2_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription" }, status: statusValue, eventually, browser: process.env.C2_LIVE_BROWSER ?? "Safari" });
+    const connectedModel = await connectC2LiveModel({ observer, config: { auth: localModelAuth, endpoint: localModelEndpoint, provider: localModelProvider, name: localModelName, key: localModelKey, oauthProfile: process.env.C2_LIVE_MODEL_OAUTH_PROFILE ?? "codex_subscription" }, status: statusValue, eventually, browser: process.env.C2_LIVE_BROWSER ?? "Safari", setStage: (stage) => { liveStage = stage; } });
     localModelProvider = connectedModel.provider;
     localModelName = connectedModel.modelName;
     if (connectedModel.connectionId !== undefined && connectedModel.connectionGeneration !== undefined) localModelConnection = { connectionId: connectedModel.connectionId, connectionGeneration: connectedModel.connectionGeneration };
+    liveStage = "model_catalogue_invariant";
+    const [modelPage, toolPage, projectedStatus] = await Promise.all([cataloguePage("model"), cataloguePage("tool"), statusValue()]);
+    const catalogueInvariant = modelPage.status === "ready"
+      && toolPage.status === "ready"
+      && Number.isSafeInteger(modelPage.authorityRevision)
+      && modelPage.authorityRevision > 0
+      && modelPage.authorityRevision === toolPage.authorityRevision
+      && modelPage.total === 1
+      && toolPage.total === 0
+      && projectedStatus.product?.daemon?.status === "healthy"
+      && projectedStatus.product?.daemon?.mode === "active"
+      && projectedStatus.product?.connections?.status === "ready"
+      && projectedStatus.product.connections.models.some((connection) => connection.connectionId === connectedModel.connectionId && connection.provider === localModelProvider && connection.modelKey === localModelName);
+    if (!catalogueInvariant) throw new Error("post-commit model catalogue invariant failed");
+    evidence?.record({ leg: "model_catalogue_invariant", source: "system", command: "query ProductControl after model commit", stdout: { model_actions: modelActionEvidence, model_status: modelPage.status, tool_status: toolPage.status, authority_revision: modelPage.authorityRevision, model_total: modelPage.total, tool_total: toolPage.total, product_status: 200, daemon_status: projectedStatus.product.daemon.status, daemon_mode: projectedStatus.product.daemon.mode, connections_status: projectedStatus.product.connections.status, configured_model_present: true } });
     support = createOAuthBrowserLifecycleSupport({ control, staging, releaseRoot, localModelName, scope });
     liveStage = "model_connection";
   }
@@ -1133,7 +1174,7 @@ const holdC3hState = async () => {
   if (c3RepairRollback !== undefined) result.c3_repair_rollback = c3RepairRollback;
   if (c3FailureIsolation !== undefined) result.c3_failure_isolation = c3FailureIsolation;
 } catch (error) {
-  ({ primaryFailure, result } = oauthFailureBoundary({ error, observer, liveStage, releaseBinding, latestPrepareEvidence, latestTerminalDiagnostic }));
+  ({ primaryFailure, result } = oauthFailureBoundary({ error, observer, liveStage, releaseBinding, latestPrepareEvidence, latestStatusEvidence, modelActionEvidence, latestTerminalDiagnostic }));
 } finally {
   const settlement = await scope.dispose();
   for (const failure of settlement.failures) teardownFailures.push(failure);

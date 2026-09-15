@@ -32,7 +32,7 @@ const collect = async (owner: Catalogue, query: Omit<SearchQueryV1, "cursor">): 
     if (page.status === "degraded") degradation = page.degradation;
     if (page.total > maximumAuthorityItems || items.length > maximumAuthorityItems) return { schema: "SearchPageV1", status: "degraded", items: items.slice(0, maximumAuthorityItems), nextCursor: null, total: page.total, authorityRevision: page.authorityRevision, degradation: "partial_catalogue" };
     if (page.nextCursor === null) {
-      if (items.length === 0) return { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
+      if (items.length === 0 && page.status === "empty") return { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
       return degradation === undefined
         ? { schema: "SearchPageV1", status: "ready", items, nextCursor: null, total: items.length, authorityRevision: authorityRevision ?? 0 }
         : { schema: "SearchPageV1", status: "degraded", items, nextCursor: null, total: items.length, authorityRevision: authorityRevision ?? 0, degradation };
