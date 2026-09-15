@@ -1,0 +1,45 @@
+{
+  "schema": "ConnectRemainingClaimMatrixV1",
+  "release_line": "0.1.0-c4.0",
+  "c5_in_scope": false,
+  "distribution": {
+    "macos": "ad_hoc",
+    "npm": "tarball",
+    "developer_id": "deferred",
+    "notarization": "deferred"
+  },
+  "protected_clients": [
+    {
+      "agent_id": "codex",
+      "display_name": "Codex CLI",
+      "status": "supported_unproven",
+      "excluded_actions": ["launch", "mutation", "acquisition", "update", "live_test"]
+    },
+    {
+      "agent_id": "claude-code",
+      "display_name": "Claude Code CLI",
+      "status": "supported_unproven",
+      "excluded_actions": ["launch", "mutation", "acquisition", "update", "live_test"]
+    }
+  ],
+  "safe_clients": [
+    { "agent_id": "opencode", "version": "1.18.20", "c3": "pending_live", "c3h": "pending_live" },
+    { "agent_id": "kilo-code", "version": "7.4.23", "c3": "pending_live", "c3h": "pending_live" },
+    { "agent_id": "pi", "version": "0.80.3", "c3": "pending_live", "c3h": "pending_live" },
+    { "agent_id": "kimi-code", "version": "0.43.0", "c3": "pending_live", "c3h": "pending_live" },
+    { "agent_id": "hermes", "version": null, "c3": "pending_live", "c3h": "pending_live" },
+    { "agent_id": "openclaw", "version": null, "c3": "pending_live", "c3h": "not_claimed" },
+    { "agent_id": "grok-build", "version": null, "c3": "pending_live", "c3h": "pending_live" },
+    { "agent_id": "cursor-cli", "version": null, "c3": "pending_live", "c3h": "pending_live" },
+    { "agent_id": "droid", "version": null, "c3": "pending_live", "c3h": "pending_live" }
+  ],
+  "workbench_host": { "product": "Herdr", "version": "0.9.0", "status": "pending_live" },
+  "hosted_runtime": {
+    "environment": "pi-substrate-ca-01",
+    "openapi_version": "0.1.0",
+    "openapi_sha256": "81d5e5a3573fc0c16a50fac35a7226c7a77e146ab794dd7a79c53378b169e653",
+    "transport_contract": "pending_implementation",
+    "public_sign_in": "pending_live"
+  },
+  "claim_rule": "Only exact rows with packaged Computer Use and equivalent ProductControl/UAL evidence may become certified or equivalent_proven."
+}

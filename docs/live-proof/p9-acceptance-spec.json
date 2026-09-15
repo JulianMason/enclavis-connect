@@ -1,0 +1,34 @@
+{
+  "schema": "ConnectRemainingAcceptanceSpecV1",
+  "plan": "docs/PLAN.md",
+  "work_packages": ["P9.0", "P9.1", "P9.2", "P9.3", "P9.4", "P9.5", "P9.6", "P9.7"],
+  "constraints": {
+    "c5": "excluded",
+    "unit_tests": "excluded",
+    "protected_clients": ["codex", "claude-code"],
+    "homebrew_herdr": "read_only"
+  },
+  "journeys": [
+    {
+      "id": "C3-SDK",
+      "surface": ["packed_sdk", "product_control"],
+      "required": ["root_control_accessor", "manifest_preflight", "bounded_response", "no_process_on_construction", "no_owner_facets", "three_isolated_consumers"]
+    },
+    {
+      "id": "C3-LOCAL",
+      "surface": ["packaged_desktop", "browser", "product_control", "safe_native_clients"],
+      "required": ["external_mcp_attachment_rotation", "toolkit_filtering", "approval_resume", "conductor_resume", "channel_deduplication", "bounded_all_fanout", "quiet_hours", "agentcard_reconciliation", "parity_ledger_binding"]
+    },
+    {
+      "id": "C3H-WORKBENCH",
+      "surface": ["packaged_desktop", "browser", "product_control", "herdr"],
+      "required": ["exact_host_identity", "safe_agent_start", "focus", "server_restart_resume", "attachment_generation", "adversarial_paths", "no_copied_session_truth", "teardown"]
+    },
+    {
+      "id": "C4-HOSTED",
+      "surface": ["packaged_desktop", "system_browser", "product_control", "deployed_enclavis"],
+      "required": ["public_sign_in", "generation_fenced_pool", "registration_replay", "local_and_hosted_invocation", "approval_or_auth_continuation", "contiguous_stream_recovery", "ambiguous_effect_reconciliation", "queue_isolation", "ping_pong", "token_expiry", "sign_out", "remote_mount_rejection", "no_remote_fact_mirror"]
+    }
+  ],
+  "failure_policy": "A reproduced live UAL failure triggers one fresh Sol xhigh investigation, the smallest owner repair and rerun of the same journey."
+}
