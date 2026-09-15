@@ -584,6 +584,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) };
       if (principal === undefined) {
+        if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
         // A tool client is told where to ask, in the words its protocol uses.
         const advertise = path === toolPath ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
@@ -638,6 +639,16 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // that claim means this exact tool actually ran upstream.
         const answered = answer.status >= 200 && answer.status <= 299 && !refuses(answer.value);
         const calledTool = asks(message, "tools/call") ? toolNamed(message) : undefined;
+        if (attachment?.lifecycleState === "staging") {
+          // SAFETY: MCP answers are locally constructed JSON values; the tag check establishes the wire-object representation used below.
+          const answerValue = Object.prototype.toString.call(answer.value) === "[object Object]" ? answer.value as WireObject : undefined;
+          const resultValue = isWireObject(answerValue?.result) ? answerValue.result : undefined;
+          const tools = isWireArray(resultValue?.tools) ? resultValue.tools : [];
+          const canaryStage = asks(message, "initialize") ? "initialize" : asks(message, "tools/list") ? "tools_list" : asks(message, "tools/call") ? "tools_call" : "other";
+          const advertisedInvoke = canaryStage === "tools_list" && tools.some((tool) => isWireObject(tool) && tool.name === "invoke");
+          const failureClass = canaryStage !== "tools_call" ? answered ? "none" : "refused" : completedInvocation ? "none" : answered ? "incomplete" : "refused";
+          console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: attachment.agentId, canaryStage, authenticated: true, answered, advertisedInvoke, toolName: calledTool, completedInvocation, responseStatus: answer.status, failureClass }));
+        }
         if (answered && completedInvocation && calledTool === "invoke") witness?.saw(token, "tool", calledTool);
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
         const body = JSON.stringify(answer.value);

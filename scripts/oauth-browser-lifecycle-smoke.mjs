@@ -15,6 +15,27 @@ import { launchChromeObserver, navigateAndObserve, selectPublicPanel } from "./o
 import { acquireOAuthListeningServer, createOAuthBrowserLifecycleSupport, oauthFailureBoundary, oauthLifecycleExitCode, reopenDesktopBrowserSession, settleOAuthFailure, textValue } from "./oauth-browser-lifecycle-support.mjs";
 import { connectC2LiveModel } from "./c2-live-model-connection.mjs";
 import { observeMicrosoftGraphRefresh } from "./oauth-refresh-probe-diagnostic.mjs";
+const canaryFailureClass = (value) => {
+  const detail = textValue(value);
+  if (detail === undefined) return undefined;
+  if (detail.includes("OpenCodeCanaryTimeoutV1") || /timed out/i.test(detail)) return "timeout";
+  if (/would not start/i.test(detail)) return "agent_start";
+  if (/exited with code/i.test(detail)) return "agent_exit";
+  if (/returned a model reply/i.test(detail)) return "missing_tool_witness";
+  if (/api.?key|credential unavailable|invalid_grant/i.test(detail)) return "missing_api_key";
+  if (/plugin|extension/i.test(detail)) return "extension_load";
+  if (/provider|upstream|proxy/i.test(detail)) return "proxy_refusal";
+  return "unknown";
+};
+const canaryEventsFromDaemon = (raw) => textValue(raw)?.split("\n").flatMap((line) => {
+  try {
+    const event = JSON.parse(line);
+    if (event?.event !== "agent_canary_mcp_stage") return [];
+    const stage = ["authentication", "initialize", "tools_list", "tools_call", "other"].includes(event.canaryStage) ? event.canaryStage : "other";
+    const failure = event.failureClass === "none" ? "none" : event.failureClass === "incomplete" ? "mcp_incomplete" : event.failureClass === "invalid_grant" ? "invalid_grant" : "mcp_refused";
+    return [{ agent: event.agentId === "opencode" ? "OpenCode" : undefined, canary_stage: stage, authenticated: event.authenticated === true, answered: event.answered === true, advertised_invoke: event.advertisedInvoke === true, mcp_tool: event.toolName === "invoke" ? "invoke" : undefined, completed_invocation: event.completedInvocation === true, provider_status: Number.isSafeInteger(event.responseStatus) ? event.responseStatus : undefined, canary_failure: failure }];
+  } catch { return []; }
+}).slice(-16) ?? [];
 const main = async () => {
 const c3hHoldRequested = process.env.C3H_LIVE_HOLD_STATE === "1";
 const cleanupMs = Math.max(Number(process.env.C2_LIVE_CLEANUP_MS ?? 15_000), c3hHoldRequested ? 45_000 : 1);
@@ -34,6 +55,7 @@ let latestStatusEvidence;
 const modelActionEvidence = [];
 let latestAuthorizationUrl;
 let latestTerminalDiagnostic;
+let daemonError;
 let result;
 let primaryFailure;
 const teardownFailures = [];
@@ -426,7 +448,7 @@ const resumeProvider = async () => {
   await acquireOAuthListeningServer({ scope, server: provider, port: providerPort, label: "OAuth smoke provider resume", beforeReady: () => { providerListening = true; }, close: closeProvider });
 };
 if (exercisePiApproval && directSource !== undefined) directSource.source = `${origin}/openapi.json`;
-const daemonError = boundedCollector(16 * 1024);
+daemonError = boundedCollector(16 * 1024);
 const daemonEnvironment = () => ({ ...process.env, ...(exerciseC3hHold ? { ENCLAVIS_CONNECT_TEST_HERDR_HOME: c3hHome, OPENCODE_CONFIG_DIR: opencodeConfigDir, XDG_CONFIG_HOME: opencodeXdgConfigHome, XDG_DATA_HOME: opencodeXdgDataHome, XDG_STATE_HOME: opencodeXdgStateHome, OPENCODE_TEST_HOME: opencodeTestHome, HERDR_SOCKET_PATH: herdrSocketPath, ENCLAVIS_CONNECT_RUNTIME_BINDING: c3hRuntimeBindingPath } : {}), ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(staging, "codex"), CLAUDE_CONFIG_DIR: join(staging, "claude"), OPENCODE_CONFIG: exerciseC3hHold ? opencodeConfigPath : join(staging, "opencode.jsonc"), PI_CODING_AGENT_DIR: join(staging, "pi"), HERMES_HOME: join(staging, "hermes"), OPENCLAW_STATE_DIR: join(staging, "openclaw"), OPENCLAW_CONFIG_PATH: join(staging, "openclaw", "openclaw.json"), GROK_HOME: join(staging, "grok"), KIMI_CODE_HOME: join(staging, "kimi-code"), KILO_HOME: join(staging, "kilo"), FACTORY_HOME: join(staging, "factory"), CURSOR_HOME: join(staging, ".cursor"), ENCLAVIS_CONNECT_PI_EXTENSION: join(releaseRoot, "packages/connect/dist/runtime/pi-connect-extension.mjs") });
 if (exerciseC3hHold) scope.register("isolated Connect lifecycle", async () => {
   await runOwnedCommand(daemonBinary, ["lifecycle", "uninstall", "--preserve"], { cwd: staging, env: daemonEnvironment(), stdio: ["ignore", "pipe", "pipe"], timeoutMs: 20_000, gracefulMs: 1_000, hardMs: 2_000, label: "isolated Connect lifecycle uninstall" });
@@ -634,18 +656,6 @@ const holdC3hState = async () => {
   const prepareText = (value) => {
     const text = textValue(value);
     return text !== undefined && /^[A-Za-z0-9_.-]{1,96}$/.test(text) ? text : undefined;
-  };
-  const canaryFailureClass = (value) => {
-    const detail = textValue(value);
-    if (detail === undefined) return undefined;
-    if (detail.includes("OpenCodeCanaryTimeoutV1") || /timed out/i.test(detail)) return "timeout";
-    if (/would not start/i.test(detail)) return "agent_start";
-    if (/exited with code/i.test(detail)) return "agent_exit";
-    if (/returned a model reply/i.test(detail)) return "missing_tool_witness";
-    if (/api.?key|credential unavailable|invalid_grant/i.test(detail)) return "missing_api_key";
-    if (/plugin|extension/i.test(detail)) return "extension_load";
-    if (/provider|upstream|proxy/i.test(detail)) return "proxy_refusal";
-    return "unknown";
   };
   const projectPrepareResponse = (value) => ({
     status: Number.isSafeInteger(value?.status) ? value.status : undefined,
@@ -1218,7 +1228,7 @@ const holdC3hState = async () => {
   if (c3RepairRollback !== undefined) result.c3_repair_rollback = c3RepairRollback;
   if (c3FailureIsolation !== undefined) result.c3_failure_isolation = c3FailureIsolation;
 } catch (error) {
-  ({ primaryFailure, result } = oauthFailureBoundary({ error, observer, liveStage, releaseBinding, latestPrepareEvidence, latestStatusEvidence, modelActionEvidence, latestTerminalDiagnostic }));
+  ({ primaryFailure, result } = oauthFailureBoundary({ error, observer, liveStage, releaseBinding, latestPrepareEvidence, latestStatusEvidence, modelActionEvidence, canaryEvents: canaryEventsFromDaemon(daemonError?.text()), latestTerminalDiagnostic }));
 } finally {
   const settlement = await scope.dispose();
   for (const failure of settlement.failures) teardownFailures.push(failure);
