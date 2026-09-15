@@ -39,6 +39,7 @@ export interface AgentAttachmentLeafV1 {
   readonly installationVersion: string;
   readonly herdrKind: string;
   readonly executablePath: string;
+  readonly configPath: string;
   readonly argv: readonly string[];
   readonly cwd: string;
   readonly environment?: Readonly<Record<string, string>>;

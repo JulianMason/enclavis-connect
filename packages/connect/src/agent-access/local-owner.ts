@@ -571,7 +571,7 @@ export const createLocalAgentAccess = ({
         const executablePath = canonicalExecutablePath(installation.binaryPath);
         if (executablePath === undefined) return undefined;
         const herdrKind = agentId === "claude-code" ? "claude" : agentId;
-        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, argv: [executablePath, ...argv], cwd: cwd ?? homedir() };
+        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir() };
         const withEnvironment = environment === undefined ? launchLeaf : { ...launchLeaf, environment };
         const grantTokenEnvironmentVariable = agentGrantTokenEnvironment(agentId);
         return grantTokenEnvironmentVariable === undefined

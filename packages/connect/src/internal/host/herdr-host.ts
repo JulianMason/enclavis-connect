@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
+import { createConnection } from "node:net";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -23,6 +24,8 @@ const AGENT_START_TIMEOUT_MS = 30_000;
 const AGENT_START_PROCESS_TIMEOUT_MS = AGENT_START_TIMEOUT_MS + 5_000;
 const SERVER_START_TIMEOUT_MS = 5_000;
 const SYSTEM_PATH = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin";
+const HERDR_API_RESPONSE_LIMIT = 256 * 1024;
+const HERDR_INTEGRATION_FILES = ["plugins/herdr-agent-state.js", "herdr-tui-session.js", "tui.jsonc"] as const;
 const HERDR_KINDS = { opencode: "opencode" } as const;
 const herdrKindFor = (agentId: string): string | undefined => agentId === "opencode" ? HERDR_KINDS.opencode : undefined;
 type FolderHandle = { readonly path: string; readonly expiresAt: number };
@@ -99,6 +102,54 @@ const runHerdr = async (binaryPath: string, args: readonly string[], environment
     const failure = error as { stdout?: string; stderr?: string; code?: number; message?: string };
     throw new HerdrCommandError(typeof failure.stdout === "string" ? failure.stdout : "", typeof failure.stderr === "string" ? failure.stderr : "", typeof failure.code === "number" ? failure.code : undefined, failure.message ?? "Herdr command failed");
   }
+};
+
+const herdrSocketPath = (): string => process.env.HERDR_SOCKET_PATH ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "herdr", "herdr.sock");
+const runHerdrApi = (method: string, params: Readonly<Record<string, never>>, timeout = COMMAND_TIMEOUT_MS): Promise<unknown> => new Promise((resolvePromise, rejectPromise) => {
+  const id = `connect:${randomUUID()}`;
+  const socket = createConnection({ path: herdrSocketPath() });
+  let settled = false;
+  let response = "";
+  const finish = (error?: Error, value?: unknown): void => {
+    if (settled) return;
+    settled = true;
+    socket.destroy();
+    error === undefined ? resolvePromise(value) : rejectPromise(error);
+  };
+  socket.setTimeout(timeout, () => finish(new Error("Herdr API request timed out")));
+  socket.on("error", () => finish(new Error("Herdr API request failed")));
+  socket.on("connect", () => socket.write(`${JSON.stringify({ id, method, params })}\n`));
+  socket.on("data", (chunk: Buffer) => {
+    response += chunk.toString("utf8");
+    if (Buffer.byteLength(response) > HERDR_API_RESPONSE_LIMIT) { finish(new Error("Herdr API response exceeded limit")); return; }
+    const newline = response.indexOf("\n");
+    if (newline < 0) return;
+    try {
+      const parsed: unknown = JSON.parse(response.slice(0, newline));
+      if (!isRecord(parsed) || parsed.id !== id || parsed.error !== undefined) throw new Error();
+      finish(undefined, parsed);
+    } catch { finish(new Error("Herdr API returned an invalid response")); }
+  });
+});
+
+const sameBytes = async (left: string, right: string): Promise<boolean> => {
+  try {
+    const [leftBytes, rightBytes] = await Promise.all([readFile(left), readFile(right)]);
+    return leftBytes.equals(rightBytes);
+  } catch { return false; }
+};
+
+const hasCurrentOpenCodeIntegration = async (leaf: HerdrAttachmentLeaf): Promise<boolean> => {
+  try {
+    const result = responseResult(await runHerdrApi("integration.list", {}));
+    const integrations = result?.type === "integration_list" && Array.isArray(result.integrations) && result.integrations.every(isRecord) ? result.integrations : undefined;
+    const openCode = integrations?.find((entry) => entry.target === "opencode");
+    if (openCode?.available !== true || openCode.state !== "current") return false;
+    const installedRoot = join(homedir(), ".config", "opencode");
+    const effectiveRoot = dirname(leaf.configPath);
+    const comparisons = await Promise.all(HERDR_INTEGRATION_FILES.map((relative) => sameBytes(join(installedRoot, relative), join(effectiveRoot, relative))));
+    return comparisons.every(Boolean);
+  } catch { return false; }
 };
 
 const startIsolatedServer = (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<void> => new Promise((resolve, reject) => {
@@ -519,7 +570,7 @@ const focusAndReconcile = async (binaryPath: string, target: string, folder: str
 
 const isAttachmentLeaf = async (leaf: HerdrAttachmentLeaf | undefined, agentId: string, folder?: string): Promise<boolean> => {
   const expectedKind = herdrKindFor(agentId);
-  if (leaf === undefined || expectedKind === undefined || (leaf.environment !== undefined && Object.keys(leaf.environment).length > 0) || leaf.grantTokenEnvironmentVariable !== undefined || !Number.isSafeInteger(leaf.attachmentGeneration) || leaf.attachmentGeneration < 1 || !text(leaf.installationVersion) || leaf.herdrKind !== expectedKind || !isAbsolute(leaf.executablePath) || !Array.isArray(leaf.argv) || leaf.argv.length === 0 || !leaf.argv.every(text) || leaf.argv[0] !== leaf.executablePath || !isAbsolute(leaf.cwd)) return false;
+  if (leaf === undefined || expectedKind === undefined || (leaf.environment !== undefined && Object.keys(leaf.environment).length > 0) || leaf.grantTokenEnvironmentVariable !== undefined || !Number.isSafeInteger(leaf.attachmentGeneration) || leaf.attachmentGeneration < 1 || !text(leaf.installationVersion) || leaf.herdrKind !== expectedKind || !isAbsolute(leaf.executablePath) || !isAbsolute(leaf.configPath) || !Array.isArray(leaf.argv) || leaf.argv.length === 0 || !leaf.argv.every(text) || leaf.argv[0] !== leaf.executablePath || !isAbsolute(leaf.cwd)) return false;
   try {
     if (!(await stat(leaf.executablePath)).isFile() || await realpath(leaf.executablePath) !== leaf.executablePath) return false;
     return folder === undefined || await realpath(leaf.cwd) === folder;
@@ -543,9 +594,17 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       if (snapshotCache !== undefined && Date.now() - snapshotCache.at < UPDATE_INSPECTION_TTL_MS) return snapshotCache.value;
       const manifest = await stableManifest();
       const inspection = await inspectBinary();
+      const leaf = "reason" in inspection ? undefined : await options.attachmentLeaf?.("opencode");
+      const leafCurrent = leaf !== undefined && await isAttachmentLeaf(leaf, "opencode");
+      const server = "reason" in inspection ? undefined : await serverState(inspection.path, 1_000);
+      const integrationCurrent = leafCurrent && server === "running" ? await hasCurrentOpenCodeIntegration(leaf) : undefined;
       const value: WorkbenchSnapshotV1 = "reason" in inspection
         ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: inspection.reason === "herdr_response_unknown" ? "herdr_incompatible" : inspection.reason, desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.reason === "herdr_update_available" ? { updateAvailable: true as const } : {}) }
-        : { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds: ["opencode"], observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.version !== manifest?.version ? { updateAvailable: true as const } : {}) };
+        : leafCurrent && server === "running" && integrationCurrent === false
+          ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_integration_unavailable", desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version }
+          : server === "absent"
+            ? { schema: "WorkbenchSnapshotV1", status: "unchecked", reason: "open_to_check", desktopOnly: true }
+            : { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds: ["opencode"], observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.version !== manifest?.version ? { updateAvailable: true as const } : {}) };
       snapshotCache = { at: Date.now(), value };
       return value;
     },
@@ -613,7 +672,11 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       if (environment === undefined) return { status: "unavailable", reason: "agent_or_herdr_version_drift" };
       const inspection = await inspectBinary();
       if ("reason" in inspection) return inspection.reason === "herdr_response_unknown" ? { status: "unknown", reason: "open_outcome_unknown" } : { status: "unavailable", reason: inspection.reason };
-      return openInPane(inspection.path, handle.path, herdrKind, leaf, environment, () => ensureInstanceServer(inspection.path, environment));
+      const readiness = await ensureInstanceServer(inspection.path, environment);
+      if (readiness === "already_running" || readiness === "started") {
+        if (!await hasCurrentOpenCodeIntegration(leaf)) return { status: "unavailable", reason: "native_session_incompatible" };
+      }
+      return openInPane(inspection.path, handle.path, herdrKind, leaf, environment, async () => readiness);
     },
   };
 };

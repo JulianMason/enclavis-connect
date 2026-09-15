@@ -21,7 +21,7 @@ export const createWorkbenchPanel = ({ host, failureText }) => {
     const wb = value?.product?.workbench;
     const agents = value?.product?.agentAccess?.agents ?? [];
     const ids = wb?.status === "ready" ? wb.compatibleAgentIds.filter((id) => agents.some((agent) => agent.agentId === id && agent.attached && agent.installed)) : wb?.status === "unchecked" ? agents.filter((agent) => agent.agentId === "opencode" && agent.attached && agent.installed).map((agent) => agent.agentId) : [];
-    status.textContent = wb?.status === "unchecked" ? "Workbench checks the pinned Herdr build when you open a pane." : wb?.status === "unavailable" ? `Workbench unavailable: ${wb.reason}` : ids.length > 0 ? "Choose a folder to open the certified OpenCode pane." : "Attach the certified OpenCode agent to use Workbench.";
+    status.textContent = wb?.status === "unchecked" ? "Workbench checks the pinned Herdr build and OpenCode integration when you open a pane." : wb?.status === "unavailable" && wb.reason === "herdr_integration_unavailable" ? "Workbench needs the current OpenCode integration from Herdr settings." : wb?.status === "unavailable" ? `Workbench unavailable: ${wb.reason}` : ids.length > 0 ? "Choose a folder to open the certified OpenCode pane." : "Attach the certified OpenCode agent to use Workbench.";
     form.hidden = ids.length === 0;
     update.hidden = wb?.updateAvailable !== true;
     if (wb?.updateAvailable !== true) clearUpdate();
