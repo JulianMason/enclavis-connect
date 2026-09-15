@@ -852,6 +852,43 @@ same Computer Use plus ProductControl/UAL journey.
 | P8.1 | P8.0 | Latest-Herdr C3H certification: admit the latest stable Herdr manifest, artifact, protocol capabilities and OpenCode intersection; prove isolated start, focus, server-restart native resume, update availability/settlement, attachment generation, executable identity, no copied session truth and complete teardown |
 | P8.2 | P8.1 | Website/npm ad-hoc release: create exact DMG, npm tarball, checksums, provenance and download/install guidance; prove clean public install, update UI, Workbench and uninstall through packaged Computer Use plus ProductControl/UAL; publish no C5, warning-free Gatekeeper or App Store claim |
 
+### Remaining-plan completion without C5 — 2026-09-15
+
+The user explicitly deferred C5 and authorized completion of every other open
+plan outcome. This lineage therefore implements and proves the remaining C3,
+C3H and C4 behavior, but makes no Developer ID, notarization, App Store,
+warning-free Gatekeeper or signed-publication claim. C4 may consume the exact
+ad-hoc release and deployed Enclavis contract during beta acceptance; replacing
+that artifact with a signed C2/C4 release remains future C5 work and does not
+change the C4 authority or transport implementation.
+
+Codex CLI and Claude Code CLI are protected active-user clients for this run.
+Their adapters and passive detection may remain in the product, but this
+lineage does not launch, mutate, acquire, update or live-test either client.
+They remain visibly `supported_unproven` for native acquisition, Channel wake,
+Skills and Workbench claims. The completed C3/C3H claim is generated only from
+the exact safe-client rows actually exercised by packaged Computer Use and
+ProductControl/UAL. No protected row is promoted to `equivalent_proven`, and no
+aggregate count may imply that it was tested.
+
+The remaining work runs through one sequential writer lane. Static compilation,
+architecture guards, package inspection and source scans are diagnostics; no
+unit-test suite is run. Routine slice reviews are waived by the user. If a
+packaged live UAL journey fails, one fresh Sol xhigh investigator reviews the
+exact failure evidence, the owning seam receives the smallest repair, and the
+failed live journey is rerun before progression.
+
+| ID | Dependency | Work |
+| --- | --- | --- |
+| P9.0 | P8.2 | Freeze the no-C5 claim matrix, protected-client exclusions, exact remaining parity outcomes, C3/C3H/C4 ProductControl journeys and deployed-runtime compatibility inputs |
+| P9.1 | P9.0 | Complete the C3 SDK root Product Control client, isolated consumer contract, semantic parity registry and artifact-bound client mapping without exposing owner facets or ambient lifecycle |
+| P9.2 | P9.1 | Complete C3 local capability gaps across provider/package admission, advanced external MCP attachment, Toolkit/Catalogue composition, bounded Channel fan-out/quiet hours/recovery, AgentCard and the safe AgentAccess certification matrix |
+| P9.3 | P9.2 | Build the exact packaged C3 candidate, run the safe-client Computer Use plus ProductControl/UAL matrix, bind evidence to the parity ledger and leave every unavailable or protected outcome honestly unproven |
+| P9.4 | P9.3 | Complete C3H compatibility generation and packaged Workbench acceptance for the certified Herdr/safe-agent intersection, including focus, restart resume, update, adversarial path handling and teardown |
+| P9.5 | P9.4 | Implement the C4 Enclavis authority adapter, released contracts, OS-held account session, generation-fenced multiplexed RemoteChannel, hosted catalogue/invocation/continuation/artifact streaming and deletion guards |
+| P9.6 | P9.5 | Prove C4 against the deployed release-compatible Enclavis environment through public browser sign-in and packaged Computer Use plus ProductControl/UAL, including recovery, isolation, token expiry, sign-out and no local remote-domain mirror |
+| P9.7 | P9.6 | Integrate accepted C3/C3H/C4 work to main, publish exact non-C5 status and clean only this delivery lane and its temporary runtime state |
+
 P7.0 closes an observed internal live-admission gap: the current host status omits exact build identity and its browser listener always selects a dynamic port. The package must bind its source commit to shipped bytes; a proof launch must verify the running executable against its immutable launch manifest and report the actual PID. The same read-only identity is available through ProductControl and a narrow diagnostic GET on the declared loopback origin. This diagnostic GET is an explicit read-only host exemption, never a second product API or authority. Normal launches retain dynamic-port behavior; a configured proof port fails on collision rather than moving silently. No absolute build path is embedded into distributed binaries, no secret is included in identity, and missing or mismatched binding returns an explicit unavailable/failure outcome. Prove matching Desktop/UAL diagnostics plus stale executable, changed binding and occupied-port denial before treating P7.0 as complete. The already reviewed P7.1 source patch may be retained while this prerequisite is delivered; it grants no prior live acceptance.
 
 C4 remains optional hosted Enclavis scope and cannot block a local-only public release. AgentCard remains approved optional financial capability; unavailable sandbox/account proof blocks that financial claim and is recorded explicitly without suspending unrelated local work. No external blocker or protected-agent restriction is converted into equivalent_proven, and combined local parity cannot be claimed while a required outcome remains open.
