@@ -44,6 +44,13 @@ const jsonRequest = async (url: string, body: Record<string, unknown>): Promise<
   if (!object(value)) throw new Error("Enclavis account endpoint returned an invalid object");
   return value;
 };
+const revokeRemoteSession = async (deployment: string, grant: StoredGrantV1): Promise<void> => {
+  const response = await sendOutbound({ url: `${deployment}/v1/connect/native/logout`, method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ schema: "EnclavisNativeLogoutRequestV1", refreshToken: grant.refreshToken }), timeoutMs, overallTimeoutMs: timeoutMs, maximumBytes: maximumResponseBytes });
+  if (response.status === 401) return;
+  if (response.status < 200 || response.status >= 300) throw new Error(`Enclavis account endpoint refused sign-out (${response.status})`);
+  let value: unknown; try { value = JSON.parse(response.body); } catch { throw new Error("Enclavis account endpoint returned invalid sign-out JSON"); }
+  if (!object(value) || value.schema !== "EnclavisNativeLogoutResultV1" || value.status !== "logged_out" || !Number.isSafeInteger(value.accountSessionGeneration) || Number(value.accountSessionGeneration) <= grant.sessionGeneration) throw new Error("Enclavis account endpoint returned an invalid sign-out result");
+};
 const closeServer = (server: Server): Promise<void> => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 
 export const startEnclavisAccountSession = async (credentials: CredentialStore, rawDeployment: string): Promise<EnclavisAccountSession> => {
@@ -112,9 +119,12 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       return refreshFlight ??= refresh().finally(() => { refreshFlight = undefined; });
     },
     signOut: async () => {
-      const grant = stored; stored = undefined; access = undefined; pending = undefined; state = "signed_out"; reason = undefined;
+      const grant = stored;
+      if (grant === undefined) { access = undefined; pending = undefined; state = "signed_out"; reason = undefined; return; }
+      await revokeRemoteSession(deployment, grant);
+      access = undefined; pending = undefined; state = "reauth_required"; reason = "sign_out_cleanup_failed";
       await credentials.remove(grantLocator(deployment));
-      if (grant !== undefined) await jsonRequest(`${deployment}/v1/connect/native/logout`, { schema: "EnclavisNativeLogoutRequestV1", refreshToken: grant.refreshToken }).catch(() => undefined);
+      stored = undefined; state = "signed_out"; reason = undefined;
     },
     close: () => closeServer(server),
   };

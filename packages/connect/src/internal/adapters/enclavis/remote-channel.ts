@@ -203,7 +203,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       const streamId = opened.streamId; const actorGeneration = generation;
       return new Promise<RemoteStreamResultV1>((resolve, reject) => { streams.set(streamId, { generation: actorGeneration, streamId, cancelKind: kind === "artifact.open" ? "artifact.cancel" : "invocation.cancel", lastSequence: -1, digests: new Map(), onEvent, resolve, reject }); });
     },
-    signOut: async () => { state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); socket?.close(1000, "signed out"); await account.signOut(); state = "idle"; },
+    signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },
   };
 };
