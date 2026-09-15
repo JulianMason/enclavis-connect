@@ -93,8 +93,13 @@ const validateC2Pass = async (proofRoot, artifactRoot, scope) => {
   if (!proofRoot || !artifactRoot) throw blockedPrerequisite("C3 requires --c2-proof-root and --c2-artifact-root for an accepted C2-LIVE proof");
   requirePrerequisite(proofRoot, "accepted C2 proof root");
   requirePrerequisite(artifactRoot, "C2 artifact root");
-  const proofBase = join(proofRoot, "..", "..");
-  const output = await runC3Command(process.execPath, [join(root, "scripts/validate-live-proof.mjs"), proofBase, "--milestone", "C2-LIVE", "--require-pass", "--bundle-root", proofRoot, "--artifact-root", artifactRoot], scope, { label: "C3 accepted C2 proof validation", timeoutMs: 120_000, maxBuffer: 512 * 1024 });
+  // A physical upgrade starts from an older, accepted source identity. Validate
+  // that proof with the validator and plan that produced it; the candidate is
+  // independently bound to the current commit below. Using the candidate plan
+  // here makes every legitimate predecessor proof stale as soon as P9 changes.
+  const predecessorValidator = requirePrerequisite(join(artifactRoot, "scripts/validate-live-proof.mjs"), "C2 proof validator");
+  const proofBase = join(artifactRoot, "docs", "live-proof");
+  const output = await runC3Command(process.execPath, [predecessorValidator, proofBase, "--milestone", "C2-LIVE", "--require-pass", "--bundle-root", proofRoot, "--artifact-root", artifactRoot], scope, { label: "C3 accepted C2 proof validation", timeoutMs: 120_000, cwd: artifactRoot, maxBuffer: 512 * 1024 });
   if (!output.includes("pass=1") || !output.includes("fail=0")) throw new Error("accepted C2 proof did not validate as one pass");
 };
 
