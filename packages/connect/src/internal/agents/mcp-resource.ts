@@ -187,10 +187,12 @@ const parsedOutput = (value: string): unknown | undefined => {
   try { return JSON.parse(value) as unknown; } catch { return undefined; }
 };
 // Agent tool-call labels are often operation names, not globally unique ids.
-// The MCP request id scopes that label to one call while retaining a stable
-// replay key when the exact request is delivered again.
+// An explicit caller id is the durable logical identity across transport
+// retries. Without one, the MCP envelope id and work scope this one call.
 const requestId = (id: unknown, clientRequestId: string | undefined, work: unknown): string =>
-  createHash("sha256").update(JSON.stringify([id, clientRequestId, work])).digest("hex");
+  createHash("sha256").update(JSON.stringify(clientRequestId === undefined
+    ? ["mcp-envelope", id, work]
+    : ["explicit-client-request", clientRequestId])).digest("hex");
 
 /** Text is convenient for an agent; canonical base64 carries binary without another endpoint. */
 const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined => {
