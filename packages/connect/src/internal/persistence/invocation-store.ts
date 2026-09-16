@@ -82,6 +82,33 @@ export interface HostedProviderReconciliationInvocation {
 const columns = "invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, route_id, route_generation, selected_connection_id, selected_connection_generation, selected_upstream_model_id, model_attempts_json, model_attempt_format, request_inline, policy_context, parent_invocation_id, child_ordinal, lifecycle_state, continuation_id, continuation_kind, continuation_digest, continuation_prompt, approval_decision, result_inline, result_artifact_id, result_sha256, result_media_type, result_size, failure_reason, failure_message, reconciliation_id, effect_reason, provider_effect_context";
 const maximumInlineResultBytes = 256 * 1024;
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(`SELECT ${columns} FROM invocations WHERE invocation_id = ?`).get(invocationId) as InvocationRow | undefined;
+const conductorAddress = (resourceAddress: string): boolean => {
+  try {
+    const address = JSON.parse(resourceAddress) as unknown;
+    return isWireObject(address) && (address.schema === "ConductorAddressV1" || address.schema === "ConductorCallbackAddressV1");
+  } catch { return false; }
+};
+/** A remote catalogue summary is authority truth and must never enter local invocation storage. */
+const containsHostedSummary = (canonical: string): boolean => {
+  let parsed: unknown;
+  try { parsed = JSON.parse(canonical) as unknown; } catch { return true; }
+  const pending: unknown[] = [parsed];
+  let remaining = 100_000;
+  while (pending.length > 0 && remaining-- > 0) {
+    const value = pending.pop();
+    if (Array.isArray(value)) { pending.push(...value); continue; }
+    if (!isWireObject(value)) continue;
+    const address = value.address;
+    if (isWireText(value.label) && isWireText(value.description) && isWireObject(address) && address.schema === "ResourceAddressV1" && address.authorityId === "enclavis") return true;
+    pending.push(...Object.values(value));
+  }
+  return remaining < 0;
+};
+const rejectHostedConductorProjection = (db: DatabaseSync, outcome: InvocationResultV1): void => {
+  if (outcome.status !== "completed" || outcome.output.kind !== "inline_json") return;
+  const invocation = row(db, outcome.invocationId);
+  if (invocation !== undefined && conductorAddress(invocation.resource_address) && containsHostedSummary(outcome.output.canonicalJson)) throw new Error("connectd refused to persist hosted catalogue summaries in a Conductor invocation");
+};
 const same = (value: InvocationRow, identity: InvocationIdentity): boolean => value.attachment_id === identity.request.attachmentId && value.client_request_id === identity.request.clientRequestId && value.resource_address === identity.resourceAddress && value.catalogue_revision === identity.request.catalogueRevision && value.input_digest === identity.inputDigest && value.parent_invocation_id === (identity.parentInvocationId ?? null) && value.child_ordinal === (identity.childOrdinal ?? null) && (value.request_inline === null || value.request_inline === identity.requestInline);
 const continuation = (value: InvocationRow): InvocationContinuationV1 | undefined => value.lifecycle_state === "approval_pending" && value.continuation_id !== null && value.continuation_kind === "approval" && value.continuation_digest !== null && value.continuation_prompt !== null ? { schema: "InvocationContinuationV1", status: "continuation", invocationId: value.invocation_id, continuationId: value.continuation_id, continuationKind: "approval", decisionDigest: value.continuation_digest, prompt: value.continuation_prompt } : undefined;
 const replay = (value: InvocationRow): InvocationOutcomeV1 => {
@@ -420,6 +447,7 @@ const effectJson = (effect: HostedProviderEffectV1 | undefined): string | undefi
 const settle = (db: DatabaseSync, outcome: InvocationResultV1, at: string, effect?: HostedProviderEffectV1): void => {
   const context = effectJson(effect);
   if (effect !== undefined && context === undefined) throw new Error("connectd refused an invalid trusted provider receipt");
+  rejectHostedConductorProjection(db, outcome);
   if (outcome.status === "completed") { db.prepare("UPDATE invocations SET lifecycle_state = 'succeeded', result_inline = ?, result_artifact_id = ?, result_sha256 = ?, result_media_type = ?, result_size = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'dispatching'").run(outcome.output.kind === "inline_json" ? outcome.output.canonicalJson : null, outcome.output.kind === "artifact" ? outcome.output.artifactId : null, outcome.output.sha256, outcome.output.mediaType, outcome.output.size, context ?? null, at, outcome.invocationId); return; }
   if (outcome.status === "failed") { db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = ?, failure_message = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state IN ('accepted', 'dispatching')").run(outcome.reason, outcome.message, context ?? null, at, outcome.invocationId); return; }
   db.prepare("UPDATE invocations SET lifecycle_state = 'effect_unknown', reconciliation_id = ?, effect_reason = ?, provider_effect_context = COALESCE(?, provider_effect_context), updated_at = ? WHERE invocation_id = ? AND model_attempt_format = 'legacy' AND lifecycle_state = 'dispatching'").run(outcome.reconciliationId, outcome.reason, context ?? null, at, outcome.invocationId);

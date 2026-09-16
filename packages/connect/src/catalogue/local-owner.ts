@@ -101,6 +101,83 @@ const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined
 const failed = (invocationId: string, reason: InvocationFailedV1["reason"], message: string): InvocationFailedV1 =>
   ({ schema: "InvocationResultV1", status: "failed", invocationId, reason, message });
 
+interface ConductorHostedProjectionReceiptV1 {
+  readonly schema: "ConductorHostedProjectionReceiptV1";
+  readonly version: 1;
+  readonly scope: "callback" | "program";
+  readonly operation: "search" | "describe" | "run";
+  readonly queryDigest: string;
+  readonly contentDigest: string;
+  readonly stableProjection: unknown;
+}
+interface HostedProjectionV1 { readonly stableProjection: unknown; readonly stableCanonical: string; readonly contentDigest: string; }
+
+/** Resource summaries have no schema tag, so recognise their full address-bearing shape. */
+const isHostedSummary = (value: unknown): boolean => {
+  const record = asRecord(value);
+  if (record === undefined) return false;
+  const address = asRecord(record.address);
+  return typeof record.label === "string" && typeof record.description === "string" && address?.schema === "ResourceAddressV1" && address.authorityId === "enclavis";
+};
+const hasHostedSummaryPlaceholder = (value: unknown): boolean => {
+  const pending: unknown[] = [value]; let remaining = 100_000;
+  while (pending.length > 0 && remaining-- > 0) {
+    const current = pending.pop();
+    if (Array.isArray(current)) { pending.push(...current); continue; }
+    const record = asRecord(current);
+    if (record === undefined) continue;
+    if (record.schema === "ConductorHostedSummaryPlaceholderV1" && Object.keys(record).length === 1) return true;
+    pending.push(...Object.values(record));
+  }
+  return false;
+};
+const hostedProjection = (canonical: string): HostedProjectionV1 | undefined => {
+  let parsed: unknown;
+  try { parsed = JSON.parse(canonical) as unknown; } catch { return undefined; }
+  const hosted: unknown[] = [];
+  let remaining = 100_000;
+  const project = (value: unknown): unknown => {
+    if (remaining-- <= 0) throw new Error("hosted projection exceeds the bounded canonical value limit");
+    if (isHostedSummary(value)) { hosted.push(value); return { schema: "ConductorHostedSummaryPlaceholderV1" }; }
+    if (Array.isArray(value)) return value.map(project);
+    const record = asRecord(value);
+    if (record === undefined) return value;
+    const projected: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(record)) {
+      if (record.schema === "SearchPageV1" && (key === "authorityRevision" || key === "nextCursor")) continue;
+      projected[key] = project(item);
+    }
+    return projected;
+  };
+  let stableProjection: unknown;
+  try { stableProjection = project(parsed); } catch { return undefined; }
+  if (hosted.length === 0) return undefined;
+  const stableCanonical = canonicalJson(stableProjection); const hostedCanonical = canonicalJson(hosted);
+  return stableCanonical === undefined || hostedCanonical === undefined ? undefined : { stableProjection, stableCanonical, contentDigest: digest(hostedCanonical) };
+};
+const hostedProjectionReceipt = (scope: ConductorHostedProjectionReceiptV1["scope"], operation: ConductorHostedProjectionReceiptV1["operation"], queryDigest: string, projection: HostedProjectionV1): string => {
+  const receipt = canonicalJson({ schema: "ConductorHostedProjectionReceiptV1", version: 1, scope, operation, queryDigest, contentDigest: projection.contentDigest, stableProjection: projection.stableProjection });
+  if (receipt === undefined) throw new Error("Connect could not encode a hosted projection receipt");
+  return receipt;
+};
+const parseHostedProjectionReceipt = (value: unknown): ConductorHostedProjectionReceiptV1 | undefined => {
+  const record = asRecord(value); const keys = record === undefined ? [] : Object.keys(record).sort();
+  if (keys.join(",") !== "contentDigest,operation,queryDigest,schema,scope,stableProjection,version" || record?.schema !== "ConductorHostedProjectionReceiptV1" || record.version !== 1 || (record.scope !== "callback" && record.scope !== "program") || (record.operation !== "search" && record.operation !== "describe" && record.operation !== "run") || typeof record.queryDigest !== "string" || !/^[0-9a-f]{64}$/.test(record.queryDigest) || typeof record.contentDigest !== "string" || !/^[0-9a-f]{64}$/.test(record.contentDigest)) return undefined;
+  const stableCanonical = canonicalJson(record.stableProjection);
+  return stableCanonical === undefined || !hasHostedSummaryPlaceholder(record.stableProjection) || hostedProjection(stableCanonical) !== undefined ? undefined : record as ConductorHostedProjectionReceiptV1;
+};
+const isHostedProjectionReceipt = (value: unknown): boolean => asRecord(value)?.schema === "ConductorHostedProjectionReceiptV1";
+type StoredInlineOutput = { readonly status: "valid"; readonly value: unknown } | { readonly status: "not_inline" } | { readonly status: "invalid" };
+const storedInlineOutput = (database: DatabaseSync, outcome: InvocationOutcomeV1): StoredInlineOutput => {
+  if (outcome.status !== "completed" || outcome.output.kind !== "inline_json") return { status: "not_inline" };
+  const canonical = outcome.output.canonicalJson;
+  const persisted = database.prepare("SELECT result_media_type FROM invocations WHERE invocation_id = ?").get(outcome.invocationId) as { readonly result_media_type?: unknown } | undefined;
+  if (persisted?.result_media_type !== "application/json" || outcome.output.mediaType !== "application/json" || outcome.output.size !== Buffer.byteLength(canonical) || outcome.output.sha256 !== digest(canonical)) return { status: "invalid" };
+  let value: unknown;
+  try { value = JSON.parse(canonical) as unknown; } catch { return { status: "invalid" }; }
+  return canonicalJson(value) === canonical ? { status: "valid", value } : { status: "invalid" };
+};
+
 const matches = (item: ResourceSummaryV1, text: string): boolean =>
   item.label.toLowerCase().includes(text)
   || item.description.toLowerCase().includes(text)
@@ -553,13 +630,55 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (Buffer.byteLength(code, "utf8") > 64 * 1024) return failed(invocationId, "invalid_request", "the program is larger than the 64 KiB limit");
       const started = beginInvocation(database, { invocationId, request: identityRequest, resourceAddress: conductorAddress, inputDigest: codeDigest, requestInline: code, policyContext: policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval", attachmentBound: findAttachedById(database, request.attachmentId) !== undefined }) }, new Date().toISOString());
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
-      if (started.status === "replay") return started.outcome;
-      if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
+      const parentStoredOutput = started.status === "replay" ? storedInlineOutput(database, started.outcome) : undefined;
+      if (parentStoredOutput?.status === "invalid") return failed(invocationId, "dispatch_failed", "the stored Conductor result is not a canonical JSON receipt");
+      const parentReplayReceipt = parentStoredOutput?.status === "valid" ? parseHostedProjectionReceipt(parentStoredOutput.value) : undefined;
+      if (parentStoredOutput?.status === "valid" && isHostedProjectionReceipt(parentStoredOutput.value) && parentReplayReceipt === undefined) return failed(invocationId, "dispatch_failed", "the stored hosted projection receipt is invalid");
+      if (started.status === "replay" && parentReplayReceipt === undefined) return started.outcome;
+      if (parentReplayReceipt !== undefined && (parentReplayReceipt.scope !== "program" || parentReplayReceipt.operation !== "run" || parentReplayReceipt.queryDigest !== codeDigest)) return failed(invocationId, "dispatch_failed", "the stored hosted projection receipt does not match this program");
+      if (started.status !== "replay" && !claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
       const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => outcome.status === "continuation" ? outcome : settleInvocation(database, outcome, new Date().toISOString());
       const allowedBudgetMs = Math.max(100, Math.min(budgetMs ?? 10_000, 30_000));
       const deadline = Date.now() + allowedBudgetMs;
+      const persistHostedProjectionReceipt = (receiptInvocationId: string, scope: ConductorHostedProjectionReceiptV1["scope"], operation: ConductorHostedProjectionReceiptV1["operation"], queryDigest: string, projection: HostedProjectionV1): InvocationOutcomeV1 => {
+        const receipt = hostedProjectionReceipt(scope, operation, queryDigest, projection);
+        return settleInvocation(database, {
+          schema: "InvocationResultV1",
+          status: "completed",
+          invocationId: receiptInvocationId,
+          output: { kind: "inline_json", canonicalJson: receipt, sha256: digest(receipt), mediaType: "application/json", size: Buffer.byteLength(receipt) },
+        }, new Date().toISOString());
+      };
       let ordinal = 0;
       const nextOrdinal = (): number => { ordinal += 1; return ordinal; };
+      const admittedSearchCursors = new Map<string, string>();
+      const admittedResources = new Map<string, { readonly projectionDigest: string; readonly catalogueRevision: number }>();
+      const admitSearchProjection = (value: unknown): void => {
+        const page = asRecord(value);
+        if (page?.schema !== "SearchPageV1" || !Array.isArray(page.items) || !Number.isSafeInteger(page.authorityRevision)) return;
+        const stablePage: Record<string, unknown> = {};
+        for (const [key, item] of Object.entries(page)) if (key !== "authorityRevision" && key !== "nextCursor") stablePage[key] = item;
+        const rawCanonical = canonicalJson(page);
+        const hosted = rawCanonical === undefined ? undefined : hostedProjection(rawCanonical);
+        const canonical = hosted === undefined
+          ? canonicalJson(stablePage)
+          : canonicalJson({ schema: "ConductorHostedSearchAdmissionV1", stableProjection: hosted.stableProjection, contentDigest: hosted.contentDigest });
+        if (canonical === undefined) return;
+        const projectionDigest = digest(canonical);
+        if (typeof page.nextCursor === "string" && page.nextCursor.length > 0) admittedSearchCursors.set(page.nextCursor, projectionDigest);
+        for (const item of page.items) {
+          const address = decodeConductorResourceAddress(asRecord(asRecord(item)?.address));
+          const addressCanonical = address === undefined ? undefined : canonicalJson(address);
+          if (addressCanonical !== undefined) admittedResources.set(addressCanonical, { projectionDigest, catalogueRevision: Number(page.authorityRevision) });
+        }
+      };
+      const admittedResource = (address: ResourceAddressV1, catalogueRevision: number): { readonly projectionDigest: string; readonly addressDigest: string } => {
+        const canonical = canonicalJson(address);
+        if (canonical === undefined) throw new Error("resource address cannot be represented as JSON");
+        const admitted = admittedResources.get(canonical);
+        if (admitted === undefined || admitted.catalogueRevision !== catalogueRevision) throw new Error("resource was not admitted by this program's current catalogue page");
+        return { projectionDigest: admitted.projectionDigest, addressDigest: digest(canonical) };
+      };
       /** Read callbacks also have a durable identity, so a resumed program sees
        * the exact same callback sequence before it reaches an effectful invoke. */
       const replayCallback = (outcome: InvocationOutcomeV1): unknown => {
@@ -575,15 +694,34 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (callbackAddress === undefined) throw new Error("code callback address cannot be represented");
         const childInvocationId = digest([invocationId, String(childOrdinal), operation, inputDigest].join(" "));
         const childRequest = { attachmentId: request.attachmentId, clientRequestId: `code-${invocationId}-${childOrdinal}`, catalogueRevision };
+        const returned = (value: unknown): unknown => { if (operation === "search") admitSearchProjection(value); return value; };
         const startedChild = beginInvocation(database, { invocationId: childInvocationId, request: childRequest, resourceAddress: callbackAddress, inputDigest, requestInline: canonicalInput, policyContext: noToolkitPolicyContext, parentInvocationId: invocationId, childOrdinal }, new Date().toISOString());
         if (startedChild.status === "conflict") throw new Error(`${operation} callback identity conflicts with prior work`);
-        if (startedChild.status === "replay") return replayCallback(startedChild.outcome);
-        if (!claimInvocation(database, childInvocationId, new Date().toISOString())) return replayCallback(replayInvocation(database, childInvocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: childInvocationId, reconciliationId: childInvocationId, reason: "process_crash" });
+        if (startedChild.status === "replay") {
+          const stored = storedInlineOutput(database, startedChild.outcome);
+          if (stored.status === "invalid") throw new Error(`${operation} callback stored a non-canonical JSON result`);
+          const replayed = stored.status === "valid" ? stored.value : replayCallback(startedChild.outcome);
+          const receipt = parseHostedProjectionReceipt(replayed);
+          if (isHostedProjectionReceipt(replayed) && receipt === undefined) throw new Error(`${operation} callback stored an invalid hosted projection receipt`);
+          if (receipt === undefined) return returned(replayed);
+          if (receipt.scope !== "callback" || receipt.operation !== operation || receipt.queryDigest !== inputDigest) throw new Error(`${operation} callback receipt does not match its durable identity`);
+          const value = await callback();
+          const canonical = canonicalJson(value);
+          const projection = canonical === undefined ? undefined : hostedProjection(canonical);
+          if (projection === undefined || projection.contentDigest !== receipt.contentDigest || projection.stableCanonical !== canonicalJson(receipt.stableProjection)) throw new Error(`${operation} hosted projection changed while this program was paused`);
+          return returned(value);
+        }
+        if (!claimInvocation(database, childInvocationId, new Date().toISOString())) return returned(replayCallback(replayInvocation(database, childInvocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId: childInvocationId, reconciliationId: childInvocationId, reason: "process_crash" }));
         try {
           const value = await callback();
           const canonical = canonicalJson(value);
           if (canonical === undefined || Buffer.byteLength(canonical) > maximumInlineBytes) throw new Error(`${operation} result cannot be represented inline`);
-          return replayCallback(settleInvocation(database, { schema: "InvocationResultV1", status: "completed", invocationId: childInvocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size: Buffer.byteLength(canonical) } }, new Date().toISOString()));
+          const projection = hostedProjection(canonical);
+          if (projection !== undefined) {
+            const persisted = persistHostedProjectionReceipt(childInvocationId, "callback", operation, inputDigest, projection);
+            return persisted.status === "completed" ? returned(value) : returned(replayCallback(persisted));
+          }
+          return returned(replayCallback(settleInvocation(database, { schema: "InvocationResultV1", status: "completed", invocationId: childInvocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size: Buffer.byteLength(canonical) } }, new Date().toISOString())));
         } catch (error) {
           const message = `${operation} callback failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 2_048);
           return replayCallback(settleInvocation(database, failed(childInvocationId, "dispatch_failed", message), new Date().toISOString()));
@@ -599,8 +737,17 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           if (query.text !== undefined) canonicalQuery.text = query.text;
           if (query.resourceKind !== undefined) canonicalQuery.resourceKind = query.resourceKind;
           if (query.sourceLabel !== undefined && query.sourceLabel.trim().length > 0) canonicalQuery.sourceLabel = query.sourceLabel;
-          if (query.cursor !== undefined && query.cursor !== "") canonicalQuery.cursor = query.cursor;
-          return readCallback("search", canonicalQuery, () => (authorityCatalogue?.() ?? owner).search(canonicalQuery));
+          const identityQuery: Record<string, unknown> = { schema: "ConductorSearchCallbackIdentityV1", attachmentId: request.attachmentId };
+          if (canonicalQuery.text !== undefined) identityQuery.text = canonicalQuery.text;
+          if (canonicalQuery.resourceKind !== undefined) identityQuery.resourceKind = canonicalQuery.resourceKind;
+          if (canonicalQuery.sourceLabel !== undefined) identityQuery.sourceLabel = canonicalQuery.sourceLabel;
+          if (query.cursor !== undefined && query.cursor !== "") {
+            const projectionDigest = admittedSearchCursors.get(query.cursor);
+            if (projectionDigest === undefined) throw new Error("search cursor was not issued by this program's current catalogue page");
+            canonicalQuery.cursor = query.cursor;
+            identityQuery.cursorProjectionDigest = projectionDigest;
+          }
+          return readCallback("search", identityQuery, () => (authorityCatalogue?.() ?? owner).search(canonicalQuery));
         },
         describe: async (input) => {
           const described = asRecord(input);
@@ -609,21 +756,23 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           const revision = described?.catalogueRevision;
           if (address === undefined || !Number.isSafeInteger(revision)) throw new Error("describe needs an address and catalogueRevision");
           const catalogueRevision = Number(revision);
-          const canonicalDescription = { address, catalogueRevision };
-          return readCallback("describe", canonicalDescription, () => (authorityCatalogue?.() ?? owner).describe(address, catalogueRevision, request.attachmentId));
+          const admitted = admittedResource(address, catalogueRevision);
+          const identityDescription = { schema: "ConductorDescribeCallbackIdentityV1", addressDigest: admitted.addressDigest, projectionDigest: admitted.projectionDigest };
+          return readCallback("describe", identityDescription, () => (authorityCatalogue?.() ?? owner).describe(address, catalogueRevision, request.attachmentId));
         },
         invoke: async (input) => {
           const childOrdinal = nextOrdinal();
           const called = asRecord(input);
-          const address = called?.address;
+          const address = decodeConductorResourceAddress(asRecord(called?.address));
           const revision = called?.catalogueRevision;
           const childInput = called?.input === undefined ? {} : asRecord(called.input);
           if (address === undefined || !Number.isSafeInteger(revision) || childInput === undefined) throw new Error("invoke needs an address, catalogueRevision and object input");
+          admittedResource(address, Number(revision));
           const child: InvocationRequestV1 = {
             schema: "InvocationRequestV1",
             clientRequestId: `code-${invocationId}-${childOrdinal}`,
             attachmentId: request.attachmentId,
-            address: address as ResourceAddressV1,
+            address,
             catalogueRevision: revision as number,
             input: childInput,
           };
@@ -632,6 +781,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         },
       });
       if (result.status === "continuation") {
+        if (parentReplayReceipt !== undefined) return failed(invocationId, "dispatch_failed", "the stored hosted projection did not replay to the same completed program");
         const paused = pauseConductorInvocationForApproval(database, invocationId, {
           continuationId: digest(canonicalJson({ schema: "ConductorApprovalV1", invocationId, childInvocationId: result.continuation.invocationId, childContinuationId: result.continuation.continuationId }) ?? invocationId),
           continuationDigest: digest(canonicalJson({ schema: "ConductorApprovalDigestV1", invocationId, childDecisionDigest: result.continuation.decisionDigest }) ?? invocationId),
@@ -639,10 +789,22 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         }, new Date().toISOString());
         return paused.status === "pending" ? paused.continuation : finish(failed(invocationId, "dispatch_failed", "Connect could not pause this program for owner approval"));
       }
-      if (result.status === "failed") return finish(failed(invocationId, "dispatch_failed", `Conductor program failed: ${result.message}`));
+      if (result.status === "failed") return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", `Conductor program failed: ${result.message}`)) : failed(invocationId, "dispatch_failed", `Conductor program replay failed: ${result.message}`);
       const canonical = canonicalJson(result.value);
-      if (canonical === undefined) return finish(failed(invocationId, "dispatch_failed", "code returned a value this product cannot write as JSON"));
+      if (canonical === undefined) return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", "code returned a value this product cannot write as JSON")) : failed(invocationId, "dispatch_failed", "the hosted projection replay returned a value this product cannot write as JSON");
       const size = Buffer.byteLength(canonical);
+      const projection = hostedProjection(canonical);
+      if (parentReplayReceipt !== undefined) {
+        if (size > maximumInlineBytes || projection === undefined || projection.contentDigest !== parentReplayReceipt.contentDigest || projection.stableCanonical !== canonicalJson(parentReplayReceipt.stableProjection)) return failed(invocationId, "dispatch_failed", "the hosted projection changed while this completed program was replayed");
+        return { schema: "InvocationResultV1", status: "completed", invocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } };
+      }
+      if (projection !== undefined) {
+        if (size > maximumInlineBytes) return finish(failed(invocationId, "dispatch_failed", "code returned a hosted catalogue projection larger than this build can return whole"));
+        const persisted = persistHostedProjectionReceipt(invocationId, "program", "run", codeDigest, projection);
+        return persisted.status === "completed"
+          ? { schema: "InvocationResultV1", status: "completed", invocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } }
+          : persisted;
+      }
       if (size > maximumInlineBytes) {
         if (artifacts === undefined) return finish(failed(invocationId, "dispatch_failed", "code returned more than this build can return whole; the artifact owner is unavailable"));
         return finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: artifacts.putJson(canonical, new Date().toISOString()) });
