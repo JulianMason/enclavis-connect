@@ -53,7 +53,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   return {
     connections,
     catalogue,
-    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, channel: { state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) } }; },
+    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) } }; },
     beginSignIn: () => account.beginSignIn(),
     signOut: () => channel.signOut(),
     replaceRegistrations: (registrations) => channel.replaceRegistrations(registrations),

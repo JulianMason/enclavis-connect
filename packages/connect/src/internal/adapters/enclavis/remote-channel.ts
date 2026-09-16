@@ -5,7 +5,7 @@ import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
 
 export type RemoteChannelStateV1 = "idle" | "connecting" | "handshaking" | "replaying" | "ready" | "refreshing_auth" | "reauth_required" | "reconnecting" | "draining" | "closed";
-export interface RemoteChannelSnapshotV1 { readonly schema: "RemoteChannelSnapshotV1"; readonly state: RemoteChannelStateV1; readonly socketGeneration: number; readonly registrations: number; readonly ordinaryQueueDepth: number; readonly priorityQueueDepth: number; readonly inflight: number; readonly reconnects: number; readonly roundTripMs?: number }
+export interface RemoteChannelSnapshotV1 { readonly schema: "RemoteChannelSnapshotV1"; readonly poolId: string; readonly state: RemoteChannelStateV1; readonly socketGeneration: number; readonly registrations: number; readonly reconnects: number; readonly registrationReplayCycles: number; readonly acknowledgedRegistrations: number; readonly queue: { readonly ordinaryDepth: number; readonly priorityDepth: number; readonly inflight: number; readonly ordinaryHighWaterMark: number; readonly priorityHighWaterMark: number; readonly inflightHighWaterMark: number; readonly completedRequests: number }; readonly stream: { readonly replayCycles: number; readonly replayedFrames: number; readonly deliveredSequenceTotal: number; readonly deliveredEvents: number; readonly deliveredTerminals: number; readonly contiguousFrames: number; readonly observedSequenceGaps: number; readonly digestChain: string }; readonly roundTripMs?: number }
 export interface RemoteStreamResultV1 { readonly streamId: string; readonly terminal: JsonV1 }
 type Waiter = { readonly generation: number; readonly resolve: (value: JsonV1) => void; readonly reject: (error: Error) => void; readonly timer: NodeJS.Timeout };
 type Stream = { generation: number; readonly streamId: string; readonly cancelKind: "invocation.cancel" | "artifact.cancel"; lastSequence: number; readonly digests: Map<number, string>; readonly onEvent: (value: JsonV1) => void; readonly resolve: (value: RemoteStreamResultV1) => void; readonly reject: (error: Error) => void };
@@ -29,6 +29,8 @@ const requestTimeoutMs = 30_000;
 const stabilityWindowMs = 30_000;
 const baseReconnectMs = 250;
 const maximumReconnectMs = 15_000;
+const increment = (value: number): number => Math.min(Number.MAX_SAFE_INTEGER, value + 1);
+const add = (left: number, right: number): number => Math.min(Number.MAX_SAFE_INTEGER, left + right);
 const asText = (data: WebSocket.RawData): string | undefined => typeof data === "string" ? data : Buffer.isBuffer(data) ? data.toString("utf8") : Array.isArray(data) ? Buffer.concat(data).toString("utf8") : data instanceof ArrayBuffer ? Buffer.from(data).toString("utf8") : undefined;
 const object = (value: JsonV1): value is { readonly [key: string]: JsonV1 } => value !== null && !Array.isArray(value) && typeof value === "object";
 const errorMessage = (payload: JsonV1): string => object(payload) && typeof payload.message === "string" ? payload.message : "Enclavis remote authority request failed";
@@ -38,6 +40,7 @@ const deploymentSocketUrl = (deployment: string): string => {
 };
 
 export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: string): RemoteChannel => {
+  const poolId = randomBytes(16).toString("base64url");
   let state: RemoteChannelStateV1 = "idle";
   let generation = 0;
   let socket: WebSocket | undefined;
@@ -53,13 +56,32 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   let negotiatedHeartbeatMs = 15_000;
   let refreshing = false;
   let closed = false;
+  let registrationReplayCycles = 0;
+  let acknowledgedRegistrations = 0;
+  let ordinaryHighWaterMark = 0;
+  let priorityHighWaterMark = 0;
+  let inflightHighWaterMark = 0;
+  let completedRequests = 0;
+  let streamReplayCycles = 0;
+  let replayedStreamFrames = 0;
+  let deliveredSequenceTotal = 0;
+  let deliveredStreamEvents = 0;
+  let deliveredStreamTerminals = 0;
+  let contiguousStreamFrames = 0;
+  let observedStreamGaps = 0;
+  let streamDigestChain = createHash("sha256").update(poolId).digest("hex");
   const ordinary: Queued[] = [];
   const priority: Queued[] = [];
   const waiters = new Map<string, Waiter>();
   const streams = new Map<string, Stream>();
   let registrations = new Map<string, RemoteAuthorityRegistrationV1>();
 
-  const snapshot = (): RemoteChannelSnapshotV1 => ({ schema: "RemoteChannelSnapshotV1", state, socketGeneration: generation, registrations: registrations.size, ordinaryQueueDepth: ordinary.length, priorityQueueDepth: priority.length, inflight: waiters.size + streams.size, reconnects, ...(roundTripMs === undefined ? {} : { roundTripMs }) });
+  const observeQueue = (): void => {
+    ordinaryHighWaterMark = Math.max(ordinaryHighWaterMark, ordinary.length);
+    priorityHighWaterMark = Math.max(priorityHighWaterMark, priority.length);
+    inflightHighWaterMark = Math.max(inflightHighWaterMark, waiters.size + streams.size);
+  };
+  const snapshot = (): RemoteChannelSnapshotV1 => ({ schema: "RemoteChannelSnapshotV1", poolId, state, socketGeneration: generation, registrations: registrations.size, reconnects, registrationReplayCycles, acknowledgedRegistrations, queue: { ordinaryDepth: ordinary.length, priorityDepth: priority.length, inflight: waiters.size + streams.size, ordinaryHighWaterMark, priorityHighWaterMark, inflightHighWaterMark, completedRequests }, stream: { replayCycles: streamReplayCycles, replayedFrames: replayedStreamFrames, deliveredSequenceTotal, deliveredEvents: deliveredStreamEvents, deliveredTerminals: deliveredStreamTerminals, contiguousFrames: contiguousStreamFrames, observedSequenceGaps: observedStreamGaps, digestChain: streamDigestChain }, ...(roundTripMs === undefined ? {} : { roundTripMs }) });
   const rejectGeneration = (actorGeneration: number, error: Error, preserveStreams = false): void => {
     for (const [id, waiter] of waiters) if (waiter.generation === actorGeneration) { waiters.delete(id); clearTimeout(waiter.timer); waiter.reject(error); }
     if (!preserveStreams) for (const [id, stream] of streams) if (stream.generation === actorGeneration) { streams.delete(id); stream.reject(error); }
@@ -82,7 +104,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     const queue = important ? priority : ordinary;
     const limit = important ? maximumPriorityQueue : maximumQueue;
     if (queue.length >= limit) throw new Error(important ? "Enclavis priority queue is full" : "Enclavis request queue is full");
-    queue.push({ generation: frame.socketGeneration, bytes: encodeRemoteAuthorityClientEnvelopeV1(frame) }); flush();
+    queue.push({ generation: frame.socketGeneration, bytes: encodeRemoteAuthorityClientEnvelopeV1(frame) }); observeQueue(); flush();
   };
   const frame = (kind: RemoteAuthorityRequestKindV1, payload: JsonV1, requestId = randomBytes(24).toString("base64url")): RemoteAuthorityClientEnvelopeV1 => ({ schema: "RemoteAuthorityClientEnvelopeV1", protocolVersion: remoteAuthorityProtocolVersionV1, socketGeneration: generation, requestId, kind, payload });
   const exchangeReady = (kind: RemoteAuthorityRequestKindV1, payload: JsonV1, timeout = requestTimeoutMs, important = false): Promise<JsonV1> => {
@@ -90,18 +112,30 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     const requestId = randomBytes(24).toString("base64url"); const actorGeneration = generation;
     return new Promise<JsonV1>((resolve, reject) => {
       const timer = setTimeout(() => { const current = waiters.get(requestId); if (current?.generation !== actorGeneration) return; waiters.delete(requestId); reject(new Error("Enclavis remote authority request timed out")); }, timeout); timer.unref();
-      waiters.set(requestId, { generation: actorGeneration, resolve, reject, timer });
+      waiters.set(requestId, { generation: actorGeneration, resolve, reject, timer }); observeQueue();
       try { enqueue(frame(kind, payload, requestId), important); } catch (error) { waiters.delete(requestId); clearTimeout(timer); reject(error); }
     });
   };
+  const declareRegistration = async (registration: RemoteAuthorityRegistrationV1): Promise<void> => {
+    const acknowledgement = await exchangeReady("registration.declare", registration as unknown as JsonV1);
+    if (!object(acknowledgement) || acknowledgement.schema !== "RemoteAuthorityRegistrationResultV1" || acknowledgement.attachmentId !== registration.attachmentId || !Number.isSafeInteger(acknowledgement.referenceCount) || Number(acknowledgement.referenceCount) < 1) throw new Error("Enclavis did not acknowledge remote registration");
+    acknowledgedRegistrations = increment(acknowledgedRegistrations);
+  };
   const replayRegistrations = async (): Promise<void> => {
     state = "replaying";
-    for (const registration of registrations.values()) await exchangeReady("registration.declare", registration as unknown as JsonV1);
+    for (const registration of registrations.values()) await declareRegistration(registration);
+    registrationReplayCycles = increment(registrationReplayCycles);
+  };
+  const replayStream = async (active: Stream): Promise<void> => {
+    const replay = await exchangeReady("stream.replay", { schema: "RemoteAuthorityStreamReplayRequestV1", streamId: active.streamId, afterSequence: active.lastSequence }, requestTimeoutMs, true);
+    if (!object(replay) || replay.schema !== "RemoteAuthorityStreamReplayResultV1" || replay.streamId !== active.streamId || !Number.isSafeInteger(replay.replayed) || Number(replay.replayed) < 0 || typeof replay.terminal !== "boolean") throw new Error("Enclavis did not acknowledge stream replay");
+    streamReplayCycles = increment(streamReplayCycles);
+    replayedStreamFrames = add(replayedStreamFrames, Number(replay.replayed));
   };
   const replayStreams = async (): Promise<void> => {
     for (const active of streams.values()) {
       active.generation = generation;
-      await exchangeReady("stream.replay", { schema: "RemoteAuthorityStreamReplayRequestV1", streamId: active.streamId, afterSequence: active.lastSequence }, requestTimeoutMs, true);
+      await replayStream(active);
     }
   };
   const startHeartbeat = (): void => {
@@ -139,10 +173,13 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       if (contentDigest !== incoming.payload.digest) { socket?.close(1002, "stream payload digest mismatch"); return; }
       const sequence = Number(incoming.payload.sequence); const prior = active.digests.get(sequence);
       if (prior !== undefined) { if (prior !== incoming.payload.digest) socket?.close(1002, "stream digest conflict"); return; }
-      if (sequence !== active.lastSequence + 1) { void exchangeReady("stream.replay", { schema: "RemoteAuthorityStreamReplayRequestV1", streamId: incoming.payload.streamId, afterSequence: active.lastSequence }, requestTimeoutMs, true).catch(() => socket?.terminate()); return; }
+      if (sequence !== active.lastSequence + 1) { observedStreamGaps = increment(observedStreamGaps); void replayStream(active).catch(() => socket?.terminate()); return; }
       active.lastSequence = sequence; active.digests.set(sequence, incoming.payload.digest); while (active.digests.size > maximumStreamDigests) active.digests.delete(active.digests.keys().next().value!);
-      if (incoming.kind === "stream.terminal") { streams.delete(incoming.payload.streamId); active.resolve({ streamId: incoming.payload.streamId, terminal: payload }); flush(); }
+      deliveredSequenceTotal = add(deliveredSequenceTotal, sequence); contiguousStreamFrames = increment(contiguousStreamFrames);
+      streamDigestChain = createHash("sha256").update(streamDigestChain).update("\u0000").update(String(sequence)).update("\u0000").update(incoming.payload.digest).update("\u0000").update(incoming.kind).digest("hex");
+      if (incoming.kind === "stream.terminal") { deliveredStreamTerminals = increment(deliveredStreamTerminals); streams.delete(incoming.payload.streamId); active.resolve({ streamId: incoming.payload.streamId, terminal: payload }); flush(); }
       else {
+        deliveredStreamEvents = increment(deliveredStreamEvents);
         try { active.onEvent(payload); }
         catch (error) {
           streams.delete(incoming.payload.streamId);
@@ -155,7 +192,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     }
     if (incoming.requestId !== undefined) {
       const waiter = waiters.get(incoming.requestId); if (waiter === undefined || waiter.generation !== actorGeneration) return;
-      waiters.delete(incoming.requestId); clearTimeout(waiter.timer);
+      waiters.delete(incoming.requestId); clearTimeout(waiter.timer); completedRequests = increment(completedRequests);
       if (incoming.kind === "overload") waiter.reject(new Error(errorMessage(incoming.payload))); else waiter.resolve(incoming.payload);
       flush();
     }
@@ -173,7 +210,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     // Handshake is the one exchange allowed before ready; send directly after installing its waiter.
     const handshakeId = randomBytes(24).toString("base64url");
     const handshake = await new Promise<JsonV1>((resolve, reject) => {
-      const timer = setTimeout(() => { waiters.delete(handshakeId); reject(new Error("Enclavis handshake timed out")); }, requestTimeoutMs); timer.unref(); waiters.set(handshakeId, { generation: actorGeneration, resolve, reject, timer });
+      const timer = setTimeout(() => { waiters.delete(handshakeId); reject(new Error("Enclavis handshake timed out")); }, requestTimeoutMs); timer.unref(); waiters.set(handshakeId, { generation: actorGeneration, resolve, reject, timer }); observeQueue();
       ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: remoteAuthorityCapabilitiesV1, requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
     });
     const capabilities = object(handshake) && Array.isArray(handshake.capabilities) ? handshake.capabilities : undefined;
@@ -194,14 +231,14 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       const future = new Map(next.map((entry) => [registrationKey(entry), entry])); const before = registrations; registrations = future;
       if (state !== "ready") { if (future.size > 0) await ensureReady(); return; }
       for (const [key, registration] of before) if (!future.has(key)) await exchangeReady("registration.undeclare", registration as unknown as JsonV1, requestTimeoutMs, true).catch(() => undefined);
-      for (const [key, registration] of future) if (!before.has(key)) await exchangeReady("registration.declare", registration as unknown as JsonV1);
+      for (const [key, registration] of future) if (!before.has(key)) await declareRegistration(registration);
     },
     request,
     stream: async (kind, payload, onEvent) => {
       await ensureReady();
       const opened = await exchangeReady(kind, payload); if (!object(opened) || typeof opened.streamId !== "string" || opened.streamId.length === 0 || opened.streamId.length > 256) throw new Error("Enclavis did not return a valid stream identity");
       const streamId = opened.streamId; const actorGeneration = generation;
-      return new Promise<RemoteStreamResultV1>((resolve, reject) => { streams.set(streamId, { generation: actorGeneration, streamId, cancelKind: kind === "artifact.open" ? "artifact.cancel" : "invocation.cancel", lastSequence: -1, digests: new Map(), onEvent, resolve, reject }); });
+      return new Promise<RemoteStreamResultV1>((resolve, reject) => { streams.set(streamId, { generation: actorGeneration, streamId, cancelKind: kind === "artifact.open" ? "artifact.cancel" : "invocation.cancel", lastSequence: -1, digests: new Map(), onEvent, resolve, reject }); observeQueue(); });
     },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },

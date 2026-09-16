@@ -56,6 +56,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   let access: AccessGrantV1 | undefined;
   let pending: PendingSignIn | undefined;
   let refreshFlight: Promise<string | undefined> | undefined;
+  let accessTokenRefreshes = 0;
   let origin = "";
   const server = createServer({ maxHeaderSize: 8 * 1024, requireHostHeader: true }, (request, response) => {
     void (async () => {
@@ -95,7 +96,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   const address = server.address();
   if (address === null || typeof address === "string") { await closeServer(server); throw new Error("Enclavis callback did not bind loopback"); }
   origin = `http://127.0.0.1:${address.port}`;
-  const snapshot = (): EnclavisAccountSnapshotV1 => ({ schema: "EnclavisAccountSnapshotV1", state, deployment, ...(stored === undefined ? {} : { principal: stored.principal }), sessionGeneration: stored?.sessionGeneration ?? 0, ...(reason === undefined ? {} : { reason }) });
+  const snapshot = (): EnclavisAccountSnapshotV1 => ({ schema: "EnclavisAccountSnapshotV1", state, deployment, ...(stored === undefined ? {} : { principal: stored.principal }), sessionGeneration: stored?.sessionGeneration ?? 0, accessTokenRefreshes, ...(reason === undefined ? {} : { reason }) });
   const refresh = async (): Promise<string | undefined> => {
     if (stored === undefined) return undefined;
     try {
@@ -106,7 +107,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
         stored = { ...stored, refreshToken: typeof refreshToken === "string" && refreshToken.length > 0 ? refreshToken : stored.refreshToken, sessionGeneration: Number(sessionGeneration) };
         await credentials.put(grantLocator(deployment), JSON.stringify(stored));
       }
-      access = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 }; state = "ready"; reason = undefined; return accessToken;
+      access = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 }; accessTokenRefreshes = Math.min(Number.MAX_SAFE_INTEGER, accessTokenRefreshes + 1); state = "ready"; reason = undefined; return accessToken;
     } catch { access = undefined; state = "reauth_required"; reason = "refresh_failed"; return undefined; }
   };
   return {

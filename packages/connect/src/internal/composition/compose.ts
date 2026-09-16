@@ -233,7 +233,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
-    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, reason: "deployment_not_configured" }) });
+    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_not_configured" }) });
     const projection = createProductProjection(productControlQuery);
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;

@@ -95,6 +95,9 @@ export type {
   WorkbenchUpdateResultV1,
   EnclavisAccountSnapshotV1,
   EnclavisAccountStateV1,
+  EnclavisRemoteChannelEvidenceV1,
+  EnclavisRemoteChannelQueueEvidenceV1,
+  EnclavisRemoteChannelStreamEvidenceV1,
   EnclavisSignInChallengeV1,
 } from "./contracts/types.js";
 export { C0BoundaryError } from "./contracts/errors.js";

@@ -46,7 +46,7 @@ export const emptyProductProjection = (): ProductProjectionV1 => ({
   },
   connections: EMPTY_CONNECTIONS,
   enclavisConnections: { ...EMPTY_CONNECTIONS, authorityId: "enclavis" },
-  enclavisAccount: { schema: "EnclavisAccountSnapshotV1", state: "signed_out", sessionGeneration: 0 },
+  enclavisAccount: { schema: "EnclavisAccountSnapshotV1", state: "signed_out", sessionGeneration: 0, accessTokenRefreshes: 0 },
   catalogue: EMPTY_CATALOGUE,
   agentAccess: EMPTY_AGENTS,
   packages: EMPTY_PACKAGES,
