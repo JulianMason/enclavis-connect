@@ -1,7 +1,7 @@
 import { getAsset, isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
@@ -180,7 +180,11 @@ const installStableConductor = async (): Promise<boolean> => {
 const installStableSidecar = async (source: string): Promise<boolean> => {
   const destination = installedSidecarPath();
   mkdirSync(runtimeDirectory(), { recursive: true, mode: 0o700 });
-  if (existsSync(destination) && lstatSync(destination).isFile() && fileSha(destination) === fileSha(source)) {
+  if (!existsSync(source) || !lstatSync(source).isFile()) throw new Error("packaged connectd sidecar is unavailable");
+  try { accessSync(source, fsConstants.X_OK); } catch { throw new Error("packaged connectd sidecar is not executable"); }
+  let destinationExecutable = false;
+  try { accessSync(destination, fsConstants.X_OK); destinationExecutable = true; } catch {}
+  if (existsSync(destination) && lstatSync(destination).isFile() && destinationExecutable && fileSha(destination) === fileSha(source)) {
     if (!existsSync(runtimeManifestPath())) writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
     return false;
   }
