@@ -38,6 +38,13 @@ CREATE TABLE attachments_v43 (
   CHECK (lifecycle_state <> 'attached' OR (model_canary IN ('pass', 'skipped') AND tool_canary IN ('pass', 'skipped')))
 ) STRICT`.trim();
 
+const attachmentsWithExternalMcpTable = attachmentsCredentialDetachingTable
+  .replace("CREATE TABLE attachments_v43", "CREATE TABLE attachments_v60")
+  .replace(
+    "delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file')",
+    "delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file', 'one_time_bearer')",
+  );
+
 const productStateGenerationsTable = `CREATE TABLE product_state_generations (
   authority_id TEXT NOT NULL CHECK (length(authority_id) BETWEEN 1 AND 128),
   generation INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
@@ -518,6 +525,20 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
       "ALTER TABLE channel_deliveries ADD COLUMN quiet_hours_json TEXT NOT NULL DEFAULT '{\"status\":\"disabled\"}' CHECK (length(quiet_hours_json) BETWEEN 21 AND 512)",
       "DROP INDEX channel_deliveries_binding",
       "CREATE UNIQUE INDEX channel_deliveries_binding ON channel_deliveries (provider, connection_id, connection_generation, account_id, conversation_id, sender_id, agent_id) WHERE lifecycle_state = 'active'",
+    ],
+  },
+  {
+    // External MCP clients reuse the attachment generation and credential
+    // lifecycle, with a one-time bearer returned only by the attach result.
+    version: 60,
+    statements: [
+      attachmentsWithExternalMcpTable,
+      "INSERT INTO attachments_v60 (attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key) SELECT attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, created_at, updated_at, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key FROM attachments",
+      "DROP TABLE attachments",
+      "ALTER TABLE attachments_v60 RENAME TO attachments",
+      "CREATE UNIQUE INDEX attachments_generation ON attachments (agent_id, generation)",
+      "CREATE UNIQUE INDEX attachments_plan ON attachments (plan_id)",
+      "CREATE UNIQUE INDEX attachments_live ON attachments (agent_id) WHERE lifecycle_state <> 'detached'",
     ],
   },
 ];
