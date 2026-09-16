@@ -84,15 +84,16 @@ const maximumInlineResultBytes = 256 * 1024;
 const row = (db: DatabaseSync, invocationId: string): InvocationRow | undefined => db.prepare(`SELECT ${columns} FROM invocations WHERE invocation_id = ?`).get(invocationId) as InvocationRow | undefined;
 const conductorAddress = (resourceAddress: string): boolean => {
   try {
-    const address = JSON.parse(resourceAddress) as unknown;
-    return isWireObject(address) && (address.schema === "ConductorAddressV1" || address.schema === "ConductorCallbackAddressV1");
+    const address = parseWireValue(JSON.parse(resourceAddress) as unknown);
+    return address !== undefined && isWireObject(address) && (address.schema === "ConductorAddressV1" || address.schema === "ConductorCallbackAddressV1");
   } catch { return false; }
 };
 /** A remote catalogue summary is authority truth and must never enter local invocation storage. */
 const containsHostedSummary = (canonical: string): boolean => {
-  let parsed: unknown;
-  try { parsed = JSON.parse(canonical) as unknown; } catch { return true; }
-  const pending: unknown[] = [parsed];
+  let parsed: WireValue | undefined;
+  try { parsed = parseWireValue(JSON.parse(canonical) as unknown); } catch { return true; }
+  if (parsed === undefined) return true;
+  const pending: WireValue[] = [parsed];
   let remaining = 100_000;
   while (pending.length > 0 && remaining-- > 0) {
     const value = pending.pop();
@@ -100,7 +101,7 @@ const containsHostedSummary = (canonical: string): boolean => {
     if (!isWireObject(value)) continue;
     const address = value.address;
     if (isWireText(value.label) && isWireText(value.description) && isWireObject(address) && address.schema === "ResourceAddressV1" && address.authorityId === "enclavis") return true;
-    pending.push(...Object.values(value));
+    pending.push(...Object.values(value).filter((item): item is WireValue => item !== undefined));
   }
   return remaining < 0;
 };

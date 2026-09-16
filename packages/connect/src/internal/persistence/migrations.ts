@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { canonicalJson } from "../canonical-json.js";
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
 export interface MigrationStep {
@@ -82,13 +82,13 @@ CREATE TABLE model_connections_v55 (
 ) STRICT`.trim();
 
 interface LegacyConductorProjectionRow {
-  readonly invocation_id: unknown;
-  readonly resource_address: unknown;
-  readonly input_digest: unknown;
-  readonly result_inline: unknown;
-  readonly result_sha256: unknown;
-  readonly result_media_type: unknown;
-  readonly result_size: unknown;
+  readonly invocation_id: SQLOutputValue;
+  readonly resource_address: SQLOutputValue;
+  readonly input_digest: SQLOutputValue;
+  readonly result_inline: SQLOutputValue;
+  readonly result_sha256: SQLOutputValue;
+  readonly result_media_type: SQLOutputValue;
+  readonly result_size: SQLOutputValue;
 }
 interface LegacyConductorAddress {
   readonly scope: "callback" | "program";
@@ -138,7 +138,7 @@ const hostedProjection = (value: unknown): HostedProjectionV1 | undefined => {
 };
 /** Removes pre-v61 remote projection bytes without changing the invocation's identity or lifecycle. */
 const normalizeLegacyConductorHostedProjections = (db: DatabaseSync): void => {
-  const rows = db.prepare("SELECT invocation_id, resource_address, input_digest, result_inline, result_sha256, result_media_type, result_size FROM invocations WHERE lifecycle_state = 'succeeded' AND result_inline IS NOT NULL").all() as readonly LegacyConductorProjectionRow[];
+  const rows = db.prepare("SELECT invocation_id, resource_address, input_digest, result_inline, result_sha256, result_media_type, result_size FROM invocations WHERE lifecycle_state = 'succeeded' AND result_inline IS NOT NULL").all() as unknown as readonly LegacyConductorProjectionRow[];
   const update = db.prepare("UPDATE invocations SET result_inline = ?, result_sha256 = ?, result_size = ? WHERE invocation_id = ? AND lifecycle_state = 'succeeded' AND result_inline = ?");
   for (const row of rows) {
     const address = legacyConductorAddress(row.resource_address);

@@ -164,7 +164,8 @@ const parseHostedProjectionReceipt = (value: unknown): ConductorHostedProjection
   const record = asRecord(value); const keys = record === undefined ? [] : Object.keys(record).sort();
   if (keys.join(",") !== "contentDigest,operation,queryDigest,schema,scope,stableProjection,version" || record?.schema !== "ConductorHostedProjectionReceiptV1" || record.version !== 1 || (record.scope !== "callback" && record.scope !== "program") || (record.operation !== "search" && record.operation !== "describe" && record.operation !== "run") || typeof record.queryDigest !== "string" || !/^[0-9a-f]{64}$/.test(record.queryDigest) || typeof record.contentDigest !== "string" || !/^[0-9a-f]{64}$/.test(record.contentDigest)) return undefined;
   const stableCanonical = canonicalJson(record.stableProjection);
-  return stableCanonical === undefined || !hasHostedSummaryPlaceholder(record.stableProjection) || hostedProjection(stableCanonical) !== undefined ? undefined : record as ConductorHostedProjectionReceiptV1;
+  if (stableCanonical === undefined || !hasHostedSummaryPlaceholder(record.stableProjection) || hostedProjection(stableCanonical) !== undefined) return undefined;
+  return { schema: "ConductorHostedProjectionReceiptV1", version: 1, scope: record.scope === "callback" ? "callback" : "program", operation: record.operation === "search" ? "search" : record.operation === "describe" ? "describe" : "run", queryDigest: record.queryDigest, contentDigest: record.contentDigest, stableProjection: record.stableProjection };
 };
 const isHostedProjectionReceipt = (value: unknown): boolean => asRecord(value)?.schema === "ConductorHostedProjectionReceiptV1";
 type StoredInlineOutput = { readonly status: "valid"; readonly value: unknown } | { readonly status: "not_inline" } | { readonly status: "invalid" };
