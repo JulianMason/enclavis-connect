@@ -386,7 +386,9 @@ export const pauseConductorInvocationForApproval = (db: DatabaseSync, invocation
 
 /** A denial is terminal. Approval only reopens work that has never dispatched. */
 export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly invocationId: string; readonly continuationId: string; readonly decision: OwnerDecisionV1 }, at: string): ApprovalState => {
-  const existing = row(db, input.invocationId); if (existing === undefined || existing.lifecycle_state !== "approval_pending" || existing.continuation_id !== input.continuationId || existing.continuation_kind !== "approval") return { status: "invalid" };
+  const existing = row(db, input.invocationId);
+  if (existing?.lifecycle_state === "accepted" && existing.approval_decision === "approve" && input.decision === "approve" && existing.continuation_id === input.continuationId && existing.continuation_kind === "approval") return { status: "approved" };
+  if (existing === undefined || existing.lifecycle_state !== "approval_pending" || existing.continuation_id !== input.continuationId || existing.continuation_kind !== "approval") return { status: "invalid" };
   if (input.decision === "approve") return db.prepare("UPDATE invocations SET lifecycle_state = 'accepted', approval_decision = 'approve', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes === 1 ? { status: "approved" } : { status: "invalid" };
   const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = 'the owner denied this invocation', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes;
   const settled = row(db, input.invocationId); return changed === 1 && settled !== undefined ? { status: "settled", outcome: replay(settled) } : { status: "invalid" };
@@ -427,9 +429,15 @@ export const rejectPendingForReleasedAttachments = (db: DatabaseSync, at: string
 
 /** A paused program has one next callback. Its child decision is never supplied by an agent. */
 export const resolvePendingConductorChild = (db: DatabaseSync, parentInvocationId: string, decision: OwnerDecisionV1, at: string): ApprovalState => {
-  const children = db.prepare("SELECT invocation_id, continuation_id FROM invocations WHERE parent_invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_kind = 'approval' ORDER BY child_ordinal").all(parentInvocationId) as Array<{ invocation_id: string; continuation_id: string }>;
+  const children = db.prepare("SELECT invocation_id, continuation_id FROM invocations WHERE parent_invocation_id = ? AND continuation_kind = 'approval' AND (lifecycle_state = 'approval_pending' OR (lifecycle_state = 'accepted' AND approval_decision = 'approve')) ORDER BY child_ordinal").all(parentInvocationId) as Array<{ invocation_id: string; continuation_id: string }>;
   if (children.length !== 1 || children[0]?.continuation_id === undefined) return { status: "invalid" };
   return resolveInvocationApproval(db, { invocationId: children[0].invocation_id, continuationId: children[0].continuation_id, decision }, at);
+};
+
+/** Returns the durable owner-local identity of an already-admitted program child. */
+export const frozenConductorChildInvocation = (db: DatabaseSync, parentInvocationId: string, childOrdinal: number): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline"> | undefined => {
+  const value = db.prepare(`SELECT ${columns} FROM invocations WHERE parent_invocation_id = ? AND child_ordinal = ?`).get(parentInvocationId, childOrdinal) as unknown as InvocationRow | undefined;
+  return value === undefined ? undefined : value;
 };
 
 export const pendingConductorChildInvocation = (db: DatabaseSync, parentInvocationId: string): Pick<InvocationRow, "invocation_id" | "attachment_id" | "resource_address" | "policy_context" | "continuation_id"> | undefined => {

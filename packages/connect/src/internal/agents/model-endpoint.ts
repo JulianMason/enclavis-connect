@@ -631,6 +631,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // slowly enough that the pass it arrived with has since ended, and work
         // done after that is work nobody authorized.
         if (!principal.isCurrent()) { send(response, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This request's Connect authority ended before its message arrived." } }); return; }
+        if (attachment?.lifecycleState === "staging" && isExternalMcpAttachment(attachment)
+          && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list")) {
+          const errorId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
+          send(response, 403, { jsonrpc: "2.0", id: errorId, error: { code: -32003, message: "Complete this external MCP attachment's initialization and tools/list handshake before calling tools." } });
+          return;
+        }
         // A tool call holds a socket to the source while it runs, exactly as a
         // model call does, so the same bound answers both.
         if (carrying >= maximumCallsAtOnce) { send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } }); return; }

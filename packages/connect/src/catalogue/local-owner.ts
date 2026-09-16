@@ -23,7 +23,7 @@ import { catalogueModelSummary, listCatalogueModels } from "../internal/persiste
 import { findAttachedById, findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { beginInvocation, cancelInvocationApproval, claimInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, cancelInvocationApproval, claimInvocation, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -777,8 +777,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
             catalogueRevision: revision as number,
             input: childInput,
           };
-          conductorInvocationLineage.set(child, { parentInvocationId: invocationId, childOrdinal });
-          return (authorityCatalogue?.() ?? owner).invoke(child, Math.max(1, deadline - Date.now()));
+          const frozenChild = address.authorityId === "local" ? frozenConductorChildInvocation(database, invocationId, childOrdinal) : undefined;
+          const admittedChild = frozenChild === undefined ? child : { ...child, catalogueRevision: frozenChild.catalogue_revision };
+          conductorInvocationLineage.set(admittedChild, { parentInvocationId: invocationId, childOrdinal });
+          return frozenChild === undefined
+            ? (authorityCatalogue?.() ?? owner).invoke(admittedChild, Math.max(1, deadline - Date.now()))
+            : owner.invoke(admittedChild, Math.max(1, deadline - Date.now()));
         },
       });
       if (result.status === "continuation") {
@@ -860,7 +864,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       }
       const input = asRecord((() => { try { return JSON.parse(frozen.request_inline) as unknown; } catch { return undefined; } })());
       if (record?.schema !== "ResourceAddressV1" || input === undefined) return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with unreadable frozen input");
-      return (authorityCatalogue?.() ?? owner).invoke({ schema: "InvocationRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, address: record as unknown as ResourceAddressV1, catalogueRevision: frozen.catalogue_revision, input });
+      return owner.invoke({ schema: "InvocationRequestV1", clientRequestId: frozen.client_request_id, attachmentId: frozen.attachment_id, address: record as unknown as ResourceAddressV1, catalogueRevision: frozen.catalogue_revision, input });
     },
     inspect: async (request: InvocationInspectRequestV1): Promise<InvocationInspectionV1> => {
       const continuations = listPendingInvocationApprovals(database).filter((item) => (request.invocationId === undefined || item.invocationId === request.invocationId) && (request.continuationId === undefined || item.continuationId === request.continuationId));
