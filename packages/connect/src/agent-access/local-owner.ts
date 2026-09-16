@@ -506,6 +506,10 @@ export const createLocalAgentAccess = ({
     const modelOnlyUpgrade = command.kind === "attach" && live?.toolCanary === "skipped";
     if ((command.kind === "attach" || command.kind === "attach_model") && live !== undefined && !modelOnlyUpgrade && !resumingVendorAcquisition) return { reason: "conflict" };
     if (command.kind !== "attach" && command.kind !== "attach_model" && live === undefined) return { reason: "conflict" };
+    // Repair and detach belong to the exact owner profile recorded by the
+    // live attachment. A changed launch environment can make discovery point
+    // at another profile; never read or edit that profile under the old row.
+    if (live !== undefined && !resumingVendorAcquisition && installation.configPath !== live.configPath) return { reason: "conflict" };
 
     const selectedToolkitId = (command.kind === "attach" || command.kind === "repair")
       ? command.toolkitId ?? live?.toolkitId ?? defaultToolkitId
