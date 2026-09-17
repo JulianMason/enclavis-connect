@@ -17,7 +17,6 @@ const PRODUCTION_LAUNCH_AGENT_LABEL = "com.enclavis.connect.connectd";
 const TEST_LAUNCH_AGENT_LABEL = /^com\.enclavis\.connect\.test\.[a-z0-9-]+$/;
 const MINIMUM_HERDR_PROTOCOL = 22;
 const MINIMUM_ENDPOINT_GENERATION = 1;
-const HERDR_LEGACY_SHA256 = new Set(["8f7c60cf1a14f8d3d1f72d22edc6bc307fcaf6ae3884faea8f6d65de74ae02ce", "a5d4f4d504d8b309c91f811050559300faba31258425f53c50852fc96f6ae574"]);
 const UPDATE_INSPECTION_TTL_MS = 15_000;
 const FOLDER_HANDLE_TTL_MS = 10 * 60 * 1000;
 const COMMAND_TIMEOUT_MS = 30_000;
@@ -32,7 +31,7 @@ const HERDR_OPENCODE_INTEGRATION_V11 = [
 ] as const;
 const HERDR_KINDS = { opencode: "opencode" } as const;
 const herdrKindFor = (agentId: string): string | undefined => agentId === "opencode" ? HERDR_KINDS.opencode : undefined;
-type FolderHandle = { readonly path: string; readonly expiresAt: number };
+type FolderHandle = { readonly path: string; readonly device: bigint; readonly inode: bigint; readonly expiresAt: number };
 export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string } | { readonly status: "unavailable" | "unsupported" | "unknown"; readonly reason: string };
 export type HerdrFolderHandleResult = { readonly status: "issued"; readonly folderHandle: string } | { readonly status: "unavailable"; readonly reason: "folder_missing_or_replaced" | "folder_not_directory" | "folder_access_denied" };
 export type HerdrUpdatePlan = WorkbenchUpdatePlanV1;
@@ -47,7 +46,8 @@ export interface HerdrHost {
   openAgentPane(input: { readonly folderHandle: string; readonly agentKind: string }): Promise<HerdrOpenOutcome>;
 }
 
-type HerdrManifest = { readonly version: string; readonly protocol: number; readonly endpointGeneration: number; readonly assets: { readonly platform: string; readonly architecture: string; readonly url: string; readonly sha256: string } };
+type HerdrRelease = { readonly version: string; readonly protocol: number; readonly endpointGeneration: number; readonly assets: { readonly platform: string; readonly architecture: string; readonly url: string; readonly sha256: string } };
+type HerdrManifest = HerdrRelease & { readonly releases: readonly HerdrRelease[] };
 let cachedManifest: { readonly at: number; readonly value: HerdrManifest | undefined } | undefined;
 const stableManifest = async (): Promise<HerdrManifest | undefined> => {
   if (cachedManifest !== undefined && Date.now() - cachedManifest.at < UPDATE_INSPECTION_TTL_MS) return cachedManifest.value;
@@ -56,11 +56,18 @@ const stableManifest = async (): Promise<HerdrManifest | undefined> => {
     const response = await sendOutbound({ url: HERDR_MANIFEST_URL, method: "GET", headers: { accept: "application/json" }, timeoutMs: 5_000, overallTimeoutMs: 10_000, maximumBytes: 256 * 1024 });
     if (response.status !== 200) return undefined;
     const value: unknown = JSON.parse(response.body);
-    if (!isRecord(value) || !text(value.version) || typeof value.protocol !== "number" || typeof value.endpoint_generation !== "number" || !isRecord(value.assets) || !isRecord(value.sha256)) return undefined;
-    const asset = value.assets["macos-aarch64"];
-    const sha256 = value.sha256["macos-aarch64"];
-    if (!text(asset) || !text(sha256) || asset !== `https://github.com/herdrdev/herdr/releases/download/v${value.version}/herdr-macos-aarch64` || !/^[a-f0-9]{64}$/.test(sha256)) return undefined;
-    return { version: value.version, protocol: value.protocol, endpointGeneration: value.endpoint_generation, assets: { platform: "darwin", architecture: "arm64", url: asset, sha256 } };
+    if (!isRecord(value)) return undefined;
+    const latest = herdrRelease(value.version, value);
+    if (latest === undefined) return undefined;
+    const releases = isRecord(value.releases)
+      ? Object.entries(value.releases).flatMap(([version, release]) => {
+        const parsed = herdrRelease(version, release);
+        return parsed === undefined ? [] : [parsed];
+      })
+      : [];
+    const cataloguedLatest = releases.find((release) => release.version === latest.version);
+    if (cataloguedLatest !== undefined && (cataloguedLatest.protocol !== latest.protocol || cataloguedLatest.endpointGeneration !== latest.endpointGeneration || cataloguedLatest.assets.url !== latest.assets.url || cataloguedLatest.assets.sha256 !== latest.assets.sha256)) return undefined;
+    return { ...latest, releases };
   } catch { return undefined; }
   })();
   cachedManifest = { at: Date.now(), value };
@@ -70,6 +77,22 @@ const stableManifest = async (): Promise<HerdrManifest | undefined> => {
 type JsonRecord = Record<string, unknown>;
 const isRecord = (value: unknown): value is JsonRecord => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown): value is string => typeof value === "string" && value.length > 0;
+const herdrRelease = (version: unknown, value: unknown): HerdrRelease | undefined => {
+  if (!text(version) || !/^\d+\.\d+\.\d+$/.test(version) || !isRecord(value) || typeof value.protocol !== "number" || !Number.isSafeInteger(value.protocol) || typeof value.endpoint_generation !== "number" || !Number.isSafeInteger(value.endpoint_generation) || !isRecord(value.assets) || !isRecord(value.sha256)) return undefined;
+  const url = value.assets["macos-aarch64"];
+  const sha256 = value.sha256["macos-aarch64"];
+  if (!text(url) || !text(sha256) || url !== `https://github.com/herdrdev/herdr/releases/download/v${version}/herdr-macos-aarch64` || !/^[a-f0-9]{64}$/.test(sha256)) return undefined;
+  return { version, protocol: value.protocol, endpointGeneration: value.endpoint_generation, assets: { platform: "darwin", architecture: "arm64", url, sha256 } };
+};
+const compareVersions = (left: string, right: string): number => {
+  const leftParts = left.split(".").map(Number);
+  const rightParts = right.split(".").map(Number);
+  for (let index = 0; index < 3; index += 1) {
+    const difference = (leftParts[index] ?? 0) - (rightParts[index] ?? 0);
+    if (difference !== 0) return difference;
+  }
+  return 0;
+};
 const responseResult = (value: unknown): JsonRecord | undefined => isRecord(value) && isRecord(value.result) ? value.result : undefined;
 const responseErrorCode = (value: unknown): string | undefined => isRecord(value) && isRecord(value.error) && text(value.error.code) ? value.error.code : undefined;
 const responseError = (value: unknown): string | undefined => isRecord(value) && isRecord(value.error) && text(value.error.message) ? value.error.message : undefined;
@@ -280,8 +303,9 @@ const inspectCandidate = async (path: string, manifest: HerdrManifest | undefine
   try {
     const actualDigest = await digest(path);
     const manifestDigestMatches = manifest !== undefined && actualDigest === manifest.assets.sha256;
+    const historicalDigestMatches = manifest?.releases.some((release) => release.assets.sha256 === actualDigest) === true;
     const testDigestMatches = await hasCertifiedTestHerdrDigest(path, actualDigest);
-    if (manifest === undefined || (!manifestDigestMatches && !testDigestMatches && !HERDR_LEGACY_SHA256.has(actualDigest))) return { reason: "herdr_incompatible" };
+    if (manifest === undefined || (!manifestDigestMatches && !historicalDigestMatches && !testDigestMatches)) return { reason: "herdr_incompatible" };
     const [versionOutput, schemaOutput] = await Promise.all([
       execFileAsync(path, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" }),
       execFileAsync(path, ["api", "schema", "--json"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" }),
@@ -290,10 +314,12 @@ const inspectCandidate = async (path: string, manifest: HerdrManifest | undefine
     let schema: unknown;
     try { schema = JSON.parse(schemaOutput.stdout) as unknown; } catch { return { reason: "herdr_response_unknown" }; }
     const protocol = isRecord(schema) && typeof schema.protocol === "number" ? schema.protocol : undefined;
-    if (version !== undefined && HERDR_LEGACY_SHA256.has(actualDigest) && !testDigestMatches) return { reason: "herdr_update_available", path, version };
+    if (version === undefined) return { reason: "herdr_response_unknown" };
+    const versionComparison = compareVersions(version, manifest.version);
+    const releaseDigestMatches = manifest.releases.some((release) => release.version === version && release.assets.sha256 === actualDigest);
+    if (versionComparison < 0 && (releaseDigestMatches || testDigestMatches)) return { reason: "herdr_update_available", path, version };
+    if (versionComparison !== 0 || (!manifestDigestMatches && !testDigestMatches)) return { reason: "herdr_incompatible" };
     if (protocol === undefined) return { reason: "herdr_response_unknown" };
-    const target = manifest?.assets;
-    if (manifest === undefined || target === undefined || version !== manifest.version || (!manifestDigestMatches && !testDigestMatches)) return { reason: "herdr_incompatible" };
     if (protocol < MINIMUM_HERDR_PROTOCOL || protocol < manifest.protocol) return { reason: "herdr_protocol_unsupported" };
     return { path, version, protocol };
   } catch (error) {
@@ -327,20 +353,21 @@ const managedHerdrPath = async (): Promise<string> => {
   const configured = configuredIsolatedHerdrPath();
   return configured === undefined ? resolve(await realpath(homedir()), ".local", "bin", "herdr") : realpath(configured);
 };
-const inspectUpdateCandidate = async (): Promise<{ readonly path: string; readonly version: string; readonly digest: string; readonly strategy: "direct_handoff" | "homebrew"; readonly command?: readonly string[] } | { readonly reason: string }> => {
+const inspectUpdateCandidate = async (manifest: HerdrManifest): Promise<{ readonly path: string; readonly version: string; readonly digest: string; readonly strategy: "direct_handoff" | "homebrew"; readonly command?: readonly string[] } | { readonly reason: string }> => {
   try {
     const candidate = await managedHerdrPath();
     if (await realpath(candidate) !== candidate || !(await stat(candidate)).isFile()) throw new Error("not direct");
-    const { stdout } = await execFileAsync(candidate, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" });
-    const version = /herdr\s+(\d+\.\d+\.\d+)/i.exec(stdout)?.[1];
-    return version === undefined ? { reason: "herdr_response_unknown" } : { path: candidate, version, digest: await digest(candidate), strategy: "direct_handoff" };
+    const inspection = await inspectCandidate(candidate, manifest);
+    if (!("reason" in inspection)) return { path: candidate, version: inspection.version, digest: await digest(candidate), strategy: "direct_handoff" };
+    if (inspection.reason === "herdr_update_available" && inspection.version !== undefined) return { path: candidate, version: inspection.version, digest: await digest(candidate), strategy: "direct_handoff" };
+    return { reason: inspection.reason };
   } catch {
     if (launchEnvironment() !== "production") return { reason: "herdr_update_requires_direct_install" };
     for (const [path, brew] of [["/opt/homebrew/bin/herdr", "/opt/homebrew/bin/brew"], ["/usr/local/bin/herdr", "/usr/local/bin/brew"]] as const) try {
       if (!(await stat(path)).isFile() || !(await stat(brew)).isFile()) continue;
-      const { stdout } = await execFileAsync(path, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" });
-      const version = /herdr\s+(\d+\.\d+\.\d+)/i.exec(stdout)?.[1];
-      if (version !== undefined) return { path, version, digest: await digest(path), strategy: "homebrew", command: [brew, "upgrade", "herdr"] };
+      const inspection = await inspectCandidate(path, manifest);
+      if (!("reason" in inspection)) return { path, version: inspection.version, digest: await digest(path), strategy: "homebrew", command: [brew, "upgrade", "herdr"] };
+      if (inspection.reason === "herdr_update_available" && inspection.version !== undefined) return { path, version: inspection.version, digest: await digest(path), strategy: "homebrew", command: [brew, "upgrade", "herdr"] };
     } catch { /* try the other managed prefix */ }
     return { reason: "herdr_update_requires_direct_install" };
   }
@@ -580,8 +607,8 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
       const generation = await paneAttachmentGenerationState(binaryPath, sessionCandidate.pane, kind, leaf, environment);
       if (generation === "stale") return { status: "unavailable", reason: "attachment_generation_stale" };
       if (generation === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
-      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
-      return reconciled === "live" ? { status: readiness === "started" ? "resumed" : "focused", paneId: target } : { status: "unknown", reason: "focus_failed" };
+      const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
+      return reconciled === "live" ? { status: readiness === "started" ? "resumed" : "focused", paneId: target } : { status: "unknown", reason: reconciled };
     }
     if (state === "live") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
     if (state === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
@@ -589,8 +616,8 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
       const resumed = await runHerdr(binaryPath, ["agent", "start", attachmentAgentName(leaf.attachmentGeneration), "--kind", kind, "--pane", target, "--timeout", String(AGENT_START_TIMEOUT_MS), "--", "--session", sessionCandidate.id], environment, AGENT_START_PROCESS_TIMEOUT_MS);
       const agent = startedAgent(resumed);
       if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || !paneHasCurrentAttachmentGeneration(agent, leaf)) return { status: "unknown", reason: "open_outcome_unknown" };
-      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
-      return reconciled === "live" ? { status: "resumed", paneId: target } : { status: "unknown", reason: "open_outcome_unknown" };
+      const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
+      return reconciled === "live" ? { status: "resumed", paneId: target } : { status: "unknown", reason: reconciled };
     } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
   }
   const existing = matchingPanes.filter((pane) => paneAgent(pane) === kind);
@@ -603,8 +630,8 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
       const generation = await paneAttachmentGenerationState(binaryPath, existing[0], kind, leaf, environment);
       if (generation === "stale") return { status: "unavailable", reason: "attachment_generation_stale" };
       if (generation === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
-      const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment);
-      return reconciled === "live" ? { status: "focused", paneId: target } : { status: "unknown", reason: "focus_failed" };
+      const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, kind, leaf, environment);
+      return reconciled === "live" ? { status: "focused", paneId: target } : { status: "unknown", reason: reconciled };
     }
     return { status: "unavailable", reason: "native_session_absent" };
   }
@@ -627,8 +654,8 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
   try {
     const agent = await startFreshAgent(binaryPath, target, folder, kind, name, leaf.argv.slice(1), environment);
     if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || !paneHasCurrentAttachmentGeneration(agent, leaf)) return { status: "unknown", reason: "open_outcome_unknown" };
-    const reconciled = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment);
-    return reconciled === "live" ? { status: "fresh_start", paneId: target } : { status: "unknown", reason: "open_outcome_unknown" };
+    const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, kind, leaf, environment);
+    return reconciled === "live" ? { status: "fresh_start", paneId: target } : { status: "unknown", reason: reconciled };
   } catch (error) {
     if (error instanceof HerdrCommandError && error.stdout) {
       try { const response = JSON.parse(error.stdout) as unknown; if (responseErrorCode(response) === "protocol_mismatch") return { status: "unavailable", reason: "herdr_protocol_unsupported" }; if (responseError(response)?.includes("ambiguous") === true) return { status: "unavailable", reason: "workspace_or_pane_ambiguous" }; } catch { /* bounded fallback */ }
@@ -659,29 +686,36 @@ const surfaceFocus = async (binaryPath: string, target: string, environment: Rea
     : focus.reason === "client_incompatible" || focus.reason === "unsupported_platform" || focus.reason === "activation_failed" || focus.reason === "timeout" ? { status: "failed" }
       : { status: "failed" };
 };
-const focusVisibleSurface = async (binaryPath: string, target: string, environment: Readonly<Record<string, string>>): Promise<"live" | "unknown"> => {
+const focusVisibleSurface = async (binaryPath: string, target: string, environment: Readonly<Record<string, string>>): Promise<"live" | "focus_failed"> => {
   const initial = await surfaceFocus(binaryPath, target, environment);
   if (initial.status === "focused") return "live";
-  if (initial.status !== "no_client" || !await launchVisibleHerdr(binaryPath, environment)) return "unknown";
+  if (initial.status !== "no_client" || !await launchVisibleHerdr(binaryPath, environment)) return "focus_failed";
   const deadline = Date.now() + COMMAND_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const next = await surfaceFocus(binaryPath, target, environment);
     if (next.status === "focused") return "live";
-    if (next.status !== "no_client") return "unknown";
+    if (next.status !== "no_client") return "focus_failed";
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
-  return "unknown";
+  return "focus_failed";
 };
-const focusAndReconcile = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<"live" | "unknown"> => {
+type FocusReconciliation = "live" | "focus_failed" | "open_outcome_unknown";
+const focusAndReconcile = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<FocusReconciliation> => {
   try {
     const current = responseResult(await runHerdr(binaryPath, ["pane", "get", target], environment))?.pane;
-    if (!isRecord(current) || await paneAttachmentGenerationState(binaryPath, current, kind, leaf, environment) !== "current") return "unknown";
+    if (!isRecord(current) || await paneAttachmentGenerationState(binaryPath, current, kind, leaf, environment) !== "current") return "open_outcome_unknown";
     const focused = await runHerdr(binaryPath, ["agent", "focus", target], environment);
     const agent = responseResult(focused)?.agent;
-    if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || agent.focused !== true || !paneHasCurrentAttachmentGeneration(agent, leaf)) return "unknown";
-    if (await reconcilePane(binaryPath, target, folder, kind, leaf, environment, sessionId) !== "live") return "unknown";
+    if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || agent.focused !== true || !paneHasCurrentAttachmentGeneration(agent, leaf)) return "open_outcome_unknown";
+    if (await reconcilePane(binaryPath, target, folder, kind, leaf, environment, sessionId) !== "live") return "open_outcome_unknown";
     return await focusVisibleSurface(binaryPath, target, environment);
-  } catch { return "unknown"; }
+  } catch { return "open_outcome_unknown"; }
+};
+const focusAndReconcileWithRetry = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<FocusReconciliation> => {
+  const first = await focusAndReconcile(binaryPath, target, folder, kind, leaf, environment, sessionId);
+  if (first !== "focus_failed") return first;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  return focusAndReconcile(binaryPath, target, folder, kind, leaf, environment, sessionId);
 };
 
 const isAttachmentLeaf = async (leaf: HerdrAttachmentLeaf | undefined, agentId: string, folder?: string): Promise<boolean> => {
@@ -725,10 +759,11 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       return value;
     },
     prepareUpdate: async () => {
-      const [manifest, inspection] = await Promise.all([stableManifest(), inspectUpdateCandidate()]);
+      const manifest = await stableManifest();
       const now = Date.now();
       for (const [id, update] of updates) if (Date.parse(update.expiresAt) <= now) updates.delete(id);
       if (manifest === undefined) return { schema: "WorkbenchUpdatePlanV1", status: "unavailable", reason: "herdr_manifest_unavailable" };
+      const inspection = await inspectUpdateCandidate(manifest);
       if ("reason" in inspection) return { schema: "WorkbenchUpdatePlanV1", status: "unavailable", reason: inspection.reason };
       const target = manifest.assets;
       if (target === undefined || inspection.version === manifest.version) return { schema: "WorkbenchUpdatePlanV1", status: "unavailable", reason: inspection.version === manifest.version ? "herdr_already_current" : "herdr_platform_asset_unavailable" };
@@ -751,10 +786,12 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
         if (plan.strategy === "direct_handoff") await execFileAsync(plan.observedPath, ["update", "--handoff"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
         else if (plan.command?.length === 3 && plan.command[1] === "upgrade" && plan.command[2] === "herdr") await execFileAsync(plan.command[0], [plan.command[1], plan.command[2]], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
         else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
-        const settled = await inspectCandidate(plan.observedPath, await stableManifest());
-        if ("reason" in settled || settled.version !== plan.targetVersion || await digest(plan.observedPath) !== plan.targetDigest) return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_update_not_yet_settled" };
+        const settledDigest = await digest(plan.observedPath);
+        const { stdout: settledVersionOutput } = await execFileAsync(plan.observedPath, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" });
+        const settledVersion = /herdr\s+(\d+\.\d+\.\d+)/i.exec(settledVersionOutput)?.[1];
+        if (settledVersion !== plan.targetVersion || settledDigest !== plan.targetDigest) return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_update_not_yet_settled" };
         snapshotCache = undefined;
-        return { schema: "WorkbenchUpdateResultV1", status: "settled", version: settled.version, digest: plan.targetDigest };
+        return { schema: "WorkbenchUpdateResultV1", status: "settled", version: settledVersion, digest: plan.targetDigest };
       } catch (error) { return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: error instanceof Error ? error.message.slice(0, 512) : "herdr_update_failed" }; }
     },
     issueFolderHandle: async (folderPath) => {
@@ -763,22 +800,27 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       let folder: string;
       try {
         folder = await realpath(resolve(folderPath));
-        if (!(await stat(folder)).isDirectory()) return { status: "unavailable", reason: "folder_not_directory" };
+        const details = await stat(folder, { bigint: true });
+        if (!details.isDirectory()) return { status: "unavailable", reason: "folder_not_directory" };
         await access(folder, constants.R_OK | constants.X_OK);
+        const handle = randomUUID();
+        handles.set(handle, { path: folder, device: details.dev, inode: details.ino, expiresAt: Date.now() + FOLDER_HANDLE_TTL_MS });
+        return { status: "issued", folderHandle: handle };
       } catch (error) {
         const code = (error as { code?: string }).code;
         return { status: "unavailable", reason: code === "EACCES" || code === "EPERM" ? "folder_access_denied" : "folder_missing_or_replaced" };
       }
-      const handle = randomUUID();
-      handles.set(handle, { path: folder, expiresAt: Date.now() + FOLDER_HANDLE_TTL_MS });
-      return { status: "issued", folderHandle: handle };
     },
     openAgentPane: async ({ folderHandle, agentKind }) => {
       purgeExpiredHandles();
       const handle = handles.get(folderHandle);
       if (handle === undefined || handle.expiresAt <= Date.now()) return { status: "unavailable", reason: "folder_handle_expired" };
       handles.delete(folderHandle);
-      try { if (!(await stat(handle.path)).isDirectory() || await realpath(handle.path) !== handle.path) return { status: "unavailable", reason: "folder_missing_or_replaced" }; await access(handle.path, constants.R_OK | constants.X_OK); }
+      try {
+        const [folder, details] = await Promise.all([realpath(handle.path), stat(handle.path, { bigint: true })]);
+        if (!details.isDirectory() || folder !== handle.path || details.dev !== handle.device || details.ino !== handle.inode) return { status: "unavailable", reason: "folder_missing_or_replaced" };
+        await access(handle.path, constants.R_OK | constants.X_OK);
+      }
       catch (error) { const code = (error as { code?: string }).code; return { status: "unavailable", reason: code === "EACCES" || code === "EPERM" ? "folder_access_denied" : "folder_missing_or_replaced" }; }
       const herdrKind = herdrKindFor(agentKind);
       if (herdrKind === undefined) return { status: "unsupported", reason: "native_session_incompatible" };
