@@ -26,7 +26,12 @@ export interface EnclavisAuthorityAdapter {
 
 export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string): EnclavisAuthorityAdapter => {
   const channel: RemoteChannel = createRemoteChannel(account, releaseId);
-  const remote = async <Result>(kind: Parameters<RemoteChannel["request"]>[0], payload: JsonV1): Promise<Result> => channel.request(kind, payload, undefined, kind === "invocation.cancel" || kind === "artifact.cancel").then((value) => value as unknown as Result);
+  let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
+  const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
+  const remote = async <Result>(kind: Parameters<RemoteChannel["request"]>[0], payload: JsonV1): Promise<Result> => {
+    await synchronizeRegistrations();
+    return channel.request(kind, payload, undefined, kind === "invocation.cancel" || kind === "artifact.cancel").then((value) => value as unknown as Result);
+  };
   const connections: Connections = {
     snapshot: async () => { const state = account.snapshot().state; return state !== "ready" ? inactiveConnections(state) : remote<ConnectionSnapshotV1>("connections.snapshot", { schema: "ConnectionQueryV1", authorityId: "enclavis" }); },
     prepare: (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => remote("connections.command", { schema: "RemoteConnectionCommandV1", operation: "prepare", command: command as unknown as JsonV1 }),
@@ -37,7 +42,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     describe: (address: ResourceAddressV1, revision: number, attachmentId?: string): Promise<ResourceDescriptionV1> => remote("catalogue.describe", { schema: "RemoteCatalogueDescribeV1", address: address as unknown as JsonV1, revision, ...(attachmentId === undefined ? {} : { attachmentId }) }),
     explainPolicy: (query) => remote("catalogue.describe", { schema: "RemotePolicyExplanationRequestV1", ...query as unknown as Record<string, JsonV1> }),
     invoke: async (request: InvocationRequestV1): Promise<InvocationOutcomeV1> => {
-      try { const result = await channel.stream("invocation.start", request as unknown as JsonV1, () => undefined); return result.terminal as unknown as InvocationOutcomeV1; }
+      try { await synchronizeRegistrations(); const result = await channel.stream("invocation.start", request as unknown as JsonV1, () => undefined); return result.terminal as unknown as InvocationOutcomeV1; }
       catch (error) {
         try { return await remote<InvocationOutcomeV1>("invocation.reconcile", { schema: "RemoteInvocationReconcileRequestV1", request: request as unknown as JsonV1 }); }
         catch { return failure(error instanceof Error ? error.message : "Enclavis invocation failed"); }
@@ -56,9 +61,9 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) } }; },
     beginSignIn: () => account.beginSignIn(),
     signOut: () => channel.signOut(),
-    replaceRegistrations: (registrations) => channel.replaceRegistrations(registrations),
+    replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
     streamModel: async (payload, onEvent, signal) => {
-      try { return (await channel.stream("invocation.start", payload, onEvent, signal)).terminal; }
+      try { await synchronizeRegistrations(); return (await channel.stream("invocation.start", payload, onEvent, signal)).terminal; }
       catch (error) {
         if (signal?.aborted === true) throw error;
         return remote("invocation.reconcile", { schema: "RemoteInvocationReconcileRequestV1", request: payload });
@@ -66,6 +71,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     },
     readArtifact: async (reference) => {
       const chunks: Buffer[] = []; let size = 0;
+      await synchronizeRegistrations();
       await channel.stream("artifact.open", reference as unknown as JsonV1, (event) => { if (!object(event) || typeof event.contentBase64 !== "string") throw new Error("Enclavis artifact chunk is invalid"); const chunk = Buffer.from(event.contentBase64, "base64"); size += chunk.length; if (size > reference.size || size > 16 * 1024 * 1024) throw new Error("Enclavis artifact exceeded its declared bound"); chunks.push(chunk); });
       const bytes = Buffer.concat(chunks); if (bytes.length !== reference.size || createHash("sha256").update(bytes).digest("hex") !== reference.sha256) throw new Error("Enclavis artifact digest did not match its reference"); return bytes;
     },

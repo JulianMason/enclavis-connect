@@ -156,7 +156,9 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   };
   const scheduleReconnect = (): void => {
     if (closed) return;
-    if (account.snapshot().state === "reauth_required") { state = "reauth_required"; return; }
+    const accountState = account.snapshot().state;
+    if (accountState === "reauth_required") { state = "reauth_required"; return; }
+    if (accountState !== "ready") { state = "idle"; return; }
     if (reconnectTimer !== undefined || (leases === 0 && registrations.size === 0 && streams.size === 0)) { if (leases === 0 && registrations.size === 0 && streams.size === 0) state = "idle"; return; }
     state = "reconnecting"; reconnects += 1;
     const cap = Math.min(maximumReconnectMs, baseReconnectMs * 2 ** Math.min(reconnectAttempts, 8)); reconnectAttempts += 1;
