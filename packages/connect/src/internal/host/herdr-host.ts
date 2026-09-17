@@ -141,7 +141,7 @@ const runHerdr = async (binaryPath: string, args: readonly string[], environment
 };
 
 const herdrSocketPath = (): string => process.env.HERDR_SOCKET_PATH ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "herdr", "herdr.sock");
-const runHerdrApi = (method: string, params: Readonly<Record<string, never>>, timeout = COMMAND_TIMEOUT_MS): Promise<unknown> => new Promise((resolvePromise, rejectPromise) => {
+const runHerdrApi = (method: string, params: Readonly<Record<string, unknown>>, timeout = COMMAND_TIMEOUT_MS): Promise<unknown> => new Promise((resolvePromise, rejectPromise) => {
   const id = `connect:${randomUUID()}`;
   const socket = createConnection({ path: herdrSocketPath() });
   let settled = false;
@@ -211,14 +211,17 @@ const startIsolatedServer = (binaryPath: string, environment: Readonly<Record<st
   child.once("error", reject);
 });
 
-const serverState = async (binaryPath: string, timeout: number = COMMAND_TIMEOUT_MS, environment: Readonly<Record<string, string>> = {}): Promise<"running" | "absent" | "incompatible" | "unknown"> => {
+type ServerState = "running" | "absent" | "stale" | "incompatible" | "unknown";
+const serverState = async (binaryPath: string, expectedVersion: string, timeout: number = COMMAND_TIMEOUT_MS, environment: Readonly<Record<string, string>> = {}): Promise<ServerState> => {
   try {
     const status = await execFileAsync(binaryPath, ["status", "server", "--json"], { cwd: homedir(), env: commandEnvironment(environment), timeout, maxBuffer: 4 * 1024 * 1024, encoding: "utf8" });
     const parsed = JSON.parse(status.stdout) as unknown;
     if (isRecord(parsed) && parsed.running === true) {
       const capabilities = isRecord(parsed.capabilities) ? parsed.capabilities : undefined;
       const generation = capabilities?.endpoint_protocol_generation;
-      const capable = Number.isSafeInteger(generation) && Number(generation) >= MINIMUM_ENDPOINT_GENERATION && capabilities?.health_check === true && capabilities?.live_handoff === true && capabilities?.surface_interest === true && capabilities?.surface_focus === true;
+      if (!text(parsed.version) || typeof parsed.server_binary_stale !== "boolean") return "unknown";
+      if (parsed.server_binary_stale || parsed.version !== expectedVersion) return "stale";
+      const capable = Number.isSafeInteger(generation) && Number(generation) >= MINIMUM_ENDPOINT_GENERATION && capabilities?.health_check === true && capabilities?.live_handoff === true && capabilities?.surface_interest === true;
       return parsed.compatible === true && parsed.endpoint_compatible === true && capable ? "running" : "incompatible";
     }
     if (isRecord(parsed) && parsed.running === false) return "absent";
@@ -229,16 +232,28 @@ const serverState = async (binaryPath: string, timeout: number = COMMAND_TIMEOUT
 };
 
 type ServerReadiness = "already_running" | "started" | "incompatible" | "unknown";
-const ensureServer = async (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<ServerReadiness> => {
-  const state = await serverState(binaryPath, COMMAND_TIMEOUT_MS, environment);
+const ensureServer = async (binaryPath: string, expectedVersion: string, environment: Readonly<Record<string, string>>): Promise<ServerReadiness> => {
+  const state = await serverState(binaryPath, expectedVersion, COMMAND_TIMEOUT_MS, environment);
   if (state === "running") return "already_running";
   if (state === "incompatible") return "incompatible";
   if (state === "unknown") return "unknown";
+  if (state === "stale") {
+    const configured = configuredIsolatedHerdrPath();
+    const socket = process.env.HERDR_SOCKET_PATH;
+    if (launchEnvironment() !== "isolated" || configured === undefined || socket === undefined || !isAbsolute(socket)) return "incompatible";
+    try {
+      if (await realpath(configured) !== binaryPath) return "incompatible";
+    } catch { return "unknown"; }
+    try { await runHerdrApi("server.stop", {}); } catch { /* A successful stop may close the socket before replying. */ }
+    const stopDeadline = Date.now() + SERVER_START_TIMEOUT_MS;
+    while (Date.now() < stopDeadline && await serverState(binaryPath, expectedVersion, 500, environment) !== "absent") await new Promise((resolve) => setTimeout(resolve, 100));
+    if (await serverState(binaryPath, expectedVersion, 500, environment) !== "absent") return "unknown";
+  }
   try { await startIsolatedServer(binaryPath, environment); } catch { return "unknown"; }
   const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 100));
-    if (await serverState(binaryPath, 500, environment) === "running") return "started";
+    if (await serverState(binaryPath, expectedVersion, 500, environment) === "running") return "started";
   }
   return "unknown";
 };
@@ -731,11 +746,11 @@ const isAttachmentLeaf = async (leaf: HerdrAttachmentLeaf | undefined, agentId: 
 
 export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: string, cwd?: string) => Promise<HerdrAttachmentLeaf | undefined> } = {}): HerdrHost => {
   const handles = new Map<string, FolderHandle>();
-  const updates = new Map<string, Extract<HerdrUpdatePlan, { readonly status: "ready" }>>();
+  const updates = new Map<string, Extract<HerdrUpdatePlan, { readonly status: "ready" }> & { readonly targetProtocol: number }>();
   let snapshotCache: { readonly at: number; readonly value: WorkbenchSnapshotV1 } | undefined;
   let serverStartAttempt: Promise<ServerReadiness> | undefined;
-  const ensureInstanceServer = (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<ServerReadiness> => {
-    serverStartAttempt ??= ensureServer(binaryPath, environment).finally(() => { serverStartAttempt = undefined; });
+  const ensureInstanceServer = (binaryPath: string, expectedVersion: string, environment: Readonly<Record<string, string>>): Promise<ServerReadiness> => {
+    serverStartAttempt ??= ensureServer(binaryPath, expectedVersion, environment).finally(() => { serverStartAttempt = undefined; });
     return serverStartAttempt;
   };
   const purgeExpiredHandles = () => { const now = Date.now(); for (const [key, handle] of handles) if (handle.expiresAt <= now) handles.delete(key); };
@@ -746,7 +761,7 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       const inspection = await inspectBinary();
       const leaf = "reason" in inspection ? undefined : await options.attachmentLeaf?.("opencode");
       const leafCurrent = leaf !== undefined && await isAttachmentLeaf(leaf, "opencode");
-      const server = "reason" in inspection ? undefined : await serverState(inspection.path, 1_000);
+      const server = "reason" in inspection ? undefined : await serverState(inspection.path, inspection.version, 1_000);
       const integrationCurrent = leafCurrent ? await hasCurrentOpenCodeIntegration(leaf) : undefined;
       const value: WorkbenchSnapshotV1 = "reason" in inspection
         ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: inspection.reason === "herdr_response_unknown" ? "herdr_incompatible" : inspection.reason, desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.reason === "herdr_update_available" ? { updateAvailable: true as const } : {}) }
@@ -754,7 +769,9 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
           ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_integration_unavailable", desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version }
           : server === "absent"
             ? { schema: "WorkbenchSnapshotV1", status: "unchecked", reason: "open_to_check", desktopOnly: true }
-            : { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds: ["opencode"], observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.version !== manifest?.version ? { updateAvailable: true as const } : {}) };
+            : server === "running"
+              ? { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds: ["opencode"], observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.version !== manifest?.version ? { updateAvailable: true as const } : {}) }
+              : { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_incompatible", desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version };
       snapshotCache = { at: Date.now(), value };
       return value;
     },
@@ -771,7 +788,7 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       const planId = randomUUID(); const expiresAt = new Date(Date.now() + 30_000).toISOString();
       const planDigest = createHash("sha256").update(JSON.stringify({ planId, observedPath: inspection.path, observedVersion: inspection.version, observedDigest, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy: inspection.strategy, command: inspection.command, expiresAt })).digest("hex");
       const plan = { schema: "WorkbenchUpdatePlanV1" as const, status: "ready" as const, planId, planDigest, expiresAt, observedPath: inspection.path, observedVersion: inspection.version, observedDigest, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy: inspection.strategy, ...(inspection.command === undefined ? {} : { command: inspection.command }) };
-      updates.set(planId, plan);
+      updates.set(planId, { ...plan, targetProtocol: manifest.protocol });
       return plan;
     },
     applyUpdate: async (planId, confirmation) => {
@@ -783,6 +800,7 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
           const managed = await managedHerdrPath();
           if (plan.observedPath !== managed || await realpath(plan.observedPath) !== managed || !(await stat(plan.observedPath)).isFile() || await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
         } else if (await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
+        const serverBefore = await serverState(plan.observedPath, plan.observedVersion, 1_000);
         if (plan.strategy === "direct_handoff") await execFileAsync(plan.observedPath, ["update", "--handoff"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
         else if (plan.command?.length === 3 && plan.command[1] === "upgrade" && plan.command[2] === "herdr") await execFileAsync(plan.command[0], [plan.command[1], plan.command[2]], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
         else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
@@ -790,9 +808,22 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
         const { stdout: settledVersionOutput } = await execFileAsync(plan.observedPath, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" });
         const settledVersion = /herdr\s+(\d+\.\d+\.\d+)/i.exec(settledVersionOutput)?.[1];
         if (settledVersion !== plan.targetVersion || settledDigest !== plan.targetDigest) return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_update_not_yet_settled" };
-        snapshotCache = undefined;
+        if (serverBefore !== "absent") {
+          let runtimeState = await serverState(plan.observedPath, plan.targetVersion, 1_000);
+          if (runtimeState !== "running") {
+            try { await runHerdrApi("server.live_handoff", { expected_protocol: plan.targetProtocol, expected_version: plan.targetVersion, import_exe: plan.observedPath }); } catch { /* Poll the postcondition because handoff can close the old socket before replying. */ }
+            const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
+            while (Date.now() < deadline) {
+              await new Promise((resolve) => setTimeout(resolve, 100));
+              runtimeState = await serverState(plan.observedPath, plan.targetVersion, 500);
+              if (runtimeState === "running") break;
+            }
+          }
+          if (runtimeState !== "running") return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_server_handoff_not_settled" };
+        }
         return { schema: "WorkbenchUpdateResultV1", status: "settled", version: settledVersion, digest: plan.targetDigest };
       } catch (error) { return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: error instanceof Error ? error.message.slice(0, 512) : "herdr_update_failed" }; }
+      finally { snapshotCache = undefined; }
     },
     issueFolderHandle: async (folderPath) => {
       purgeExpiredHandles();
@@ -830,7 +861,7 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       if (environment === undefined) return { status: "unavailable", reason: "agent_or_herdr_version_drift" };
       const inspection = await inspectBinary();
       if ("reason" in inspection) return inspection.reason === "herdr_response_unknown" ? { status: "unknown", reason: "open_outcome_unknown" } : { status: "unavailable", reason: inspection.reason };
-      const readiness = await ensureInstanceServer(inspection.path, environment);
+      const readiness = await ensureInstanceServer(inspection.path, inspection.version, environment);
       if (readiness === "already_running" || readiness === "started") {
         if (!await hasCurrentOpenCodeIntegration(leaf)) return { status: "unavailable", reason: "native_session_incompatible" };
       }
