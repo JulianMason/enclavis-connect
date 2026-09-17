@@ -692,28 +692,8 @@ const reconcilePane = async (binaryPath: string, target: string, folder: string,
   } catch { return "unknown"; }
 };
 
-type SurfaceFocusResult = { readonly status: "focused" } | { readonly status: "no_client" } | { readonly status: "failed" };
-const surfaceFocus = async (binaryPath: string, target: string, environment: Readonly<Record<string, string>>): Promise<SurfaceFocusResult> => {
-  const focus = responseResult(await runHerdr(binaryPath, ["surface", "focus", target], environment))?.focus;
-  if (!isRecord(focus) || focus.pane_id !== target || typeof focus.focused !== "boolean") return { status: "failed" };
-  if (focus.focused === true) return focus.reason === undefined ? { status: "focused" } : { status: "failed" };
-  return focus.reason === "no_client" ? { status: "no_client" }
-    : focus.reason === "client_incompatible" || focus.reason === "unsupported_platform" || focus.reason === "activation_failed" || focus.reason === "timeout" ? { status: "failed" }
-      : { status: "failed" };
-};
-const focusVisibleSurface = async (binaryPath: string, target: string, environment: Readonly<Record<string, string>>): Promise<"live" | "focus_failed"> => {
-  const initial = await surfaceFocus(binaryPath, target, environment);
-  if (initial.status === "focused") return "live";
-  if (initial.status !== "no_client" || !await launchVisibleHerdr(binaryPath, environment)) return "focus_failed";
-  const deadline = Date.now() + COMMAND_TIMEOUT_MS;
-  while (Date.now() < deadline) {
-    const next = await surfaceFocus(binaryPath, target, environment);
-    if (next.status === "focused") return "live";
-    if (next.status !== "no_client") return "focus_failed";
-    await new Promise((resolve) => setTimeout(resolve, 100));
-  }
-  return "focus_failed";
-};
+const focusVisibleSurface = async (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<"live" | "focus_failed"> =>
+  await launchVisibleHerdr(binaryPath, environment) ? "live" : "focus_failed";
 type FocusReconciliation = "live" | "focus_failed" | "open_outcome_unknown";
 const focusAndReconcile = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<FocusReconciliation> => {
   try {
@@ -723,7 +703,7 @@ const focusAndReconcile = async (binaryPath: string, target: string, folder: str
     const agent = responseResult(focused)?.agent;
     if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || agent.focused !== true || !paneHasCurrentAttachmentGeneration(agent, leaf)) return "open_outcome_unknown";
     if (await reconcilePane(binaryPath, target, folder, kind, leaf, environment, sessionId) !== "live") return "open_outcome_unknown";
-    return await focusVisibleSurface(binaryPath, target, environment);
+    return await focusVisibleSurface(binaryPath, environment);
   } catch { return "open_outcome_unknown"; }
 };
 const focusAndReconcileWithRetry = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<FocusReconciliation> => {
