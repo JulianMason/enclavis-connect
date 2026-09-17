@@ -203,20 +203,30 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     const token = await account.accessToken(); if (token === undefined) { state = "reauth_required"; throw new Error("Enclavis account needs sign-in"); }
     generation += 1; const actorGeneration = generation; state = "connecting";
     const ws = new WebSocket(deploymentSocketUrl(accountSnapshot.deployment!), { headers: { authorization: `Bearer ${token}` }, maxPayload: 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs }); socket = ws;
-    await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
-    if (actorGeneration !== generation || closed) { ws.close(); throw new Error("stale Enclavis socket generation"); }
-    ws.on("message", (data) => onMessage(actorGeneration, data)); ws.once("close", () => onClose(actorGeneration)); ws.once("error", () => undefined);
-    state = "handshaking";
-    // Handshake is the one exchange allowed before ready; send directly after installing its waiter.
-    const handshakeId = randomBytes(24).toString("base64url");
-    const handshake = await new Promise<JsonV1>((resolve, reject) => {
-      const timer = setTimeout(() => { waiters.delete(handshakeId); reject(new Error("Enclavis handshake timed out")); }, requestTimeoutMs); timer.unref(); waiters.set(handshakeId, { generation: actorGeneration, resolve, reject, timer }); observeQueue();
-      ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: remoteAuthorityCapabilitiesV1, requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
-    });
-    const capabilities = object(handshake) && Array.isArray(handshake.capabilities) ? handshake.capabilities : undefined;
-    if (!object(handshake) || handshake.schema !== "RemoteAuthorityHandshakeResultV1" || handshake.protocolVersion !== remoteAuthorityProtocolVersionV1 || handshake.principal !== accountSnapshot.principal || handshake.accountSessionGeneration !== accountSnapshot.sessionGeneration || capabilities === undefined || !remoteAuthorityCapabilitiesV1.every((capability) => capabilities.includes(capability)) || !Number.isSafeInteger(handshake.maximumInflight) || Number(handshake.maximumInflight) < 1 || !Number.isSafeInteger(handshake.heartbeatMs) || Number(handshake.heartbeatMs) < 1_000) { ws.close(1002, "incompatible handshake"); throw new Error("Enclavis remote authority handshake is incompatible"); }
-    negotiatedInflight = Math.min(256, Number(handshake.maximumInflight)); negotiatedHeartbeatMs = Math.min(60_000, Number(handshake.heartbeatMs));
-    await replayRegistrations(); await replayStreams(); state = "ready"; startHeartbeat(); flush();
+    try {
+      await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
+      if (actorGeneration !== generation || closed) { ws.close(); throw new Error("stale Enclavis socket generation"); }
+      ws.on("message", (data) => onMessage(actorGeneration, data)); ws.once("close", () => onClose(actorGeneration)); ws.once("error", () => undefined);
+      state = "handshaking";
+      // Handshake is the one exchange allowed before ready; send directly after installing its waiter.
+      const handshakeId = randomBytes(24).toString("base64url");
+      const handshake = await new Promise<JsonV1>((resolve, reject) => {
+        const timer = setTimeout(() => { waiters.delete(handshakeId); reject(new Error("Enclavis handshake timed out")); }, requestTimeoutMs); timer.unref(); waiters.set(handshakeId, { generation: actorGeneration, resolve, reject, timer }); observeQueue();
+        ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: remoteAuthorityCapabilitiesV1, requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
+      });
+      const capabilities = object(handshake) && Array.isArray(handshake.capabilities) ? handshake.capabilities : undefined;
+      if (!object(handshake) || handshake.schema !== "RemoteAuthorityHandshakeResultV1" || handshake.protocolVersion !== remoteAuthorityProtocolVersionV1 || handshake.principal !== accountSnapshot.principal || handshake.accountSessionGeneration !== accountSnapshot.sessionGeneration || capabilities === undefined || !remoteAuthorityCapabilitiesV1.every((capability) => capabilities.includes(capability)) || !Number.isSafeInteger(handshake.maximumInflight) || Number(handshake.maximumInflight) < 1 || !Number.isSafeInteger(handshake.heartbeatMs) || Number(handshake.heartbeatMs) < 1_000) { ws.close(1002, "incompatible handshake"); throw new Error("Enclavis remote authority handshake is incompatible"); }
+      negotiatedInflight = Math.min(256, Number(handshake.maximumInflight)); negotiatedHeartbeatMs = Math.min(60_000, Number(handshake.heartbeatMs));
+      await replayRegistrations(); await replayStreams(); state = "ready"; startHeartbeat(); flush();
+    } catch (error) {
+      if (actorGeneration === generation) {
+        stopClocks();
+        if (socket === ws) socket = undefined;
+        rejectGeneration(actorGeneration, error instanceof Error ? error : new Error("Enclavis remote authority connection setup failed"), true);
+      }
+      if (ws.readyState !== WebSocket.CLOSED) ws.terminate();
+      throw error;
+    }
   };
   const ensureReady = async (): Promise<void> => {
     if (closed) throw new Error("Enclavis remote authority channel is closed");
