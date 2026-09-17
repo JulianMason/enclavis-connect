@@ -148,7 +148,9 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     heartbeat.unref(); stableTimer = setTimeout(() => { reconnectAttempts = 0; }, stabilityWindowMs); stableTimer.unref();
   };
   const scheduleReconnect = (): void => {
-    if (closed || reconnectTimer !== undefined || (leases === 0 && registrations.size === 0 && streams.size === 0)) { if (!closed && leases === 0 && registrations.size === 0 && streams.size === 0) state = "idle"; return; }
+    if (closed) return;
+    if (account.snapshot().state === "reauth_required") { state = "reauth_required"; return; }
+    if (reconnectTimer !== undefined || (leases === 0 && registrations.size === 0 && streams.size === 0)) { if (leases === 0 && registrations.size === 0 && streams.size === 0) state = "idle"; return; }
     state = "reconnecting"; reconnects += 1;
     const cap = Math.min(maximumReconnectMs, baseReconnectMs * 2 ** Math.min(reconnectAttempts, 8)); reconnectAttempts += 1;
     reconnectTimer = setTimeout(() => { reconnectTimer = undefined; void ensureReady().catch(() => scheduleReconnect()); }, Math.floor(Math.random() * cap)); reconnectTimer.unref();
@@ -200,7 +202,11 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   const connect = async (): Promise<void> => {
     const accountSnapshot = account.snapshot();
     if (accountSnapshot.state !== "ready" || accountSnapshot.principal === undefined) { state = accountSnapshot.state === "reauth_required" ? "reauth_required" : "idle"; throw new Error("Enclavis account is not signed in"); }
-    const token = await account.accessToken(); if (token === undefined) { state = "reauth_required"; throw new Error("Enclavis account needs sign-in"); }
+    const token = await account.accessToken();
+    if (token === undefined) {
+      const refreshed = account.snapshot(); state = refreshed.state === "reauth_required" ? "reauth_required" : "reconnecting";
+      throw new Error(refreshed.state === "reauth_required" ? "Enclavis account needs sign-in" : "Enclavis account refresh is temporarily unavailable");
+    }
     generation += 1; const actorGeneration = generation; state = "connecting";
     const ws = new WebSocket(deploymentSocketUrl(accountSnapshot.deployment!), { headers: { authorization: `Bearer ${token}` }, maxPayload: 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs }); socket = ws;
     try {
@@ -239,7 +245,13 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     acquireLease: () => { leases += 1; let released = false; void ensureReady().catch(() => scheduleReconnect()); return () => { if (released) return; released = true; leases = Math.max(0, leases - 1); if (leases === 0 && registrations.size === 0 && streams.size === 0) { state = "idle"; socket?.close(1000, "idle"); } }; },
     replaceRegistrations: async (next) => {
       const future = new Map(next.map((entry) => [registrationKey(entry), entry])); const before = registrations; registrations = future;
-      if (state !== "ready") { if (future.size > 0) await ensureReady(); return; }
+      if (state !== "ready") {
+        if (future.size > 0) {
+          try { await ensureReady(); }
+          catch (error) { scheduleReconnect(); throw error; }
+        }
+        return;
+      }
       for (const [key, registration] of before) if (!future.has(key)) await exchangeReady("registration.undeclare", registration as unknown as JsonV1, requestTimeoutMs, true).catch(() => undefined);
       for (const [key, registration] of future) if (!before.has(key)) await declareRegistration(registration);
     },
