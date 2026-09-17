@@ -819,6 +819,14 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
               if (runtimeState === "running") break;
             }
           }
+          if (runtimeState !== "running" && launchEnvironment() === "isolated") {
+            const leaf = await options.attachmentLeaf?.("opencode");
+            const environment = leaf !== undefined && await isAttachmentLeaf(leaf, "opencode") ? await agentLaunchEnvironment(HERDR_KINDS.opencode, leaf) : undefined;
+            if (environment !== undefined) {
+              const recovery = await ensureServer(plan.observedPath, plan.targetVersion, environment);
+              if (recovery === "already_running" || recovery === "started") runtimeState = "running";
+            }
+          }
           if (runtimeState !== "running") return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_server_handoff_not_settled" };
         }
         return { schema: "WorkbenchUpdateResultV1", status: "settled", version: settledVersion, digest: plan.targetDigest };
