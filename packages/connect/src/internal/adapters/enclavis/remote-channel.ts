@@ -16,7 +16,7 @@ export interface RemoteChannel {
   acquireLease(): () => void;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   request(kind: RemoteAuthorityRequestKindV1, payload: JsonV1, timeoutMs?: number, priority?: boolean): Promise<JsonV1>;
-  stream(kind: "invocation.start" | "stream.replay" | "artifact.open", payload: JsonV1, onEvent: (value: JsonV1) => void): Promise<RemoteStreamResultV1>;
+  stream(kind: "invocation.start" | "stream.replay" | "artifact.open", payload: JsonV1, onEvent: (value: JsonV1) => void, signal?: AbortSignal): Promise<RemoteStreamResultV1>;
   signOut(): Promise<void>;
   close(): Promise<void>;
 }
@@ -263,11 +263,26 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       for (const [key, registration] of future) if (!before.has(key)) await declareRegistration(registration);
     },
     request,
-    stream: async (kind, payload, onEvent) => {
+    stream: async (kind, payload, onEvent, signal) => {
       await ensureReady();
       const opened = await exchangeReady(kind, payload); if (!object(opened) || typeof opened.streamId !== "string" || opened.streamId.length === 0 || opened.streamId.length > 256) throw new Error("Enclavis did not return a valid stream identity");
       const streamId = opened.streamId; const actorGeneration = generation;
-      return new Promise<RemoteStreamResultV1>((resolve, reject) => { streams.set(streamId, { generation: actorGeneration, streamId, cancelKind: kind === "artifact.open" ? "artifact.cancel" : "invocation.cancel", lastSequence: -1, digests: new Map(), onEvent, resolve, reject }); observeQueue(); });
+      return new Promise<RemoteStreamResultV1>((resolve, reject) => {
+        let active: Stream;
+        const cleanup = (): void => signal?.removeEventListener("abort", cancel);
+        const settle = (value: RemoteStreamResultV1): void => { cleanup(); resolve(value); };
+        const fail = (error: Error): void => { cleanup(); reject(error); };
+        const cancel = (): void => {
+          if (streams.get(streamId) !== active) return;
+          streams.delete(streamId); cleanup();
+          fail(new Error("Enclavis remote stream was cancelled"));
+          void exchangeReady(active.cancelKind, { schema: "RemoteAuthorityStreamCancelV1", streamId }, requestTimeoutMs, true).catch(() => undefined);
+          flush();
+        };
+        active = { generation: actorGeneration, streamId, cancelKind: kind === "artifact.open" ? "artifact.cancel" : "invocation.cancel", lastSequence: -1, digests: new Map(), onEvent, resolve: settle, reject: fail };
+        streams.set(streamId, active); observeQueue();
+        if (signal?.aborted === true) cancel(); else signal?.addEventListener("abort", cancel, { once: true });
+      });
     },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },

@@ -19,7 +19,7 @@ export interface EnclavisAuthorityAdapter {
   beginSignIn(): Promise<EnclavisSignInChallengeV1>;
   signOut(): Promise<void>;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
-  streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void): Promise<JsonV1>;
+  streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
   close(): Promise<void>;
 }
@@ -57,9 +57,12 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     beginSignIn: () => account.beginSignIn(),
     signOut: () => channel.signOut(),
     replaceRegistrations: (registrations) => channel.replaceRegistrations(registrations),
-    streamModel: async (payload, onEvent) => {
-      try { return (await channel.stream("invocation.start", payload, onEvent)).terminal; }
-      catch { return remote("invocation.reconcile", { schema: "RemoteInvocationReconcileRequestV1", request: payload }); }
+    streamModel: async (payload, onEvent, signal) => {
+      try { return (await channel.stream("invocation.start", payload, onEvent, signal)).terminal; }
+      catch (error) {
+        if (signal?.aborted === true) throw error;
+        return remote("invocation.reconcile", { schema: "RemoteInvocationReconcileRequestV1", request: payload });
+      }
     },
     readArtifact: async (reference) => {
       const chunks: Buffer[] = []; let size = 0;

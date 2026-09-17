@@ -126,7 +126,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     return item === undefined ? undefined : { item, revision: page.revision };
   };
 
-  const relayHostedModel = async (response: ServerResponse, principal: AuthenticatedPrincipal, requestPath: string, search: string, asked: WireObject, modelId: string, token: string | undefined, idempotencyKey: string): Promise<void> => {
+  const relayHostedModel = async (response: ServerResponse, principal: AuthenticatedPrincipal, requestPath: string, search: string, asked: WireObject, modelId: string, token: string | undefined, idempotencyKey: string, signal: AbortSignal): Promise<void> => {
     if (enclavis === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
     const hosted = await hostedModelNamed(modelId);
     if (hosted === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
@@ -150,7 +150,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (streamedBytes > maximumStreamBytes) throw new Error("Hosted model stream exceeded its bound");
       if (!started) { response.writeHead(200, { ...headers, "content-type": asked.stream === true ? "text/event-stream" : "application/json" }); started = true; }
       response.write(bytes);
-    });
+    }, signal);
     if (!isWireObject(terminal)) throw new Error("Hosted model terminal is invalid");
     const status = isWireNumber(terminal.status) && Number.isSafeInteger(terminal.status) && terminal.status >= 100 && terminal.status <= 599 ? terminal.status : 200;
     const terminalBody = isWireText(terminal.bodyBase64) ? Buffer.from(terminal.bodyBase64, "base64") : Buffer.alloc(0);
@@ -815,10 +815,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }
           const idempotencyKeyHeader = request.headers["idempotency-key"];
           const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
+          const stop = new AbortController();
+          const halt = (): void => { if (!response.writableEnded) stop.abort(); };
+          response.once("close", halt);
           carrying += 1;
-          try { await relayHostedModel(response, principal, path, askedUrl.search, asked, model, token, idempotencyKey); }
+          try { await relayHostedModel(response, principal, path, askedUrl.search, asked, model, token, idempotencyKey, stop.signal); }
           catch { if (!response.headersSent) send(response, 502, failure("The hosted model did not answer.", "upstream_unavailable")); else if (!response.writableEnded) response.destroy(); }
-          finally { carrying -= 1; }
+          finally { response.off("close", halt); carrying -= 1; }
           return;
         }
         const connection = countsTokensOnly(path) ? (() => {
