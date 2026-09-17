@@ -29,6 +29,7 @@ const requestTimeoutMs = 30_000;
 const stabilityWindowMs = 30_000;
 const baseReconnectMs = 250;
 const maximumReconnectMs = 15_000;
+class RemoteStreamReplayUnavailableError extends Error {}
 const increment = (value: number): number => Math.min(Number.MAX_SAFE_INTEGER, value + 1);
 const add = (left: number, right: number): number => Math.min(Number.MAX_SAFE_INTEGER, left + right);
 const asText = (data: WebSocket.RawData): string | undefined => typeof data === "string" ? data : Buffer.isBuffer(data) ? data.toString("utf8") : Array.isArray(data) ? Buffer.concat(data).toString("utf8") : data instanceof ArrayBuffer ? Buffer.from(data).toString("utf8") : undefined;
@@ -128,6 +129,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   };
   const replayStream = async (active: Stream): Promise<void> => {
     const replay = await exchangeReady("stream.replay", { schema: "RemoteAuthorityStreamReplayRequestV1", streamId: active.streamId, afterSequence: active.lastSequence }, requestTimeoutMs, true);
+    if (object(replay) && replay.schema === "RemoteAuthorityErrorV1" && replay.status === "error") throw new RemoteStreamReplayUnavailableError(errorMessage(replay));
     if (!object(replay) || replay.schema !== "RemoteAuthorityStreamReplayResultV1" || replay.streamId !== active.streamId || !Number.isSafeInteger(replay.replayed) || Number(replay.replayed) < 0 || typeof replay.terminal !== "boolean") throw new Error("Enclavis did not acknowledge stream replay");
     streamReplayCycles = increment(streamReplayCycles);
     replayedStreamFrames = add(replayedStreamFrames, Number(replay.replayed));
@@ -135,7 +137,12 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   const replayStreams = async (): Promise<void> => {
     for (const active of streams.values()) {
       active.generation = generation;
-      await replayStream(active);
+      try { await replayStream(active); }
+      catch (error) {
+        if (!(error instanceof RemoteStreamReplayUnavailableError)) throw error;
+        streams.delete(active.streamId); active.reject(error);
+        console.error(JSON.stringify({ event: "remote_stream_replay_unavailable", socketGeneration: generation }));
+      }
     }
   };
   const startHeartbeat = (): void => {
