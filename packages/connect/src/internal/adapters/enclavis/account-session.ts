@@ -24,6 +24,7 @@ const challengeLifetimeMs = 10 * 60_000;
 const maximumResponseBytes = 128 * 1024;
 const grantLocator = (deployment: string) => credentialLocator(createHash("sha256").update(deployment).digest("hex"), "account_session", 1);
 const object = (value: unknown): value is Record<string, unknown> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
+class EnclavisAccountEndpointError extends Error { constructor(readonly status: number) { super(`Enclavis account endpoint refused the request (${status})`); } }
 const parseStored = (raw: string | undefined, deployment: string): StoredGrantV1 | undefined => {
   if (raw === undefined) return undefined;
   try {
@@ -34,7 +35,7 @@ const parseStored = (raw: string | undefined, deployment: string): StoredGrantV1
 };
 const jsonRequest = async (url: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
   const response = await sendOutbound({ url, method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body), timeoutMs, overallTimeoutMs: timeoutMs, maximumBytes: maximumResponseBytes });
-  if (response.status < 200 || response.status >= 300) throw new Error(`Enclavis account endpoint refused the request (${response.status})`);
+  if (response.status < 200 || response.status >= 300) throw new EnclavisAccountEndpointError(response.status);
   let value: unknown; try { value = JSON.parse(response.body); } catch { throw new Error("Enclavis account endpoint returned invalid JSON"); }
   if (!object(value)) throw new Error("Enclavis account endpoint returned an invalid object");
   return value;
@@ -108,7 +109,12 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
         await credentials.put(grantLocator(deployment), JSON.stringify(stored));
       }
       access = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 }; accessTokenRefreshes = Math.min(Number.MAX_SAFE_INTEGER, accessTokenRefreshes + 1); state = "ready"; reason = undefined; return accessToken;
-    } catch { access = undefined; state = "reauth_required"; reason = "refresh_failed"; return undefined; }
+    } catch (error) {
+      access = undefined;
+      if (error instanceof EnclavisAccountEndpointError && error.status === 401) { state = "reauth_required"; reason = "refresh_failed"; }
+      else { state = "ready"; reason = "refresh_unavailable"; }
+      return undefined;
+    }
   };
   return {
     callbackOrigin: origin,
