@@ -25,6 +25,7 @@ const maximumResponseBytes = 128 * 1024;
 const grantLocator = (deployment: string) => credentialLocator(createHash("sha256").update(deployment).digest("hex"), "account_session", 1);
 const object = (value: unknown): value is Record<string, unknown> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
 class EnclavisAccountEndpointError extends Error { constructor(readonly status: number) { super(`Enclavis account endpoint refused the request (${status})`); } }
+class EnclavisAccountResponseError extends Error {}
 const parseStored = (raw: string | undefined, deployment: string): StoredGrantV1 | undefined => {
   if (raw === undefined) return undefined;
   try {
@@ -36,8 +37,8 @@ const parseStored = (raw: string | undefined, deployment: string): StoredGrantV1
 const jsonRequest = async (url: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
   const response = await sendOutbound({ url, method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body), timeoutMs, overallTimeoutMs: timeoutMs, maximumBytes: maximumResponseBytes });
   if (response.status < 200 || response.status >= 300) throw new EnclavisAccountEndpointError(response.status);
-  let value: unknown; try { value = JSON.parse(response.body); } catch { throw new Error("Enclavis account endpoint returned invalid JSON"); }
-  if (!object(value)) throw new Error("Enclavis account endpoint returned an invalid object");
+  let value: unknown; try { value = JSON.parse(response.body); } catch { throw new EnclavisAccountResponseError("Enclavis account endpoint returned invalid JSON"); }
+  if (!object(value)) throw new EnclavisAccountResponseError("Enclavis account endpoint returned an invalid object");
   return value;
 };
 const revokeRemoteSession = async (deployment: string, grant: StoredGrantV1): Promise<void> => {
@@ -100,21 +101,28 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   const snapshot = (): EnclavisAccountSnapshotV1 => ({ schema: "EnclavisAccountSnapshotV1", state, deployment, ...(stored === undefined ? {} : { principal: stored.principal }), sessionGeneration: stored?.sessionGeneration ?? 0, accessTokenRefreshes, ...(reason === undefined ? {} : { reason }) });
   const refresh = async (): Promise<string | undefined> => {
     if (stored === undefined) return undefined;
+    const current = stored;
+    let token: Record<string, unknown>;
     try {
-      const token = await jsonRequest(`${deployment}/v1/connect/native/token`, { schema: "EnclavisNativeTokenRequestV1", grantType: "refresh_token", refreshToken: stored.refreshToken });
-      const accessToken = token.accessToken; const refreshToken = token.refreshToken; const principal = token.principal; const sessionGeneration = token.accountSessionGeneration; const expiresIn = token.expiresIn;
-      if (typeof accessToken !== "string" || accessToken.length === 0 || typeof principal !== "string" || principal !== stored.principal || !Number.isSafeInteger(sessionGeneration) || Number(sessionGeneration) < stored.sessionGeneration || typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > 86400) throw new Error("invalid_grant");
-      if (typeof refreshToken === "string" && refreshToken.length > 0 || Number(sessionGeneration) !== stored.sessionGeneration) {
-        stored = { ...stored, refreshToken: typeof refreshToken === "string" && refreshToken.length > 0 ? refreshToken : stored.refreshToken, sessionGeneration: Number(sessionGeneration) };
-        await credentials.put(grantLocator(deployment), JSON.stringify(stored));
-      }
-      access = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 }; accessTokenRefreshes = Math.min(Number.MAX_SAFE_INTEGER, accessTokenRefreshes + 1); state = "ready"; reason = undefined; return accessToken;
+      token = await jsonRequest(`${deployment}/v1/connect/native/token`, { schema: "EnclavisNativeTokenRequestV1", grantType: "refresh_token", refreshToken: current.refreshToken });
     } catch (error) {
       access = undefined;
-      if (error instanceof EnclavisAccountEndpointError && error.status === 401) { state = "reauth_required"; reason = "refresh_failed"; }
+      if (error instanceof EnclavisAccountEndpointError && error.status !== 401) { state = "ready"; reason = "refresh_unavailable"; }
+      else if (error instanceof EnclavisAccountResponseError || error instanceof EnclavisAccountEndpointError) { state = "reauth_required"; reason = "refresh_failed"; }
       else { state = "ready"; reason = "refresh_unavailable"; }
       return undefined;
     }
+    const accessToken = token.accessToken; const refreshToken = token.refreshToken; const principal = token.principal; const sessionGeneration = token.accountSessionGeneration; const expiresIn = token.expiresIn;
+    if (typeof accessToken !== "string" || accessToken.length === 0 || typeof principal !== "string" || principal !== current.principal || !Number.isSafeInteger(sessionGeneration) || Number(sessionGeneration) < current.sessionGeneration || typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > 86400) {
+      access = undefined; state = "reauth_required"; reason = "refresh_failed"; return undefined;
+    }
+    if (typeof refreshToken === "string" && refreshToken.length > 0 || Number(sessionGeneration) !== current.sessionGeneration) {
+      const replacement = { ...current, refreshToken: typeof refreshToken === "string" && refreshToken.length > 0 ? refreshToken : current.refreshToken, sessionGeneration: Number(sessionGeneration) };
+      try { await credentials.put(grantLocator(deployment), JSON.stringify(replacement)); }
+      catch { access = undefined; state = "reauth_required"; reason = "credential_store_failed"; return undefined; }
+      stored = replacement;
+    }
+    access = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 }; accessTokenRefreshes = Math.min(Number.MAX_SAFE_INTEGER, accessTokenRefreshes + 1); state = "ready"; reason = undefined; return accessToken;
   };
   return {
     callbackOrigin: origin,

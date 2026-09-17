@@ -236,7 +236,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   const request = async (kind: RemoteAuthorityRequestKindV1, payload: JsonV1, timeout = requestTimeoutMs, important = false): Promise<JsonV1> => { await ensureReady(); return exchangeReady(kind, payload, timeout, important); };
   return {
     snapshot,
-    acquireLease: () => { leases += 1; let released = false; void ensureReady().catch(() => undefined); return () => { if (released) return; released = true; leases = Math.max(0, leases - 1); if (leases === 0 && registrations.size === 0 && streams.size === 0) { state = "idle"; socket?.close(1000, "idle"); } }; },
+    acquireLease: () => { leases += 1; let released = false; void ensureReady().catch(() => scheduleReconnect()); return () => { if (released) return; released = true; leases = Math.max(0, leases - 1); if (leases === 0 && registrations.size === 0 && streams.size === 0) { state = "idle"; socket?.close(1000, "idle"); } }; },
     replaceRegistrations: async (next) => {
       const future = new Map(next.map((entry) => [registrationKey(entry), entry])); const before = registrations; registrations = future;
       if (state !== "ready") { if (future.size > 0) await ensureReady(); return; }
