@@ -39,7 +39,7 @@ const WHERE = "https://enclavis.ai/connect/sign-in";
 
 export function Account({ mood, who, world, onSignIn, onCancel, onSignOut, onThing }: {
   mood: AccountMood;
-  who: Who;
+  who: Who | null;
   world: World;
   /** Hand off to the system browser, or hand off again. */
   onSignIn: () => void;
@@ -72,14 +72,8 @@ export function Account({ mood, who, world, onSignIn, onCancel, onSignOut, onThi
           it at all. */}
       {inn ? (
         <div className="acct-who">
-          <span className="acct-face" aria-hidden>{initials(who.name)}</span>
-          <span className="acct-named">
-            <strong>{who.name}</strong>
-            <span>{who.mail}</span>
-          </span>
-          <span className={`state${well ? "" : " warn"}`}>
-            {well ? "Account connected" : "Needs signing in again"}
-          </span>
+          {who ? <><span className="acct-face" aria-hidden>{initials(who.name)}</span><span className="acct-named"><strong>{who.name}</strong><span>{who.mail}</span></span></> : null}
+          <span className={`state${well ? "" : " warn"}`}>{well ? "Account connected" : "Needs signing in again"}</span>
         </div>
       ) : (
         <p className="thing-line under">

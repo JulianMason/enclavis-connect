@@ -28,7 +28,7 @@ import type { Flow, Option, PickStep, Running, Values } from "../flows/types";
 import { SECTION_KEYS } from "../data/types";
 import type { Attend, Health, Rule, SectionKey, Spot, Stage, Thing, Turn, World } from "../data/types";
 import { AccountDoor } from "./AccountDoor";
-import { accountWorry, moodOf, signedOf, type AccountMood } from "../data/enclavis";
+import { accountWorry, moodOf, signedOf, type AccountMood, type Who } from "../data/enclavis";
 import { AgentList } from "./AgentList";
 import { SkillList } from "./SkillList";
 import { PackageList } from "./PackageList";
@@ -81,7 +81,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "models", label: "Models" },
 ];
 
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -99,6 +99,9 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   /** Start Connect, which is the window coming up again rather than a page
    *  about coming up. Owned by the shell, because the boot animation is. */
   onStart: () => void;
+  projectionWorld?: World;
+  readOnly?: boolean;
+  accountWho?: Who | null;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -127,7 +130,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const [fan, setFan] = useState(false);
   /* Everything Connect knows. Every button that promises a change changes this,
      so the window tells one story afterwards. */
-  const [world, setWorld] = useState<World>(() => worldFor(stage));
+  const [world, setWorld] = useState<World>(() => projectionWorld ?? worldFor(stage));
   /* Signing in is a fact about the window, not a gate on it, so it lives here
      beside the rest of the state and changes nothing else when it changes. */
   const [mood, setMood] = useState<AccountMood>(() => moodOf(stage.signed, stage.account));
@@ -183,7 +186,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
      in belongs to the old one, so it is all put down at once rather than half
      carried over. */
   useEffect(() => {
-    setWorld(worldFor(stage));
+    setWorld(projectionWorld ?? worldFor(stage));
     setMood(moodOf(stage.signed, stage.account));
     /* A scenario about one thing opens that thing. Hunting for the row a
        state is about, in a list of fifteen, is work the scenario already
@@ -198,7 +201,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       const built = lifecycleFlow("Remove Connect", { as: stage.removing });
       setFlow({ step: 0, ...built, value: {} });
     }
-  }, [stage]);
+  }, [stage, projectionWorld]);
 
   /* Where you have been, and where you were before you came back. Every step in
      remembers the place it left, so every step in has a step back. Going
@@ -422,6 +425,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
      opens when it does, and the spine folds straight away either way, so the
      click is never silent. */
   const start = (built: Flow | Promise<Flow>) => {
+    if (readOnly) return;
     returnFocus.current = document.activeElement as HTMLElement | null;
     setMenu(false);
     setZoom(null);
@@ -713,6 +717,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : account ? (
           <AccountDoor
             mood={mood} world={world} setMood={setMood} setWorld={setWorld} start={start}
+            who={accountWho}
             onThing={(key, name) => go({ open: key, detail: name, spot: null })}
           />
         ) : worries ? (

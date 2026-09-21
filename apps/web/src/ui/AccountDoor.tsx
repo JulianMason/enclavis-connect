@@ -1,4 +1,4 @@
-import { hostedIn, nextMood, WHO, type AccountMood } from "../data/enclavis";
+import { hostedIn, nextMood, WHO, type AccountMood, type Who } from "../data/enclavis";
 import { signOutFlow } from "../flows/enclavis";
 import type { Flow } from "../flows/types";
 import type { SectionKey, World } from "../data/types";
@@ -9,17 +9,18 @@ import { Account } from "./Account";
  * The page itself only draws what it is told. What signing in and signing out
  * actually do to the window is here, in one place, so there is one way into
  * an account and one way out of one. */
-export function AccountDoor({ mood, world, setMood, setWorld, start, onThing }: {
+export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who }: {
   mood: AccountMood;
   world: World;
   setMood: (mood: AccountMood) => void;
   setWorld: (change: (world: World) => World) => void;
   start: (flow: Flow) => void;
   onThing: (key: SectionKey, name: string) => void;
+  who?: Who | null;
 }) {
   return (
     <Account
-      mood={mood} who={WHO} world={world}
+      mood={mood} who={who === undefined ? WHO : who} world={world}
       /* Pressing Sign in hands off to the browser. Pressing it again while
          waiting hands off again, which is all the button can honestly do when
          a browser swallowed the first one. Coming back from the browser is

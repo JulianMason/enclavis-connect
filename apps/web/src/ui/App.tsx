@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FIRST, stageOf } from "../data/stages";
-import type { Health } from "../data/types";
+import type { Health, Stage } from "../data/types";
+import { createControlTransport, projectControlStatus, type ProductControlProjection } from "../product-control";
 import { useBox } from "./box";
 import { Connect } from "./Connect";
 import { LAYOUTS, SHADOW } from "./geometry";
@@ -10,6 +11,17 @@ import { Scenarios } from "./Scenarios";
 import { useResolvedTheme } from "./theme";
 
 const THEMES = ["auto", "light", "dark"] as const;
+const SCENARIOS = new URLSearchParams(window.location.search).get("scenarios") === "1";
+const LOADING_STAGE: Stage = {
+  key: "loading",
+  title: "Loading Connect",
+  health: "Starting",
+  wait: 0,
+  attend: [],
+  signed: "out",
+  limited: true,
+  still: true,
+};
 
 /* The web app itself: one canvas, opening into a liquid spine. The mockup wore
    a drawn macOS window so a browser could stand in for the desktop build. Here
@@ -27,10 +39,22 @@ export function App() {
   const [ready, setReady] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  /* Which written state the window is standing in. Set by a chord and nothing
-     else. */
-  const [key, setKey] = useState(FIRST.key);
-  const written = stageOf(key);
+  /* The named mock states are only available when a reviewer explicitly asks
+     for them. Production always starts with the daemon projection. */
+  const [key, setKey] = useState("");
+  const [projection, setProjection] = useState<ProductControlProjection | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  const refresh = useCallback(async () => {
+    setFailure(null);
+    try {
+      setProjection(projectControlStatus(await createControlTransport().status()));
+    } catch (error) {
+      setProjection(null);
+      setFailure(error instanceof Error ? error.message : "Connect is unavailable.");
+    }
+  }, []);
+  useEffect(() => { if (!SCENARIOS) void refresh(); }, [refresh]);
+  const written = SCENARIOS ? stageOf(key || FIRST.key) : projection?.stage ?? LOADING_STAGE;
   /* One arrangement, kept in a list because the list is what the seats and
      the folds are written against. */
   const layout = LAYOUTS[0]!;
@@ -118,6 +142,18 @@ export function App() {
     setPref(value);
   };
 
+  if (!SCENARIOS && !projection) {
+    return (
+      <div className="shell">
+        <div className="bar"><span className="brand">Enclavis Connect</span></div>
+        <main className="stage">
+          <p className="lifting"><span>{failure ? "Connect is unavailable" : "Loading Connect…"}</span>{failure ? <span className="lifting-why">{failure}</span> : null}</p>
+          {failure ? <button className="add" type="button" onClick={() => void refresh()}>Try again</button> : null}
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="shell">
       <div className="bar">
@@ -144,7 +180,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={startConnect} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} />
         {starting ? (
           <p className="lifting">
             <span>Starting Connect…</span>
@@ -159,7 +195,7 @@ export function App() {
         ) : null}
       </div>
 
-      <Scenarios stage={key} setStage={setKey} />
+      {SCENARIOS ? <Scenarios stage={key || FIRST.key} setStage={setKey} /> : null}
     </div>
   );
 }
