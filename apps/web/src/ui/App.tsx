@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
-import { Ceremony, createControlTransport, projectControlStatus, type ProductControlProjection } from "../product-control";
+import { createControlTransport, projectControlStatus, type ProductControlProjection } from "../product-control";
 import type { ControlStatusV1 } from "../../../../packages/connect/src/contracts/types";
 import { useBox } from "./box";
 import { Connect } from "./Connect";
@@ -58,6 +58,12 @@ export function App() {
       setFailure(error instanceof Error ? error.message : "Connect is unavailable.");
     }
   }, [transport]);
+  const accountAction = useCallback(async (actionId: "enclavis.sign_in" | "enclavis.sign_out") => {
+    try {
+      const result = await transport.action({ schema: "connect.control.v1", actionId, operation: "commit", input: {} }) as { authorizationUrl?: unknown };
+      if (typeof result.authorizationUrl === "string") await transport.openAuthorization(result.authorizationUrl);
+    } finally { await refresh(); }
+  }, [refresh, transport]);
   useEffect(() => { if (!SCENARIOS) void refresh(); }, [refresh]);
   useEffect(() => {
     if (SCENARIOS || status?.product.enclavisAccount.state !== "authorizing") return;
@@ -190,7 +196,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} />
         {starting ? (
           <p className="lifting">
             <span>Starting Connect…</span>
@@ -204,8 +210,6 @@ export function App() {
           </p>
         ) : null}
       </div>
-
-      {!SCENARIOS && status ? <Ceremony status={status} transport={transport} refresh={refresh} /> : null}
 
       {SCENARIOS ? <Scenarios stage={key || FIRST.key} setStage={setKey} /> : null}
     </div>

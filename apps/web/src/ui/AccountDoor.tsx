@@ -9,7 +9,7 @@ import { Account } from "./Account";
  * The page itself only draws what it is told. What signing in and signing out
  * actually do to the window is here, in one place, so there is one way into
  * an account and one way out of one. */
-export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who }: {
+export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who, onSignInAction, onSignOutAction }: {
   mood: AccountMood;
   world: World;
   setMood: (mood: AccountMood) => void;
@@ -17,6 +17,8 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
   start: (flow: Flow) => void;
   onThing: (key: SectionKey, name: string) => void;
   who?: Who | null;
+  onSignInAction?: () => void;
+  onSignOutAction?: () => void;
 }) {
   return (
     <Account
@@ -26,6 +28,7 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
          a browser swallowed the first one. Coming back from the browser is
          what ends the wait, and only then do the hosted rows arrive. */
       onSignIn={() => {
+        if (onSignInAction) { onSignInAction(); return; }
         const next = nextMood(mood);
         setMood(next);
         if (next === "in") setWorld((w) => hostedIn(w, true));
@@ -34,7 +37,7 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
       /* Signing out is a screen before it is a change, so the button opens
          the screen. What it costs is worked out from the world it is about
          to take things out of. */
-      onSignOut={() => start(signOutFlow(world))}
+      onSignOut={() => onSignOutAction ? onSignOutAction() : start(signOutFlow(world))}
       onThing={onThing}
     />
   );

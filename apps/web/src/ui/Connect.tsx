@@ -81,7 +81,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "models", label: "Models" },
 ];
 
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, onSignInAction, onSignOutAction }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -102,6 +102,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   projectionWorld?: World;
   readOnly?: boolean;
   accountWho?: Who | null;
+  onSignInAction?: () => void;
+  onSignOutAction?: () => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -718,6 +720,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           <AccountDoor
             mood={mood} world={world} setMood={setMood} setWorld={setWorld} start={start}
             who={accountWho}
+            onSignInAction={onSignInAction}
+            onSignOutAction={onSignOutAction}
             onThing={(key, name) => go({ open: key, detail: name, spot: null })}
           />
         ) : worries ? (
