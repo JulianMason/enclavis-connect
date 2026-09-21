@@ -1,0 +1,71 @@
+/* ---------------- the sheet ---------------- */
+
+/* Something you do to a row opens over the row, not instead of it. The page
+   behind stays exactly where it was, at the scroll it was at, which is the
+   whole point: you were three shelves down a list of two thousand. */
+
+.sheet-scrim {
+  position: fixed; inset: 0; z-index: 60;
+  display: grid; place-items: center; padding: 5vh 24px;
+  background: color-mix(in srgb, var(--bg) 56%, transparent);
+  backdrop-filter: blur(10px) saturate(1.1);
+  animation: scrim-in 0.28s var(--ease) both;
+}
+
+@keyframes scrim-in {
+  from { opacity: 0; backdrop-filter: blur(0px) saturate(1); }
+  to { opacity: 1; }
+}
+
+/* The liquid, done as a filter rather than as goo. The goo draws bodies and
+   this is a sheet of paper, so instead of a silhouette merging it arrives out
+   of focus and finds its own edges. One curve, no bounce: the panel settles,
+   it does not land. */
+.sheet {
+  position: relative;
+  width: min(760px, 100%); max-height: 90vh; overflow: hidden;
+  display: flex; flex-direction: column;
+  padding: 26px 30px 24px;
+  border-radius: 20px; border: 1px solid var(--line);
+  background: var(--bg); box-shadow: var(--win-shadow);
+  animation: sheet-in var(--move) var(--ease) both;
+}
+
+@keyframes sheet-in {
+  from { opacity: 0; translate: 0 18px; scale: 0.965; filter: blur(9px); }
+  60% { opacity: 1; filter: blur(1.4px); }
+  to { opacity: 1; translate: 0 0; scale: 1; filter: blur(0); }
+}
+
+.sheet:focus { outline: none; }
+
+/* The panel inside was written for a page, where the way out stands in the
+   gutter. In here there is no gutter, so the two ways out stand on the two
+   top corners of the paper itself. */
+.sheet-shut, .sheet-back {
+  position: absolute; top: 14px;
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center;
+  background: none; color: var(--ink3); cursor: pointer;
+  transition: color 0.18s var(--ease), background 0.18s var(--ease);
+}
+.sheet-shut { right: 14px; }
+.sheet-back { left: 14px; }
+/* A sheet with a way back keeps its left edge clear of it, so the title never
+   has to share a line with the arrow that leaves it. */
+.sheet.stepped { padding-left: 56px; }
+.sheet-shut:hover, .sheet-back:hover { color: var(--ink); background: var(--chip); }
+.sheet-shut .icon, .sheet-back .icon { width: 18px; height: 18px; }
+/* A cross is a plus that gave up. One icon, two jobs, no second drawing to
+   keep in step with the first. */
+.sheet-shut .icon { rotate: 45deg; }
+
+/* Inside the sheet a panel is already at the top of its own world, so it does
+   not scroll the window: it scrolls itself, under a title that stays put. */
+.sheet .panel { min-height: 0; }
+/* The title line keeps clear of the way out standing over its right end. */
+.sheet .body-top { padding-right: 30px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sheet-scrim, .sheet { animation-duration: 0.01ms; }
+}

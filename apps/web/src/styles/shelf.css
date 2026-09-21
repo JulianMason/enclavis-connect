@@ -1,0 +1,110 @@
+/* ---------------- the models shelf ---------------- */
+
+/* Models are the one list that is two deep: the place a model comes from,
+   and the models standing on its shelf. A shelf opens where it stands. */
+.shelves > li { display: block; padding: 0; }
+.shelf-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 11px 0; cursor: pointer;
+}
+/* The arrow lies down when the shelf is open, so the row says its own state
+   without a word for it. */
+.twist { display: grid; place-items: center; color: var(--ink3); transition: rotate 0.24s var(--ease); }
+.twist .icon { width: 14px; height: 14px; }
+.twist.open { rotate: 90deg; }
+/* A shelf opens in place, so the row leans into the turn rather than sliding
+   the way a row that leaves the page does. */
+.shelf-top:hover .twist { color: var(--ink); }
+.shelf-top:hover h4 { color: var(--ink); }
+.shelf-right { display: flex; align-items: center; gap: 18px; }
+/* The way into a provider's own settings waits until the row is under the
+   pointer, because the shelf is what the row is for. */
+.shelf-right .field-act { opacity: 0; transition: opacity 0.18s var(--ease), color 0.18s var(--ease); }
+.shelf-top:hover .field-act, .shelf-right .field-act:focus-visible { opacity: 1; }
+
+/* The models sit under their place, indented by the width of its mark. */
+.kit { list-style: none; margin: 0 0 8px; padding: 0 0 0 38px; }
+.kit > li { display: block; }
+.mdl-top {
+  display: grid; grid-template-columns: 1fr auto 30px;
+  align-items: center; gap: 18px;
+  padding: 9px 0; cursor: pointer;
+  border: 0; background: none; appearance: none; -webkit-appearance: none; width: 100%;
+}
+.mdl-top .named h4 { font-size: 13px; }
+.mdl.off .mdl-top .named h4 { color: var(--ink3); }
+.mdl-top:hover .named h4 { color: var(--accent); }
+.ctx { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+
+/* The line under a model's name: where it comes from, what it costs, whether
+   it can answer, and who may reach for it. Four short facts on one line with
+   a dot between them, because four labelled lines would be a form and this is
+   a row. The dots are drawn by the line rather than typed into it, so nothing
+   is left holding a stray one when a model has no price. */
+.mdl-say {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 7px;
+  margin: 2px 0 0; min-width: 0;
+  font-size: 11px; color: var(--ink3);
+}
+.mdl-say > * + *::before { content: "·"; margin-right: 7px; color: var(--line); }
+.mdl-say .warn { color: var(--warn); }
+
+/* Who may use it reads under the name, and the same words are the way in to
+   changing them. */
+.scope {
+  align-self: flex-start; padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: 11px; color: var(--ink3); text-align: left;
+  transition: color 0.18s var(--ease);
+}
+.scope:hover, .scope.open { color: var(--accent); }
+
+/* One switch, the only thing in the window shaped like a switch, because it
+   is the only thing that is simply on or off. */
+.sw {
+  width: 30px; height: 18px; flex: none; padding: 0; justify-self: end;
+  border-radius: 9px; border: 1px solid var(--line); background: none; cursor: pointer;
+  transition: background 0.2s var(--ease), border-color 0.2s var(--ease);
+}
+.sw::after {
+  content: ""; display: block; width: 12px; height: 12px; border-radius: 50%;
+  background: var(--ink3); translate: 2px 0;
+  transition: translate 0.2s var(--ease), background 0.2s var(--ease);
+}
+.sw:hover { border-color: var(--ink3); }
+.sw[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); }
+.sw[aria-pressed="true"]::after { background: var(--bg); translate: 14px 0; }
+
+/* The agents, as words you turn on. Every agent is a choice of its own, so
+   it stands first and apart. */
+.whom { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 12px; animation: rise 0.24s var(--ease) both; }
+.chip {
+  padding: 4px 11px; border-radius: 13px; border: 1px solid var(--line);
+  background: none; color: var(--ink3); cursor: pointer;
+  font-size: 11.5px; white-space: nowrap;
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease), background 0.18s var(--ease);
+}
+.chip:hover { color: var(--ink); border-color: var(--ink3); }
+.chip.on { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+
+/* A chip is a state you turn on. A pill is a thing you do. They share one
+   shape, so the window has one small round word and not two, and they part
+   on the hover: a pill answers in the accent, because it is about to act. */
+.pill {
+  padding: 4px 12px; border-radius: 13px; border: 1px solid var(--line);
+  background: none; color: var(--ink2); cursor: pointer;
+  font: inherit; font-size: 11.5px; white-space: nowrap;
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+}
+.pill:hover { color: var(--accent); border-color: var(--accent); }
+.pill:disabled { opacity: 0.4; cursor: default; }
+.pill:disabled:hover { color: var(--ink2); border-color: var(--line); }
+
+/* The models on their own tab, with nothing above them to be indented under.
+   Each row carries the mark of the place it came from instead, which is the
+   one thing the shelf heading used to say and the only thing lost by
+   flattening it. */
+.kit.flat { padding-left: 0; }
+.kit.flat > li + li { border-top: 1px solid var(--line); }
+.kit.flat .mdl-top { grid-template-columns: 1fr auto 30px; padding: 11px 0; }
+.kit.flat .row-face { min-width: 0; }
+.kit.flat .whom { padding-left: 38px; }

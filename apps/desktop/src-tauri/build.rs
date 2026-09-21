@@ -3,16 +3,32 @@ use std::fs;
 use std::path::PathBuf;
 use sha2::{Digest, Sha256};
 
+fn collect_assets(root: &PathBuf, directory: &PathBuf, output: &mut Vec<(String, PathBuf)>) {
+    for entry in fs::read_dir(directory).expect("shared UI directory") {
+        let entry = entry.expect("shared UI entry");
+        let path = entry.path();
+        if path.is_dir() {
+            collect_assets(root, &path, output);
+        } else if path.is_file() {
+            let relative = path.strip_prefix(root).expect("shared UI path").to_string_lossy().replace('\\', "/");
+            if !relative.ends_with(".map") { output.push((relative, path)); }
+        }
+    }
+}
+
 fn main() {
-    // Tauri embeds `../dist`, which the packaging script copies from these
-    // shared sources immediately before Cargo runs.  Cargo cannot infer that
-    // relationship from the generated directory, so name the source assets
-    // here: a changed shared UI must rebuild the embedded Desktop bytes.
+    // Tauri embeds the built shared web tree. Cargo cannot infer that
+    // relationship from the generated directory, so walk the source tree here:
+    // a changed shared UI must rebuild the embedded Desktop bytes.
     let mut ui_fingerprint = 0xcbf29ce484222325_u64;
-    let assets = ["index.html", "app.js", "agentcard-panel.js", "channel-panel.js", "desktop-connection-panel.js", "desktop-source-pickers.js", "render.js", "styles.css", "refresh-controller.js", "workbench-panel.js"];
+    let ui_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/dist");
+    let mut assets = Vec::new();
+    collect_assets(&ui_root, &ui_root, &mut assets);
+    assets.sort_by(|left, right| left.0.cmp(&right.0));
+    if assets.is_empty() { panic!("shared UI asset tree is empty; build apps/web before Tauri"); }
+    println!("cargo:rerun-if-changed={}", ui_root.display());
     let mut ui_digest = Sha256::new();
-    for (index, asset) in assets.iter().enumerate() {
-        let source = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src").join(asset);
+    for (index, (asset, source)) in assets.iter().enumerate() {
         let bytes = fs::read(&source).expect("shared UI asset");
         println!("cargo:rerun-if-changed={}", source.display());
         if index > 0 { ui_digest.update([0]); }

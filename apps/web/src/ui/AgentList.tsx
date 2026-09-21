@@ -1,0 +1,153 @@
+import { type ReactNode, useMemo, useState } from "react";
+
+import { factsFor } from "../data/agents";
+import { agentHurt, agentWord, onThisMac } from "../data/agent-state";
+import type { Thing, World } from "../data/types";
+import { listOf } from "../data/world";
+import { agentHasDeed } from "../flows/agent-manage";
+import { agentOption, agentsToGet } from "../flows/attach-agent";
+import type { Option } from "../flows/types";
+import { Face } from "./Cluster";
+import type { Marked } from "./icons";
+
+interface AgentListProps {
+  world: World;
+  onAgent: (name: string) => void;
+  onGet: (o: Option) => void;
+  /** The one thing to do to a row in the state it is in. */
+  onDeed: (thing: Thing) => void;
+}
+
+/** Everything in the catalogue that is not already on the page. */
+const agentStock = (world: World): Option[] => agentsToGet(world).map(agentOption);
+
+/* The agent's own sentence about itself, whether it is installed or not, so
+   the same agent reads the same way in both halves of the page. */
+const saidOf = (name: string, fallback = ""): string => factsFor(name)?.said ?? fallback;
+
+/* A state and the move it calls for are two facts, not three columns. They
+   used to be name, state, button with the state centred in a column of its
+   own, which left a ragged gutter down the page and read as a table nobody had
+   asked for. They stand together on the right now, because one is the reason
+   for the other.
+
+   The word also carries its own weight. Repair is a fault and is red; an
+   update is not a fault, so it is drawn in the accent rather than the warning
+   colour and stays lit rather than waiting for the pointer; an install is the
+   quietest of the three, because a page of eighteen bright buttons has nothing
+   to look at. */
+const DEED_CLASS: Record<string, string> = {
+  "Needs attention": " bad",
+  "Update available": " now",
+  "Unsupported version": " now",
+  Missing: " bad",
+  Damaged: " bad",
+};
+
+/* ==================== one page, everything Connect can look after ==========
+
+   This was two tabs, Your agents and Catalogue, which asked the reader to
+   decide which half an agent was in before they could look for it. There is
+   only ever one question here, which is what to run, so there is one page:
+   what is set up stands at the top, everything else stands under it, and both
+   halves are two columns so the answer is on the screen rather than three
+   scrolls down it. */
+export function AgentList({ world, onAgent, onGet, onDeed }: AgentListProps) {
+  const [text, setText] = useState("");
+  const stock = useMemo(() => agentStock(world), [world]);
+  const rows = listOf(world, "agents");
+
+  const hunt = text.trim().toLowerCase();
+  const met = (name: string, said: string) => !hunt || `${name} ${said}`.toLowerCase().includes(hunt);
+
+  /* What is on the Mac, and what could be. The line between the two halves is
+     the program on disk, not whether Connect drives it: a detached agent is
+     still installed and still yours to attach again, and it used to fall
+     through to the catalogue below, where a starter had no row at all. */
+  const mine = rows.filter((r) => onThisMac(r) && met(r.name, saidOf(r.name, r.meta)));
+  const more: Array<Thing | Option> = [
+    ...rows.filter((r) => !onThisMac(r) && met(r.name, saidOf(r.name, r.meta))),
+    ...stock.filter((o) => met(o.name, String(o.said ?? ""))),
+  ];
+
+  /* The name opens the agent and the button beside it does the deed. Those
+     were one control before, a row declared a button with a second button
+     inside it, which is a thing no keyboard and no screen reader can take
+     apart. Two buttons standing side by side can be said out loud. */
+  const card = (item: Marked & { name: string }, said: string, go: () => void, end: ReactNode) => (
+    <li key={item.name} className="go">
+      <button type="button" className="row-face" onClick={go}>
+        <Face item={item} />
+        <div className="row-say">
+          <h4>{item.name}</h4>
+          {said ? <p>{said}</p> : null}
+        </div>
+      </button>
+      {end}
+    </li>
+  );
+
+  const held = (row: Thing) => card(row, saidOf(row.name, row.meta), () => onAgent(row.name), (
+    <div className="row-end">
+      {/* The dot beside the word. Green means Connect is driving it, and a
+          detached agent used to wear the same green as a running one. Amber is
+          kept for a fault, so an update stays green: colouring an update like
+          a fault teaches people to ignore the colour. */}
+      <span className={`state${agentHurt(row.state) ? " warn" : row.idle ? " idle" : ""}`}>
+        {row.state}
+      </span>
+      {/* An attached agent with no certified pane has nothing to press here:
+          the row already leads to everything it can do. */}
+      {agentHasDeed(row) ? (
+        <button type="button" className={`get${DEED_CLASS[row.state] ?? ""}`} onClick={() => onDeed(row)}>
+          {agentWord(row.state)}
+        </button>
+      ) : null}
+    </div>
+  ));
+
+  const spare = (item: Thing | Option) => {
+    /* One that is already on the page has its own settings to open, so the row
+       leads there and the button installs. One out of the catalogue has no page
+       yet, so both the row and the button start the same install. */
+    const own = "fields" in item;
+    const go = own ? () => onAgent(item.name) : () => onGet(item as Option);
+    return card(item, saidOf(item.name, String((item as Option).said ?? "")), go, (
+      <button
+        type="button" className="get"
+        onClick={() => { if (own) onDeed(item as Thing); else onGet(item as Option); }}
+      >{own ? agentWord((item as Thing).state) : "Install"}</button>
+    ));
+  };
+
+  return (
+    <>
+      <div className="hunt">
+        <input
+          type="search" value={text}
+          placeholder="Search agents" spellCheck={false} autoComplete="off"
+          onChange={(e) => setText(e.target.value)}
+        />
+      </div>
+      <div className="shelves agents">
+        {mine.length ? (
+          <section className="shelf">
+            <div className="shelf-top">
+              <h4>On this Mac<span className="count num">{mine.length}</span></h4>
+            </div>
+            <ul className="rows wide open">{mine.map(held)}</ul>
+          </section>
+        ) : null}
+        {more.length ? (
+          <section className="shelf">
+            <div className="shelf-top">
+              <h4>Available to install<span className="count num">{more.length}</span></h4>
+            </div>
+            <ul className="rows wide open">{more.map(spare)}</ul>
+          </section>
+        ) : null}
+        {!mine.length && !more.length ? <p className="a-none">Nothing by that name.</p> : null}
+      </div>
+    </>
+  );
+}

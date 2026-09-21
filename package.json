@@ -10,7 +10,8 @@
   },
   "scripts": {
     "build": "pnpm run release:preview",
-    "build:types": "pnpm --filter @enclavis/connect-sdk build && pnpm --filter enclavis-connect build",
+    "build:web": "pnpm --filter @enclavis/web build",
+    "build:types": "pnpm run build:web && pnpm --filter @enclavis/connect-sdk build && pnpm --filter enclavis-connect build",
     "generate:artifacts": "pnpm run sources:verify && pnpm run generate:rust-licenses && pnpm run generate:provenance && pnpm run generate:source-admission",
     "generate:rust-licenses": "node scripts/generate-rust-license-inventory.mjs",
     "generate:provenance": "node scripts/generate-provenance.mjs",

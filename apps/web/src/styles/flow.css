@@ -1,0 +1,199 @@
+/* ---------------- a flow: one question at a time ---------------- */
+
+/* The heading takes focus when a step arrives, so a screen reader says the
+   new question rather than leaving the reader on a button that has gone. It
+   is a landing place and not a control, so it wears the product's own quiet
+   ring instead of the browser's bright blue one, which read as an error on a
+   line nobody had typed in. */
+.body-top h3[tabindex]:focus {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: 8px;
+}
+
+/* The question sits under the title in plain words and never runs wide. */
+.ask { margin: -4px 0 16px; max-width: 46ch; font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
+
+/* When an answer is followed by the one button that takes it, the list gives
+   up its stretch so the button stays with the question. */
+.rows:has(+ .cta) { flex: 0 1 auto; }
+.rows + .cta { margin-top: 16px; }
+.field + .cta, .working + .cta, .lines + .cta { margin-top: 4px; }
+/* One line under the box. It takes the margin the box was carrying, so a
+   field with a note is not a field with a gap and then a note. */
+.field:has(+ .field-note) { margin-bottom: 8px; }
+.field-note { max-width: 430px; margin: 0 0 22px; font-size: 11.5px; color: var(--ink3); }
+.field-note + .cta { margin-top: 4px; }
+
+.field { display: flex; flex-direction: column; gap: 9px; max-width: 430px; margin-bottom: 22px; }
+.field label { font-size: 11.5px; color: var(--ink3); }
+.field input {
+  height: 42px; padding: 0 14px;
+  border-radius: 11px; border: 1px solid var(--line);
+  background: var(--chip); color: var(--ink);
+  font: inherit; font-size: 13.5px; letter-spacing: -0.005em;
+  transition: border-color 0.2s var(--ease);
+}
+.field input::placeholder { color: var(--ink3); }
+.field input:focus { outline: none; border-color: var(--accent); }
+
+/* One dominant action per screen, in ink. Everything else stays quiet. */
+.cta {
+  align-self: flex-start; flex: none;
+  height: 40px; padding: 0 22px; border-radius: 20px;
+  background: var(--ink); color: var(--bg);
+  font-size: 12.5px; letter-spacing: -0.005em;
+  transition: opacity 0.2s linear, translate 0.2s var(--ease);
+}
+.cta:hover { translate: 0 -1px; }
+.cta:disabled { opacity: 0.3; pointer-events: none; }
+/* The button that takes something away wears the warning colour instead. */
+.cta.hot { background: var(--warn); color: var(--bg); }
+
+.working { display: flex; align-items: center; gap: 11px; margin: 0 0 22px; font-size: 13.5px; color: var(--ink2); }
+.beat { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--accent); animation: pulse 1.05s ease-in-out infinite; }
+.beat.done { animation: none; }
+/* A check that found something other than what it went for. The dot stops and
+   takes the warning colour, which is the whole of the alarm: no tinted block,
+   no bar down the side, the same restraint the attention rows keep. */
+.beat.off { animation: none; background: var(--warn); }
+
+/* What a bad check says, in the order a person needs it: the fact, the cost,
+   the engineering only if asked, and then the ways out. */
+.snag { display: flex; flex-direction: column; animation: rise 0.26s var(--ease) both; }
+.snag .working { margin-bottom: 9px; color: var(--ink); }
+.snag .a-more { margin: 0 0 4px; font-size: 11.5px; }
+.snag .at-tech { margin: 0 0 6px; }
+.snag .k-acts { display: flex; gap: 8px; padding-top: 12px; }
+
+/* What a step is about to do, one line each, so nothing is a surprise. */
+.lines { list-style: none; margin: 0 0 22px; padding: 0; }
+.lines li { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--ink2); }
+.lines li:last-child { border-bottom: 0; }
+/* The folded half of a note: the licence, the version, the digest. It is set
+   back from the list above it, because it is an answer to a question the
+   reader asked rather than part of what they were told. */
+.lines.quiet { margin-top: -14px; }
+.lines.quiet li { border-bottom: 0; padding: 5px 0; color: var(--ink3); font-size: 12.5px; }
+.lines + .a-more { display: block; margin: -14px 0 14px; }
+
+/* ---------------- the handoff to your browser ---------------- */
+
+/* The one step that leaves the window. Every part of it is centred on the
+   left edge like the rest of the flow, so going away and coming back does
+   not move the page under you. */
+.hand { display: flex; flex-direction: column; animation: rise 0.26s var(--ease) both; }
+.hand .a-head { margin: 2px 0 8px; }
+.hand .lines { margin-bottom: 14px; }
+.hand .cta { margin-top: 4px; }
+
+/* The door, wearing the mark of the place it opens. One line, because the page
+   your browser is about to show says the rest, with authority this one does
+   not have. */
+.hand-who { display: flex; align-items: center; gap: 12px; margin-bottom: 9px; }
+.hand-who h4 {
+  margin: 0; font-size: 19px; font-weight: 450; letter-spacing: -0.018em; color: var(--ink);
+}
+.hand-who .ava.solo { width: 30px; height: 30px; }
+.hand-who .mark { width: 19px; height: 19px; }
+.hand-who .logo, .hand-who .icon { width: 17px; height: 17px; }
+
+/* The quiet line under the ask. It says what is not being asked for, which is
+   the half of a consent screen no consent screen ever prints. */
+.hand-not { margin: 0 0 20px; max-width: 50ch; font-size: 11.5px; line-height: 1.5; color: var(--ink3); }
+
+/* What is happening, in one line, level with the figure above it. */
+.hand-say { margin: 2px 0 8px; font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
+/* A stop is still the headline of the card it heads, so it keeps its weight
+   and gives up only its colour. */
+.hand-say.off { margin-bottom: 14px; color: var(--ink2); }
+
+.k-acts.one { padding-top: 4px; }
+
+/* Three beads of one body. Away from you they swim apart and the goo stretches
+   between them; when your browser gives you back they fall together and the
+   filter fuses them into a single settled drop. */
+.swim { align-self: flex-start; width: 118px; height: 52px; margin: 6px 0 12px; }
+/* Big enough to survive the blur. A bead much smaller than the blur radius is
+   spread past the contrast cutoff and vanishes. */
+.bead {
+  position: absolute; top: 13px; left: 46px;
+  width: 26px; height: 26px; border-radius: 50%;
+  animation: 2.1s var(--ease) infinite;
+}
+/* One drop that pulls itself apart and gathers again. The two outer beads walk
+   out and back while the middle one holds and breathes, so the goo stretches
+   into two necks and lets them go: the shape of something that has left the
+   window and has not come back yet. */
+.bead.b0 { animation-name: swim-l; }
+.bead.b1 { animation-name: swim-m; }
+.bead.b2 { animation-name: swim-r; }
+
+@keyframes swim-l {
+  0%, 100% { translate: 0 0; scale: 0.9; }
+  50% { translate: -32px 0; scale: 1.02; }
+}
+@keyframes swim-r {
+  0%, 100% { translate: 0 0; scale: 0.9; }
+  50% { translate: 32px 0; scale: 1.02; }
+}
+@keyframes swim-m {
+  0%, 100% { translate: 0 0; scale: 1; }
+  50% { translate: 0 -5px; scale: 1.12; }
+}
+
+/* Settled: no walking, and all three back on the same spot, so the shape the
+   filter draws is one drop and not three. */
+.swim.home .bead { animation: settle 0.5s var(--ease) both; translate: 0 0; }
+@keyframes settle {
+  from { scale: 1.2; }
+  to { scale: 1; }
+}
+
+/* A reader who would rather not be moved is not moved. The figure holds its
+   settled shape instead. */
+@media (prefers-reduced-motion: reduce) {
+  .bead, .swim.home .bead { animation: none; translate: 0 0; }
+}
+
+.state { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink2); white-space: nowrap; }
+.state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.state.idle::before { background: var(--ink3); }
+.state.warn::before { background: var(--warn); }
+/* Paused is neither of those: nothing is wrong and nothing is waiting on you,
+   so it takes the dot away rather than colouring it. */
+.state.off { color: var(--ink3); }
+.state.off::before { background: transparent; box-shadow: inset 0 0 0 1px var(--ink3); }
+
+/* A wait made of named checks. Each line is grey until its check lands, so
+   the panel is reporting rather than reassuring: what is still outstanding is
+   readable at a glance, and nothing is ticked before it happened. */
+.ticks {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.ticks li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink3);
+  transition: color 160ms ease;
+}
+.ticks li.on { color: var(--ink); }
+.ticks .tick { flex: none; border-radius: 5px; position: relative; }
+.ticks li.on .tick { background: var(--accent); border-color: var(--accent); }
+.ticks li.on .tick::after {
+  content: ""; position: absolute; left: 4.5px; top: 1.4px;
+  width: 3.5px; height: 8px;
+  border: 1.6px solid var(--bg); border-top: 0; border-left: 0;
+  rotate: 45deg;
+}
+
+/* A note that leads somewhere carries the way on and the way out side by
+   side. One button on a screen whose point is that something else has to
+   happen first is an explanation with no door out of it. */
+.note-acts { display: flex; align-items: center; gap: 10px; }

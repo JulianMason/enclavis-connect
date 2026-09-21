@@ -1,0 +1,76 @@
+import { useState, type ReactNode } from "react";
+
+import { markUrl } from "./marks";
+
+export const ICONS: Record<string, ReactNode> = {
+  models: <svg className="icon" viewBox="0 0 24 24"><path d="M12 3 L13.8 10.2 L21 12 L13.8 13.8 L12 21 L10.2 13.8 L3 12 L10.2 10.2 Z" /></svg>,
+  connections: <svg className="icon" viewBox="0 0 24 24"><circle cx="7.5" cy="7.5" r="3.2" /><circle cx="16.5" cy="16.5" r="3.2" /><path d="M9.8 9.8 L14.2 14.2" /></svg>,
+  agents: <svg className="icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3.5" /><path d="M8 10.6 L10.4 13 L8 15.4" /><path d="M13.2 15.4 H16.6" /></svg>,
+  usage: <svg className="icon" viewBox="0 0 24 24"><path d="M5 19 V13" /><path d="M12 19 V5.5" /><path d="M19 19 V9.5" /></svg>,
+  /* One bell, upright and quiet. The count beside it is the whole of the
+     alarm; a shaking bell would be a control shouting at somebody who has
+     already read it. */
+  bell: <svg className="icon" viewBox="0 0 24 24"><path d="M6.2 16.4 V10.8 A5.8 5.8 0 0 1 17.8 10.8 V16.4 L19.4 18.6 H4.6 Z" /><path d="M10.2 18.6 A1.9 1.9 0 0 0 13.8 18.6" /></svg>,
+  warn: <svg className="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" /><path d="M12 7.8 V12.8" /><path d="M12 16 V16.2" /></svg>,
+  back: <svg className="icon" viewBox="0 0 24 24"><path d="M14.2 5.8 L8 12 L14.2 18.2" /></svg>,
+  dots: <svg className="icon" viewBox="0 0 24 24"><path d="M6 12 H6.1" /><path d="M12 12 H12.1" /><path d="M18 12 H18.1" /></svg>,
+  twist: <svg className="icon" viewBox="0 0 24 24"><path d="M9.8 5.8 L16 12 L9.8 18.2" /></svg>,
+  /* A month: the block of days, the two rings the page hangs on, and the line
+     under the name of the month. */
+  calendar: <svg className="icon" viewBox="0 0 24 24"><rect x="3.8" y="5.6" width="16.4" height="14.6" rx="2.4" /><path d="M3.8 10 H20.2" /><path d="M8.4 3.6 V7" /><path d="M15.6 3.6 V7" /></svg>,
+  /* A program with no mark of its own, running on this Mac. It must not be the
+     four point star, because that star is already Gemini's face. */
+  engine: <svg className="icon" viewBox="0 0 24 24"><rect x="3.6" y="3.6" width="16.8" height="16.8" rx="4" /><rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.6" /></svg>,
+  key: <svg className="icon" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.8" /><path d="M11.7 11.7 L19 19" /><path d="M16.2 16.2 L14.4 18" /></svg>,
+  gear: <svg className="icon" viewBox="0 0 24 24"><path d="M4 8.4 H10" /><path d="M14 8.4 H20" /><circle cx="12" cy="8.4" r="2.2" /><path d="M4 15.6 H8" /><path d="M12 15.6 H20" /><circle cx="10" cy="15.6" r="2.2" /></svg>,
+  plus: <svg className="icon" viewBox="0 0 24 24"><path d="M12 5.6 V18.4" /><path d="M5.6 12 H18.4" /></svg>,
+  minus: <svg className="icon" viewBox="0 0 24 24"><path d="M5.6 12 H18.4" /></svg>,
+  /* A skill is a written way of working, so it wears a page with the steps
+     ruled on it. It must not be a book or a scroll, which read as reading
+     rather than as doing. */
+  skills: <svg className="icon" viewBox="0 0 24 24"><rect x="5" y="3.4" width="14" height="17.2" rx="2.6" /><path d="M8.6 8.4 H15.4" /><path d="M8.6 12 H15.4" /><path d="M8.6 15.6 H12.6" /></svg>,
+  /* A package is other pieces handed over in one lid. A plain box with a seam
+     across it says that; a cube in perspective says storage. */
+  packages: <svg className="icon" viewBox="0 0 24 24"><rect x="3.4" y="7" width="17.2" height="13.6" rx="2.4" /><path d="M3.4 11.4 H20.6" /><path d="M12 11.4 V20.6" /><path d="M8.2 7 L12 3.4 L15.8 7" /></svg>,
+  /* Stop and start are one switch, so they are one glyph. */
+  power: <svg className="icon" viewBox="0 0 24 24"><path d="M12 3.6 V11.4" /><path d="M17.6 6.6 A8 8 0 1 1 6.4 6.6" /></svg>,
+  restart: <svg className="icon" viewBox="0 0 24 24"><path d="M20 12 A8 8 0 1 1 17.2 5.9" /><path d="M20 4.4 V10 H14.4" /></svg>,
+  who: <svg className="icon" viewBox="0 0 24 24"><circle cx="12" cy="8.4" r="3.6" /><path d="M5.2 20 A7.2 7.2 0 0 1 18.8 20" /></svg>,
+  doctor: <svg className="icon" viewBox="0 0 24 24"><path d="M3.4 12 H8 L10.2 6.6 L13.8 17.4 L16 12 H20.6" /></svg>,
+  bin: <svg className="icon" viewBox="0 0 24 24"><path d="M4.6 6.8 H19.4" /><path d="M9.6 6.8 V4.6 H14.4 V6.8" /><path d="M6.6 6.8 L7.6 19.6 H16.4 L17.4 6.8" /></svg>,
+  down: <svg className="icon" viewBox="0 0 24 24"><path d="M5.8 9.4 L12 15.6 L18.2 9.4" /></svg>,
+  /* Something quietly waiting to be taken, not something wrong. */
+  fresh: <svg className="icon" viewBox="0 0 24 24"><path d="M12 4 V14.6" /><path d="M7.6 10.2 L12 14.6 L16.4 10.2" /><path d="M4.6 19.4 H19.4" /></svg>,
+  offline: <svg className="icon" viewBox="0 0 24 24"><path d="M4 4 L20 20" /><path d="M3.2 9.4 A14 14 0 0 1 8.4 6.3" /><path d="M20.8 9.4 A14 14 0 0 0 13.6 5.9" /><path d="M7 13.4 A9 9 0 0 1 9.9 11.6" /><path d="M17 13.4 A9 9 0 0 0 15.2 12.2" /><path d="M12 18.6 V18.8" /></svg>,
+};
+
+/** Anything a row can wear on its left. */
+export interface Marked {
+  mark?: string | undefined;
+  logo?: string | undefined;
+  letters?: string | undefined;
+  icon?: string | undefined;
+}
+
+const fallbackLetters = (file: string): string => {
+  const words = file.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  return (words.length > 1 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+};
+
+const PublishedMark = ({ file }: { file: string }) => {
+  const [failed, setFailed] = useState(false);
+  return failed
+    ? <span className="letters" aria-label={file}>{fallbackLetters(file)}</span>
+    : <img className="mark" src={markUrl(file)} alt="" loading="lazy" onError={() => setFailed(true)} />;
+};
+
+/* One mark, whatever the thing turned out to have: the mark the service
+   published, in its own colours, then the flat mark Connect carries, then two
+   letters of its name, then the icon of its section. Written once, worn by
+   every list in the app, so nothing is ever blank. */
+export const markIn = (item: Marked): ReactNode => {
+  if (item.mark) return <PublishedMark file={item.mark} />;
+  if (item.logo) return <span className="logo" style={{ "--src": `url(./vendor/logos/${item.logo})` } as React.CSSProperties} />;
+  if (item.letters) return <span className="letters">{item.letters}</span>;
+  return ICONS[item.icon || "connections"];
+};
