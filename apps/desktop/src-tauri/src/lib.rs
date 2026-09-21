@@ -441,10 +441,51 @@ fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Valu
     control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
 }
 
-#[tauri::command]
 // Private Desktop continuation for a loose local Skill. Finder supplies the
 // filesystem path to this native process; JavaScript receives only the
 // redacted Packages owner plan and later commits that same bound plan.
+fn skill_import_review(plan: serde_json::Value, label: &str) -> Result<serde_json::Value, String> {
+    if plan.get("status").and_then(serde_json::Value::as_str) != Some("ready") {
+        return Ok(plan);
+    }
+    let manifest = plan.get("manifest").and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "The Skill owner returned an invalid review plan.".to_string())?;
+    let contributions = manifest.get("contributions").and_then(serde_json::Value::as_array)
+        .map(|entries| entries.iter().map(|entry| serde_json::json!({
+            "kind": entry.get("kind"),
+            "contributionId": entry.get("contributionId"),
+            "name": entry.get("name"),
+            "description": entry.get("description"),
+            "fileCount": entry.get("files").and_then(serde_json::Value::as_array).map(Vec::len).unwrap_or(0)
+        })).collect::<Vec<_>>()).unwrap_or_default();
+    let projection_targets = plan.get("projectionTargets").and_then(serde_json::Value::as_array)
+        .map(|targets| targets.iter().map(|target| serde_json::json!({
+            "contributionId": target.get("contributionId"),
+            "attachmentId": target.get("attachmentId"),
+            "attachmentGeneration": target.get("attachmentGeneration"),
+            "consumerAttachmentGenerations": target.get("consumerAttachmentGenerations")
+        })).collect::<Vec<_>>()).unwrap_or_default();
+    Ok(serde_json::json!({
+        "schema": plan.get("schema"),
+        "status": "ready",
+        "planId": plan.get("planId"),
+        "planDigest": plan.get("planDigest"),
+        "expiresAt": plan.get("expiresAt"),
+        "label": label,
+        "package": {
+            "packageId": manifest.get("packageId"),
+            "revision": manifest.get("revision"),
+            "label": manifest.get("label"),
+            "license": manifest.get("license"),
+            "rootSha256": manifest.get("rootSha256"),
+            "source": { "kind": "local_directory", "provenance": "Selected in Finder" },
+            "contributions": contributions
+        },
+        "projectionTargets": projection_targets
+    }))
+}
+
+#[tauri::command]
 fn connect_skill_import() -> Result<serde_json::Value, String> {
     #[cfg(target_os = "macos")]
     let folder = {
@@ -476,8 +517,9 @@ fn connect_skill_import() -> Result<serde_json::Value, String> {
             "desiredState": "enabled"
         }
     }).to_string();
-    control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
-        .map_err(|error| if error == "internal_error" { "The selected folder is not a valid Skill. Check SKILL.md and choose it again.".to_string() } else { error })
+    let plan = control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
+        .map_err(|error| if error == "internal_error" { "The selected folder is not a valid Skill. Check SKILL.md and choose it again.".to_string() } else { error })?;
+    skill_import_review(plan, label)
 }
 
 /// How long the window waits on one command. It is what the daemon holds itself
