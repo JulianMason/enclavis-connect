@@ -15,6 +15,7 @@ import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { connectDataRuntimeRoot, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
+import { inspectCredentialStore } from "../credentials/store-status.js";
 import { createOnePasswordCredentialProvider } from "../credentials/onepassword-provider.js";
 import { createOAuthOperations } from "../credentials/oauth-operations.js";
 import { createHttpOAuthExchange } from "../credentials/oauth-http-exchange.js";
@@ -128,6 +129,7 @@ export const listEnabledExecutableIntegrationCandidates = (database: DatabaseSyn
 
 export const composeProductionHost = async (): Promise<ProductionHost> => {
   const runtimeIdentity = createRuntimeIdentity(controlSocketPath());
+  const daemonStartedAt = new Date().toISOString();
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
@@ -235,7 +237,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
     const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_not_configured" }), usage: async () => projectInvocationUsage(database.database, await agentAccess.snapshot({}), [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })]) });
-    const projection = createProductProjection(productControlQuery);
+    const projection = createProductProjection(productControlQuery, {
+      startedAt: daemonStartedAt,
+      processId: process.pid,
+      version: process.env.ENCLAVIS_CONNECT_VERSION ?? "0.1.0-c4.0",
+      runtimeIdentity: runtimeIdentity.status,
+      database: { path: database.path, schemaVersion: database.schemaVersion },
+      credentialStore: () => ({ available: inspectCredentialStore().available }),
+    });
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;
       const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.lifecycleState === "attached").flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });

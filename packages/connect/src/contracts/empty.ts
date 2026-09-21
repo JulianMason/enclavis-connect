@@ -35,7 +35,7 @@ export const EMPTY_AGENTS: AgentSnapshotV1 = {
 export const EMPTY_PACKAGES: PackageSnapshotV1 = { schema: "PackageSnapshotV1", packages: [] };
 export const EMPTY_TOOLKITS: ToolkitSnapshotV1 = { schema: "ToolkitSnapshotV1", toolkits: [] };
 /** Herdr is inspected only when the owner explicitly opens Workbench. */
-export const EMPTY_WORKBENCH: WorkbenchSnapshotV1 = { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_protocol_unsupported", desktopOnly: true };
+export const EMPTY_WORKBENCH: WorkbenchSnapshotV1 = { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_protocol_unsupported", provenance: { source: "herdr", expectedRevision: "d2f3b03f4bea3590168ffe86c78c1f87c806ff0b", update: "unavailable" }, desktopOnly: true };
 
 export const emptyProductProjection = (): ProductProjectionV1 => ({
   schema: "ProductProjectionV1",
@@ -43,6 +43,20 @@ export const emptyProductProjection = (): ProductProjectionV1 => ({
     status: "healthy",
     mode: "empty",
     socketTransport: "unix-domain",
+    diagnostics: {
+      startedAt: new Date(0).toISOString(),
+      processId: 0,
+      version: "unknown",
+      runtimeIdentity: { status: "unavailable", reason: "unconfigured" },
+      database: { status: "ready", schemaVersion: 0, path: "unavailable" },
+      credentialStore: { mode: "os-credential-store", status: "unavailable" },
+      inventory: { attachedAgents: 0, models: 0, connections: 0, healthyConnections: 0 },
+      lastMeaningfulError: { status: "unavailable", reason: "not_recorded" },
+      supportId: "CNCT-UNAVAILABLE",
+      applicationUpdate: { status: "unavailable", reason: "packaged_updater_not_available" },
+      lifecycle: { stop: "available", start: "unavailable", restart: "unavailable", remove: "available" },
+      diagnosticsExport: { status: "available", format: "application/json", redacted: true },
+    },
   },
   connections: EMPTY_CONNECTIONS,
   enclavisConnections: { ...EMPTY_CONNECTIONS, authorityId: "enclavis" },

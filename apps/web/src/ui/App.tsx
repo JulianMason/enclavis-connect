@@ -65,6 +65,48 @@ export function App() {
       if (typeof result.authorizationUrl === "string") await transport.openAuthorization(result.authorizationUrl);
     } finally { await refresh(); }
   }, [refresh, transport]);
+  const exportDiagnostics = useCallback(() => {
+    if (status === null) return;
+    const daemon = status.product.daemon;
+    const diagnostics = daemon.diagnostics;
+    const exportValue = {
+      schema: "ConnectDiagnosticsExportV1",
+      exportedAt: new Date().toISOString(),
+      daemon: {
+        status: daemon.status,
+        mode: daemon.mode,
+        socketTransport: daemon.socketTransport,
+        ...(daemon.status === "degraded" ? { reason: daemon.reason } : {}),
+        diagnostics: {
+          startedAt: diagnostics.startedAt,
+          processId: diagnostics.processId,
+          version: diagnostics.version,
+          runtimeIdentity: diagnostics.runtimeIdentity.status === "verified" ? { status: "verified", commit: diagnostics.runtimeIdentity.identity.commit } : { status: diagnostics.runtimeIdentity.status },
+          database: { status: diagnostics.database.status, schemaVersion: diagnostics.database.schemaVersion },
+          credentialStore: diagnostics.credentialStore,
+          inventory: diagnostics.inventory,
+          lastMeaningfulError: diagnostics.lastMeaningfulError,
+          supportId: diagnostics.supportId,
+          applicationUpdate: diagnostics.applicationUpdate,
+          lifecycle: diagnostics.lifecycle,
+          diagnosticsExport: diagnostics.diagnosticsExport,
+        },
+      },
+      workbench: {
+        status: status.product.workbench.status,
+        ...(status.product.workbench.status === "ready" || status.product.workbench.status === "unavailable" ? { observedVersion: status.product.workbench.observedVersion, targetVersion: status.product.workbench.targetVersion, updateAvailable: status.product.workbench.updateAvailable } : {}),
+        provenance: status.product.workbench.provenance,
+      },
+      account: { state: status.product.enclavisAccount.state, sessionGeneration: status.product.enclavisAccount.sessionGeneration },
+    };
+    const blob = new Blob([JSON.stringify(exportValue, null, 2)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "enclavis-connect-diagnostics.json";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }, [status]);
   useEffect(() => { if (!SCENARIOS) void refresh(); }, [refresh]);
   useEffect(() => {
     if (SCENARIOS || status?.product.enclavisAccount.state !== "authorizing") return;
@@ -197,7 +239,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onProductIntent={SCENARIOS ? undefined : setProductIntent} desktop={transport.kind === "tauri"} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} refresh={refresh} onClose={() => setProductIntent(null)} /> : null}
         {starting ? (
           <p className="lifting">

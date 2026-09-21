@@ -21,7 +21,7 @@ import { lifecycleFlow, limitTo, menuFor, type Action } from "../flows/lifecycle
 import { doctorFlow, recoverFlow } from "../flows/recover";
 import { deedsForGroup, deedsForOption } from "./connect-deeds";
 import { updateFlow } from "../flows/update";
-import { selfOf, troubleOf } from "../data/connect";
+import { selfOf, troubleOf, type Self } from "../data/connect";
 import { leaveFlow } from "../flows/field";
 import type { Flow, Option, PickStep, Running, Values } from "../flows/types";
 import { SECTION_KEYS } from "../data/types";
@@ -62,7 +62,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "providers", label: "Providers" },
   { key: "models", label: "Models" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, usageSnapshot, onSignInAction, onSignOutAction, onProductIntent, desktop = false }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, usageSnapshot, onSignInAction, onSignOutAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -81,6 +81,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   onSignOutAction?: () => void;
   onProductIntent?: (intent: ProductIntent) => void;
   desktop?: boolean;
+  productionSelf?: Self;
+  onDiagnosticsExport?: () => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -492,10 +494,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           </div>
         ) : doctor ? (
           <Diagnostics
-            self={selfOf(stage, !!stage.limited)}
+            self={productionSelf ?? selfOf(stage, !!stage.limited)}
             trouble={troubleOf(stage)}
             limited={!!stage.limited}
-            onExport={() => start(doctorFlow(stage.doctorFail))}
+            onExport={() => readOnly ? onDiagnosticsExport?.() : start(doctorFlow(stage.doctorFail))}
             onAct={recover}
           />
         ) : usage ? (

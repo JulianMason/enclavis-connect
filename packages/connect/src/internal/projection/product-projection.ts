@@ -1,9 +1,51 @@
-import type { CatalogueSnapshotV1, EnclavisHostedImpactV1, ProductProjectionV1 } from "../../contracts/types.js";
+import { createHash } from "node:crypto";
+import type { CatalogueSnapshotV1, EnclavisHostedImpactV1, ProductDaemonDiagnosticsV1, ProductProjectionV1, RuntimeIdentityBindingV1 } from "../../contracts/types.js";
 import { PRODUCT_CONTROL_QUERY_ACTIONS, type ProductControlQuery, type ProductControlCatalogueSearchPageV1 } from "../control/product-control.js";
 
 export interface ProductProjection {
   snapshot(): Promise<ProductProjectionV1>;
 }
+
+export interface ProductProjectionRuntime {
+  readonly startedAt: string;
+  readonly processId: number;
+  readonly version: string;
+  readonly runtimeIdentity: () => RuntimeIdentityBindingV1;
+  readonly database: { readonly path: string; readonly schemaVersion: number };
+  readonly credentialStore: () => { readonly available: boolean };
+  readonly supportId?: string;
+}
+
+const defaultRuntime = (): ProductProjectionRuntime => ({
+  startedAt: new Date(0).toISOString(),
+  processId: 0,
+  version: "unknown",
+  runtimeIdentity: () => ({ status: "unavailable", reason: "unconfigured" }),
+  database: { path: "unavailable", schemaVersion: 0 },
+  credentialStore: () => ({ available: false }),
+});
+
+const supportId = (runtime: ProductProjectionRuntime): string => runtime.supportId ?? `CNCT-${createHash("sha256").update(runtime.database.path).digest("hex").slice(0, 12).toUpperCase()}`;
+
+const daemonDiagnostics = (runtime: ProductProjectionRuntime, connections: ProductProjectionV1["connections"], hosted: ProductProjectionV1["enclavisConnections"], agents: ProductProjectionV1["agentAccess"]): ProductDaemonDiagnosticsV1 => {
+  const models = connections.models.length + hosted.models.length;
+  const connectionRows = [...connections.models, ...connections.toolSources, ...hosted.models, ...hosted.toolSources];
+  const healthyConnections = connectionRows.filter((row) => row.enabled && row.detail?.health !== "verification_required" && row.detail?.health !== "disconnected").length;
+  return {
+    startedAt: runtime.startedAt,
+    processId: runtime.processId,
+    version: runtime.version,
+    runtimeIdentity: runtime.runtimeIdentity(),
+    database: { status: "ready", schemaVersion: runtime.database.schemaVersion, path: runtime.database.path },
+    credentialStore: { mode: "os-credential-store", status: runtime.credentialStore().available ? "ready" : "unavailable" },
+    inventory: { attachedAgents: agents.agents.filter((agent) => agent.attached).length, models, connections: connectionRows.length, healthyConnections },
+    lastMeaningfulError: { status: "unavailable", reason: "not_recorded" },
+    supportId: supportId(runtime),
+    applicationUpdate: { status: "unavailable", reason: "packaged_updater_not_available" },
+    lifecycle: { stop: "available", start: "unavailable", restart: "unavailable", remove: "available" },
+    diagnosticsExport: { status: "available", format: "application/json", redacted: true },
+  };
+};
 
 const catalogueSnapshot = (models: ProductControlCatalogueSearchPageV1, tools: ProductControlCatalogueSearchPageV1): CatalogueSnapshotV1 => {
   if (models.status === "empty" && tools.status === "empty") return { schema: "CatalogueSnapshotV1", status: "empty", authorityRevision: 0, models: [], tools: [], modelCount: 0, toolCount: 0 };
@@ -47,7 +89,7 @@ const hostedImpact = (snapshot: ProductProjectionV1["enclavisConnections"]): Enc
   };
 };
 
-export const createProductProjection = (control: ProductControlQuery): ProductProjection => ({
+export const createProductProjection = (control: ProductControlQuery, runtime: ProductProjectionRuntime = defaultRuntime()): ProductProjection => ({
   snapshot: async () => {
     // Every visible usage figure comes from the invocation owner in this same
     // snapshot, so the page and exported rows cannot observe different facts.
@@ -72,9 +114,10 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
     // an agent the owner attached.
     const anyAttached = agentSnapshot.agents.some((agent) => agent.attached);
     const isEmpty = connectionSnapshot.status === "empty" && enclavisAccount.state === "signed_out" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached && channels.status === "empty";
+    const daemon = daemonDiagnostics(runtime, connectionSnapshot, enclavisConnections, agentSnapshot);
     return {
       schema: "ProductProjectionV1",
-      daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain" },
+      daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection", diagnostics: daemon } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain", diagnostics: daemon },
       connections: connectionSnapshot,
       enclavisConnections,
       enclavisAccount: accountProjection,

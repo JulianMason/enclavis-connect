@@ -7,7 +7,7 @@ import { basename, delimiter, dirname, isAbsolute, join, resolve } from "node:pa
 import { promisify } from "node:util";
 import { access, lstat, readFile, realpath, stat } from "node:fs/promises";
 import JSON5 from "json5";
-import type { WorkbenchSnapshotV1, WorkbenchUpdatePlanV1, WorkbenchUpdateResultV1 } from "../../contracts/types.js";
+import type { HerdrProvenanceV1, WorkbenchSnapshotV1, WorkbenchUpdatePlanV1, WorkbenchUpdateResultV1 } from "../../contracts/types.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import { sendOutbound } from "../upstream/http-request.js";
 
@@ -30,9 +30,10 @@ const HERDR_OPENCODE_INTEGRATION_V11 = [
   { path: "herdr-tui-session.js", sha256: "1b636d770ec9fed34e1735b232f6e5f94d90fa6d709d6a4aa8a542bf5f04e3fe", marker: "// HERDR_INTEGRATION_ID=opencode-tui\n// HERDR_INTEGRATION_VERSION=11\n" },
 ] as const;
 const HERDR_KINDS = { opencode: "opencode" } as const;
+const HERDR_PROVENANCE: HerdrProvenanceV1 = { source: "herdr", expectedRevision: "d2f3b03f4bea3590168ffe86c78c1f87c806ff0b", update: "vendor_managed" };
 const herdrKindFor = (agentId: string): string | undefined => agentId === "opencode" ? HERDR_KINDS.opencode : undefined;
 type FolderHandle = { readonly path: string; readonly device: bigint; readonly inode: bigint; readonly expiresAt: number };
-export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string } | { readonly status: "unavailable" | "unsupported" | "unknown"; readonly reason: string };
+export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string } | { readonly status: "unavailable"; readonly reason: "focus_failed" | string } | { readonly status: "unsupported" | "unknown"; readonly reason: string };
 export type HerdrFolderHandleResult = { readonly status: "issued"; readonly folderHandle: string } | { readonly status: "unavailable"; readonly reason: "folder_missing_or_replaced" | "folder_not_directory" | "folder_access_denied" };
 export type HerdrUpdatePlan = WorkbenchUpdatePlanV1;
 export type HerdrUpdateResult = WorkbenchUpdateResultV1;
@@ -124,7 +125,7 @@ const commandEnvironment = (additional: Readonly<Record<string, string>> = {}): 
   // OpenCode's explicit config path is part of the certified attachment leaf,
   // not a credential. Preserve it across the Herdr server boundary so native
   // launch resolves the same profile that direct launch and repair verified.
-  for (const key of ["HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG"]) {
+  for (const key of ["HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "OPENCODE_CONFIG", "OPENCODE_CONFIG_DIR"]) {
     const value = process.env[key];
     if (value) environment[key] = value;
   }
@@ -623,7 +624,7 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
       if (generation === "stale") return { status: "unavailable", reason: "attachment_generation_stale" };
       if (generation === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
       const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
-      return reconciled === "live" ? { status: readiness === "started" ? "resumed" : "focused", paneId: target } : { status: "unknown", reason: reconciled };
+      return reconciled === "live" ? { status: readiness === "started" ? "resumed" : "focused", paneId: target } : reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" } : { status: "unknown", reason: reconciled };
     }
     if (state === "live") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
     if (state === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
@@ -632,7 +633,7 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
       const agent = startedAgent(resumed);
       if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || !paneHasCurrentAttachmentGeneration(agent, leaf)) return { status: "unknown", reason: "open_outcome_unknown" };
       const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, kind, leaf, environment, sessionCandidate.id);
-      return reconciled === "live" ? { status: "resumed", paneId: target } : { status: "unknown", reason: reconciled };
+      return reconciled === "live" ? { status: "resumed", paneId: target } : reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" } : { status: "unknown", reason: reconciled };
     } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
   }
   const existing = matchingPanes.filter((pane) => paneAgent(pane) === kind);
@@ -646,7 +647,7 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
       if (generation === "stale") return { status: "unavailable", reason: "attachment_generation_stale" };
       if (generation === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
       const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, kind, leaf, environment);
-      return reconciled === "live" ? { status: "focused", paneId: target } : { status: "unknown", reason: reconciled };
+      return reconciled === "live" ? { status: "focused", paneId: target } : reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" } : { status: "unknown", reason: reconciled };
     }
     return { status: "unavailable", reason: "native_session_absent" };
   }
@@ -670,7 +671,7 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
     const agent = await startFreshAgent(binaryPath, target, folder, kind, name, leaf.argv.slice(1), environment);
     if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || !paneHasCurrentAttachmentGeneration(agent, leaf)) return { status: "unknown", reason: "open_outcome_unknown" };
     const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, kind, leaf, environment);
-    return reconciled === "live" ? { status: "fresh_start", paneId: target } : { status: "unknown", reason: reconciled };
+    return reconciled === "live" ? { status: "fresh_start", paneId: target } : reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" } : { status: "unknown", reason: reconciled };
   } catch (error) {
     if (error instanceof HerdrCommandError && error.stdout) {
       try { const response = JSON.parse(error.stdout) as unknown; if (responseErrorCode(response) === "protocol_mismatch") return { status: "unavailable", reason: "herdr_protocol_unsupported" }; if (responseError(response)?.includes("ambiguous") === true) return { status: "unavailable", reason: "workspace_or_pane_ambiguous" }; } catch { /* bounded fallback */ }
@@ -679,14 +680,15 @@ const openInPane = async (binaryPath: string, folder: string, kind: string, leaf
   }
 };
 
-const reconcilePane = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<"live" | "unknown"> => {
+const reconcilePane = async (binaryPath: string, target: string, folder: string, kind: string, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<"live" | "focus_failed" | "unknown"> => {
   try {
     const process = await runHerdr(binaryPath, ["pane", "get", target], environment);
     const pane = responseResult(process)?.pane;
     if (!isRecord(pane)) return "unknown";
     const agentMatches = paneAgent(pane) === kind;
     const sessionMatches = sessionId !== undefined && paneSessionId(pane) === sessionId && (paneAgent(pane) === undefined || agentMatches);
-    if (paneId(pane) !== target || !(sessionId === undefined ? agentMatches : sessionMatches) || pane.focused !== true || !(await sameFolder(pane, folder))) return "unknown";
+    if (paneId(pane) !== target || !(sessionId === undefined ? agentMatches : sessionMatches) || !(await sameFolder(pane, folder))) return "unknown";
+    if (pane.focused !== true) return "focus_failed";
     const state = await processState(binaryPath, pane, leaf, folder, sessionId, environment);
     return (state === "live" || state === "resumed") && await paneAttachmentGenerationState(binaryPath, pane, kind, leaf, environment) === "current" ? "live" : "unknown";
   } catch { return "unknown"; }
@@ -701,8 +703,11 @@ const focusAndReconcile = async (binaryPath: string, target: string, folder: str
     if (!isRecord(current) || await paneAttachmentGenerationState(binaryPath, current, kind, leaf, environment) !== "current") return "open_outcome_unknown";
     const focused = await runHerdr(binaryPath, ["agent", "focus", target], environment);
     const agent = responseResult(focused)?.agent;
-    if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || agent.focused !== true || !paneHasCurrentAttachmentGeneration(agent, leaf)) return "open_outcome_unknown";
-    if (await reconcilePane(binaryPath, target, folder, kind, leaf, environment, sessionId) !== "live") return "open_outcome_unknown";
+    if (!isRecord(agent) || agent.agent !== kind || agent.pane_id !== target || !paneHasCurrentAttachmentGeneration(agent, leaf)) return "open_outcome_unknown";
+    if (agent.focused !== true) return "focus_failed";
+    const paneState = await reconcilePane(binaryPath, target, folder, kind, leaf, environment, sessionId);
+    if (paneState === "focus_failed") return "focus_failed";
+    if (paneState === "unknown") return "open_outcome_unknown";
     return await focusVisibleSurface(binaryPath, environment);
   } catch { return "open_outcome_unknown"; }
 };
@@ -744,14 +749,14 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       const server = "reason" in inspection ? undefined : await serverState(inspection.path, inspection.version, 1_000);
       const integrationCurrent = leafCurrent ? await hasCurrentOpenCodeIntegration(leaf) : undefined;
       const value: WorkbenchSnapshotV1 = "reason" in inspection
-        ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: inspection.reason === "herdr_response_unknown" ? "herdr_incompatible" : inspection.reason, desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.reason === "herdr_update_available" ? { updateAvailable: true as const } : {}) }
+        ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: inspection.reason === "herdr_response_unknown" ? "herdr_incompatible" : inspection.reason, desktopOnly: true, provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.reason === "herdr_update_available" ? { updateAvailable: true as const } : {}) }
         : leafCurrent && integrationCurrent === false
-          ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_integration_unavailable", desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version }
+          ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_integration_unavailable", desktopOnly: true, provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version }
           : server === "absent"
-            ? { schema: "WorkbenchSnapshotV1", status: "unchecked", reason: "open_to_check", desktopOnly: true }
+            ? { schema: "WorkbenchSnapshotV1", status: "unchecked", reason: "open_to_check", provenance: HERDR_PROVENANCE, desktopOnly: true }
             : server === "running"
-              ? { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds: ["opencode"], observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.version !== manifest?.version ? { updateAvailable: true as const } : {}) }
-              : { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_incompatible", desktopOnly: true, observedVersion: inspection.version, targetVersion: manifest?.version };
+              ? { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds: ["opencode"], provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.version !== manifest?.version ? { updateAvailable: true as const } : {}) }
+              : { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_incompatible", desktopOnly: true, provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version };
       snapshotCache = { at: Date.now(), value };
       return value;
     },
@@ -766,8 +771,8 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
       if (target === undefined || inspection.version === manifest.version) return { schema: "WorkbenchUpdatePlanV1", status: "unavailable", reason: inspection.version === manifest.version ? "herdr_already_current" : "herdr_platform_asset_unavailable" };
       const observedDigest = inspection.digest;
       const planId = randomUUID(); const expiresAt = new Date(Date.now() + 30_000).toISOString();
-      const planDigest = createHash("sha256").update(JSON.stringify({ planId, observedPath: inspection.path, observedVersion: inspection.version, observedDigest, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy: inspection.strategy, command: inspection.command, expiresAt })).digest("hex");
-      const plan = { schema: "WorkbenchUpdatePlanV1" as const, status: "ready" as const, planId, planDigest, expiresAt, observedPath: inspection.path, observedVersion: inspection.version, observedDigest, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy: inspection.strategy, ...(inspection.command === undefined ? {} : { command: inspection.command }) };
+      const planDigest = createHash("sha256").update(JSON.stringify({ planId, observedPath: inspection.path, observedVersion: inspection.version, observedDigest, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy: inspection.strategy, command: inspection.command, provenance: HERDR_PROVENANCE, expiresAt })).digest("hex");
+      const plan = { schema: "WorkbenchUpdatePlanV1" as const, status: "ready" as const, planId, planDigest, expiresAt, observedPath: inspection.path, observedVersion: inspection.version, observedDigest, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy: inspection.strategy, provenance: HERDR_PROVENANCE, ...(inspection.command === undefined ? {} : { command: inspection.command }) };
       updates.set(planId, { ...plan, targetProtocol: manifest.protocol });
       return plan;
     },

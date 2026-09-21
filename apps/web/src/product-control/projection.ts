@@ -2,6 +2,7 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1, ModelEligibilityProjec
 
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
+import type { Self } from "../data/connect";
 import { copyLine, writtenLine } from "../data/skill-state";
 import type { Copy } from "../data/skill-state";
 import type { AccessControl, AccessTarget, Attend, Field, Limit, Stage, Thing, World } from "../data/types";
@@ -10,6 +11,7 @@ export interface ProductControlProjection {
   readonly stage: Stage;
   readonly world: World;
   readonly account: EnclavisAccountSnapshotV1;
+  readonly self: Self;
 }
 
 const fields = (...items: Field[]): Field[] => items;
@@ -25,6 +27,40 @@ const factText = <Value,>(fact: { readonly status: "available"; readonly value: 
 };
 const credentialText = (method: string | undefined): string => method === undefined ? "Unavailable · not projected (canonical owner)" : method === "api_key" ? "API key" : method === "agentcard_user_token" ? "AgentCard user token" : method === "oauth" ? "OAuth" : "None";
 const healthText = (health: string | undefined): string => health === undefined ? "Unavailable · not projected (canonical owner)" : health === "verification_required" ? "Needs attention" : health.replaceAll("_", " ");
+const selfFromStatus = (status: ControlStatusV1): Self => {
+  const diagnostics = status.product.daemon.diagnostics;
+  const healthy = status.product.daemon.status === "healthy";
+  const identity = diagnostics.runtimeIdentity.status === "verified" ? diagnostics.runtimeIdentity.identity : undefined;
+  const records = diagnostics.database.status === "ready" ? "Ready" : "Unavailable";
+  const credentials = diagnostics.credentialStore.status === "ready" ? "Ready" : "Unavailable";
+  const connectionNote = `${diagnostics.inventory.healthyConnections} of ${diagnostics.inventory.connections} healthy`;
+  return {
+    health: healthy ? "Ready" : "Needs attention",
+    because: healthy ? null : status.product.daemon.reason.replaceAll("_", " "),
+    version: diagnostics.version,
+    build: identity?.commit.slice(0, 12) ?? "unavailable",
+    parts: [
+      { name: "Local service", state: healthy ? "Working" : "Unavailable", note: healthy ? `Running as pid ${diagnostics.processId}` : "Needs attention" },
+      { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? `Schema ${diagnostics.database.schemaVersion}` : "Unavailable" },
+      { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "OS credential store" : "Unavailable" },
+      { name: "Models", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.models} configured` },
+      { name: "Connections", state: diagnostics.inventory.healthyConnections === diagnostics.inventory.connections ? "Working" : "Degraded", note: connectionNote },
+      { name: "Agents", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.attachedAgents} attached` },
+    ],
+    rows: [
+      ["Local service", `connectd · pid ${diagnostics.processId}`],
+      ["Started", diagnostics.startedAt],
+      ["Version", diagnostics.version],
+      ["Records", diagnostics.database.path],
+      ["Credential store", `${diagnostics.credentialStore.mode} · ${diagnostics.credentialStore.status}`],
+      ["Runtime identity", identity === undefined ? "Unavailable · binding not verified" : `${identity.commit} · ${identity.process_identity.value}`],
+      ["Workbench", status.product.workbench.status === "ready" ? `Herdr ${status.product.workbench.observedVersion ?? "unknown"}` : `Unavailable · ${status.product.workbench.reason.replaceAll("_", " ")}`],
+      ["Herdr provenance", status.product.workbench.provenance.expectedRevision],
+    ],
+    lastError: null,
+    support: diagnostics.supportId,
+  };
+};
 const eligibilityText = (eligibility: ModelEligibilityProjectionV1 | undefined): string => {
   if (eligibility === undefined) return "Unavailable · not projected (canonical owner)";
   if (eligibility.status === "eligible") return "Eligible";
@@ -376,5 +412,5 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
     limited: true,
     still: true,
   };
-  return { stage, world, account: product.enclavisAccount };
+  return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status) };
 };

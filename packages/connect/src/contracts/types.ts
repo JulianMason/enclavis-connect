@@ -890,10 +890,33 @@ export type InvocationResultV1 = InvocationCompletedV1 | InvocationFailedV1 | In
 export interface InvocationContinuationV1 { readonly schema: "InvocationContinuationV1"; readonly status: "continuation"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly continuationKind: "approval" | "authorization"; readonly decisionDigest: string; readonly prompt: string }
 export type InvocationOutcomeV1 = InvocationResultV1 | InvocationContinuationV1;
 
+export interface ProductDaemonDiagnosticsV1 {
+  /** The running daemon's own clock; no client clock is used for this fact. */
+  readonly startedAt: string;
+  readonly processId: number;
+  readonly version: string;
+  readonly runtimeIdentity: RuntimeIdentityBindingV1;
+  readonly database: { readonly status: "ready"; readonly schemaVersion: number; readonly path: string };
+  readonly credentialStore: { readonly mode: "os-credential-store"; readonly status: "ready" | "unavailable" };
+  readonly inventory: { readonly attachedAgents: number; readonly models: number; readonly connections: number; readonly healthyConnections: number };
+  /** Error text is deliberately unavailable until a redacting error owner exists. */
+  readonly lastMeaningfulError: { readonly status: "unavailable"; readonly reason: "not_recorded" };
+  /** Stable only for this owned database identity; it carries no account or path text. */
+  readonly supportId: string;
+  readonly applicationUpdate: { readonly status: "unavailable"; readonly reason: "packaged_updater_not_available" };
+  readonly lifecycle: { readonly stop: "available"; readonly start: "unavailable"; readonly restart: "unavailable"; readonly remove: "available" };
+  readonly diagnosticsExport: { readonly status: "available"; readonly format: "application/json"; readonly redacted: true };
+}
 export type ProductDaemonV1 =
-  | { readonly status: "healthy"; readonly mode: "empty" | "active"; readonly socketTransport: "unix-domain" }
-  | { readonly status: "degraded"; readonly mode: "degraded"; readonly socketTransport: "unix-domain"; readonly reason: "owner_unavailable" | "stale_projection" | "recovery" };
+  | { readonly status: "healthy"; readonly mode: "empty" | "active"; readonly socketTransport: "unix-domain"; readonly diagnostics: ProductDaemonDiagnosticsV1 }
+  | { readonly status: "degraded"; readonly mode: "degraded"; readonly socketTransport: "unix-domain"; readonly reason: "owner_unavailable" | "stale_projection" | "recovery"; readonly diagnostics: ProductDaemonDiagnosticsV1 };
 /** Workbench reports only the certified Connect × Herdr compatibility boundary. */
+export interface HerdrProvenanceV1 {
+  readonly source: "herdr";
+  /** Recovered expected source/update lineage; this is provenance only, not a bundled binary. */
+  readonly expectedRevision: "d2f3b03f4bea3590168ffe86c78c1f87c806ff0b";
+  readonly update: "vendor_managed" | "direct_handoff" | "unavailable";
+}
 export interface WorkbenchUnavailableSnapshotV1 {
   readonly schema: "WorkbenchSnapshotV1";
   readonly status: "unavailable";
@@ -901,12 +924,14 @@ export interface WorkbenchUnavailableSnapshotV1 {
   readonly observedVersion?: string;
   readonly targetVersion?: string;
   readonly updateAvailable?: true;
+  readonly provenance: HerdrProvenanceV1;
   readonly desktopOnly: true;
 }
 export interface WorkbenchUncheckedSnapshotV1 {
   readonly schema: "WorkbenchSnapshotV1";
   readonly status: "unchecked";
   readonly reason: "open_to_check";
+  readonly provenance: HerdrProvenanceV1;
   readonly desktopOnly: true;
 }
 export interface WorkbenchReadySnapshotV1 {
@@ -917,6 +942,7 @@ export interface WorkbenchReadySnapshotV1 {
   readonly observedVersion?: string;
   readonly targetVersion?: string;
   readonly updateAvailable?: true;
+  readonly provenance: HerdrProvenanceV1;
 }
 export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUncheckedSnapshotV1 | WorkbenchReadySnapshotV1;
 export type WorkbenchUpdatePlanV1 = {
@@ -932,6 +958,7 @@ export type WorkbenchUpdatePlanV1 = {
   readonly targetDigest: string;
   readonly targetUrl: string;
   readonly strategy: "direct_handoff" | "homebrew";
+  readonly provenance: HerdrProvenanceV1;
   readonly command?: readonly string[];
 } | { readonly schema: "WorkbenchUpdatePlanV1"; readonly status: "unavailable"; readonly reason: string };
 export type WorkbenchUpdateResultV1 =
