@@ -651,6 +651,9 @@ export interface AgentSummaryV1 {
     readonly detection?: string;
   };
   readonly attached: boolean;
+  /** Certified surfaces this adapter can project into the native agent. */
+  readonly modelCapable?: boolean;
+  readonly toolsCapable?: boolean;
   /** The one-time external credential was issued and activation awaits initialize + tools/list. */
   readonly configurationPending?: true;
   /** The durable row exists, but its current configuration no longer reaches Connect. */
@@ -661,7 +664,7 @@ export interface AgentSummaryV1 {
   readonly toolkitId?: string;
   /** False means this is an MCP-only attachment and no model route was claimed. */
   readonly modelAttached?: boolean;
-  readonly attachmentMode?: "model_and_tools" | "mcp_only";
+  readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only";
   /** AgentAccess-owned native Skill projections. Package bytes and manifest
    *  truth remain with Packages; these rows contain only target receipts. */
   readonly skillProjections?: readonly AgentSkillProjectionV1[];
@@ -776,7 +779,7 @@ export interface ReadyAgentPlanV1 {
   readonly nextGeneration: number;
   readonly expectedSourceDigest: string;
   readonly changeSummary: PlanChangeSummaryV1;
-  readonly attachmentMode?: "model_and_tools" | "mcp_only";
+  readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only";
   /** Present only for an approved official acquisition; attaching remains a separate approval. */
   readonly acquisition?: AgentAcquisitionPlanV1;
 }
@@ -793,7 +796,7 @@ export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendin
 
 /** What this generation actually proved.  A model-first attachment does not
  * pretend a tool canary ran: its tool surface is explicitly not configured. */
-export interface AgentVerificationV1 { readonly modelCanary: "pass" | "not_configured"; readonly mcpToolCanary: "pass" | "not_configured"; readonly attachmentMode?: "model_and_tools" | "mcp_only" }
+export interface AgentVerificationV1 { readonly modelCanary: "pass" | "not_configured"; readonly mcpToolCanary: "pass" | "not_configured"; readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only" }
 export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1 }
 export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string; readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }> }
 export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }

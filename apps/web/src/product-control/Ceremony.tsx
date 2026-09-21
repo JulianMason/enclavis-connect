@@ -17,7 +17,7 @@ export type ProductIntent =
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "select_model"; readonly authorityId: AuthorityId; readonly connectionId: string; readonly connectionGeneration: number; readonly modelKey: string; readonly label: string }
-  | { readonly kind: "agent_action"; readonly command: "attach" | "detach" | "update"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
+  | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
   | { readonly kind: "access_change"; readonly access: AccessControl }
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
@@ -88,7 +88,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "reauthorize": return `Reauthorize ${intent.label}`;
     case "disconnect": return `Disconnect ${intent.label}`;
     case "select_model": return `Use ${intent.label} for agents`;
-    case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : "Attach"} ${intent.label}`;
+    case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Agent access"}`;
     case "resume_approval": return "Agent approval";
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open agent pane";
@@ -230,7 +230,7 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
           </>}
         </> : intent.kind === "reauthorize" || intent.kind === "disconnect" ? <p className="thing-line under">{intent.kind === "reauthorize" ? "Connect will ask this connection’s owner to renew its authorization." : "Disconnecting removes this connection through its owner."}</p>
           : intent.kind === "select_model" ? <p className="thing-line under">Connect will make this discovered model the starting route for attached agents.</p>
-          : intent.kind === "agent_action" ? <p className="thing-line under">{intent.unavailableReason ?? `Connect will ask the agent owner to ${intent.command} this detected agent.`}</p>
+          : intent.kind === "agent_action" ? <p className="thing-line under">{intent.unavailableReason ?? (intent.command === "attach_model" ? "Connect will attach the selected model now; tools can be added after a tool source is connected." : `Connect will ask the agent owner to ${intent.command} this detected agent.`)}</p>
             : intent.kind === "access_change" ? <>
               <p className="thing-line under">Choose which {intent.access.kind === "agent" ? "connections this agent may use" : "agents may use this connection"}. Read only blocks changes, asking before changes waits for your approval, and allowing changes remains subject to the source’s own rules.</p>
               <ul className="rows">{intent.access.targets.map((target) => {

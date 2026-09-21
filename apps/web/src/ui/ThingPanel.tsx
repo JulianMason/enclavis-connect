@@ -283,6 +283,7 @@ export function ThingPanel({
       {section.key === "agents" && thing.agentControl && onAgentAction ? (
         <div className="thing-do">
           {thing.agentControl.updateAvailable ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
+          {thing.agentControl.attached && thing.agentControl.toolsCapable && !thing.agentControl.toolsAttached && world.connections.marks.length > 0 ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Add tools</span></button> : null}
           {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Attach</span></button>}
           {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open Workbench</button> : null}
         </div>
