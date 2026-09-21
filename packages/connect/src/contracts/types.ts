@@ -918,8 +918,8 @@ export type ProductDaemonV1 =
 /** Workbench reports only the certified Connect × Herdr compatibility boundary. */
 export interface HerdrProvenanceV1 {
   readonly source: "herdr";
-  /** Recovered expected source/update lineage; this is provenance only, not a bundled binary. */
-  readonly expectedRevision: "d2f3b03f4bea3590168ffe86c78c1f87c806ff0b";
+  /** Certified source revision for the vendor release selected by the live manifest. */
+  readonly expectedRevision: "065ef9d6a531c49fb8bee7e818ef837065b21ee9";
   readonly update: "vendor_managed" | "direct_handoff" | "unavailable";
 }
 export interface WorkbenchUnavailableSnapshotV1 {
@@ -953,7 +953,7 @@ export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUnch
 export type WorkbenchUpdatePlanV1 = {
   readonly schema: "WorkbenchUpdatePlanV1";
   readonly status: "ready";
-  readonly operation: "install" | "update";
+  readonly operation: "install" | "update" | "repair";
   readonly planId: string;
   readonly planDigest: string;
   readonly expiresAt: string;
@@ -964,8 +964,9 @@ export type WorkbenchUpdatePlanV1 = {
   readonly targetVersion: string;
   readonly targetDigest: string;
   readonly targetUrl: string;
-  readonly strategy: "direct_install" | "direct_handoff" | "homebrew";
+  readonly strategy: "direct_install" | "direct_handoff" | "homebrew" | "integration_repair";
   readonly provenance: HerdrProvenanceV1;
+  readonly integration?: { readonly agentId: "opencode"; readonly attachmentGeneration: number; readonly configPathDigest: string };
   readonly command?: readonly string[];
 } | { readonly schema: "WorkbenchUpdatePlanV1"; readonly status: "unavailable"; readonly reason: string };
 export type WorkbenchUpdateResultV1 =

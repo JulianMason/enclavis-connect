@@ -313,16 +313,17 @@ const attention = (status: ControlStatusV1): Attend[] => {
   if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", product.agentAccess.degradation.replaceAll("_", " "), "Degraded", "agents");
   if (product.enclavisAccount.state === "reauth_required") add("enclavis-reauth", "Your Enclavis account needs signing in again", "Hosted resources remain unavailable until the account is reauthenticated.", "Waiting", "account");
   if (product.enclavisAccount.state === "unavailable") add("enclavis-unavailable", "Your Enclavis account is unavailable", product.enclavisAccount.reason ?? "The hosted account is not answering.", "Degraded", "account");
-  if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available")) {
+  if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available" || product.workbench.reason === "herdr_integration_unavailable")) {
+    const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : product.workbench.reason === "herdr_integration_unavailable" ? "repair" as const : "update" as const;
     items.push({
       id: "workbench-update",
-      title: product.workbench.reason === "herdr_not_installed" ? "Install the local Workbench" : "A Workbench update is available",
-      body: product.workbench.targetVersion ? `Herdr ${product.workbench.targetVersion} is ready for review.` : "Herdr is ready for review.",
+      title: operation === "install" ? "Install the local Workbench" : operation === "repair" ? "Repair the Workbench integration" : "A Workbench update is available",
+      body: operation === "repair" ? "The attached OpenCode profile needs Herdr’s current integration." : product.workbench.targetVersion ? `Herdr ${product.workbench.targetVersion} is ready for review.` : "Herdr is ready for review.",
       level: "Waiting",
       act: "Review",
       to: { open: "agents" },
       controlAction: "workbench_update",
-      controlOperation: product.workbench.reason === "herdr_not_installed" ? "install" : "update",
+      controlOperation: operation,
       ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
     });
   } else if (product.workbench.status === "unavailable") add("workbench", "The local Workbench is unavailable", product.workbench.reason.replaceAll("_", " "), "Degraded", "diagnostics");

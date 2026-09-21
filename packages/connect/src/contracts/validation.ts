@@ -49,7 +49,7 @@ const validEnclavisAccountSnapshot = (value: unknown): boolean => {
 };
 const validHerdrProvenance = (value: unknown): boolean => record(value)
   && value.source === "herdr"
-  && value.expectedRevision === "d2f3b03f4bea3590168ffe86c78c1f87c806ff0b"
+  && value.expectedRevision === "065ef9d6a531c49fb8bee7e818ef837065b21ee9"
   && ["vendor_managed", "direct_handoff", "unavailable"].includes(String(value.update));
 const validProductDaemon = (value: unknown): boolean => {
   if (!record(value) || !["healthy", "degraded"].includes(String(value.status)) || !record(value.diagnostics)) return false;

@@ -35,7 +35,7 @@ export const EMPTY_AGENTS: AgentSnapshotV1 = {
 export const EMPTY_PACKAGES: PackageSnapshotV1 = { schema: "PackageSnapshotV1", packages: [] };
 export const EMPTY_TOOLKITS: ToolkitSnapshotV1 = { schema: "ToolkitSnapshotV1", toolkits: [] };
 /** Herdr is inspected only when the owner explicitly opens Workbench. */
-export const EMPTY_WORKBENCH: WorkbenchSnapshotV1 = { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_protocol_unsupported", provenance: { source: "herdr", expectedRevision: "d2f3b03f4bea3590168ffe86c78c1f87c806ff0b", update: "unavailable" }, desktopOnly: true };
+export const EMPTY_WORKBENCH: WorkbenchSnapshotV1 = { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_protocol_unsupported", provenance: { source: "herdr", expectedRevision: "065ef9d6a531c49fb8bee7e818ef837065b21ee9", update: "unavailable" }, desktopOnly: true };
 
 export const emptyProductProjection = (): ProductProjectionV1 => ({
   schema: "ProductProjectionV1",
