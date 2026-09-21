@@ -905,7 +905,28 @@ export interface EnclavisRemoteChannelStreamEvidenceV1 { readonly replayCycles: 
 export interface EnclavisRemoteChannelQueueEvidenceV1 { readonly ordinaryDepth: number; readonly priorityDepth: number; readonly inflight: number; readonly ordinaryHighWaterMark: number; readonly priorityHighWaterMark: number; readonly inflightHighWaterMark: number; readonly completedRequests: number }
 /** Per-daemon transport evidence. poolId is random, opaque, and does not identify an account, attachment, or stream. */
 export interface EnclavisRemoteChannelEvidenceV1 { readonly poolId: string; readonly state: string; readonly socketGeneration: number; readonly registrations: number; readonly reconnects: number; readonly registrationReplayCycles: number; readonly acknowledgedRegistrations: number; readonly queue: EnclavisRemoteChannelQueueEvidenceV1; readonly stream: EnclavisRemoteChannelStreamEvidenceV1; readonly roundTripMs?: number }
-export interface EnclavisAccountSnapshotV1 { readonly schema: "EnclavisAccountSnapshotV1"; readonly state: EnclavisAccountStateV1; readonly deployment?: string; readonly principal?: string; readonly sessionGeneration: number; readonly accessTokenRefreshes: number; readonly channel?: EnclavisRemoteChannelEvidenceV1; readonly reason?: string }
+export type EnclavisAccountFactProvenanceV1 = "canonical_account_grant" | "canonical_account_response";
+export type EnclavisAccountFactV1<Value> =
+  | { readonly status: "available"; readonly value: Value; readonly provenance: EnclavisAccountFactProvenanceV1 }
+  | { readonly status: "unavailable"; readonly reason: "not_stored" | "not_verified" | "malformed"; readonly provenance: EnclavisAccountFactProvenanceV1 };
+/** Profile facts are deliberately typed as unavailable when the native grant does not carry them. */
+export interface EnclavisAccountProfileV1 {
+  readonly displayName: EnclavisAccountFactV1<string>;
+  readonly email: EnclavisAccountFactV1<string>;
+  readonly avatarUrl: EnclavisAccountFactV1<string>;
+  readonly workspaceIds: EnclavisAccountFactV1<readonly string[]>;
+}
+/** Exact, secret-safe resources currently owned by the Enclavis connection projection. */
+export interface EnclavisHostedModelImpactV1 { readonly connectionId: string; readonly label: string; readonly modelKey?: string; readonly enabled: boolean; readonly generation: number }
+export interface EnclavisHostedToolImpactV1 { readonly connectionId: string; readonly label: string; readonly protocol: ToolProtocolV1; readonly enabled: boolean; readonly generation: number }
+export interface EnclavisHostedConnectionImpactV1 { readonly connectionId: string; readonly label: string }
+export interface EnclavisHostedImpactV1 {
+  readonly connectionIds: readonly string[];
+  readonly connections: readonly EnclavisHostedConnectionImpactV1[];
+  readonly models: readonly EnclavisHostedModelImpactV1[];
+  readonly toolSources: readonly EnclavisHostedToolImpactV1[];
+}
+export interface EnclavisAccountSnapshotV1 { readonly schema: "EnclavisAccountSnapshotV1"; readonly state: EnclavisAccountStateV1; readonly deployment?: string; readonly principal?: string; readonly profile?: EnclavisAccountProfileV1; readonly hostedImpact?: EnclavisHostedImpactV1; readonly sessionGeneration: number; readonly accessTokenRefreshes: number; readonly channel?: EnclavisRemoteChannelEvidenceV1; readonly reason?: string }
 export interface EnclavisSignInChallengeV1 { readonly schema: "EnclavisSignInChallengeV1"; readonly authorizationUrl: string; readonly expiresAt: string }
 export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly enclavisConnections: ConnectionSnapshotV1; readonly enclavisAccount: EnclavisAccountSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1; readonly toolkits: ToolkitSnapshotV1; readonly channels: ChannelDeliverySnapshotV1 }
 export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocationApprovalV1"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly decisionDigest: string; readonly prompt: string }

@@ -27,8 +27,18 @@ export const createOwnerConfirmation = (input: {
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const counter = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) >= 0;
+const validAccountFact = (value: unknown, arrayValue = false): boolean => {
+  if (!record(value) || !["available", "unavailable"].includes(String(value.status)) || !["canonical_account_grant", "canonical_account_response"].includes(String(value.provenance))) return false;
+  if (value.status === "available") return arrayValue ? Array.isArray(value.value) && value.value.every((item) => typeof item === "string") : typeof value.value === "string";
+  return ["not_stored", "not_verified", "malformed"].includes(String(value.reason));
+};
 const validEnclavisAccountSnapshot = (value: unknown): boolean => {
   if (!record(value) || value.schema !== "EnclavisAccountSnapshotV1" || !["signed_out", "authorizing", "ready", "reauth_required", "unavailable"].includes(String(value.state)) || !counter(value.sessionGeneration) || !counter(value.accessTokenRefreshes)) return false;
+  if (value.profile !== undefined && (!record(value.profile) || !validAccountFact(value.profile.displayName) || !validAccountFact(value.profile.email) || !validAccountFact(value.profile.avatarUrl) || !validAccountFact(value.profile.workspaceIds, true))) return false;
+  if (value.hostedImpact !== undefined) {
+    const impact = value.hostedImpact;
+    if (!record(impact) || !Array.isArray(impact.connectionIds) || !impact.connectionIds.every((item) => typeof item === "string" && item.length > 0) || !Array.isArray(impact.connections) || !impact.connections.every((item) => record(item) && typeof item.connectionId === "string" && item.connectionId.length > 0 && typeof item.label === "string" && item.label.length > 0) || !Array.isArray(impact.models) || !impact.models.every((item) => record(item) && typeof item.connectionId === "string" && item.connectionId.length > 0 && typeof item.label === "string" && item.label.length > 0 && (item.modelKey === undefined || typeof item.modelKey === "string") && typeof item.enabled === "boolean" && Number.isSafeInteger(item.generation) && Number(item.generation) >= 0) || !Array.isArray(impact.toolSources) || !impact.toolSources.every((item) => record(item) && typeof item.connectionId === "string" && item.connectionId.length > 0 && typeof item.label === "string" && item.label.length > 0 && ["mcp", "openapi", "graphql", "discovery", "website", "custom"].includes(String(item.protocol)) && typeof item.enabled === "boolean" && Number.isSafeInteger(item.generation) && Number(item.generation) >= 0)) return false;
+  }
   if (value.channel === undefined) return true;
   const channel = value.channel;
   if (!record(channel) || typeof channel.poolId !== "string" || !/^[A-Za-z0-9_-]{22}$/.test(channel.poolId) || typeof channel.state !== "string" || !counter(channel.socketGeneration) || !counter(channel.registrations) || !counter(channel.reconnects) || !counter(channel.registrationReplayCycles) || !counter(channel.acknowledgedRegistrations) || !record(channel.queue) || !record(channel.stream) || channel.roundTripMs !== undefined && !counter(channel.roundTripMs)) return false;

@@ -1,4 +1,4 @@
-import type { ControlStatusV1, ModelEligibilityProjectionV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ControlStatusV1, EnclavisAccountSnapshotV1, ModelEligibilityProjectionV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
@@ -7,6 +7,7 @@ import type { Attend, Field, Stage, Thing, World } from "../data/types";
 export interface ProductControlProjection {
   readonly stage: Stage;
   readonly world: World;
+  readonly account: EnclavisAccountSnapshotV1;
 }
 
 const fields = (...items: Field[]): Field[] => items;
@@ -233,5 +234,5 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
     limited: true,
     still: true,
   };
-  return { stage, world };
+  return { stage, world, account: product.enclavisAccount };
 };

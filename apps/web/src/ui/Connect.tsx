@@ -50,6 +50,7 @@ import { useHold } from "./nav";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import type { ProductIntent } from "../product-control";
+import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { useProductionIntents } from "./useProductionIntents";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
@@ -60,7 +61,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "providers", label: "Providers" },
   { key: "models", label: "Models" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, onSignInAction, onSignOutAction, onProductIntent, desktop = false }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, onSignInAction, onSignOutAction, onProductIntent, desktop = false }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -73,6 +74,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   projectionWorld?: World;
   readOnly?: boolean;
   accountWho?: Who | null;
+  accountSnapshot?: EnclavisAccountSnapshotV1;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
   onProductIntent?: (intent: ProductIntent) => void;
@@ -472,7 +474,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : account ? (
           <AccountDoor
             mood={mood} world={world} setMood={setMood} setWorld={setWorld} start={start}
-            who={accountWho}
+            who={accountWho} account={accountSnapshot}
             onSignInAction={onSignInAction}
             onSignOutAction={onSignOutAction}
             onThing={(key, name) => go({ open: key, detail: name, spot: null })}

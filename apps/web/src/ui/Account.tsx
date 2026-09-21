@@ -1,5 +1,6 @@
 import { HOST, hostedNow, hostWell, hostWhy, type AccountMood, type Who } from "../data/enclavis";
 import type { SectionKey, World } from "../data/types";
+import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { ICONS } from "./icons";
 
 /* The Enclavis Account, which Connect does not need.
@@ -36,10 +37,15 @@ const ENDED: Partial<Record<AccountMood, { say: string; why: string }>> = {
 };
 
 const WHERE = "https://enclavis.ai/connect/sign-in";
+const accountFactText = (fact: EnclavisAccountFactV1<string> | EnclavisAccountFactV1<readonly string[]>): string => {
+  if (fact.status === "available") return typeof fact.value === "string" ? fact.value : fact.value.join(", ") || "None";
+  return `Unavailable · ${fact.reason.replaceAll("_", " ")} (${fact.provenance.replaceAll("canonical_", "").replaceAll("_", " ")})`;
+};
 
-export function Account({ mood, who, world, onSignIn, onCancel, onSignOut, onThing }: {
+export function Account({ mood, who, account, world, onSignIn, onCancel, onSignOut, onThing }: {
   mood: AccountMood;
   who: Who | null;
+  account?: EnclavisAccountSnapshotV1;
   world: World;
   /** Hand off to the system browser, or hand off again. */
   onSignIn: () => void;
@@ -53,6 +59,12 @@ export function Account({ mood, who, world, onSignIn, onCancel, onSignOut, onThi
   const ended = ENDED[mood];
   const well = hostWell(mood);
   const held = hostedNow(world);
+  const impact = account?.hostedImpact;
+  const hostedModels = impact?.models ?? held.models.map((model) => ({ connectionId: "scenario", label: model.name, enabled: true, generation: 0 }));
+  const hostedToolSources = impact?.toolSources ?? [];
+  const hostedConnections = impact?.connections ?? held.links.map((link) => ({ connectionId: "scenario", label: link.name }));
+  const hostedConnectionCount = impact?.connectionIds.length ?? held.links.length;
+  const principal = account?.principal;
 
   return (
     <div className="panel" key="account">
@@ -72,7 +84,7 @@ export function Account({ mood, who, world, onSignIn, onCancel, onSignOut, onThi
           it at all. */}
       {inn ? (
         <div className="acct-who">
-          {who ? <><span className="acct-face" aria-hidden>{initials(who.name)}</span><span className="acct-named"><strong>{who.name}</strong><span>{who.mail}</span></span></> : null}
+          {who ? <><span className="acct-face" aria-hidden>{initials(who.name)}</span><span className="acct-named"><strong>{who.name}</strong><span>{who.mail}</span></span></> : principal ? <span className="acct-named"><strong>{principal}</strong><span>Account principal</span></span> : null}
           <span className={`state${well ? "" : " warn"}`}>{well ? "Account connected" : "Needs signing in again"}</span>
         </div>
       ) : (
@@ -137,24 +149,42 @@ export function Account({ mood, who, world, onSignIn, onCancel, onSignOut, onThi
             </p>
             <dl className="fields flat">
               <div>
+                <dt>Account principal</dt>
+                <dd>{principal ?? "Unavailable · not stored (canonical account grant)"}</dd>
+                <span></span>
+              </div>
+              {account?.profile ? <>
+                <div><dt>Profile name</dt><dd>{accountFactText(account.profile.displayName)}</dd><span></span></div>
+                <div><dt>Profile email</dt><dd>{accountFactText(account.profile.email)}</dd><span></span></div>
+                <div><dt>Profile avatar</dt><dd>{accountFactText(account.profile.avatarUrl)}</dd><span></span></div>
+                <div><dt>Workspaces</dt><dd>{accountFactText(account.profile.workspaceIds)}</dd><span></span></div>
+              </> : null}
+              <div>
                 <dt>Hosted models</dt>
                 <dd>
-                  {held.models.length === 1
+                  {hostedModels.length === 1
                     ? `1 in your Models list, labelled ${HOST}`
-                    : `${held.models.length} in your Models list, each labelled ${HOST}`}
+                    : `${hostedModels.length} in your Models list, each labelled ${HOST}`}
+                  {hostedModels.length > 0 ? ` · ${hostedModels.map((model) => model.label).join(", ")}` : ""}
                 </dd>
                 <button className="field-act" onClick={() => onThing("models", HOST)}>Open the place</button>
               </div>
               <div>
-                <dt>Managed integrations</dt>
+                <dt>Hosted connections</dt>
                 <dd>
-                  {held.links.length === 1
+                  {hostedConnectionCount === 1
                     ? `1 in your Connections list, labelled ${HOST}`
-                    : `${held.links.length} in your Connections list, each labelled ${HOST}`}
+                    : `${hostedConnectionCount} in your Connections list, each labelled ${HOST}`}
+                  {hostedConnections.length > 0 ? ` · ${hostedConnections.map((connection) => connection.label).join(", ")}` : ""}
                 </dd>
                 {held.links[0]
                   ? <button className="field-act" onClick={() => onThing("connections", held.links[0]!.name)}>Open it</button>
                   : <span></span>}
+              </div>
+              <div>
+                <dt>Hosted tools</dt>
+                <dd>{hostedToolSources.length === 0 ? "None currently projected" : hostedToolSources.map((source) => source.label).join(", ")}</dd>
+                <span></span>
               </div>
               <div>
                 <dt>Where hosted work runs</dt>

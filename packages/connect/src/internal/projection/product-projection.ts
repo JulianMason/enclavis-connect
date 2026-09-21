@@ -1,4 +1,4 @@
-import type { CatalogueSnapshotV1, ProductProjectionV1 } from "../../contracts/types.js";
+import type { CatalogueSnapshotV1, EnclavisHostedImpactV1, ProductProjectionV1 } from "../../contracts/types.js";
 import { PRODUCT_CONTROL_QUERY_ACTIONS, type ProductControlQuery, type ProductControlCatalogueSearchPageV1 } from "../control/product-control.js";
 
 export interface ProductProjection {
@@ -20,6 +20,33 @@ const catalogueSnapshot = (models: ProductControlCatalogueSearchPageV1, tools: P
   };
 };
 
+const hostedImpact = (snapshot: ProductProjectionV1["enclavisConnections"]): EnclavisHostedImpactV1 => {
+  const models = snapshot.models.map((model) => ({
+    connectionId: model.connectionId,
+    label: model.label,
+    ...(model.modelKey === undefined ? {} : { modelKey: model.modelKey }),
+    enabled: model.enabled,
+    generation: model.generation,
+  }));
+  const toolSources = snapshot.toolSources.map((source) => ({
+    connectionId: source.connectionId,
+    label: source.label,
+    protocol: source.protocol,
+    enabled: source.enabled,
+    generation: source.generation,
+  }));
+  const connections = [...new Map([
+    ...models.map((model) => [model.connectionId, model.label] as const),
+    ...toolSources.map((source) => [source.connectionId, source.label] as const),
+  ])].map(([connectionId, label]) => ({ connectionId, label }));
+  return {
+    connectionIds: [...new Set([...models.map((model) => model.connectionId), ...toolSources.map((source) => source.connectionId)])],
+    connections,
+    models,
+    toolSources,
+  };
+};
+
 export const createProductProjection = (control: ProductControlQuery): ProductProjection => ({
   snapshot: async () => {
     // ProductState is queried as part of the shared projection topology, but its
@@ -38,6 +65,7 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.productState),
     ]);
     const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded" || channels.status === "degraded";
+    const accountProjection = { ...enclavisAccount, hostedImpact: hostedImpact(enclavisConnections) };
     // An agent that is only installed is a fact about this machine, not
     // something the owner set up. Connect finds Codex on a laptop that has
     // never heard of Connect, and that laptop is still empty. What counts is
@@ -49,7 +77,7 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
       daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain" },
       connections: connectionSnapshot,
       enclavisConnections,
-      enclavisAccount,
+      enclavisAccount: accountProjection,
       catalogue: catalogueSnapshot(modelPage, toolPage),
       agentAccess: agentSnapshot,
       packages: packageSnapshot,
