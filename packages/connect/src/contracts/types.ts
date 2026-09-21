@@ -318,6 +318,68 @@ export interface SearchQueryV1 {
   readonly attachmentId?: string;
 }
 
+export type ConnectionFactProvenanceV1 = "canonical_connection_row" | "canonical_catalogue" | "canonical_probe";
+export type ConnectionUnavailableReasonV1 = "not_stored" | "not_verified" | "malformed";
+export type ConnectionFactV1<Value> =
+  | { readonly status: "available"; readonly value: Value; readonly provenance: ConnectionFactProvenanceV1 }
+  | { readonly status: "unavailable"; readonly reason: ConnectionUnavailableReasonV1; readonly provenance: ConnectionFactProvenanceV1 };
+
+export interface ConnectionIdentityProjectionV1 {
+  /** Provider identity is absent until a certified provider profile is durable. */
+  readonly account: ConnectionFactV1<string>;
+  readonly workspace: ConnectionFactV1<string>;
+  readonly profile: ConnectionFactV1<string>;
+  readonly lastChecked: ConnectionFactV1<string>;
+  readonly scopes: ConnectionFactV1<readonly string[]>;
+}
+
+export type ConnectionHealthV1 = "ready" | "disabled" | "verification_required" | "staging" | "disconnected";
+export type ConnectionLifecycleStateV1 = "staging" | "connected" | "disabled" | "verification_required" | "disconnected";
+export type ConnectionCredentialMethodV1 = "api_key" | "oauth" | "agentcard_user_token" | "none";
+
+export interface ConnectionModelDetailV1 {
+  readonly operationKey: string;
+  readonly label: string;
+  readonly description: string;
+  readonly provenance: "canonical_catalogue";
+}
+
+export interface ConnectionToolOperationDetailV1 {
+  readonly operationKey: string;
+  readonly label: string;
+  readonly description: string;
+  readonly provenance: "canonical_catalogue";
+}
+
+export type ModelEligibilityProjectionV1 =
+  | { readonly status: "eligible" }
+  | { readonly status: "limited"; readonly reason: "quota_exhausted" | "cooldown" | "provider_unavailable"; readonly until: string }
+  | { readonly status: "unavailable"; readonly reason: "malformed" };
+
+export interface ConnectionModelDetailProjectionV1 {
+  readonly endpoint: string;
+  readonly credentialMethod: ConnectionCredentialMethodV1;
+  readonly lifecycleState: ConnectionLifecycleStateV1;
+  readonly health: ConnectionHealthV1;
+  readonly revision: number;
+  readonly eligibility: ModelEligibilityProjectionV1;
+  readonly identity: ConnectionIdentityProjectionV1;
+  readonly modelCount: number;
+  readonly models: readonly ConnectionModelDetailV1[];
+  readonly subscriptionProfile?: OAuthSubscriptionProfile;
+}
+
+export interface ToolSourceDetailProjectionV1 {
+  readonly source: string;
+  readonly credentialMethod: ConnectionCredentialMethodV1;
+  readonly lifecycleState: ConnectionLifecycleStateV1;
+  readonly health: ConnectionHealthV1;
+  readonly revision: number;
+  readonly identity: ConnectionIdentityProjectionV1;
+  readonly operationCount: number;
+  readonly operations: readonly ConnectionToolOperationDetailV1[];
+}
+
 export interface ConnectionModelSummaryV1 {
   readonly connectionId: string;
   readonly authorityId: AuthorityIdV1;
@@ -329,6 +391,8 @@ export interface ConnectionModelSummaryV1 {
   readonly generation: number;
   /** Whether this connection can renew its provider authorization in place. */
   readonly reauthorizable: boolean;
+  /** Secret-safe detail sourced from this connection row and its catalogue. */
+  readonly detail?: ConnectionModelDetailProjectionV1;
 }
 
 export interface ToolSourceSummaryV1 {
@@ -340,6 +404,8 @@ export interface ToolSourceSummaryV1 {
   readonly generation: number;
   /** Safe hosted-provider state; token material never appears in this snapshot. */
   readonly hostedProvider?: { readonly kind: "agentcard"; readonly contractDigest: string; readonly purchaseStatus: "setup_required" };
+  /** Secret-safe detail sourced from this connection row and its catalogue. */
+  readonly detail?: ToolSourceDetailProjectionV1;
 }
 
 /** A stable Toolkit selector; transient catalogue and connection generations never enter it. */

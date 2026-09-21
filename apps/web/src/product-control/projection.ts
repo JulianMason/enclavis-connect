@@ -1,4 +1,4 @@
-import type { ControlStatusV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ControlStatusV1, ModelEligibilityProjectionV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
@@ -14,6 +14,38 @@ const fields = (...items: Field[]): Field[] => items;
 const stateFor = (status: "empty" | "ready" | "degraded"): string =>
   status === "ready" ? "Ready" : status === "degraded" ? "Needs attention" : "Not configured";
 
+const provenanceLabel = (provenance: string): string => provenance.replaceAll("canonical_", "").replaceAll("_", " ");
+const factText = <Value,>(fact: { readonly status: "available"; readonly value: Value; readonly provenance: string } | { readonly status: "unavailable"; readonly reason: string; readonly provenance: string } | undefined): string => {
+  if (fact === undefined) return "Unavailable · not projected (canonical owner)";
+  if (fact.status === "available") return Array.isArray(fact.value) ? fact.value.join(", ") || "None" : String(fact.value);
+  return `Unavailable · ${fact.reason.replaceAll("_", " ")} (${provenanceLabel(fact.provenance)})`;
+};
+const credentialText = (method: string | undefined): string => method === undefined ? "Unavailable · not projected (canonical owner)" : method === "api_key" ? "API key" : method === "agentcard_user_token" ? "AgentCard user token" : method === "oauth" ? "OAuth" : "None";
+const healthText = (health: string | undefined): string => health === undefined ? "Unavailable · not projected (canonical owner)" : health === "verification_required" ? "Needs attention" : health.replaceAll("_", " ");
+const eligibilityText = (eligibility: ModelEligibilityProjectionV1 | undefined): string => {
+  if (eligibility === undefined) return "Unavailable · not projected (canonical owner)";
+  if (eligibility.status === "eligible") return "Eligible";
+  if (eligibility.status === "limited") return `${eligibility.reason.replaceAll("_", " ")} until ${eligibility.until}`;
+  return "Unavailable · malformed eligibility (canonical connection row)";
+};
+const modelState = (model: ControlStatusV1["product"]["connections"]["models"][number]): string => {
+  const health = model.detail?.health;
+  if (health === "verification_required") return "Needs attention";
+  if (model.detail?.eligibility.status !== undefined && model.detail.eligibility.status !== "eligible") return "Needs attention";
+  if (health === "disabled" || !model.enabled) return "Disabled";
+  if (health === "staging") return "Connecting";
+  if (health === "disconnected") return "Disconnected";
+  return "Ready";
+};
+const toolState = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): string => {
+  const health = source.detail?.health;
+  if (health === "verification_required") return "Needs attention";
+  if (health === "disabled" || !source.enabled) return "Disabled";
+  if (health === "staging") return "Connecting";
+  if (health === "disconnected") return "Disconnected";
+  return "Ready";
+};
+
 const accountMood = (state: ControlStatusV1["product"]["enclavisAccount"]["state"]): AccountMood => {
   switch (state) {
     case "authorizing": return "pending";
@@ -26,7 +58,7 @@ const accountMood = (state: ControlStatusV1["product"]["enclavisAccount"]["state
 
 const connectedModel = (model: ControlStatusV1["product"]["connections"]["models"][number]): Thing => ({
   name: model.modelKey ?? model.label,
-  state: model.enabled ? "Ready" : "Disabled",
+  state: modelState(model),
   meta: model.provider,
   from: model.provider,
   authority: model.authorityId === "enclavis" ? "Enclavis" : undefined,
@@ -34,8 +66,21 @@ const connectedModel = (model: ControlStatusV1["product"]["connections"]["models
   fields: fields(
     ["Provider", model.provider],
     ["Connection", model.label],
-    ["Status", model.enabled ? "Enabled" : "Disabled"],
+    ["Credential", credentialText(model.detail?.credentialMethod)],
+    ["Authorization", model.reauthorizable ? "Reauthorizable in place" : "Not reauthorizable in place"],
+    ["Endpoint", model.detail?.endpoint ?? "Unavailable · not projected (canonical owner)"],
+    ["Status", modelState(model)],
+    ["Health", healthText(model.detail?.health)],
+    ["Lifecycle", healthText(model.detail?.lifecycleState)],
     ["Generation", String(model.generation)],
+    ["Revision", model.detail === undefined ? "Unavailable · not projected (canonical owner)" : String(model.detail.revision)],
+    ["Account", factText(model.detail?.identity.account)],
+    ["Workspace", factText(model.detail?.identity.workspace)],
+    ["Profile", factText(model.detail?.identity.profile)],
+    ["Last checked", factText(model.detail?.identity.lastChecked)],
+    ["Scopes", factText(model.detail?.identity.scopes)],
+    ["Eligibility", eligibilityText(model.detail?.eligibility)],
+    ["Models", model.detail === undefined ? "Unavailable · not projected (canonical owner)" : model.detail.models.length === 0 ? "None discovered" : model.detail.models.map((item) => item.label === item.operationKey ? item.operationKey : `${item.label} (${item.operationKey})`).join(", ")],
   ),
 });
 
@@ -52,15 +97,26 @@ const catalogueModel = (model: ResourceSummaryV1): Thing => ({
 
 const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): Thing => ({
   name: source.label,
-  state: source.enabled ? "Ready" : "Disabled",
+  state: toolState(source),
   meta: source.protocol,
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
   control: { authorityId: source.authorityId, connectionId: source.connectionId },
   what: source.label,
   fields: fields(
     ["Protocol", source.protocol],
-    ["Status", source.enabled ? "Enabled" : "Disabled"],
+    ["Source", source.detail?.source ?? "Unavailable · not projected (canonical owner)"],
+    ["Credential", credentialText(source.detail?.credentialMethod)],
+    ["Status", toolState(source)],
+    ["Health", healthText(source.detail?.health)],
+    ["Lifecycle", healthText(source.detail?.lifecycleState)],
     ["Generation", String(source.generation)],
+    ["Revision", source.detail === undefined ? "Unavailable · not projected (canonical owner)" : String(source.detail.revision)],
+    ["Account", factText(source.detail?.identity.account)],
+    ["Workspace", factText(source.detail?.identity.workspace)],
+    ["Profile", factText(source.detail?.identity.profile)],
+    ["Last checked", factText(source.detail?.identity.lastChecked)],
+    ["Scopes", factText(source.detail?.identity.scopes)],
+    ["Operations", source.detail === undefined ? "Unavailable · not projected (canonical owner)" : source.detail.operations.length === 0 ? "None discovered" : source.detail.operations.map((item) => item.label === item.operationKey ? item.operationKey : `${item.label} (${item.operationKey})`).join(", ")],
     ...(source.hostedProvider ? [["Provider", source.hostedProvider.kind] as Field, ["Setup", source.hostedProvider.purchaseStatus] as Field] : []),
   ),
 });
