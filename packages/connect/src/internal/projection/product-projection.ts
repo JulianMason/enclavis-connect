@@ -49,9 +49,9 @@ const hostedImpact = (snapshot: ProductProjectionV1["enclavisConnections"]): Enc
 
 export const createProductProjection = (control: ProductControlQuery): ProductProjection => ({
   snapshot: async () => {
-    // ProductState is queried as part of the shared projection topology, but its
-    // presentation context does not determine whether the product is active.
-    const [connectionSnapshot, enclavisConnections, enclavisAccount, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels] = await Promise.all([
+    // Every visible usage figure comes from the invocation owner in this same
+    // snapshot, so the page and exported rows cannot observe different facts.
+    const [connectionSnapshot, enclavisConnections, enclavisAccount, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels, usage] = await Promise.all([
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections, { authorityId: "local" }),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections, { authorityId: "enclavis" }),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount),
@@ -62,7 +62,7 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.workbench),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.toolkits),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.channels),
-      control.query(PRODUCT_CONTROL_QUERY_ACTIONS.productState),
+      control.query(PRODUCT_CONTROL_QUERY_ACTIONS.usage),
     ]);
     const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded" || channels.status === "degraded";
     const accountProjection = { ...enclavisAccount, hostedImpact: hostedImpact(enclavisConnections) };
@@ -84,6 +84,7 @@ export const createProductProjection = (control: ProductControlQuery): ProductPr
       workbench,
       toolkits: toolkitSnapshot,
       channels,
+      usage,
     };
   },
 });

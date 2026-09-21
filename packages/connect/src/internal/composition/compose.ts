@@ -62,6 +62,7 @@ import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import { liveAttachments } from "../persistence/attachment-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
+import { projectInvocationUsage } from "../projection/usage-projection.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -233,7 +234,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
-    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_not_configured" }) });
+    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_not_configured" }), usage: async () => projectInvocationUsage(database.database, await agentAccess.snapshot({}), [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })]) });
     const projection = createProductProjection(productControlQuery);
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;

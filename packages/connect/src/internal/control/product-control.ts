@@ -2,7 +2,7 @@ import * as AjvModule from "ajv/dist/2020.js";
 import { createHash } from "node:crypto";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import { canonicalJson } from "../canonical-json.js";
-import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionQueryV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
+import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionQueryV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, UsageSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import type { ChannelBindingCommandV1 } from "../../channels/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
@@ -48,6 +48,7 @@ export const PRODUCT_CONTROL_QUERY_ACTIONS = {
   policyExplanation: "catalogue.explain_policy",
   catalogueSearch: "catalogue.search",
   enclavisAccount: "enclavis.account",
+  usage: "invocations.usage",
 } as const;
 export type ProductControlQueryActionV1 = typeof PRODUCT_CONTROL_QUERY_ACTIONS[keyof typeof PRODUCT_CONTROL_QUERY_ACTIONS];
 export type ProductControlCatalogueSearchPageV1 = Awaited<ReturnType<Catalogue["search"]>>;
@@ -63,8 +64,9 @@ export interface ProductControlQuery {
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, input: PolicyExplanationQueryV1): Promise<PolicyExplanationV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueSearch, input: CatalogueSearchQueryV1): Promise<ProductControlCatalogueSearchPageV1>;
   query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount): Promise<EnclavisAccountSnapshotV1>;
+  query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.usage): Promise<UsageSnapshotV1>;
 }
-export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; channels: ChannelDelivery; productState: ProductState; enclavisAccount: () => EnclavisAccountSnapshotV1 }>;
+export type ProductControlQueryOwners = Readonly<{ connections: Connections; catalogue: Catalogue; agents: AgentAccess; packages: Packages; herdr: HerdrHost; toolkits: Toolkits; channels: ChannelDelivery; productState: ProductState; enclavisAccount: () => EnclavisAccountSnapshotV1; usage: () => Promise<UsageSnapshotV1> }>;
 export type ProductControlContinuationOwner = Pick<Catalogue, "inspect" | "resume" | "cancel" | "retry" | "search" | "explainPolicy">;
 type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
@@ -91,6 +93,7 @@ const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.connections, version: 1, effect: "owner.query", owner: "Connections", legalOperations: ["query"], inputContract: "ConnectionSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount, version: 1, effect: "owner.query", owner: "EnclavisAuthorityAdapter", legalOperations: ["query"], inputContract: "EnclavisAccountQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.usage, version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "UsageSnapshotQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, internal: true },
   { actionId: "enclavis.sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-in" },
   { actionId: "enclavis.sign_out", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignOutV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-out" },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueModelsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
@@ -151,9 +154,11 @@ export const createProductControlQueryDispatcher = (parts: ProductControlQueryOw
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, input: PolicyExplanationQueryV1): Promise<PolicyExplanationV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.catalogueSearch, input: CatalogueSearchQueryV1): Promise<ProductControlCatalogueSearchPageV1>;
   function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount): Promise<EnclavisAccountSnapshotV1>;
-  async function query(action: ProductControlQueryActionV1, input?: PolicyExplanationQueryV1 | CatalogueSearchQueryV1 | ConnectionQueryV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ChannelDeliverySnapshotV1 | ProductStateSnapshotV1 | PolicyExplanationV1 | EnclavisAccountSnapshotV1> {
+  function query(action: typeof PRODUCT_CONTROL_QUERY_ACTIONS.usage): Promise<UsageSnapshotV1>;
+  async function query(action: ProductControlQueryActionV1, input?: PolicyExplanationQueryV1 | CatalogueSearchQueryV1 | ConnectionQueryV1): Promise<ConnectionSnapshotV1 | ProductControlCatalogueSearchPageV1 | AgentSnapshotV1 | PackageSnapshotV1 | WorkbenchSnapshotV1 | ToolkitSnapshotV1 | ChannelDeliverySnapshotV1 | ProductStateSnapshotV1 | PolicyExplanationV1 | EnclavisAccountSnapshotV1 | UsageSnapshotV1> {
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.connections) return parts.connections.snapshot((input as ConnectionQueryV1 | undefined) ?? { authorityId: "local" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount) return parts.enclavisAccount();
+    if (action === PRODUCT_CONTROL_QUERY_ACTIONS.usage) return parts.usage();
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels) return parts.catalogue.search({ resourceKind: "model" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools) return parts.catalogue.search({ resourceKind: "tool" });
     if (action === PRODUCT_CONTROL_QUERY_ACTIONS.agents) return parts.agents.snapshot({});

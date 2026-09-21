@@ -53,4 +53,14 @@ export const emptyProductProjection = (): ProductProjectionV1 => ({
   workbench: EMPTY_WORKBENCH,
   toolkits: EMPTY_TOOLKITS,
   channels: { schema: "ChannelDeliverySnapshotV1", status: "empty", deliveries: [] },
+  usage: {
+    schema: "UsageSnapshotV1",
+    status: "empty",
+    windows: {
+      today: { from: new Date(0).toISOString(), to: new Date(0).toISOString(), calls: [], totals: { key: "total", label: "Total", calls: 0, succeeded: 0, failed: 0, effectUnknown: 0, inputTokens: { provenance: "unavailable" }, outputTokens: { provenance: "unavailable" }, totalTokens: { provenance: "unavailable" }, costUsd: { provenance: "unavailable" } }, byAgent: [], byModel: [], byConnection: [] },
+      days7: { from: new Date(0).toISOString(), to: new Date(0).toISOString(), calls: [], totals: { key: "total", label: "Total", calls: 0, succeeded: 0, failed: 0, effectUnknown: 0, inputTokens: { provenance: "unavailable" }, outputTokens: { provenance: "unavailable" }, totalTokens: { provenance: "unavailable" }, costUsd: { provenance: "unavailable" } }, byAgent: [], byModel: [], byConnection: [] },
+      days30: { from: new Date(0).toISOString(), to: new Date(0).toISOString(), calls: [], totals: { key: "total", label: "Total", calls: 0, succeeded: 0, failed: 0, effectUnknown: 0, inputTokens: { provenance: "unavailable" }, outputTokens: { provenance: "unavailable" }, totalTokens: { provenance: "unavailable" }, costUsd: { provenance: "unavailable" } }, byAgent: [], byModel: [], byConnection: [] },
+    },
+    providerLimits: [],
+  },
 });

@@ -197,7 +197,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onProductIntent={SCENARIOS ? undefined : setProductIntent} desktop={transport.kind === "tauri"} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onProductIntent={SCENARIOS ? undefined : setProductIntent} desktop={transport.kind === "tauri"} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} refresh={refresh} onClose={() => setProductIntent(null)} /> : null}
         {starting ? (
           <p className="lifting">

@@ -65,7 +65,7 @@ export const validateApprovalResume = (input: unknown, invocationId: string, con
 
 /** Runtime boundary validation for JSON/control responses. */
 export const validateProductProjection = (input: unknown): input is ProductProjectionV1 => {
-  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.enclavisConnections) || !record(input.enclavisAccount) || !record(input.catalogue) || !record(input.agentAccess) || !record(input.packages) || !record(input.workbench) || !record(input.toolkits) || !record(input.channels)) return false;
+  if (!record(input) || input.schema !== "ProductProjectionV1" || !record(input.daemon) || !record(input.connections) || !record(input.enclavisConnections) || !record(input.enclavisAccount) || !record(input.catalogue) || !record(input.agentAccess) || !record(input.packages) || !record(input.workbench) || !record(input.toolkits) || !record(input.channels) || !record(input.usage)) return false;
   const channels = input.channels;
   if (channels.schema !== "ChannelDeliverySnapshotV1" || !["empty", "ready", "degraded"].includes(String(channels.status)) || !Array.isArray(channels.deliveries)) return false;
   if ((channels.status === "empty") !== (channels.deliveries.length === 0)) return false;
