@@ -313,8 +313,20 @@ const attention = (status: ControlStatusV1): Attend[] => {
   if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", product.agentAccess.degradation.replaceAll("_", " "), "Degraded", "agents");
   if (product.enclavisAccount.state === "reauth_required") add("enclavis-reauth", "Your Enclavis account needs signing in again", "Hosted resources remain unavailable until the account is reauthenticated.", "Waiting", "account");
   if (product.enclavisAccount.state === "unavailable") add("enclavis-unavailable", "Your Enclavis account is unavailable", product.enclavisAccount.reason ?? "The hosted account is not answering.", "Degraded", "account");
-  if (product.workbench.status === "unavailable") add("workbench", "The local Workbench is unavailable", product.workbench.reason.replaceAll("_", " "), "Degraded", "agents");
-  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is available", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is available.` : "An update is available.", level: "Waiting", act: "Review", to: { open: "agents" }, controlAction: "workbench_update" });
+  if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available")) {
+    items.push({
+      id: "workbench-update",
+      title: product.workbench.reason === "herdr_not_installed" ? "Install the local Workbench" : "A Workbench update is available",
+      body: product.workbench.targetVersion ? `Herdr ${product.workbench.targetVersion} is ready for review.` : "Herdr is ready for review.",
+      level: "Waiting",
+      act: "Review",
+      to: { open: "agents" },
+      controlAction: "workbench_update",
+      controlOperation: product.workbench.reason === "herdr_not_installed" ? "install" : "update",
+      ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
+    });
+  } else if (product.workbench.status === "unavailable") add("workbench", "The local Workbench is unavailable", product.workbench.reason.replaceAll("_", " "), "Degraded", "diagnostics");
+  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is available", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is available.` : "An update is available.", level: "Waiting", act: "Review", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
   for (const authorization of [...(product.connections.pendingAuthorizations ?? []), ...(product.enclavisConnections.pendingAuthorizations ?? [])]) {
     add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for authorization`, authorization.state === "authorized" ? "Authorization completed and is waiting to be applied." : "Finish authorization in your browser, then return to Connect.", "Waiting", "connections");
   }
@@ -381,6 +393,7 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
       if (target !== undefined && access !== undefined) targets.push({
         ...target,
         agentId: item.agentId,
+        label: item.displayName,
         toolkit: access.toolkit,
         ...(first !== undefined && (access.toolkit.toolkitId !== first.toolkit.toolkitId || access.toolkit.generation !== first.toolkit.generation)
           ? { disabledReason: "This agent has a separate access policy. Change it from the agent page." }

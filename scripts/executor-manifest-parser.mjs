@@ -283,7 +283,7 @@ const literal = (object, field) => {
 const googleDiscoveryUrl = (object) => {
   const direct = literal(object, "url");
   if (direct !== undefined) return direct;
-  const match = /\burl:\s*gd\(\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']\s*\)/.exec(object); (Correct Google preset URL generation and retain canonical manifests)
+  const match = /\burl:\s*gd\(\s*["']([^"']+)["']\s*,\s*["']([^"']+)["']\s*\)/.exec(object);
   return match === null ? undefined : `https://www.googleapis.com/discovery/v1/apis/${match[1]}/${match[2]}/rest`;
 };
 

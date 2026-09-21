@@ -454,6 +454,8 @@ export interface Attend {
   /** Opaque invocation continuation supplied by ProductControl. */
   controlApproval?: { authorityId?: "local" | "enclavis"; invocationId: string; continuationId: string; prompt: string };
   controlAction?: "workbench_update";
+  controlOperation?: "install" | "update";
+  controlTargetVersion?: string;
   icon?: string;
 }
 

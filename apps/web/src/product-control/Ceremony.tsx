@@ -21,7 +21,7 @@ export type ProductIntent =
   | { readonly kind: "access_change"; readonly access: AccessControl }
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
-  | { readonly kind: "workbench_update"; readonly unavailableReason?: string }
+  | { readonly kind: "workbench_update"; readonly operation?: "install" | "update"; readonly targetVersion?: string; readonly unavailableReason?: string }
   | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
   | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
   | { readonly kind: "package_action"; readonly command: "install" | "update" | "enable" | "disable" | "recover" | "uninstall"; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string };
@@ -92,7 +92,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Agent access"}`;
     case "resume_approval": return "Agent approval";
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open agent pane";
-    case "workbench_update": return "Update Workbench";
+    case "workbench_update": return intent.operation === "install" ? "Install Workbench" : "Update Workbench";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
     case "package_action": return `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
@@ -249,7 +249,7 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
             </>
             : intent.kind === "resume_approval" ? <p className="thing-line under">{intent.prompt}</p>
               : intent.kind === "workbench_open" ? <>{intent.unavailableReason ? <p className="acct-note warn">{intent.unavailableReason}</p> : intent.candidates ? <p><label>Agent<select value={agentId} onChange={(event) => setAgentId(event.target.value)}><option value="">Choose an attached agent</option>{intent.candidates.map((candidate) => <option key={candidate.agentId} value={candidate.agentId}>{candidate.label}</option>)}</select></label></p> : <p className="thing-line under">Connect Desktop will ask Finder for a folder, then pass an opaque folder handle to the Workbench owner.</p>}</>
-                : intent.kind === "workbench_update" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? "Connect will prepare the available Workbench update for your review."}</p>
+                : intent.kind === "workbench_update" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will prepare the ${intent.operation === "install" ? "verified Workbench installation" : "available Workbench update"}${intent.targetVersion ? ` to Herdr ${intent.targetVersion}` : ""} for your review.`}</p>
                   : intent.kind === "lifecycle" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will ${intent.action} after you confirm.`}</p>
                     : intent.kind === "package_install" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will install the owner-pinned ${intent.label} package after you review its plan.`}</p>
                       : <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will ${intent.command} this package after you confirm.`}</p>}

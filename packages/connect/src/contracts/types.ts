@@ -953,16 +953,18 @@ export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUnch
 export type WorkbenchUpdatePlanV1 = {
   readonly schema: "WorkbenchUpdatePlanV1";
   readonly status: "ready";
+  readonly operation: "install" | "update";
   readonly planId: string;
   readonly planDigest: string;
   readonly expiresAt: string;
-  readonly observedPath: string;
-  readonly observedVersion: string;
-  readonly observedDigest: string;
+  readonly targetPath: string;
+  readonly observedPath?: string;
+  readonly observedVersion?: string;
+  readonly observedDigest?: string;
   readonly targetVersion: string;
   readonly targetDigest: string;
   readonly targetUrl: string;
-  readonly strategy: "direct_handoff" | "homebrew";
+  readonly strategy: "direct_install" | "direct_handoff" | "homebrew";
   readonly provenance: HerdrProvenanceV1;
   readonly command?: readonly string[];
 } | { readonly schema: "WorkbenchUpdatePlanV1"; readonly status: "unavailable"; readonly reason: string };
