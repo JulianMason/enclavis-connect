@@ -204,6 +204,7 @@ const installCurrentOpenCodeIntegration = async (binaryPath: string, leaf: Herdr
   const effectiveRoot = dirname(leaf.configPath);
   const [root, config] = await Promise.all([lstat(effectiveRoot), lstat(leaf.configPath)]);
   if (!root.isDirectory() || root.isSymbolicLink() || !config.isFile() || config.isSymbolicLink() || !await hasExpectedCanonicalPath(effectiveRoot) || !await hasExpectedCanonicalPath(leaf.configPath)) throw new Error("OpenCode integration target is not canonical");
+  const canonicalEffectiveRoot = expectedCanonicalPath(effectiveRoot);
   const temporaryHome = await mkdtemp(join(tmpdir(), "enclavis-herdr-integration-"));
   try {
     await chmod(temporaryHome, 0o700);
@@ -212,7 +213,7 @@ const installCurrentOpenCodeIntegration = async (binaryPath: string, leaf: Herdr
     await mkdir(configParent, { mode: 0o700 });
     await symlink(effectiveRoot, relocatedRoot, "dir");
     const relocation = await lstat(relocatedRoot);
-    if (!relocation.isSymbolicLink() || await realpath(relocatedRoot) !== effectiveRoot) throw new Error("OpenCode integration relocation changed before apply");
+    if (!relocation.isSymbolicLink() || await realpath(relocatedRoot) !== canonicalEffectiveRoot) throw new Error("OpenCode integration relocation changed before apply");
     await execFileAsync(binaryPath, ["integration", "install", "opencode"], {
       cwd: temporaryHome,
       env: { HOME: temporaryHome, PATH: SYSTEM_PATH, LANG: "en_US.UTF-8", OPENCODE_CONFIG: leaf.configPath, OPENCODE_CONFIG_DIR: effectiveRoot },
@@ -221,7 +222,7 @@ const installCurrentOpenCodeIntegration = async (binaryPath: string, leaf: Herdr
       encoding: "utf8",
     });
     const [settledRoot, settledConfig, settledRelocation] = await Promise.all([lstat(effectiveRoot), lstat(leaf.configPath), lstat(relocatedRoot)]);
-    if (!settledRoot.isDirectory() || settledRoot.isSymbolicLink() || !settledConfig.isFile() || settledConfig.isSymbolicLink() || !settledRelocation.isSymbolicLink() || await realpath(relocatedRoot) !== effectiveRoot || !await hasExpectedCanonicalPath(effectiveRoot) || !await hasExpectedCanonicalPath(leaf.configPath) || !await hasCurrentOpenCodeIntegration(leaf)) throw new Error("OpenCode integration did not settle exactly");
+    if (!settledRoot.isDirectory() || settledRoot.isSymbolicLink() || !settledConfig.isFile() || settledConfig.isSymbolicLink() || !settledRelocation.isSymbolicLink() || await realpath(relocatedRoot) !== canonicalEffectiveRoot || !await hasExpectedCanonicalPath(effectiveRoot) || !await hasExpectedCanonicalPath(leaf.configPath) || !await hasCurrentOpenCodeIntegration(leaf)) throw new Error("OpenCode integration did not settle exactly");
   } finally {
     await rm(temporaryHome, { recursive: true, force: true });
   }
