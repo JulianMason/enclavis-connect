@@ -63,7 +63,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "providers", label: "Providers" },
   { key: "models", label: "Models" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, usageSnapshot, onUsageRange, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, usageSnapshot, onUsageRange, onUsageExport, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -79,6 +79,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountSnapshot?: EnclavisAccountSnapshotV1;
   usageSnapshot?: UsageSnapshotV1;
   onUsageRange?: (from: string, to: string) => Promise<UsageRangeV1>;
+  onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled">;
   packageSources?: readonly PackageCatalogueItem[];
   packageSourceFailure?: string | null;
   onSignInAction?: () => void;
@@ -510,7 +511,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onAct={recover}
           />
         ) : usage ? (
-          usageSnapshot ? <ProductionUsage usage={usageSnapshot} stopped={stage.health === "Stopped"} offline={!!stage.offline} onRange={onUsageRange} /> : <Usage
+          usageSnapshot ? <ProductionUsage usage={usageSnapshot} stopped={stage.health === "Stopped"} offline={!!stage.offline} onRange={onUsageRange} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}
             range={range} setRange={setRange}
             shadow={shadow} mood={stage.usage}

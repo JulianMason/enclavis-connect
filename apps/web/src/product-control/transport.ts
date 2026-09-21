@@ -96,6 +96,18 @@ const clearSession = (): void => {
   sessionStorage.removeItem(SURFACE_KEY);
 };
 
+const browserDownload = (name: string, body: string, mediaType: "text/csv" | "application/json"): "saved" => {
+  const href = URL.createObjectURL(new Blob([body], { type: mediaType }));
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.download = name;
+  document.body.append(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(href), 0);
+  return "saved";
+};
+
 const browserTransport = (): ControlTransport => {
   let session: ControlSession | undefined = persistedSession();
   let sessionPromise: Promise<ControlSession> | undefined;
@@ -131,6 +143,7 @@ const browserTransport = (): ControlTransport => {
     status: () => call<ProductStatus>({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }),
     action: call,
     prepareSkillImport: async () => { throw new ControlTransportFailure("unsupported_host", "Importing a Skill folder needs Connect Desktop."); },
+    exportUsage: async (name, body, mediaType) => browserDownload(name, body, mediaType),
     openAuthorization: async (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       return opened !== null;
@@ -169,6 +182,17 @@ const tauriTransport = (): ControlTransport => {
         const message = typeof error === "string" && error.length > 0 ? error : "Connect could not inspect that Skill folder.";
         throw new ControlTransportFailure("skill_import_failed", message);
       } finally { if (timer !== undefined) window.clearTimeout(timer); }
+    },
+    exportUsage: async (name, body, mediaType) => {
+      try {
+        const result = await invoke("connect_usage_export", { name, body, mediaType });
+        if (result === "saved" || result === "cancelled") return result;
+        throw new Error("invalid usage export result");
+      }
+      catch (error) {
+        const message = typeof error === "string" && error.length > 0 ? error : "Connect could not save that usage export.";
+        throw new ControlTransportFailure("usage_export_failed", message);
+      }
     },
     openAuthorization: async (url) => { await invoke("connect_open_authorization", { url }); return true; },
   };

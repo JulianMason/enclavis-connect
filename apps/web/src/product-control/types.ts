@@ -32,5 +32,8 @@ export interface ControlTransport {
   /** Finder chooses the directory and the native host prepares the ordinary
    * packages.install plan without exposing a raw path to browser JavaScript. */
   prepareSkillImport(): Promise<unknown>;
+  /** Saves a bounded usage export through the active host. Desktop owns the
+   * native destination picker; the browser uses its ordinary download path. */
+  exportUsage(name: string, body: string, mediaType: "text/csv" | "application/json"): Promise<"saved" | "cancelled">;
   openAuthorization(url: string): Promise<boolean>;
 }
