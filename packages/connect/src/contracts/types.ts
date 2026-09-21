@@ -660,9 +660,33 @@ export interface AgentSummaryV1 {
   /** False means this is an MCP-only attachment and no model route was claimed. */
   readonly modelAttached?: boolean;
   readonly attachmentMode?: "model_and_tools" | "mcp_only";
+  /** AgentAccess-owned native Skill projections. Package bytes and manifest
+   *  truth remain with Packages; these rows contain only target receipts. */
+  readonly skillProjections?: readonly AgentSkillProjectionV1[];
   readonly generation: number;
   /** Last allocated generation, retained after a rollback or detach. */
   readonly lastGeneration: number;
+}
+export type AgentSkillProjectionStateV1 = "pending" | "present" | "withdrawn" | "edited" | "failed" | "recovery_required";
+export interface AgentSkillProjectionV1 {
+  readonly packageId: string;
+  readonly packageRevision: number;
+  readonly contributionId: string;
+  readonly targetId: string;
+  readonly attachmentGeneration: number;
+  /** Presence here proves the target came from AgentAccess certification. */
+  readonly targetEligibility: "certified";
+  readonly managedCopyState: AgentSkillProjectionStateV1;
+  readonly desiredState: "present" | "absent";
+  readonly outcome?: "applied" | "removed" | "rolled_back" | "recovery_required";
+  readonly reason?: "projection_conflict" | "projection_write_failed" | "recovery_required";
+  /** Workbench project-local discovery is a separate host capability and is
+   *  deliberately typed unavailable until a folder-open observation exists. */
+  readonly projectScope: {
+    readonly status: "unavailable";
+    readonly reason: "project_scope_not_projected";
+    readonly provenance: "herdr";
+  };
 }
 export interface EmptyAgentSnapshotV1 {
   readonly schema: "AgentSnapshotV1";

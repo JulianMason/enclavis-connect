@@ -19,7 +19,7 @@ export type SkillOn = boolean;
 
 /** What happened to one agent's copy of a skill. Connect writes a copy per
  *  agent, so "enabled" is a fact per agent and not one fact for the skill. */
-export type CopyState = "written" | "pending" | "edited" | "clash" | "failed";
+export type CopyState = "written" | "pending" | "edited" | "clash" | "failed" | "withdrawn";
 
 export interface Copy {
   agent: string;
@@ -45,6 +45,7 @@ export const copyLine = (c: Copy): string => {
     case "edited": return "Its copy here was edited";
     case "clash": return "Another skill of that name is already here";
     case "failed": return "Connect could not write it";
+    case "withdrawn": return "Withdrawn from this agent";
   }
 };
 
@@ -61,7 +62,7 @@ export const writtenLine = (copies: Copy[]): string => {
 /** Every agent that holds a copy, named. The row says "and three others"
  *  because it is a row; the page it opens has to say which three. */
 export const copyNames = (copies: Copy[]): string =>
-  (copies.length ? copies.map((c) => c.agent).join(" · ") : "Nobody yet");
+  (copies.filter((c) => c.state !== "withdrawn").length ? copies.filter((c) => c.state !== "withdrawn").map((c) => c.agent).join(" · ") : "Nobody yet");
 
 export const copyHurt = (c: Copy): boolean =>
   c.state === "edited" || c.state === "clash" || c.state === "failed";
@@ -129,7 +130,7 @@ export const skillMeta = (t: Pick<Thing, "who" | "on" | "copies" | "fresh" | "ne
 /** Who holds a copy, said the way somebody would say it out loud. Past three
  *  names a list stops being read and starts being counted. */
 export const copyWho = (copies: Copy[]): string => {
-  const names = copies.map((c) => c.agent);
+  const names = copies.filter((copy) => copy.state !== "withdrawn").map((copy) => copy.agent);
   if (!names.length) return "Nobody yet";
   if (names.length > 3) return `${names.length} agents`;
   if (names.length === 1) return names[0] as string;

@@ -2,6 +2,8 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1, ModelEligibilityProjec
 
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
+import { copyLine, writtenLine } from "../data/skill-state";
+import type { Copy } from "../data/skill-state";
 import type { AccessControl, AccessTarget, Attend, Field, Limit, Stage, Thing, World } from "../data/types";
 
 export interface ProductControlProjection {
@@ -238,9 +240,20 @@ const packageRow = (item: ControlStatusV1["product"]["packages"]["packages"][num
   ),
 });
 
-const packageSkillRows = (item: ControlStatusV1["product"]["packages"]["packages"][number]): Thing[] => (item.contributions ?? []).filter((entry) => entry.kind === "skill").map((entry) => {
+const copyState = (state: NonNullable<ControlStatusV1["product"]["agentAccess"]["agents"][number]["skillProjections"]>[number]["managedCopyState"]): Copy["state"] =>
+  state === "present" ? "written" : state === "withdrawn" ? "withdrawn" : state === "edited" ? "edited" : state === "pending" ? "pending" : "failed";
+
+const packageSkillRows = (
+  item: ControlStatusV1["product"]["packages"]["packages"][number],
+  agents: readonly ControlStatusV1["product"]["agentAccess"]["agents"][number][],
+): Thing[] => (item.contributions ?? []).filter((entry) => entry.kind === "skill").map((entry) => {
   const waiting = (item.requiredConnections ?? []).some((requirement) => requirement.selectionState === "waiting");
-  const state = item.desiredState === "disabled" ? "Off" : waiting ? "Waiting on a connection" : item.lifecycleState === "recovery_required" || item.lifecycleState === "failed" ? "Needs attention" : "Enabled";
+  const projections = agents.flatMap((agent) => (agent.skillProjections ?? [])
+    .filter((projection) => projection.packageId === item.packageId && projection.packageRevision === item.revision && projection.contributionId === entry.contributionId)
+    .map((projection) => ({ agent: agent.displayName, projection })));
+  const copies = projections.map(({ agent, projection }): Copy => ({ agent, state: copyState(projection.managedCopyState) }));
+  const copiesNeedAttention = copies.some((copy) => copy.state === "edited" || copy.state === "failed");
+  const state = item.desiredState === "disabled" ? "Off" : waiting ? "Waiting on a connection" : copiesNeedAttention || item.lifecycleState === "recovery_required" || item.lifecycleState === "failed" ? "Needs attention" : "Enabled";
   return {
     name: entry.label,
     state,
@@ -250,6 +263,7 @@ const packageSkillRows = (item: ControlStatusV1["product"]["packages"]["packages
     on: item.desiredState === "enabled",
     who: item.publisher ?? "From package",
     needs: (item.requiredConnections ?? []).map((requirement) => requirement.label),
+    copies,
     packageControl: { packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label },
     fields: fields(
       ["What it does", entry.description ?? entry.label],
@@ -259,7 +273,10 @@ const packageSkillRows = (item: ControlStatusV1["product"]["packages"]["packages
       ...(item.license ? [["Licence", item.license] as Field] : []),
       ["Required connections", (item.requiredConnections ?? []).map((requirement) => requirement.label).join(", ") || "None"],
       ["Files", `${entry.files.length} managed file(s)`],
-      ["Agent access", "Managed by the Package owner"],
+      ["Target compatibility", projections.length === 0 ? "No certified native Skills target" : "Certified native Skills"],
+      ["Native copies", projections.length === 0 ? "No projection receipt" : writtenLine(copies)],
+      ...copies.map((copy) => ["Agent", `${copy.agent} · ${copyLine(copy)}`] as Field),
+      ["Project scope", projections.length === 0 ? "Unavailable · no compatible native projection" : "Unavailable · project scope not projected (Herdr)"],
     ),
   };
 });
@@ -342,7 +359,7 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
   const workbenchAgents = product.workbench.status === "ready" ? new Set(product.workbench.compatibleAgentIds) : new Set<string>();
   world.agents.marks = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId)));
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
-  world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap(packageSkillRows);
+  world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));
 
   const attend = attention(status);
   const health = product.daemon.status === "healthy" ? "Ready" : "Needs attention";

@@ -9,6 +9,7 @@ import type {
   AgentPlanV1,
   AgentQueryV1,
   AgentResultV1,
+  AgentSkillProjectionV1,
   ReadyAgentPlanV1,
   AgentSnapshotV1,
   AgentSummaryV1,
@@ -51,6 +52,7 @@ import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
 import { wakeCurrentCertifiedAgent } from "./channel-wake.js";
 import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
 /**
  * The one attachment transition.
  * Every supported agent goes through exactly this path: find the binary and the
@@ -313,6 +315,51 @@ export const createLocalAgentAccess = ({
   interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
   const summaries = async (query: AgentQueryV1): Promise<AgentSummaryProjectionV1> => {
     const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
+    const skillProjections = new Map<string, AgentSkillProjectionV1[]>();
+    for (const installation of listPackageInstallations(database)) {
+      if (installation.lifecycleState === "uninstalled") continue;
+      const receipts = new Map(listPackageProjectionReceipts(database, installation.installationId).map((receipt) => [`${receipt.attachmentId}:${receipt.contributionId}`, receipt]));
+      for (const intent of listPackageProjectionIntents(database, installation.installationId)) {
+        const receipt = receipts.get(`${intent.targetId}:${intent.contributionId}`);
+        for (const consumer of intent.consumerAttachmentGenerations) {
+          const attachment = live.get(consumer.attachmentId);
+          if (attachment?.lifecycleState !== "attached" || attachment.generation !== consumer.generation) continue;
+          const managedCopyState: AgentSkillProjectionV1["managedCopyState"] = intent.inspectionState === "conflict"
+            ? "edited"
+            : receipt === undefined || receipt.status === "staged"
+              ? "pending"
+              : receipt.status === "applied" && intent.desiredState === "present"
+                ? "present"
+                : receipt.status === "removed" && intent.desiredState === "absent"
+                  ? "withdrawn"
+                  : receipt.status === "recovery_required"
+                    ? "recovery_required"
+                    : "failed";
+          const projection: AgentSkillProjectionV1 = {
+            packageId: intent.packageId,
+            packageRevision: intent.packageRevision,
+            contributionId: intent.contributionId,
+            targetId: intent.targetId,
+            attachmentGeneration: consumer.generation,
+            targetEligibility: "certified",
+            managedCopyState,
+            desiredState: intent.desiredState,
+            ...(receipt === undefined || receipt.status === "staged" ? {} : { outcome: receipt.status }),
+            ...(intent.inspectionState === "conflict"
+              ? { reason: "projection_conflict" as const }
+              : managedCopyState === "recovery_required"
+                ? { reason: "recovery_required" as const }
+                : managedCopyState === "failed"
+                  ? { reason: "projection_write_failed" as const }
+                  : {}),
+            projectScope: { status: "unavailable", reason: "project_scope_not_projected", provenance: "herdr" },
+          };
+          const current = skillProjections.get(consumer.attachmentId) ?? [];
+          current.push(projection);
+          skillProjections.set(consumer.attachmentId, current);
+        }
+      }
+    }
     const agents: AgentSummaryV1[] = [];
     let degraded = false;
     let stale = false;
@@ -376,6 +423,8 @@ export const createLocalAgentAccess = ({
       }
       if (detecting) summary = { ...summary, detecting: true };
       if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" };
+      const projectedSkills = skillProjections.get(adapter.agentId);
+      if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
       agents.push(summary);
     }
     const external = findLiveAttachment(database, externalMcpAgentId);
