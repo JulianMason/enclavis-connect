@@ -4,6 +4,7 @@ import type { ToolProtocolV1 } from "../../../../packages/connect/src/contracts/
 
 import { Sheet } from "../ui/Sheet";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
+import type { AccessControl, AccessTarget, Limit } from "../data/types";
 
 type AuthorityId = "local" | "enclavis";
 type Decision = "approve" | "deny";
@@ -16,6 +17,7 @@ export type ProductIntent =
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "agent_action"; readonly command: "attach" | "detach" | "update"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
+  | { readonly kind: "access_change"; readonly access: AccessControl }
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
   | { readonly kind: "workbench_update"; readonly unavailableReason?: string }
@@ -25,6 +27,31 @@ const envelope = (actionId: string, operation: ProductControlEnvelope["operation
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect could not complete that action.";
 const authorityOf = (intent: ProductIntent): AuthorityId => "authorityId" in intent ? intent.authorityId ?? "local" : "local";
+const readOperation = (action: AccessTarget["actions"][number]): boolean => /^(read|list|search|get|fetch|view|watch|count|describe|explain|preview|export)\b/i.test(`${action.label} ${action.operationKey}`);
+const policyFor = (limit: Limit, action: AccessTarget["actions"][number]): "allow" | "require_approval" | "block" => {
+  if (limit === "read") return readOperation(action) ? "allow" : "block";
+  if (limit === "ask") return readOperation(action) ? "allow" : "require_approval";
+  return "allow";
+};
+const safeRuleId = (value: string): string => `access-${value.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 110)}`;
+const targetKey = (target: AccessTarget): string => `${target.authorityId}:${target.connectionId}`;
+const accessCommand = (access: AccessControl, selected: Readonly<Record<string, boolean>>, limits: Readonly<Record<string, Limit>>) => {
+  const editableTargets = access.targets.filter((target) => target.disabledReason === undefined);
+  const connectionIds = [...new Set(editableTargets.map((target) => target.connectionId))];
+  const authorities = [...new Set(editableTargets.map((target) => target.authorityId))];
+  const retained = access.toolkit.rules.filter((rule) => rule.selector.connectionId === undefined || !connectionIds.includes(rule.selector.connectionId) || rule.selector.authorityId !== undefined && !authorities.includes(rule.selector.authorityId));
+  const generated = [...new Map(editableTargets.map((target) => [targetKey(target), target] as const)).values()].flatMap((target) => {
+    const key = targetKey(target);
+    const limit = limits[key] ?? target.limit;
+    return target.actions.map((action, position) => ({
+      ruleId: safeRuleId(`${target.authorityId}-${target.connectionId}-${action.operationKey}-${position}`),
+      position: access.toolkit.rules.length + position,
+      selector: { schema: "ToolkitSelectorV1" as const, authorityId: target.authorityId, connectionId: target.connectionId, resourceKind: "tool" as const, operationKey: { kind: "exact" as const, value: action.operationKey } },
+      action: selected[key] === false ? "block" as const : policyFor(limit, action),
+    }));
+  });
+  return { kind: "update" as const, toolkitId: access.toolkit.toolkitId, generation: access.toolkit.generation, slug: access.toolkit.slug, label: access.toolkit.label, defaultAction: access.toolkit.defaultAction, capabilities: access.toolkit.capabilities, rules: [...retained, ...generated] };
+};
 
 const intentTitle = (intent: ProductIntent): string => {
   switch (intent.kind) {
@@ -33,6 +60,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "reauthorize": return `Reauthorize ${intent.label}`;
     case "disconnect": return `Disconnect ${intent.label}`;
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : "Attach"} ${intent.label}`;
+    case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Agent access"}`;
     case "resume_approval": return "Agent approval";
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open agent pane";
     case "workbench_update": return "Update Workbench";
@@ -53,6 +81,9 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
   const [source, setSource] = useState(intent.kind === "add_tool_source" ? intent.source ?? "" : "");
   const [secret, setSecret] = useState("");
   const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
+  const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});
+  const [accessLimits, setAccessLimits] = useState<Record<string, Limit>>({});
+  const [accessLimitChoice, setAccessLimitChoice] = useState<Limit | "mixed">("ask");
 
   useEffect(() => {
     setPending(null); setMessage(null); setBusy(false); setAuthorityId(authorityOf(intent));
@@ -62,6 +93,16 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
     setProtocol(intent.kind === "add_tool_source" && intent.protocol ? intent.protocol : "mcp");
     setSource(intent.kind === "add_tool_source" ? intent.source ?? "" : "");
     setAgentId(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
+    if (intent.kind === "access_change") {
+      const selected = Object.fromEntries(intent.access.targets.map((target) => [targetKey(target), target.selected]));
+      const limits = Object.fromEntries(intent.access.targets.map((target) => [targetKey(target), target.limit]));
+      const unique = [...new Set(intent.access.targets.filter((target) => target.selected).map((target) => target.limit))];
+      setAccessSelected(selected);
+      setAccessLimits(limits);
+      setAccessLimitChoice(unique.length === 1 ? unique[0]! : "mixed");
+    } else {
+      setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
+    }
     setSecret("");
   }, [intent]);
 
@@ -78,9 +119,10 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
     if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential } };
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
     if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId } };
+    if (intent.kind === "access_change") return { actionId: "toolkits.configure", label: intent.access.ownerLabel, input: accessCommand(intent.access, accessSelected, accessLimits) };
     return intent.kind === "workbench_update" ? { actionId: "workbench.update", label: "Workbench", input: {} } : null;
-  }, [authorityId, endpoint, intent, label, protocol, provider, secret, source]);
-  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" ? !intent.unavailableReason : intent.kind === "lifecycle" ? !intent.unavailableReason : true;
+  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, protocol, provider, secret, source]);
+  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" ? !intent.unavailableReason : intent.kind === "lifecycle" ? !intent.unavailableReason : true;
   const prepare = async () => {
     if (!draft) return;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -119,7 +161,7 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
     <div className="panel" aria-label={intentTitle(intent)}>
       <div className="body-top"><h3>{pending ? `Review ${intentTitle(intent)}` : intentTitle(intent)}</h3></div>
       {message ? <p className="acct-note warn">{message}</p> : null}
-      {pending ? <section className="scroll"><p className="thing-line under">Connect prepared this redacted owner plan. Approval sends this plan id and digest back to its owner.</p><pre className="at-tech">{JSON.stringify(pending.plan, null, 2)}</pre><div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void decide("deny")}>Deny</button></div></section> : <section className="scroll">
+      {pending ? <section className="scroll"><p className="thing-line under">Connect prepared this change. Approval applies the access choices you reviewed and keeps the owner plan bound to this generation.</p>{intent.kind === "access_change" ? <p className="thing-line under">Access remains available through Connect. Credentials are not copied into an agent.</p> : <pre className="at-tech">{JSON.stringify(pending.plan, null, 2)}</pre>}<div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void decide("deny")}>Deny</button></div></section> : <section className="scroll">
         {intent.kind === "add_model" ? <>
           <p><label>Provider<input value={provider} onChange={(event) => setProvider(event.target.value)} autoComplete="off" /></label></p>
           <p><label>Endpoint<input value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="Provider endpoint" autoComplete="url" /></label></p>
@@ -132,6 +174,22 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
           </>}
         </> : intent.kind === "reauthorize" || intent.kind === "disconnect" ? <p className="thing-line under">{intent.kind === "reauthorize" ? "Connect will ask this connection’s owner to renew its authorization." : "Disconnecting removes this connection through its owner."}</p>
           : intent.kind === "agent_action" ? <p className="thing-line under">{intent.unavailableReason ?? `Connect will ask the agent owner to ${intent.command} this detected agent.`}</p>
+            : intent.kind === "access_change" ? <>
+              <p className="thing-line under">Choose which {intent.access.kind === "agent" ? "connections this agent may use" : "agents may use this connection"}. Read only blocks changes, asking before changes waits for your approval, and allowing changes remains subject to the source’s own rules.</p>
+              <ul className="rows">{intent.access.targets.map((target) => {
+                const id = targetKey(target);
+                const checked = accessSelected[id] ?? target.selected;
+                return <li key={`${target.agentId ?? "connection"}-${id}`} className="row">
+                  <label><input type="checkbox" checked={checked} disabled={target.disabledReason !== undefined} onChange={(event) => setAccessSelected((current) => ({ ...current, [id]: event.target.checked }))} /> <span>{target.label}</span></label>
+                  <span className="thing-line under">{target.mixed ? "Mixed action policy" : target.limit === "read" ? "Read only" : target.limit === "ask" ? "Ask before changes" : "Allow changes"}{target.disabledReason ? ` · ${target.disabledReason}` : ""}</span>
+                </li>;
+              })}</ul>
+              <p><label>How far may the selected rows go?<select value={accessLimitChoice} onChange={(event) => {
+                const value = event.target.value as Limit | "mixed";
+                setAccessLimitChoice(value);
+                if (value !== "mixed") setAccessLimits((current) => Object.fromEntries(Object.keys(current).map((key) => [key, value])));
+              }}><option value="mixed">Leave each as it is</option><option value="read">Read only</option><option value="ask">Ask before changes</option><option value="write">Allow changes</option></select></label></p>
+            </>
             : intent.kind === "resume_approval" ? <p className="thing-line under">{intent.prompt}</p>
               : intent.kind === "workbench_open" ? <>{intent.unavailableReason ? <p className="acct-note warn">{intent.unavailableReason}</p> : intent.candidates ? <p><label>Agent<select value={agentId} onChange={(event) => setAgentId(event.target.value)}><option value="">Choose an attached agent</option>{intent.candidates.map((candidate) => <option key={candidate.agentId} value={candidate.agentId}>{candidate.label}</option>)}</select></label></p> : <p className="thing-line under">Connect Desktop will ask Finder for a folder, then pass an opaque folder handle to the Workbench owner.</p>}</>
                 : intent.kind === "workbench_update" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? "Connect will prepare the available Workbench update for your review."}</p>

@@ -349,6 +349,8 @@ export interface ConnectionToolOperationDetailV1 {
   readonly label: string;
   readonly description: string;
   readonly provenance: "canonical_catalogue";
+  /** The canonical source floor for this operation; absent means the authority did not certify it. */
+  readonly sourceMinimum?: ToolkitPolicyActionV1;
 }
 
 export type ModelEligibilityProjectionV1 =

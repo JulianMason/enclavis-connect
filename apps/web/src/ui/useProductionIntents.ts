@@ -1,5 +1,6 @@
 import type { Option } from "../flows/types";
 import type { Thing, World } from "../data/types";
+import type { AccessControl } from "../data/types";
 import type { ProductIntent } from "../product-control";
 
 export function useProductionIntents({ world, readOnly, desktop, onProductIntent }: { world: World; readOnly: boolean; desktop: boolean; onProductIntent?: (intent: ProductIntent) => void }) {
@@ -22,10 +23,11 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     return command === "attach" && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: "Connect can only attach an agent after its owner reports it installed." } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name };
   };
   const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update") => onProductIntent(agentIntent(thing, command)) : undefined;
+  const accessIntent = readOnly && onProductIntent ? (access: AccessControl) => onProductIntent({ kind: "access_change", access }) : undefined;
   const openWorkbench = (selected?: Thing) => {
     if (!onProductIntent) return;
     const candidates = (selected ? [selected] : world.agents.marks).flatMap((thing) => thing.agentControl?.attached && thing.agentControl.workbenchEligible ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
     onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: "Opening a Workbench needs Connect Desktop." } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "No attached agent is currently compatible with the local Workbench." });
   };
-  return { productionAdd, modelIntent, toolIntent, connectionControl, agentControl, openWorkbench };
+  return { productionAdd, modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench };
 }

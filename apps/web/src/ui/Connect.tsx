@@ -222,7 +222,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       },
     ];
   };
-  const { productionAdd, modelIntent, toolIntent, connectionControl, agentControl, openWorkbench } =
+  const { productionAdd, modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench } =
     useProductionIntents({ world, readOnly, desktop, onProductIntent });
   const addPlace = (o: Option) => {
     if (readOnly) { onProductIntent?.(modelIntent(o)); return; }
@@ -509,9 +509,9 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onList={() => openList(section.key)}
             onModel={(name) => openThing("models", name)}
             onOffer={offerModel} onDropKey={dropKey}
-            onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={setRule}
+            onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={(name, area, act, rule) => { const target = findThing(world, "connections", name); if (readOnly && target?.accessControl) accessIntent?.(target.accessControl); else setRule(name, area, act, rule); }}
             onUsage={openUsage} start={start} onConnectionIntent={connectionControl}
-            onAgentAction={agentControl}
+            onAgentAction={agentControl} onAccessIntent={accessIntent}
             onWorkbench={readOnly ? openWorkbench : undefined}
           />
         ) : (
@@ -688,10 +688,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               onList={shutSheet}
               onModel={(name) => fromSheet(() => openThing("models", name))}
               onOffer={offerModel} onDropKey={dropKey}
-              onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={setRule}
+              onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={(name, area, act, rule) => { const target = findThing(world, "connections", name); if (readOnly && target?.accessControl) accessIntent?.(target.accessControl); else setRule(name, area, act, rule); }}
               onUsage={(goes) => fromSheet(() => openUsage(goes))}
               start={start} onConnectionIntent={connectionControl}
-              onAgentAction={agentControl}
+              onAgentAction={agentControl} onAccessIntent={accessIntent}
               onWorkbench={readOnly ? openWorkbench : undefined}
             />
           ) : null}

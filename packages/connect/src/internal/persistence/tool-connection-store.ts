@@ -4,6 +4,7 @@ import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
 import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import { policyForToolRecipe } from "../catalogue/tool-policy.js";
 
 /**
  * The typed reader and writer for `tool_connections` and `tool_catalogue`.
@@ -373,7 +374,7 @@ export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly Cat
   revision: row.revision,
   identity: identityProjection(),
   operationCount: catalogue.length,
-  operations: catalogue.map((tool) => ({ operationKey: tool.operationKey, label: tool.label, description: tool.description, provenance: "canonical_catalogue" as const })),
+  operations: catalogue.map((tool) => ({ operationKey: tool.operationKey, label: tool.label, description: tool.description, provenance: "canonical_catalogue" as const, sourceMinimum: policyForToolRecipe(tool.deliveryRecipe) })),
 });
 
 export const toolSourceSummary = (row: ToolConnectionRow, detail?: ToolSourceDetailProjectionV1): ToolSourceSummaryV1 => ({

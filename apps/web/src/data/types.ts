@@ -91,6 +91,7 @@ export interface Thing {
   /** Opaque ProductControl identity for a real connection. It is never rendered
    *  as product copy, but lets its row ask the correct owner to act. */
   control?: { authorityId: "local" | "enclavis"; connectionId: string };
+  accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
   agentControl?: { agentId: string; installed: boolean; attached: boolean; updateAvailable: boolean; supported: boolean; workbenchEligible: boolean };
   context?: string;
@@ -221,6 +222,54 @@ export interface Thing {
  *  resolver because a Thing carries it and a Thing may not import the
  *  resolver. */
 export type Limit = "read" | "ask" | "write";
+
+export interface AccessAction {
+  readonly operationKey: string;
+  readonly label: string;
+  readonly description: string;
+  readonly policy: "allow" | "require_approval" | "block";
+  readonly sourceFloor?: "allow" | "require_approval";
+}
+
+export interface AccessTarget {
+  readonly connectionId: string;
+  readonly agentId?: string;
+  readonly authorityId: "local" | "enclavis";
+  readonly label: string;
+  readonly selected: boolean;
+  readonly limit: Limit;
+  readonly mixed?: boolean;
+  readonly actions: readonly AccessAction[];
+  readonly disabledReason?: string;
+  readonly toolkit?: AccessControl["toolkit"];
+}
+
+export interface AccessControl {
+  readonly kind: "agent" | "connection";
+  readonly ownerId: string;
+  readonly ownerLabel: string;
+  readonly toolkit: {
+    readonly toolkitId: string;
+    readonly generation: number;
+    readonly slug: string;
+    readonly label: string;
+    readonly defaultAction: "allow" | "require_approval" | "block";
+    readonly capabilities: readonly "financial"[];
+    readonly rules: readonly {
+      readonly ruleId: string;
+      readonly position: number;
+      readonly selector: {
+        readonly schema: "ToolkitSelectorV1";
+        readonly authorityId?: "local" | "enclavis";
+        readonly connectionId?: string;
+        readonly resourceKind?: "tool";
+        readonly operationKey?: { readonly kind: "exact" | "prefix"; readonly value: string };
+      };
+      readonly action: "allow" | "require_approval" | "block";
+    }[];
+  };
+  readonly targets: readonly AccessTarget[];
+}
 
 export const SECTION_KEYS = ["models", "agents", "skills", "connections", "packages"] as const;
 export type SectionKey = (typeof SECTION_KEYS)[number];

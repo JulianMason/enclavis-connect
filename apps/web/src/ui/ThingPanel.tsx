@@ -14,7 +14,7 @@ import { dropLinkFlow } from "../flows/link-group";
 import { enableNamedFlow } from "../flows/enable-skill";
 import { disableSkillFlow, skillDeed, uninstallSkillFlow } from "../flows/skill-manage";
 import type { Flow } from "../flows/types";
-import type { AgentMood, Key, Rule, SectionKey, SkillMood, Spot, Thing, Turn, World } from "../data/types";
+import type { AccessControl, AgentMood, Key, Rule, SectionKey, SkillMood, Spot, Thing, Turn, World } from "../data/types";
 import { hurtOf, techOf } from "../data/faults";
 import { toneOf, titleOf, whyOf, wordOf } from "../data/links";
 import type { Scope } from "../data/links";
@@ -166,7 +166,7 @@ export function ThingPanel({
   world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
-  onAgentAction, onWorkbench,
+  onAgentAction, onAccessIntent, onWorkbench,
 }: {
   world: World;
   section: { key: SectionKey; label: string };
@@ -197,6 +197,7 @@ export function ThingPanel({
   start: (flow: Flow | Promise<Flow>) => void;
   onConnectionIntent?: (intent: "reauthorize" | "disconnect", thing: Thing) => void;
   onAgentAction?: (thing: Thing, command?: "attach" | "detach" | "update") => void;
+  onAccessIntent?: (access: AccessControl) => void;
   onWorkbench?: (thing: Thing) => void;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
@@ -286,7 +287,9 @@ export function ThingPanel({
             const shown = opens && deep === deepKey(label);
             const act = () => (opens
               ? setDeep(shown ? null : deepKey(label))
-              : start(fieldFlow(world, section.key, thing, label, action ?? null, mood)));
+              : onAccessIntent && thing.accessControl && (label === "Agent access" || label === "Tool access")
+                ? onAccessIntent(thing.accessControl)
+                : start(fieldFlow(world, section.key, thing, label, action ?? null, mood)));
             return (
               <Fragment key={label}>
                 <div>
