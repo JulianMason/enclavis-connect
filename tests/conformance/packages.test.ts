@@ -503,14 +503,14 @@ describe("C2 Package and native projection foundation", () => {
     expect(createPiNativeSkillsLeaf({ ...installation, supported: false }, "/tmp/shared-home")).toBeUndefined();
   });
 
-  it("claims OpenCode 1.14.50's compatible global Agent Skills leaf", () => {
-    const installation = { agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: "/tmp/opencode/opencode.jsonc", supported: true };
+  it("claims OpenCode 1.18.20's compatible global Agent Skills leaf", () => {
+    const installation = { agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.18.20", configPath: "/tmp/opencode/opencode.jsonc", supported: true };
     const leaf = createOpenCodeNativeSkillsLeaf(installation, "/tmp/opencode");
     expect(leaf?.discoveryRoot).toBe("/tmp/opencode/.agents/skills");
     expect(leaf?.reload).toBe("new_process");
     expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/opencode/.agents/skills/skill-portable/SKILL.md");
-    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.14.49" }, "/tmp/opencode")).toBeUndefined();
-    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.14.51" }, "/tmp/opencode")).toBeUndefined();
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.18.19" }, "/tmp/opencode")).toBeUndefined();
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.18.21" }, "/tmp/opencode")).toBeUndefined();
   });
 
   it("projects a Pi Skill through the compatible shared Agent Skills root", async () => {
