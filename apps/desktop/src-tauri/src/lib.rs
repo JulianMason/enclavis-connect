@@ -573,7 +573,22 @@ fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_
     }
     if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.lifecycle") {
         let action = object.get("input").and_then(|input| input.get("action")).and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect lifecycle action".to_string())?;
-        connect_lifecycle(app, action.to_string())?;
+        if connect_lifecycle(app, action.to_string()).is_err() {
+            let status_body = serde_json::json!({ "schema": "connect.control.v1", "actionId": "product.status", "operation": "query", "input": {} }).to_string();
+            let running = control_post_request("/v1/control/action", &status_body)
+                .and_then(|request| control_request_within(&request, Duration::from_secs(2)))
+                .is_ok();
+            let terminal = if running { "ready" } else { "stopped" };
+            let reason = if action == "restart" { "restart_failed" } else if action == "start" { "start_failed" } else { "stop_failed" };
+            return Ok(serde_json::json!({
+                "schema": "LifecycleAcceptedV1",
+                "action": action,
+                "terminal": terminal,
+                "status": "failed",
+                "reason": reason,
+                "recovery": if running { "retry" } else { "start" }
+            }));
+        }
         let terminal = if action == "stop" { "stopped" } else if action == "start" || action == "restart" { "ready" } else { "settling" };
         return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": terminal }));
     }

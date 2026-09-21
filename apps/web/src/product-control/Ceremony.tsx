@@ -34,6 +34,10 @@ const words = (value: string): string => value.replaceAll("_", " ");
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
 const disposition = (result: unknown): ResultDisposition => {
   const value = record(result);
+  if (value?.schema === "LifecycleAcceptedV1" && value.status === "failed") {
+    const stopped = value.terminal === "stopped";
+    return { kind: "failure", message: stopped ? "Connect did not return. Start Connect to recover your existing setup." : "Connect is still running, but that lifecycle action did not complete. You can try again." };
+  }
   if (value?.schema === "LifecycleAcceptedV1" && ["settling", "stopped", "ready"].includes(String(value.terminal))) return { kind: "success" };
   if (value === undefined || typeof value.status !== "string") return { kind: "failure", message: "Connect returned a result the UI could not verify." };
   const status = value.status;
