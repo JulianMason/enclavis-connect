@@ -26,6 +26,8 @@ import { ICONS } from "./icons";
 import { Face } from "./Cluster";
 import { Authority } from "./Authority";
 import { ModelList } from "./ModelList";
+import { ProductionEntityUsage } from "./ProductionEntityUsage";
+import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { SkillCopies } from "./SkillCopies";
 import { Trail } from "./Trail";
 
@@ -166,12 +168,12 @@ export function ThingPanel({
   world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
-  onAgentAction, onAccessIntent, onWorkbench, onPackageAction,
+  onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onSelectModel, usageSnapshot,
 }: {
   world: World;
   section: { key: SectionKey; label: string };
   thing: Thing;
-  trail: { spot: Spot; ways: Reading[]; list: import("../data/types").Call[] };
+  trail?: { spot: Spot; ways: Reading[]; list: import("../data/types").Call[] };
   shadow: string;
   deep: string | null;
   setDeep: (key: string | null) => void;
@@ -200,6 +202,8 @@ export function ThingPanel({
   onAccessIntent?: (access: AccessControl) => void;
   onWorkbench?: (thing: Thing) => void;
   onPackageAction?: (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => void;
+  onSelectModel?: (thing: Thing) => void;
+  usageSnapshot?: UsageSnapshotV1;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
   /* An agent's page ends in a state and a button, and the two are worked out
@@ -283,6 +287,13 @@ export function ThingPanel({
           {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open Workbench</button> : null}
         </div>
       ) : null}
+      {section.key === "models" && thing.modelControl && onSelectModel ? (
+        <div className="thing-do">
+          <button className="say-do" type="button" disabled={thing.modelControl.selected} onClick={() => onSelectModel(thing)}>
+            {ICONS["models"]}<span>{thing.modelControl.selected ? "Starting model" : "Use for agents"}</span>
+          </button>
+        </div>
+      ) : null}
       <div className="scroll">
         <dl className="fields">
           {(thing.fields || []).map(([label, value, action]) => {
@@ -323,7 +334,7 @@ export function ThingPanel({
                     from every provider, which answered a question nobody
                     standing here had asked. */}
                 {shown && label === "Models"
-                  ? <div className="keys" key="kit"><ModelList world={world} from={thing.name} onModel={onModel} onOffer={onOffer} /></div>
+                  ? <div className="keys" key="kit"><ModelList world={world} from={thing.name} onModel={onModel} onOffer={onOffer} onSelectModel={onSelectModel} /></div>
                   : null}
 
                 {shown && label === "Actions"
@@ -389,13 +400,15 @@ export function ThingPanel({
               ? "A skill makes no calls of its own. Its work shows under the agent that used it."
               : "A package makes no calls of its own. Its work shows under the skills and connections it brought."}
           </p>
-        ) : (
+        ) : usageSnapshot ? (
+          <ProductionEntityUsage thing={thing} usage={usageSnapshot} />
+        ) : trail ? (
           <Trail
             key={`t:${thing.name}`} memo={`t:${section.key}:${thing.name}`}
             list={trail.list} ways={trail.ways} shadow={shadow}
             onOpen={() => onUsage(trail.spot)} onSpot={onUsage}
           />
-        )}
+        ) : null}
         {/* Nothing to remove where nothing arrived. An agent that is not on
             this Mac has no detaching to do, and a Detach button under it would
             be an offer to undo nothing. */}

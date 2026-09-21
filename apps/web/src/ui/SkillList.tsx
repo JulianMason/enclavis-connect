@@ -28,12 +28,14 @@ const DEED_CLASS: Record<string, string> = {
   "Update available": " now",
 };
 
-export function SkillList({ world, onSkill, onDeed, onAdd }: {
+export function SkillList({ world, onSkill, onDeed, onAdd, available }: {
   world: World;
   onSkill: (name: string) => void;
   onDeed: (thing: Thing) => void;
   /** Anything not on the page yet, chosen by name. */
   onAdd: (name: string) => void;
+  /** Production passes owner-projected rows only. Undefined retains the scenario catalogue. */
+  available?: readonly { readonly name: string; readonly said: string; readonly who: string; readonly letters?: string }[];
 }) {
   const [text, setText] = useState("");
   const rows = listOf(world, "skills");
@@ -44,7 +46,7 @@ export function SkillList({ world, onSkill, onDeed, onAdd }: {
 
   const saidOf = (t: Thing) => skillFacts(t.name)?.said ?? t.fields[0]?.[1] ?? "";
   const mine = rows.filter((r) => met(r.name, saidOf(r)));
-  const more = SKILLS.filter((s) => !held.has(s.name) && met(s.name, s.said));
+  const more = (available ?? SKILLS).filter((s) => !held.has(s.name) && met(s.name, s.said));
 
   return (
     <>

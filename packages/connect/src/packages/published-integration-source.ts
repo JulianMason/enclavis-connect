@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PackageConnectionRecipeContributionV1, PackageManifestV1, PublishedIntegrationRequestV1, PublishedIntegrationSourceV1 } from "../contracts/types.js";
 import { canonicalJson } from "../internal/canonical-json.js";
-import type { PackageSourceSearchResultV1, PackageSourceSearchV1 } from "./index.js";
+import type { PackageSourceSearchItemV1, PackageSourceSearchResultV1, PackageSourceSearchV1 } from "./index.js";
 
 const registryUrl = "https://integrations.sh/api.json";
 const maximumRegistryBytes = 4 * 1024 * 1024;
@@ -53,7 +53,16 @@ export const searchPublishedIntegrationSources = async (query: PackageSourceSear
   const matches = registry.data.filter((item) => needle.length === 0 || `${item.name} ${item.description} ${item.domain} ${item.slug}`.toLowerCase().includes(needle));
   const results = matches.slice(query.offset, query.offset + query.limit).map((item) => {
     const source = sourceFor(item); const unsupportedReason = item.kind === "cli" ? "cli_surface_not_reviewable" : source === undefined ? "missing_source_url" : undefined;
-    return { domain: item.domain, name: item.name, description: item.description, status: unsupportedReason === undefined ? authStatus(item) === "none" ? "ready" : "setup_required" : "unsupported", ...(unsupportedReason === undefined ? {} : { reason: unsupportedReason }), surfaces: [{ slug: item.slug, kind: item.kind, ...(source === undefined ? {} : { url: source }), authStatus: authStatus(item), digest: surfaceDigest(item), ...(unsupportedReason === undefined ? {} : { unsupportedReason }) }] };
+    const expectedDigest = surfaceDigest(item);
+    const status: PackageSourceSearchItemV1["status"] = unsupportedReason === undefined ? authStatus(item) === "none" ? "ready" : "setup_required" : "unsupported";
+    return {
+      id: item.id,
+      name: item.name,
+      description: item.description,
+      status,
+      ...(unsupportedReason === undefined ? { install: { source: { kind: "integrations_surface" as const, domain: item.domain, surfaceSlug: item.slug, expectedDigest }, label: item.name, license: "MIT" } } : { reason: unsupportedReason }),
+      attribution: { domain: item.domain, surfaceSlug: item.slug, surfaceKind: item.kind, registry: registryUrl, expectedDigest },
+    };
   });
   return { schema: "PackageSourceSearchResultV1", source: "integrations", results, total: matches.length, sourceRevision: `${registry.version}:${registry.generatedAt}` };
 };

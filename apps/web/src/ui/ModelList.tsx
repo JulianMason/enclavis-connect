@@ -14,7 +14,7 @@ import { Authority } from "./Authority";
 
    The order is the order they arrived, which keeps a provider's models
    together without a heading having to say so. */
-export function ModelList({ world, from, onModel, onOffer }: {
+export function ModelList({ world, from, onModel, onOffer, onSelectModel }: {
   world: World;
   /** One place's own set, when this list is standing inside that place. The
    *  models are flat and each row says where it came from, so a provider's
@@ -22,6 +22,7 @@ export function ModelList({ world, from, onModel, onOffer }: {
   from?: string;
   onModel: (name: string) => void;
   onOffer: (name: string, offer: string[] | "all" | null) => void;
+  onSelectModel?: (thing: Thing) => void;
 }) {
   /* Only one model at a time is being told who may use it. */
   const [who, setWho] = useState<string | null>(null);
@@ -46,11 +47,11 @@ export function ModelList({ world, from, onModel, onOffer }: {
   return (
     <ul className="kit flat">
       {rows.map((m) => (
-        <li key={m.name} className={`mdl${m.offer ? "" : " off"}`}>
+        <li key={m.id ?? m.name} className={`mdl${m.modelControl ? m.modelControl.selected ? "" : " off" : m.offer ? "" : " off"}`}>
           <button
             type="button"
             className="mdl-top go"
-            onClick={() => onModel(m.name)}
+            onClick={() => onModel(m.id ?? m.name)}
             onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}
           >
             <div className="row-face">
@@ -65,22 +66,23 @@ export function ModelList({ world, from, onModel, onOffer }: {
                   <span>{m.from}</span>
                   {m.cost ? <span>{m.cost}</span> : null}
                   <span className={ableOf(world, m) === "Available" ? "" : "warn"}>{ableOf(world, m)}</span>
-                  <button
+                  {m.modelControl ? <button className={`scope${m.modelControl.selected ? " open" : ""}`} disabled={m.modelControl.selected} onClick={(e) => { stop(e); onSelectModel?.(m); }}>{m.modelControl.selected ? "Starting model" : "Use for agents"}</button> : <button
                     className={`scope${who === m.name ? " open" : ""}`}
                     onClick={(e) => { stop(e); setWho(who === m.name ? null : m.name); }}
-                  >{offerWord(m.offer)}</button>
+                  >{offerWord(m.offer)}</button>}
                 </p>
               </div>
             </div>
             <span className="ctx">{m.context}</span>
             <button
-              className="sw" aria-pressed={!!m.offer}
-              aria-label={`Offer ${m.name} to agents`}
-              onClick={(e) => { stop(e); onOffer(m.name, m.offer ? null : "all"); }}
+              className="sw" aria-pressed={m.modelControl?.selected ?? !!m.offer}
+              aria-label={m.modelControl ? `Use ${m.name} for agents` : `Offer ${m.name} to agents`}
+              disabled={m.modelControl?.selected}
+              onClick={(e) => { stop(e); if (m.modelControl) onSelectModel?.(m); else onOffer(m.name, m.offer ? null : "all"); }}
             ></button>
           </button>
 
-          {who === m.name ? (
+          {!m.modelControl && who === m.name ? (
             <div className="whom">
               <button
                 className={`chip${m.offer === "all" ? " on" : ""}`}

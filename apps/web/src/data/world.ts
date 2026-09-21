@@ -40,7 +40,7 @@ export const homeCount = (world: World, key: SectionKey): number =>
 /** A name is enough to find a thing, whether the click came from a mark on
  *  the canvas or a row in the list. */
 export const findThing = (world: World, key: SectionKey, name: string): Thing | undefined =>
-  [...world[key].marks, ...(world[key].rows ?? [])].find((t) => t.name === name);
+  [...world[key].marks, ...(world[key].rows ?? [])].find((t) => (t.id ?? t.name) === name);
 
 export const isMark = (world: World, key: SectionKey, thing: Thing): boolean =>
   world[key].marks.includes(thing);

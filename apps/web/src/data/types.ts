@@ -73,6 +73,8 @@ export type Field = [label: string, value: string] | [label: string, value: stri
  *  the page behind the click are all this same object, which is why they
  *  never disagree. */
 export interface Thing {
+  /** Stable control identity when the rendered label is not unique. */
+  id?: string;
   name: string;
   state: string;
   meta: string;
@@ -91,12 +93,26 @@ export interface Thing {
   /** Opaque ProductControl identity for a real connection. It is never rendered
    *  as product copy, but lets its row ask the correct owner to act. */
   control?: { authorityId: "local" | "enclavis"; connectionId: string };
+  /** Exact owner address for a discovered model. */
+  modelControl?: {
+    authorityId: "local" | "enclavis";
+    connectionId: string;
+    connectionGeneration: number;
+    operationKey: string;
+    selected: boolean;
+  };
+  /** Stable selector for invocation-ledger usage on this detail page. */
+  usageControl?:
+    | { kind: "provider"; connectionIds: readonly string[] }
+    | { kind: "model"; connectionId: string; connectionGeneration: number; operationKey: string }
+    | { kind: "agent"; attachmentId: string }
+    | { kind: "connection"; connectionId: string };
   /** Opaque Package identity retained so management actions use the Packages
    * owner rather than the prototype flow state. */
   packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
-  agentControl?: { agentId: string; installed: boolean; attached: boolean; updateAvailable: boolean; supported: boolean; workbenchEligible: boolean };
+  agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; updateAvailable: boolean; supported: boolean; workbenchEligible: boolean };
   context?: string;
   /** What a model costs, in the provider's own terms. It is on the thing as
    *  well as in its fields, because the list shows it beside the name and a

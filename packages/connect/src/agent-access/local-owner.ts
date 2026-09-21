@@ -400,6 +400,7 @@ export const createLocalAgentAccess = ({
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
         displayName: adapter.displayName,
+        ...(row?.attachmentId === undefined ? {} : { attachmentId: row.attachmentId }),
         attachmentKind: "certified_agent",
         binaryVersion: installation?.binaryVersion,
         supported: installation?.supported,
@@ -439,6 +440,7 @@ export const createLocalAgentAccess = ({
     const externalSummary: AgentSummaryV1 = {
       agentId: externalMcpAgentId,
       displayName: externalMcpDisplayName,
+      ...(external?.attachmentId === undefined ? {} : { attachmentId: external.attachmentId }),
       attachmentKind: "external_mcp_client",
       binaryVersion: "MCP Streamable HTTP",
       supported: true,

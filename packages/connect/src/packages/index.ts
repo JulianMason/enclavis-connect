@@ -4,14 +4,28 @@ import type {
   PackagePlanV1,
   PackageResultV1,
   PackageConnectionRecipeContributionV1,
-  PackageRecipeRefV1,
   PackageRecipeIdentityV1,
   PackageSnapshotV1,
-  PublishedIntegrationRequestV1,
+  PackageSourceInputV1,
 } from "../contracts/types.js";
 
 export interface PackageSourceSearchV1 { readonly source: "executor" | "integrations"; readonly query: string; readonly limit: number; readonly offset: number }
-export type PackageSourceSearchResultV1 = Readonly<{ readonly schema: "PackageSourceSearchResultV1"; readonly source: PackageSourceSearchV1["source"]; readonly results: readonly Readonly<Record<string, unknown>>[]; readonly total: number; readonly sourceRevision: string }>;
+export interface PackageSourceSearchItemV1 {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly status: "ready" | "setup_required" | "unsupported";
+  readonly reason?: string;
+  /** Exact owner-approved installation input. The UI never reconstructs this
+   * from display metadata or a locator. */
+  readonly install?: {
+    readonly source: PackageSourceInputV1;
+    readonly label: string;
+    readonly license: string;
+  };
+  readonly attribution?: Readonly<Record<string, string>>;
+}
+export type PackageSourceSearchResultV1 = Readonly<{ readonly schema: "PackageSourceSearchResultV1"; readonly source: PackageSourceSearchV1["source"]; readonly results: readonly PackageSourceSearchItemV1[]; readonly total: number; readonly sourceRevision: string }>;
 
 /** The one public owner for immutable Package revisions and installation state. */
 export interface Packages {

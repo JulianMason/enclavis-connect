@@ -5,6 +5,16 @@ import { PACKS, packFacts } from "../data/packages";
 import type { Thing, World } from "../data/types";
 import { listOf } from "../data/world";
 import { Face } from "./Cluster";
+import type { PackageSourceInputV1 } from "../../../../packages/connect/src/contracts/types";
+
+export interface PackageCatalogueItem {
+  readonly id: string;
+  readonly name: string;
+  readonly description: string;
+  readonly status: "ready" | "setup_required" | "unsupported";
+  readonly reason?: string;
+  readonly install?: { readonly source: PackageSourceInputV1; readonly label: string; readonly license: string };
+}
 
 /* ==================== every package, sorted by what it wants ==============
 
@@ -26,12 +36,17 @@ const DEED_CLASS: Record<string, string> = {
 const waitWord = (t: Thing): string | null =>
   t.fields.find((x) => x[0] === "Waiting on")?.[1] ?? null;
 
-export function PackageList({ world, onPack, onDeed, onAdd, onLink, onFile }: {
+export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalogue, catalogueFailure, allowLocalSources = true, onLink, onFile }: {
   world: World;
   onPack: (name: string) => void;
   onDeed: (thing: Thing) => void;
   /** One from the catalogue, chosen by name. */
   onAdd: (name: string) => void;
+  onCatalogue?: (item: PackageCatalogueItem) => void;
+  /** Production passes the Packages owner query. Undefined retains scenario data. */
+  catalogue?: readonly PackageCatalogueItem[];
+  catalogueFailure?: string;
+  allowLocalSources?: boolean;
   onLink: () => void;
   onFile: () => void;
 }) {
@@ -47,7 +62,9 @@ export function PackageList({ world, onPack, onDeed, onAdd, onLink, onFile }: {
   const sore = mine.filter((r) => r.warn);
   const held_up = mine.filter((r) => !r.warn && waitWord(r));
   const fine = mine.filter((r) => !r.warn && !waitWord(r));
-  const more = PACKS.filter((p) => !held.has(p.name) && met(p.name, p.said));
+  const more = catalogue === undefined
+    ? PACKS.filter((p) => !held.has(p.name) && met(p.name, p.said)).map((item) => ({ id: item.name, name: item.name, description: item.said, status: "ready" as const, sub: `From ${item.who} · version ${item.version} · not on this Mac`, letters: item.letters, install: undefined }))
+    : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, letters: undefined, sub: item.status === "ready" ? "Owner-pinned · ready to review" : item.status === "setup_required" ? "Owner-pinned · setup required" : `Unavailable · ${item.reason?.replaceAll("_", " ") ?? "unsupported"}` }));
 
   const shelf = (title: string, list: Thing[]) => (list.length ? (
     <section className="shelf" key={title}>
@@ -97,10 +114,10 @@ export function PackageList({ world, onPack, onDeed, onAdd, onLink, onFile }: {
       </div>
       {/* Somebody sent a link is the commonest way a package arrives, and it
           is the one thing the catalogue cannot answer. */}
-      <div className="hunt-ways">
+      {allowLocalSources ? <div className="hunt-ways">
         <button type="button" className="get" onClick={onLink}>Add from a link</button>
         <button type="button" className="get" onClick={onFile}>Choose a file</button>
-      </div>
+      </div> : null}
       <div className="shelves agents">
         {shelf("Needs attention", sore)}
         {shelf("Waiting for a connection", held_up)}
@@ -112,24 +129,25 @@ export function PackageList({ world, onPack, onDeed, onAdd, onLink, onFile }: {
             </div>
             <ul className="rows wide open">
               {more.map((p) => (
-                <li key={p.name} className="go">
-                  <button type="button" className="row-face" onClick={() => onAdd(p.name)}>
-                    <Face item={{ icon: "packages", letters: p.letters }} />
+                <li key={p.id} className="go">
+                  <button type="button" className="row-face" disabled={p.status === "unsupported"} onClick={() => catalogue === undefined ? onAdd(p.name) : onCatalogue?.(p)}>
+                    <Face item={{ icon: "packages", ...(p.letters === undefined ? {} : { letters: p.letters }) }} />
                     <div className="row-say">
                       <h4>{p.name}</h4>
-                      <p>{p.said}</p>
-                      <p className="row-sub">From {p.who} · version {p.version} · not on this Mac</p>
+                      <p>{p.description}</p>
+                      <p className="row-sub">{p.sub}</p>
                     </div>
                   </button>
                   <div className="row-end">
-                    <button type="button" className="get" onClick={() => onAdd(p.name)}>Review it</button>
+                    <button type="button" className="get" disabled={p.status === "unsupported" || catalogue !== undefined && p.install === undefined} onClick={() => catalogue === undefined ? onAdd(p.name) : onCatalogue?.(p)}>Review it</button>
                   </div>
                 </li>
               ))}
             </ul>
           </section>
         ) : null}
-        {!mine.length && !more.length ? <p className="a-none">Nothing by that name.</p> : null}
+        {catalogueFailure ? <p className="a-none">{catalogueFailure}</p> : null}
+        {!mine.length && !more.length && !catalogueFailure ? <p className="a-none">Nothing by that name.</p> : null}
       </div>
     </>
   );

@@ -31,6 +31,7 @@ import { accountWorry, moodOf, signedOf, type AccountMood, type Who } from "../d
 import { AgentList } from "./AgentList";
 import { SkillList } from "./SkillList";
 import { PackageList } from "./PackageList";
+import type { PackageCatalogueItem } from "./PackageList";
 import { Attention } from "./Attention";
 import { Bell } from "./Bell";
 import { Browse } from "./Browse";
@@ -62,7 +63,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "providers", label: "Providers" },
   { key: "models", label: "Models" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, usageSnapshot, onSignInAction, onSignOutAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, usageSnapshot, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -77,6 +78,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountWho?: Who | null;
   accountSnapshot?: EnclavisAccountSnapshotV1;
   usageSnapshot?: UsageSnapshotV1;
+  packageSources?: readonly PackageCatalogueItem[];
+  packageSourceFailure?: string | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
   onProductIntent?: (intent: ProductIntent) => void;
@@ -119,7 +122,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     setOpen("connections");
   }, [open, detail]);
   const thing = detail && !loose ? findThing(world, section.key, detail) : null;
-  const trail = thing ? trailOf(section.key, thing, stage.usage) : null;
+  const trail = thing && !readOnly ? trailOf(section.key, thing, stage.usage) : undefined;
   useEffect(() => {
     setWorld(projectionWorld ?? worldFor(stage));
     setMood(moodOf(stage.signed, stage.account));
@@ -231,6 +234,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const packageAction = (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => {
     const control = thing.packageControl;
     if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source });
+  };
+  const selectModel = (thing: Thing) => {
+    const control = thing.modelControl;
+    if (readOnly && control) onProductIntent?.({ kind: "select_model", authorityId: control.authorityId, connectionId: control.connectionId, connectionGeneration: control.connectionGeneration, modelKey: control.operationKey, label: thing.name });
   };
   const addPlace = (o: Option) => {
     if (readOnly) { onProductIntent?.(modelIntent(o)); return; }
@@ -454,6 +461,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             if (productionAdd(key)) return;
           }
           if (key === "agents" && readOnly) { openList("agents"); return; }
+          if ((key === "skills" || key === "packages") && readOnly) { openList(key); return; }
           start(addFlow(key));
         }}
         onAttend={onAttend}
@@ -496,7 +504,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           <Diagnostics
             self={productionSelf ?? selfOf(stage, !!stage.limited)}
             trouble={troubleOf(stage)}
-            limited={!!stage.limited}
+            limited={readOnly ? !desktop : !!stage.limited}
             onExport={() => readOnly ? onDiagnosticsExport?.() : start(doctorFlow(stage.doctorFail))}
             onAct={recover}
           />
@@ -510,7 +518,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onSettings={openThing}
             start={start}
           />
-        ) : thing && trail && !sheet ? (
+        ) : thing && !sheet ? (
           <ThingPanel
             world={world} section={section} thing={thing} trail={trail} shadow={shadow}
             deep={deep} setDeep={setDeep} mood={stage.agent} skillMood={stage.skill} limited={!!stage.limited}
@@ -521,6 +529,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onUsage={openUsage} start={start} onConnectionIntent={connectionControl}
             onAgentAction={agentControl} onAccessIntent={accessIntent}
             onPackageAction={packageAction}
+            onSelectModel={selectModel}
+            usageSnapshot={usageSnapshot}
             onWorkbench={readOnly ? openWorkbench : undefined}
           />
         ) : (
@@ -572,7 +582,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   </button>
                 ))}
                 {}
-                {tab === "connections" ? null : (
+                {tab === "connections" || readOnly ? null : (
                   <button className="add quiet" onClick={() => start(addFlow(tab))}>{world[tab].add}</button>
                 )}
               </div>
@@ -597,6 +607,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   world={world}
                   onModel={(name) => openThing("models", name)}
                   onOffer={offerModel}
+                  onSelectModel={readOnly ? selectModel : undefined}
                 />
               )
             ) : section.key === "connections" ? (
@@ -625,6 +636,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               ) : tab === "skills" ? (
                 <SkillList
                   world={world}
+                  available={readOnly ? [] : undefined}
                   onSkill={(name) => openThing("skills", name)}
                   onDeed={(row) => {
                     if (readOnly && row.packageControl) {
@@ -640,6 +652,9 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               ) : tab === "packages" ? (
                 <PackageList
                   world={world}
+                  catalogue={readOnly ? packageSources ?? [] : undefined}
+                  catalogueFailure={readOnly ? packageSourceFailure ?? undefined : undefined}
+                  allowLocalSources={!readOnly}
                   onPack={(name) => openThing("packages", name)}
                   onDeed={(row) => {
                     if (readOnly && row.packageControl) {
@@ -654,6 +669,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                     else openThing("packages", row.name);
                   }}
                   onAdd={(name) => start(installPackageFlow(world, name))}
+                  onCatalogue={(item) => {
+                    if (!readOnly || item.install === undefined) return;
+                    onProductIntent?.({ kind: "package_install", label: item.install.label, license: item.install.license, source: item.install.source, desiredState: "enabled" });
+                  }}
                   onLink={() => start(packLinkFlow(world))}
                   onFile={() => start(packFileFlow(world))}
                 />
@@ -700,7 +719,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           {flow ? (
             <FlowPanel flow={flow} onSet={setFlow} onOut={outFlow} onShut={() => setFlow(null)} onQuit={quitFlow} onEnd={endFlow}
             onGo={(key) => start(addFlow(key as SectionKey))} shadow={shadow} />
-          ) : thing && trail ? (
+          ) : thing ? (
             <ThingPanel
               world={world} section={section} thing={thing} trail={trail} shadow={shadow}
               deep={deep} setDeep={setDeep} mood={stage.agent} skillMood={stage.skill} limited={!!stage.limited}
@@ -712,6 +731,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               start={start} onConnectionIntent={connectionControl}
               onAgentAction={agentControl} onAccessIntent={accessIntent}
               onPackageAction={packageAction}
+              onSelectModel={selectModel}
+              usageSnapshot={usageSnapshot}
               onWorkbench={readOnly ? openWorkbench : undefined}
             />
           ) : null}

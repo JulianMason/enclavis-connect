@@ -1,4 +1,4 @@
-import type { ControlStatusV1, EnclavisAccountSnapshotV1, ModelEligibilityProjectionV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
@@ -60,12 +60,6 @@ const selfFromStatus = (status: ControlStatusV1): Self => {
     lastError: null,
     support: diagnostics.supportId,
   };
-};
-const eligibilityText = (eligibility: ModelEligibilityProjectionV1 | undefined): string => {
-  if (eligibility === undefined) return "Unavailable · not projected (canonical owner)";
-  if (eligibility.status === "eligible") return "Eligible";
-  if (eligibility.status === "limited") return `${eligibility.reason.replaceAll("_", " ")} until ${eligibility.until}`;
-  return "Unavailable · malformed eligibility (canonical connection row)";
 };
 const modelState = (model: ControlStatusV1["product"]["connections"]["models"][number]): string => {
   const health = model.detail?.health;
@@ -156,42 +150,30 @@ const accountMood = (state: ControlStatusV1["product"]["enclavisAccount"]["state
   }
 };
 
-const connectedModel = (model: ControlStatusV1["product"]["connections"]["models"][number]): Thing => ({
-  name: model.modelKey ?? model.label,
-  state: modelState(model),
-  meta: model.provider,
-  from: model.provider,
-  authority: model.authorityId === "enclavis" ? "Enclavis" : undefined,
-  control: { authorityId: model.authorityId, connectionId: model.connectionId },
-  fields: fields(
-    ["Provider", model.provider],
-    ["Connection", model.label],
-    ["Credential", credentialText(model.detail?.credentialMethod)],
-    ["Authorization", model.reauthorizable ? "Reauthorizable in place" : "Not reauthorizable in place"],
-    ["Endpoint", model.detail?.endpoint ?? "Unavailable · not projected (canonical owner)"],
-    ["Status", modelState(model)],
-    ["Health", healthText(model.detail?.health)],
-    ["Lifecycle", healthText(model.detail?.lifecycleState)],
-    ["Generation", String(model.generation)],
-    ["Revision", model.detail === undefined ? "Unavailable · not projected (canonical owner)" : String(model.detail.revision)],
-    ["Account", factText(model.detail?.identity.account)],
-    ["Workspace", factText(model.detail?.identity.workspace)],
-    ["Profile", factText(model.detail?.identity.profile)],
-    ["Last checked", factText(model.detail?.identity.lastChecked)],
-    ["Scopes", factText(model.detail?.identity.scopes)],
-    ["Eligibility", eligibilityText(model.detail?.eligibility)],
-    ["Models", model.detail === undefined ? "Unavailable · not projected (canonical owner)" : model.detail.models.length === 0 ? "None discovered" : model.detail.models.map((item) => item.label === item.operationKey ? item.operationKey : `${item.label} (${item.operationKey})`).join(", ")],
-  ),
-});
-
-const catalogueModel = (model: ResourceSummaryV1): Thing => ({
+const catalogueModel = (model: ResourceSummaryV1, connection: ControlStatusV1["product"]["connections"]["models"][number] | undefined): Thing => ({
+  id: `${model.address.authorityId}:${model.address.connectionId}:${model.address.connectionGeneration}:${model.address.operationKey}`,
   name: model.label,
-  state: "Available",
-  meta: model.sourceLabel ?? "Catalogue",
-  from: model.sourceLabel,
+  state: connection === undefined ? "Unavailable" : modelState(connection),
+  meta: connection?.provider ?? model.sourceLabel ?? "Catalogue",
+  from: connection?.provider ?? model.sourceLabel,
+  authority: model.address.authorityId === "enclavis" ? "Enclavis" : undefined,
+  offer: connection?.modelKey === model.address.operationKey ? "all" : null,
+  modelControl: {
+    authorityId: model.address.authorityId,
+    connectionId: model.address.connectionId,
+    connectionGeneration: model.address.connectionGeneration,
+    operationKey: model.address.operationKey,
+    selected: connection?.modelKey === model.address.operationKey,
+  },
+  usageControl: { kind: "model", connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey },
   fields: fields(
-    ["Catalogue", model.sourceLabel ?? "Available"],
+    ["Provider", connection?.provider ?? model.sourceLabel ?? "Unavailable"],
+    ["Connection", connection?.label ?? model.address.connectionId],
     ["Description", model.description],
+    ["Status", connection === undefined ? "Connection unavailable" : modelState(connection)],
+    ["Starting model", connection?.modelKey === model.address.operationKey ? "Yes" : "No"],
+    ["Generation", String(model.address.connectionGeneration)],
+    ["Model ID", model.address.operationKey],
   ),
 });
 
@@ -201,6 +183,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
   meta: source.protocol,
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
   control: { authorityId: source.authorityId, connectionId: source.connectionId },
+  usageControl: { kind: "connection", connectionId: source.connectionId },
   what: source.label,
   accessControl: access && access.kind === "connection" ? access : undefined,
   ...(source.detail?.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval") ? { acts: [{ name: source.label, acts: source.detail.operations.map((operation) => ({ name: operation.label, rule: operation.sourceMinimum === "allow" ? "Runs" as const : "Asks you first" as const })) }] } : {}),
@@ -239,7 +222,8 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     fresh: item.updateAvailable,
     drift: item.needsRepair,
     idle: !item.attached,
-    agentControl: { agentId: item.agentId, installed: item.installed, attached: item.attached, updateAvailable: item.updateAvailable === true, supported: item.supported !== false, workbenchEligible },
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, updateAvailable: item.updateAvailable === true, supported: item.supported !== false, workbenchEligible },
+    ...(item.attachmentId === undefined ? {} : { usageControl: { kind: "agent" as const, attachmentId: item.attachmentId } }),
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
       ["Installed", item.installed ? "Yes" : "No"],
@@ -355,23 +339,37 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
   const models = [...product.connections.models, ...product.enclavisConnections.models];
   const tools = [...product.connections.toolSources, ...product.enclavisConnections.toolSources];
   const connectionStatus = new Map([["local", product.connections.status], ["enclavis", product.enclavisConnections.status]] as const);
-  const providers = new Map<string, Thing>();
+  const providers = new Map<string, { thing: Thing; connectionIds: Set<string>; modelCount: number }>();
   for (const model of models) {
     const providerKey = `${model.authorityId}:${model.provider}`;
     const current = providers.get(providerKey);
-    providers.set(providerKey, current ?? {
-      name: model.provider,
-      state: stateFor(connectionStatus.get(model.authorityId) ?? "empty"),
-      meta: model.authorityId === "enclavis" ? "Enclavis" : "Local Connect",
-      authority: model.authorityId === "enclavis" ? "Enclavis" : undefined,
-      fields: fields(["Models", "Available through this connection"]),
-    });
-    world.models.rows!.push(connectedModel(model));
+    const entry = current ?? {
+      thing: {
+        name: model.provider,
+        state: stateFor(connectionStatus.get(model.authorityId) ?? "empty"),
+        meta: model.authorityId === "enclavis" ? "Enclavis" : "Local Connect",
+        authority: model.authorityId === "enclavis" ? "Enclavis" : undefined,
+        fields: fields(["Models", "Reading catalogue"]),
+      },
+      connectionIds: new Set<string>(),
+      modelCount: 0,
+    };
+    entry.connectionIds.add(model.connectionId);
+    providers.set(providerKey, entry);
   }
   for (const model of product.catalogue.models) {
-    if (!world.models.rows!.some((row) => row.name === model.label)) world.models.rows!.push(catalogueModel(model));
+    const connection = models.find((candidate) => candidate.authorityId === model.address.authorityId && candidate.connectionId === model.address.connectionId && candidate.generation === model.address.connectionGeneration);
+    world.models.rows!.push(catalogueModel(model, connection));
+    if (connection !== undefined) {
+      const provider = providers.get(`${connection.authorityId}:${connection.provider}`);
+      if (provider !== undefined) provider.modelCount += 1;
+    }
   }
-  world.models.marks = [...providers.values()];
+  world.models.marks = [...providers.values()].map(({ thing, connectionIds, modelCount }) => ({
+    ...thing,
+    usageControl: { kind: "provider" as const, connectionIds: [...connectionIds] },
+    fields: fields(["Models", `${modelCount} discovered`], ["Connections", String(connectionIds.size)]),
+  }));
   const attachedAgents = product.agentAccess.agents.filter((item) => item.attached);
   const accessByAgent = new Map(attachedAgents.flatMap((item) => { const access = accessForAgent(item, tools, product.toolkits.toolkits); return access === undefined ? [] : [[item.agentId, access] as const]; }));
   const accessByConnection = new Map(tools.map((source) => {

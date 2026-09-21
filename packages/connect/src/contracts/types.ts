@@ -625,6 +625,8 @@ export type CatalogueSnapshotV1 = EmptyCatalogueSnapshotV1 | AvailableCatalogueS
 export interface AgentSummaryV1 {
   readonly agentId: string;
   readonly displayName: string;
+  /** Stable identity used by invocation-ledger usage rows while attached. */
+  readonly attachmentId?: string;
   /** Certified native agents and the one governed configurable MCP client are a closed union. */
   readonly attachmentKind?: "certified_agent" | "external_mcp_client";
   /** Version and adapter certification observed by the daemon's public discovery owner. */
