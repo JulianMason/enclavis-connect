@@ -20,7 +20,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     if (!control) return { kind: "agent_action", command: "attach", agentId: "", label: thing.name, unavailableReason: "Connect did not report an owner identity for this agent." };
     if (!control.supported) return { kind: "agent_action", command: "attach", agentId: control.agentId, label: thing.name, unavailableReason: "This detected agent is not supported by the current Connect owner." };
     const requestedCommand = requested ?? (control.updateAvailable ? "update" : control.attached ? "detach" : "attach");
-    const command = requestedCommand === "attach" && !control.attached && control.modelCapable && world.models.marks.some((model) => model.modelControl?.selected) && (!control.toolsCapable || world.connections.marks.length === 0)
+    const command = requestedCommand === "attach" && !control.attached && control.modelCapable && (world.models.rows ?? []).some((model) => model.modelControl?.selected === true) && (!control.toolsCapable || world.connections.marks.length === 0)
       ? "attach_model"
       : requestedCommand;
     return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: "Connect can only attach an agent after its owner reports it installed." } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name };
