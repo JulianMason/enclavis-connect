@@ -91,6 +91,9 @@ export interface Thing {
   /** Opaque ProductControl identity for a real connection. It is never rendered
    *  as product copy, but lets its row ask the correct owner to act. */
   control?: { authorityId: "local" | "enclavis"; connectionId: string };
+  /** Opaque Package identity retained so management actions use the Packages
+   * owner rather than the prototype flow state. */
+  packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
   agentControl?: { agentId: string; installed: boolean; attached: boolean; updateAvailable: boolean; supported: boolean; workbenchEligible: boolean };

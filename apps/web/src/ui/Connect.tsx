@@ -224,6 +224,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const { productionAdd, modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench } =
     useProductionIntents({ world, readOnly, desktop, onProductIntent });
+  const packageAction = (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => {
+    const control = thing.packageControl;
+    if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source });
+  };
   const addPlace = (o: Option) => {
     if (readOnly) { onProductIntent?.(modelIntent(o)); return; }
     setMenu(false);
@@ -512,6 +516,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={(name, area, act, rule) => { const target = findThing(world, "connections", name); if (readOnly && target?.accessControl) accessIntent?.(target.accessControl); else setRule(name, area, act, rule); }}
             onUsage={openUsage} start={start} onConnectionIntent={connectionControl}
             onAgentAction={agentControl} onAccessIntent={accessIntent}
+            onPackageAction={packageAction}
             onWorkbench={readOnly ? openWorkbench : undefined}
           />
         ) : (
@@ -618,6 +623,11 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   world={world}
                   onSkill={(name) => openThing("skills", name)}
                   onDeed={(row) => {
+                    if (readOnly && row.packageControl) {
+                      const command = row.state === "Update available" ? "update" : row.state === "Needs attention" ? "recover" : row.state === "Off" ? "enable" : "disable";
+                      packageAction(row, command);
+                      return;
+                    }
                     const deed = skillDeed(world, row, stage.skill, (t) => enableNamedFlow(world, t.name, stage.skill));
                     if (deed) start(deed.flow());
                   }}
@@ -628,6 +638,11 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   world={world}
                   onPack={(name) => openThing("packages", name)}
                   onDeed={(row) => {
+                    if (readOnly && row.packageControl) {
+                      const command = row.state === "Update available" ? "update" : row.state === "Needs attention" ? "recover" : row.state === "Disabled" ? "enable" : "disable";
+                      packageAction(row, command);
+                      return;
+                    }
                     const deed = packDeed(row);
                     if (!deed) return;
                     if (deed.kind === "recover") start(packRecoverFlow(world, row));
@@ -692,6 +707,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               onUsage={(goes) => fromSheet(() => openUsage(goes))}
               start={start} onConnectionIntent={connectionControl}
               onAgentAction={agentControl} onAccessIntent={accessIntent}
+              onPackageAction={packageAction}
               onWorkbench={readOnly ? openWorkbench : undefined}
             />
           ) : null}

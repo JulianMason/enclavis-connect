@@ -218,12 +218,50 @@ const packageRow = (item: ControlStatusV1["product"]["packages"]["packages"][num
   name: item.label,
   state: item.lifecycleState === "enabled" ? "Ready" : item.lifecycleState.replaceAll("_", " "),
   meta: `Revision ${item.revision}`,
+  on: item.desiredState === "enabled",
+  idle: item.desiredState === "disabled",
+  warn: item.lifecycleState === "recovery_required" || item.lifecycleState === "failed" || item.lifecycleState === "updating",
+  packageControl: { packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label },
   fields: fields(
     ["Package id", item.packageId],
     ["Revision", String(item.revision)],
+    ...(item.publisher ? [["Publisher", item.publisher] as Field] : []),
+    ...(item.source ? [["Source", item.source.locator] as Field] : []),
+    ...(item.license ? [["Licence", item.license] as Field] : []),
+    ...(item.sourceDigest ? [["Source digest", item.sourceDigest] as Field] : []),
+    ...(item.contributions ? [["Contributions", item.contributions.map((entry) => entry.label).join(", ")] as Field] : []),
+    ...(item.requiredConnections ? [["Required connections", item.requiredConnections.map((entry) => `${entry.label} · ${entry.selectionState === "selected" ? entry.selectedConnectionId ?? "selected" : "waiting"}`).join(", ")] as Field] : []),
+    ...(item.unsupported ? [["Unsupported", item.unsupported.map((entry) => `${entry.kind}: ${entry.id}`).join(", ")] as Field] : []),
     ["Desired state", item.desiredState],
     ["Lifecycle", item.lifecycleState.replaceAll("_", " ")],
+    ...(item.lifecycle ? [["Generation", String(item.lifecycle.generation)] as Field, ["Recovery", item.lifecycle.recovery] as Field, ["Update", item.lifecycle.update] as Field] : []),
   ),
+});
+
+const packageSkillRows = (item: ControlStatusV1["product"]["packages"]["packages"][number]): Thing[] => (item.contributions ?? []).filter((entry) => entry.kind === "skill").map((entry) => {
+  const waiting = (item.requiredConnections ?? []).some((requirement) => requirement.selectionState === "waiting");
+  const state = item.desiredState === "disabled" ? "Off" : waiting ? "Waiting on a connection" : item.lifecycleState === "recovery_required" || item.lifecycleState === "failed" ? "Needs attention" : "Enabled";
+  return {
+    name: entry.label,
+    state,
+    meta: `${item.publisher ?? "Package"} · revision ${item.revision}`,
+    idle: state === "Off",
+    warn: state === "Waiting on a connection" || state === "Needs attention",
+    on: item.desiredState === "enabled",
+    who: item.publisher ?? "From package",
+    needs: (item.requiredConnections ?? []).map((requirement) => requirement.label),
+    packageControl: { packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label },
+    fields: fields(
+      ["What it does", entry.description ?? entry.label],
+      ["Package", item.label],
+      ["Revision", String(item.revision)],
+      ...(item.source ? [["Source", item.source.locator] as Field] : []),
+      ...(item.license ? [["Licence", item.license] as Field] : []),
+      ["Required connections", (item.requiredConnections ?? []).map((requirement) => requirement.label).join(", ") || "None"],
+      ["Files", `${entry.files.length} managed file(s)`],
+      ["Agent access", "Managed by the Package owner"],
+    ),
+  };
 });
 
 const attention = (status: ControlStatusV1): Attend[] => {
@@ -304,6 +342,7 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
   const workbenchAgents = product.workbench.status === "ready" ? new Set(product.workbench.compatibleAgentIds) : new Set<string>();
   world.agents.marks = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId)));
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
+  world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap(packageSkillRows);
 
   const attend = attention(status);
   const health = product.daemon.status === "healthy" ? "Ready" : "Needs attention";

@@ -5,7 +5,7 @@ import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { join, resolve } from "node:path";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
+import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageRequirementSummaryV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import type { Packages } from "./index.js";
@@ -46,6 +46,24 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
   const trust = findPackageInstallationTrust(database, installation.installationId);
   return trust !== undefined && hasBoundExecutableToolConnection(database, { packageId: installation.packageId, packageRevision: installation.revision, trustGrantDigest: trust.grant.grantDigest });
 };
+const sourcePublisher = (source: PackageManifestV1["source"]): string | undefined => {
+  const candidate = source.kind === "generated_descriptor" ? source.descriptor.source_repository : source.kind === "integrations_surface" ? source.domain : undefined;
+  if (candidate === undefined) return undefined;
+  try { return new URL(candidate).host || candidate; } catch { return candidate; }
+};
+const sourceSummary = (source: PackageManifestV1["source"]): PackageSourceSummaryV1 => ({
+  kind: source.kind,
+  locator: source.locator,
+  ...(sourcePublisher(source) === undefined ? {} : { publisher: sourcePublisher(source) }),
+  scope: source.kind === "local_directory" ? "local" : source.kind === "generated_descriptor" ? "generated" : source.kind === "external_descriptor" ? "external" : "published",
+});
+const contributionSummary = (contribution: PackageManifestV1["contributions"][number]): PackageContributionSummaryV1 => {
+  if (contribution.kind === "skill") return { kind: contribution.kind, contributionId: contribution.contributionId, label: contribution.name, description: contribution.description, files: contribution.files };
+  if (contribution.kind === "connection_recipe") return { kind: contribution.kind, contributionId: contribution.contributionId, label: contribution.label, files: [], protocol: contribution.protocol, source: contribution.source };
+  if (contribution.kind === "engine_extension") return { kind: contribution.kind, contributionId: contribution.contributionId, label: contribution.contributionId, files: contribution.files, agentId: contribution.agentId, agentVersion: contribution.agentVersion };
+  return { kind: contribution.kind, contributionId: contribution.contributionId, label: contribution.integrationId, files: contribution.admittedFiles, source: contribution.entryPoint };
+};
+const requirementSummary = (manifest: PackageManifestV1): readonly PackageRequirementSummaryV1[] => manifest.contributions.filter((entry): entry is PackageConnectionRecipeContributionV1 => entry.kind === "connection_recipe").map((entry) => ({ label: entry.label, protocol: entry.protocol, source: entry.source, selectionState: "waiting" }));
 const resolveSource = async (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): Promise<ResolvedPackageSourceV1> => {
   if (source.kind === "generated_descriptor") return { manifest: normalizePackageSourceCandidate(resolvePackageSourceCandidate(source.capabilityId)) };
   if (source.kind === "integrations_surface") return { manifest: await normalizePublishedIntegrationSource(source) };
@@ -73,7 +91,30 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
       const revision = findPackageRevision(options.database, row.packageId, row.revision);
       const recipeRefs = row.lifecycleState === "enabled" ? revision?.manifest.contributions.filter((contribution): contribution is PackageConnectionRecipeContributionV1 => contribution.kind === "connection_recipe").map((contribution): PackageRecipeRefV1 => ({ packageId: row.packageId, revision: row.revision, contributionId: contribution.contributionId, label: contribution.label, protocol: contribution.protocol })) : undefined;
-      const summary: PackageSummaryV1 = { packageId: row.packageId, revision: row.revision, label: revision?.manifest.label ?? row.packageId, rootSha256: revision?.rootSha256 ?? "0".repeat(64), desiredState: row.desiredState, lifecycleState: row.lifecycleState };
+      const manifest = revision?.manifest;
+      const summary: PackageSummaryV1 = {
+        packageId: row.packageId,
+        revision: row.revision,
+        label: manifest?.label ?? row.packageId,
+        rootSha256: revision?.rootSha256 ?? "0".repeat(64),
+        desiredState: row.desiredState,
+        lifecycleState: row.lifecycleState,
+        ...(manifest === undefined ? {} : {
+          source: sourceSummary(manifest.source),
+          ...(sourcePublisher(manifest.source) === undefined ? {} : { publisher: sourcePublisher(manifest.source) }),
+          license: manifest.license,
+          ...(manifest.sourceDigest === undefined ? {} : { sourceDigest: manifest.sourceDigest }),
+          ...(manifest.contributions.length === 0 ? {} : { contributions: manifest.contributions.map(contributionSummary) }),
+          ...(requirementSummary(manifest).length === 0 ? {} : { requiredConnections: requirementSummary(manifest) }),
+          ...(manifest.unsupported === undefined || manifest.unsupported.length === 0 ? {} : { unsupported: manifest.unsupported }),
+        }),
+        lifecycle: {
+          generation: row.generation,
+          ...(row.currentRevision === undefined ? {} : { currentRevision: row.currentRevision }),
+          recovery: row.lifecycleState === "recovery_required" ? "required" : "none",
+          update: row.lifecycleState === "updating" ? "in_progress" : "none",
+        },
+      };
       return recipeRefs === undefined || recipeRefs.length === 0 ? summary : { ...summary, recipeRefs };
     }),
   });

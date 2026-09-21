@@ -166,7 +166,7 @@ export function ThingPanel({
   world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
-  onAgentAction, onAccessIntent, onWorkbench,
+  onAgentAction, onAccessIntent, onWorkbench, onPackageAction,
 }: {
   world: World;
   section: { key: SectionKey; label: string };
@@ -199,6 +199,7 @@ export function ThingPanel({
   onAgentAction?: (thing: Thing, command?: "attach" | "detach" | "update") => void;
   onAccessIntent?: (access: AccessControl) => void;
   onWorkbench?: (thing: Thing) => void;
+  onPackageAction?: (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => void;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
   /* An agent's page ends in a state and a button, and the two are worked out
@@ -256,8 +257,13 @@ export function ThingPanel({
         <p className="thing-why">{whyOf(thing)}</p>
       ) : null}
       {deed ? (
-        <div className="thing-do">
-          <button className="say-do" onClick={() => start(deed.run())}>
+      <div className="thing-do">
+          <button className="say-do" onClick={() => {
+            if (thing.packageControl && onPackageAction && section.key === "skills") {
+              const command = thing.state === "Update available" ? "update" : thing.state === "Needs attention" ? "recover" : thing.state === "Off" ? "enable" : "disable";
+              onPackageAction(thing, command);
+            } else start(deed.run());
+          }}>
             {ICONS["agents"]}<span>{deed.word}</span>
           </button>
         </div>
@@ -424,12 +430,12 @@ export function ThingPanel({
                 removal is a different sentence from a skill's, so it is not
                 served by the generic word. */}
             {section.key === "packages" ? (
-              <button className="quiet" onClick={() => start(packEnableFlow(world, thing))}>
+              <button className="quiet" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, thing.on === false ? "enable" : "disable") : start(packEnableFlow(world, thing))}>
                 {thing.on === false ? `Enable ${thing.name}` : `Disable ${thing.name}`}
               </button>
             ) : null}
             {section.key === "packages" ? (
-              <button className="danger" onClick={() => start(packRemoveFlow(world, thing))}>
+              <button className="danger" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, "uninstall") : start(packRemoveFlow(world, thing))}>
                 Remove {thing.name}
               </button>
             ) : null}

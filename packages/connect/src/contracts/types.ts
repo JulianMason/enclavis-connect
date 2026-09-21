@@ -247,6 +247,40 @@ export interface PackageUnsupportedDeclarationV1 {
   readonly kind: "hook" | "daemon" | "ui" | "extension" | "unknown_file" | "install_script";
   readonly id: string;
 }
+/** Public, redacted package source identity. The owner may retain absolute
+ * source roots internally, but the ProductControl projection carries only the
+ * locator and attribution a user needs to inspect a revision. */
+export interface PackageSourceSummaryV1 {
+  readonly kind: PackageSourceV1["kind"];
+  readonly locator: string;
+  readonly publisher?: string;
+  readonly scope?: "local" | "published" | "generated" | "external";
+}
+export interface PackageContributionSummaryV1 {
+  readonly kind: PackageContributionKindV1;
+  readonly contributionId: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly files: readonly PackageFileV1[];
+  readonly agentId?: string;
+  readonly agentVersion?: string;
+  readonly protocol?: ToolProtocolV1;
+  readonly source?: string;
+}
+export interface PackageRequirementSummaryV1 {
+  readonly label: string;
+  readonly protocol: ToolProtocolV1;
+  readonly source: string;
+  /** Package-owned state never contains credentials or an account mirror. */
+  readonly selectedConnectionId?: string;
+  readonly selectionState: "selected" | "waiting";
+}
+export interface PackageLifecycleSummaryV1 {
+  readonly generation: number;
+  readonly currentRevision?: number;
+  readonly recovery: "none" | "required";
+  readonly update: "none" | "available" | "in_progress";
+}
 export interface PackageSummaryV1 {
   readonly packageId: string;
   readonly revision: number;
@@ -255,6 +289,14 @@ export interface PackageSummaryV1 {
   readonly desiredState: PackageDesiredStateV1;
   readonly lifecycleState: "staged" | "applying" | "enabled" | "disabled" | "updating" | "recovery_required" | "failed" | "uninstalled";
   readonly recipeRefs?: readonly PackageRecipeRefV1[];
+  readonly source?: PackageSourceSummaryV1;
+  readonly publisher?: string;
+  readonly license?: string;
+  readonly sourceDigest?: string;
+  readonly unsupported?: readonly PackageUnsupportedDeclarationV1[];
+  readonly contributions?: readonly PackageContributionSummaryV1[];
+  readonly requiredConnections?: readonly PackageRequirementSummaryV1[];
+  readonly lifecycle?: PackageLifecycleSummaryV1;
 }
 export interface PackageSnapshotV1 {
   readonly schema: "PackageSnapshotV1";
