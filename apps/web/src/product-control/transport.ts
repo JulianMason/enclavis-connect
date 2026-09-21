@@ -130,6 +130,7 @@ const browserTransport = (): ControlTransport => {
     kind: "browser",
     status: () => call<ProductStatus>({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }),
     action: call,
+    prepareSkillImport: async () => { throw new ControlTransportFailure("unsupported_host", "Importing a Skill folder needs Connect Desktop."); },
     openAuthorization: async (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
       return opened !== null;
@@ -156,6 +157,19 @@ const tauriTransport = (): ControlTransport => {
     kind: "tauri",
     status: () => call<ProductStatus>({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }),
     action: call,
+    prepareSkillImport: async () => {
+      let timer: number | undefined;
+      try {
+        return await Promise.race([
+          invoke("connect_skill_import"),
+          new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new ControlTransportFailure("timeout", "Connect took too long to inspect that Skill folder.")), LONG_REQUEST_TIMEOUT_MS); }),
+        ]);
+      } catch (error) {
+        if (error instanceof ControlTransportFailure) throw error;
+        const message = typeof error === "string" && error.length > 0 ? error : "Connect could not inspect that Skill folder.";
+        throw new ControlTransportFailure("skill_import_failed", message);
+      } finally { if (timer !== undefined) window.clearTimeout(timer); }
+    },
     openAuthorization: async (url) => { await invoke("connect_open_authorization", { url }); return true; },
   };
 };

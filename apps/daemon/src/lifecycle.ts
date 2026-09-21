@@ -553,6 +553,10 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   else if (command === "perform-scheduled") await performScheduledLifecycleAction(args[2] ?? "");
   else if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
   else if (command === "start") { ensureOwnedDataDirectory(); await withLifecycleLock(start); }
+  else if (command === "restart") {
+    ensureOwnedDataDirectory();
+    await withLifecycleLock(async () => { await stop(true); await start(); });
+  }
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
   else if (command === "uninstall") {
@@ -567,6 +571,6 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
     const ownedEntries = entries.filter((entry) => isConnectOwnedDataEntry(entry, data));
     const foreignEntries = entries.filter((entry) => !isConnectOwnedDataEntry(entry, data));
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: data, connect_database_identity: existsSync(database) && isConnectDatabase(database), remaining_entries: { owned_count: ownedEntries.length, foreign_count: foreignEntries.length, classification: foreignEntries.length > 0 ? ownedEntries.length > 0 ? "mixed" : "foreign" : ownedEntries.length > 0 ? "owned" : "empty" } })}\n`);
-  } else throw new Error("usage: connectd lifecycle open | install | start | stop | uninstall --preserve|--remove | status");
+  } else throw new Error("usage: connectd lifecycle open | install | start | restart | stop | uninstall --preserve|--remove | status");
   return true;
 };

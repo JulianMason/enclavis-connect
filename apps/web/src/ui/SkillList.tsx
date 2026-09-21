@@ -28,12 +28,14 @@ const DEED_CLASS: Record<string, string> = {
   "Update available": " now",
 };
 
-export function SkillList({ world, onSkill, onDeed, onAdd, available }: {
+export function SkillList({ world, onSkill, onDeed, onAdd, onImport, available }: {
   world: World;
   onSkill: (name: string) => void;
   onDeed: (thing: Thing) => void;
   /** Anything not on the page yet, chosen by name. */
   onAdd: (name: string) => void;
+  /** Production imports one local Skill through the Desktop native picker. */
+  onImport?: () => void;
   /** Production passes owner-projected rows only. Undefined retains the scenario catalogue. */
   available?: readonly { readonly name: string; readonly said: string; readonly who: string; readonly letters?: string }[];
 }) {
@@ -56,6 +58,7 @@ export function SkillList({ world, onSkill, onDeed, onAdd, available }: {
           placeholder="Search skills" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
+        {onImport ? <button type="button" className="add quiet" onClick={onImport}>Import from this Mac</button> : null}
       </div>
       <div className="shelves agents">
         {mine.length ? (

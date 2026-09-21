@@ -22,6 +22,7 @@ export type ProductIntent =
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
   | { readonly kind: "workbench_update"; readonly operation?: "install" | "update" | "repair"; readonly targetVersion?: string; readonly unavailableReason?: string }
+  | { readonly kind: "skill_import"; readonly unavailableReason?: string }
   | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
   | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
   | { readonly kind: "package_action"; readonly command: "install" | "update" | "enable" | "disable" | "recover" | "uninstall"; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string };
@@ -33,7 +34,7 @@ const words = (value: string): string => value.replaceAll("_", " ");
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
 const disposition = (result: unknown): ResultDisposition => {
   const value = record(result);
-  if (value?.schema === "LifecycleAcceptedV1" && value.terminal === "settling") return { kind: "success" };
+  if (value?.schema === "LifecycleAcceptedV1" && ["settling", "stopped", "ready"].includes(String(value.terminal))) return { kind: "success" };
   if (value === undefined || typeof value.status !== "string") return { kind: "failure", message: "Connect returned a result the UI could not verify." };
   const status = value.status;
   if (["applied", "acquired", "updated", "detached", "settled", "opened", "completed", "revoked", "stopped", "scheduled", "focused", "started", "resumed", "fresh_start"].includes(status)) return { kind: "success" };
@@ -93,6 +94,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "resume_approval": return "Agent approval";
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open agent pane";
     case "workbench_update": return intent.operation === "install" ? "Install Workbench" : intent.operation === "repair" ? "Repair Workbench" : "Update Workbench";
+    case "skill_import": return "Import a Skill";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
     case "package_action": return `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
@@ -100,7 +102,7 @@ const intentTitle = (intent: ProductIntent): string => {
 };
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
-export function Ceremony({ intent, transport, refresh, onClose }: { intent: ProductIntent; transport: ControlTransport; refresh: () => Promise<void>; onClose: () => void }) {
+export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: { intent: ProductIntent; transport: ControlTransport; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -177,7 +179,7 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
     }
     return null;
   }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, protocol, provider, secret, source]);
-  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" ? !intent.unavailableReason : true;
+  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" ? !intent.unavailableReason : true;
   const prepare = async () => {
     if (!draft) return;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -189,6 +191,20 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
       return;
     }
     setPending({ label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan });
+  };
+  const prepareSkill = async () => {
+    setBusy(true); setMessage(null);
+    try {
+      const plan = await transport.prepareSkillImport();
+      const value = record(plan);
+      if (!value || typeof value.planId !== "string" || typeof value.planDigest !== "string") {
+        setMessage(typeof value?.reason === "string" ? words(value.reason) : "Connect could not prepare this Skill import.");
+        return;
+      }
+      const planLabel = typeof value.label === "string" ? value.label : "local Skill";
+      setPending({ label: planLabel, actionId: "packages.install", planId: value.planId, planDigest: value.planDigest, plan });
+    } catch (error) { setMessage(errorText(error)); }
+    finally { setBusy(false); }
   };
   const decide = async (decision: Decision) => {
     if (!pending) return;
@@ -208,7 +224,10 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
     }
     if (intent.kind === "lifecycle") {
       const result = await run("product.lifecycle", "commit", { action: intent.action });
-      await refresh(); await settle(result);
+      const terminal = record(result)?.terminal;
+      if (terminal === "stopped") onLifecycle?.("Stopped");
+      if (terminal === "ready") { onLifecycle?.("Ready"); await refresh(); }
+      await settle(result);
     }
   };
 
@@ -250,11 +269,12 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Prod
             : intent.kind === "resume_approval" ? <p className="thing-line under">{intent.prompt}</p>
               : intent.kind === "workbench_open" ? <>{intent.unavailableReason ? <p className="acct-note warn">{intent.unavailableReason}</p> : intent.candidates ? <p><label>Agent<select value={agentId} onChange={(event) => setAgentId(event.target.value)}><option value="">Choose an attached agent</option>{intent.candidates.map((candidate) => <option key={candidate.agentId} value={candidate.agentId}>{candidate.label}</option>)}</select></label></p> : <p className="thing-line under">Connect Desktop will ask Finder for a folder, then pass an opaque folder handle to the Workbench owner.</p>}</>
                 : intent.kind === "workbench_update" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will prepare the ${intent.operation === "install" ? "verified Workbench installation" : intent.operation === "repair" ? "Herdr-owned OpenCode integration repair" : "available Workbench update"}${intent.targetVersion && intent.operation !== "repair" ? ` to Herdr ${intent.targetVersion}` : ""} for your review.`}</p>
-                  : intent.kind === "lifecycle" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will ${intent.action} after you confirm.`}</p>
+                  : intent.kind === "skill_import" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? "Finder will ask you for one folder. Connect will validate SKILL.md, show the owner-bound revision and digest, then wait for your approval before enabling it."}</p>
+                    : intent.kind === "lifecycle" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? (intent.action === "stop" ? "Agents temporarily lose their Connect models and Connections, and running work may stop. Nothing is deleted; your models, credentials, Connections, Skills, Packages and agent configuration remain." : intent.action === "restart" ? "Current agent operations may be interrupted. Nothing in your setup is removed, and Connect will return automatically." : "Connect will start the existing service and restore access to your current setup.")}</p>
                     : intent.kind === "package_install" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will install the owner-pinned ${intent.label} package after you review its plan.`}</p>
                       : <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will ${intent.command} this package after you confirm.`}</p>}
         {intent.kind === "add_model" || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <><p><label>Authority<select value={authorityId} onChange={(event) => setAuthorityId(event.target.value as AuthorityId)}><option value="local">This Mac</option><option value="enclavis">Enclavis</option></select></label></p><p><label>API key (optional)<input value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></label></p></> : null}
-        <div className="note-acts">{intent.kind === "resume_approval" ? <><button className="cta" type="button" disabled={busy} onClick={() => void direct("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button></> : intent.kind === "workbench_open" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void direct()}>Open Workbench</button> : intent.kind === "lifecycle" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void direct()}>Confirm</button> : <button className="cta" type="button" disabled={busy || !valid} onClick={() => void prepare()}>Review change</button>}<button className="pill" type="button" disabled={busy} onClick={close}>Cancel</button></div>
+        <div className="note-acts">{intent.kind === "resume_approval" ? <><button className="cta" type="button" disabled={busy} onClick={() => void direct("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button></> : intent.kind === "workbench_open" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void direct()}>Open Workbench</button> : intent.kind === "skill_import" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void prepareSkill()}>Choose Skill folder</button> : intent.kind === "lifecycle" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void direct()}>Confirm</button> : <button className="cta" type="button" disabled={busy || !valid} onClick={() => void prepare()}>Review change</button>}<button className="pill" type="button" disabled={busy} onClick={close}>Cancel</button></div>
       </section>}
     </div>
   </Sheet>;

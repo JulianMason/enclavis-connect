@@ -52,7 +52,7 @@ import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage } from "./ProductionUsage";
 import type { ProductIntent } from "../product-control";
-import type { EnclavisAccountSnapshotV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import type { EnclavisAccountSnapshotV1, UsageRangeV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { useProductionIntents } from "./useProductionIntents";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
@@ -63,7 +63,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "providers", label: "Providers" },
   { key: "models", label: "Models" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, usageSnapshot, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, usageSnapshot, onUsageRange, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -78,6 +78,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountWho?: Who | null;
   accountSnapshot?: EnclavisAccountSnapshotV1;
   usageSnapshot?: UsageSnapshotV1;
+  onUsageRange?: (from: string, to: string) => Promise<UsageRangeV1>;
   packageSources?: readonly PackageCatalogueItem[];
   packageSourceFailure?: string | null;
   onSignInAction?: () => void;
@@ -261,7 +262,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             : installPackageFlow(world);
   const menuActions = menuFor(stage.health, signed, stage.who);
   const actions = readOnly && !desktop
-    ? menuActions.map((action) => action.host && action.label !== "Stop Connect" ? { ...action, off: "Available in Connect Desktop." } : action)
+    ? menuActions.map((action) => action.host ? { ...action, off: "Available in Connect Desktop." } : action)
     : limitTo(menuActions, !readOnly && !!stage.limited);
   const onAttend = (item: Attend) => {
     if (readOnly && item.controlApproval) { onProductIntent?.({ kind: "resume_approval", ...item.controlApproval }); return; }
@@ -326,7 +327,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (readOnly && (action.start || action.run === "Stop Connect" || action.run === "Restart Connect")) {
       const lifecycle = action.start ? "start" : action.run === "Stop Connect" ? "stop" : "restart";
       setMenu(false);
-      onProductIntent?.({ kind: "lifecycle", action: lifecycle, ...(!desktop && lifecycle !== "stop" ? { unavailableReason: "Starting and restarting require Connect Desktop." } : {}) });
+      onProductIntent?.({ kind: "lifecycle", action: lifecycle, ...(!desktop ? { unavailableReason: "Controlling the local service requires Connect Desktop." } : {}) });
       return;
     }
     if (readOnly && action.run === "Remove Connect") {
@@ -509,7 +510,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onAct={recover}
           />
         ) : usage ? (
-          usageSnapshot ? <ProductionUsage usage={usageSnapshot} stopped={stage.health === "Stopped"} offline={!!stage.offline} /> : <Usage
+          usageSnapshot ? <ProductionUsage usage={usageSnapshot} stopped={stage.health === "Stopped"} offline={!!stage.offline} onRange={onUsageRange} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}
             range={range} setRange={setRange}
             shadow={shadow} mood={stage.usage}
@@ -637,6 +638,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 <SkillList
                   world={world}
                   available={readOnly ? [] : undefined}
+                  onImport={readOnly ? () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: "Importing a Skill folder needs Connect Desktop." }) : undefined}
                   onSkill={(name) => openThing("skills", name)}
                   onDeed={(row) => {
                     if (readOnly && row.packageControl) {

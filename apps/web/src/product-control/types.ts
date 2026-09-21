@@ -29,5 +29,8 @@ export interface ControlTransport {
   readonly kind: "browser" | "tauri";
   status(): Promise<ProductStatus>;
   action<T>(envelope: ProductControlEnvelope): Promise<T>;
+  /** Finder chooses the directory and the native host prepares the ordinary
+   * packages.install plan without exposing a raw path to browser JavaScript. */
+  prepareSkillImport(): Promise<unknown>;
   openAuthorization(url: string): Promise<boolean>;
 }

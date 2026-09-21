@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
 import { Ceremony, createControlTransport, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
-import type { ControlStatusV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ControlStatusV1, UsageRangeV1 } from "../../../../packages/connect/src/contracts/types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
 import { useBox } from "./box";
 import { Connect } from "./Connect";
@@ -75,6 +75,7 @@ export function App() {
       if (typeof result.authorizationUrl === "string") await transport.openAuthorization(result.authorizationUrl);
     } finally { await refresh(); }
   }, [refresh, transport]);
+  const usageRange = useCallback(async (from: string, to: string) => transport.action<UsageRangeV1>({ schema: "connect.control.v1", actionId: "invocations.usage", operation: "query", input: { from, to } }), [transport]);
   const exportDiagnostics = useCallback(() => {
     if (status === null) return;
     const daemon = status.product.daemon;
@@ -249,8 +250,8 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} />
-        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} refresh={refresh} onClose={() => setProductIntent(null)} /> : null}
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} />
+        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} /> : null}
         {starting ? (
           <p className="lifting">
             <span>Starting Connect…</span>

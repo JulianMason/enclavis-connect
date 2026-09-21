@@ -441,6 +441,45 @@ fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Valu
     control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
 }
 
+#[tauri::command]
+// Private Desktop continuation for a loose local Skill. Finder supplies the
+// filesystem path to this native process; JavaScript receives only the
+// redacted Packages owner plan and later commits that same bound plan.
+fn connect_skill_import() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    let folder = {
+        let marker = MainThreadMarker::new().ok_or_else(|| "The Skill folder picker requires the macOS main thread.".to_string())?;
+        let panel = NSOpenPanel::openPanel(marker);
+        panel.setCanChooseFiles(false); panel.setCanChooseDirectories(true); panel.setAllowsMultipleSelection(false);
+        if panel.runModal() != 1 { return Err("skill_folder_selection_cancelled".to_string()); }
+        let urls = panel.URLs();
+        let url = urls.firstObject().ok_or_else(|| "No Skill folder was selected.".to_string())?;
+        let selected = PathBuf::from(url.path().ok_or_else(|| "The selected Skill folder is invalid.".to_string())?.to_string());
+        selected.canonicalize().map_err(|_| "Connect could not read the selected Skill folder.".to_string())?
+    };
+    #[cfg(not(target_os = "macos"))]
+    let folder: PathBuf = return Err("unsupported_host".to_string());
+    if !folder.is_dir() { return Err("Choose a folder that contains SKILL.md.".to_string()); }
+    let skill = folder.join("SKILL.md");
+    if !skill.is_file() { return Err("That folder has no SKILL.md in it.".to_string()); }
+    let label = folder.file_name().and_then(|value| value.to_str()).filter(|value| !value.is_empty()).ok_or_else(|| "The selected Skill folder has no usable name.".to_string())?;
+    let root_path = folder.to_string_lossy();
+    let body = serde_json::json!({
+        "schema": "connect.control.v1",
+        "actionId": "packages.install",
+        "operation": "prepare",
+        "input": {
+            "kind": "install",
+            "source": { "kind": "local_directory", "rootPath": root_path, "locator": format!("file://{}", root_path) },
+            "label": label,
+            "license": "unknown",
+            "desiredState": "enabled"
+        }
+    }).to_string();
+    control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
+        .map_err(|error| if error == "internal_error" { "The selected folder is not a valid Skill. Check SKILL.md and choose it again.".to_string() } else { error })
+}
+
 /// How long the window waits on one command. It is what the daemon holds itself
 /// to, not a guess: the daemon gives each of the two agent checks three minutes
 /// of its own, and it gives up on a change that has waited more than half a
@@ -465,7 +504,8 @@ fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_
     if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.lifecycle") {
         let action = object.get("input").and_then(|input| input.get("action")).and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect lifecycle action".to_string())?;
         connect_lifecycle(app, action.to_string())?;
-        return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": "settling" }));
+        let terminal = if action == "stop" { "stopped" } else if action == "start" || action == "restart" { "ready" } else { "settling" };
+        return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": terminal }));
     }
     let body = serde_json::to_string(&envelope).map_err(|_| "invalid Product Control envelope".to_string())?;
     control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
@@ -593,7 +633,7 @@ pub fn run() {
             window.set_focus().map_err(std::io::Error::other)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, authorization::connect_open_authorization, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, connect_skill_import, authorization::connect_open_authorization, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
@@ -652,10 +692,10 @@ mod tests {
 
     #[test]
     fn webview_lifecycle_actions_are_exactly_the_generated_contract() {
-        for (action, expected) in [("stop", vec!["stop"]), ("uninstall-preserve", vec!["uninstall", "--preserve"]), ("uninstall-remove", vec!["uninstall", "--remove"])] {
+        for (action, expected) in [("stop", vec!["stop"]), ("start", vec!["start"]), ("restart", vec!["restart"]), ("uninstall-preserve", vec!["uninstall", "--preserve"]), ("uninstall-remove", vec!["uninstall", "--remove"])] {
             assert_eq!(super::lifecycle_args(action).map(|args| args.to_vec()), Some(expected));
         }
-        for action in ["install", "start", "unknown"] {
+        for action in ["install", "unknown"] {
             assert!(super::lifecycle_args(action).is_none(), "webview action {action} must be rejected");
         }
     }

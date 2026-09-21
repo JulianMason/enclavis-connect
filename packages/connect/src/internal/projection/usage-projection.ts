@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentSnapshotV1, ConnectionSnapshotV1, UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageSnapshotV1, UsageWindowV1 } from "../../contracts/types.js";
+import type { AgentSnapshotV1, ConnectionSnapshotV1, UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../contracts/types.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
 
 type StoredAttempt = {
@@ -42,7 +42,7 @@ const window = (calls: readonly UsageCallV1[], from: Date, to: Date): UsageWindo
 };
 
 /** Reads the existing invocation ledger only; it never materializes a second usage store. */
-export const projectInvocationUsage = (database: DatabaseSync, agents: AgentSnapshotV1, connections: readonly ConnectionSnapshotV1[], now = new Date()): UsageSnapshotV1 => {
+const readCalls = (database: DatabaseSync, agents: AgentSnapshotV1, connections: readonly ConnectionSnapshotV1[]): { readonly calls: UsageCallV1[]; readonly malformed: boolean } => {
   const agentByAttachment = new Map(liveAttachments(database).map((attachment) => [attachment.attachmentId, attachment.agentId] as const));
   const rows = database.prepare("SELECT invocation_id, attachment_id, route_id, route_generation, lifecycle_state, model_attempts_json, model_attempt_format FROM invocations WHERE model_attempt_format = 'lease_v1' ORDER BY invocation_id").all() as StoredRow[];
   const calls: UsageCallV1[] = [];
@@ -64,7 +64,19 @@ export const projectInvocationUsage = (database: DatabaseSync, agents: AgentSnap
       });
     }
   }
+  calls.sort((left, right) => Date.parse(left.occurredAt) - Date.parse(right.occurredAt) || left.invocationId.localeCompare(right.invocationId) || left.attempt - right.attempt);
+  return { calls, malformed };
+};
+
+export const projectInvocationUsage = (database: DatabaseSync, agents: AgentSnapshotV1, connections: readonly ConnectionSnapshotV1[], now = new Date()): UsageSnapshotV1 => {
+  const { calls, malformed } = readCalls(database, agents, connections);
   const start = new Date(now); start.setHours(0, 0, 0, 0);
   const day = 86_400_000;
   return { schema: "UsageSnapshotV1", status: malformed ? "degraded" : calls.length === 0 ? "empty" : "ready", ...(calls[0] === undefined ? {} : { availableFrom: calls[0].occurredAt }), windows: { today: window(calls, start, now), days7: window(calls, new Date(start.getTime() - 6 * day), now), days30: window(calls, new Date(start.getTime() - 29 * day), now) }, providerLimits: [], ...(malformed ? { degradation: "malformed_invocation_ledger" } : {}) };
+};
+
+/** A bounded owner query for the exact custom window selected by the user. */
+export const projectInvocationUsageRange = (database: DatabaseSync, agents: AgentSnapshotV1, connections: readonly ConnectionSnapshotV1[], from: Date, to: Date): UsageRangeV1 => {
+  const { calls } = readCalls(database, agents, connections);
+  return { schema: "UsageRangeV1", window: window(calls, from, to) };
 };
