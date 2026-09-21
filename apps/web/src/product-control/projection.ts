@@ -65,7 +65,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
   ),
 });
 
-const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]): Thing => {
+const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean): Thing => {
   const install = item.installed ? item.supported === false ? "Unsupported" : "Installed" : "Not installed";
   const attached = item.attached ? "Attached" : "Detached";
   const status = item.detecting ? "Checking" : item.needsRepair ? "Needs attention" : item.configurationPending ? "Configuration pending" : item.updateAvailable ? "Update available" : item.attached ? "Ready" : "Detached";
@@ -79,8 +79,8 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     fresh: item.updateAvailable,
     drift: item.needsRepair,
     idle: !item.attached,
+    agentControl: { agentId: item.agentId, installed: item.installed, attached: item.attached, updateAvailable: item.updateAvailable === true, supported: item.supported !== false, workbenchEligible },
     fields: fields(
-      ["Agent id", item.agentId],
       ["Installed", item.installed ? "Yes" : "No"],
       ["Attached", item.attached ? "Yes" : "No"],
       ...(item.binaryVersion ? [["Version", item.binaryVersion] as Field] : []),
@@ -115,11 +115,11 @@ const attention = (status: ControlStatusV1): Attend[] => {
   if (product.enclavisAccount.state === "reauth_required") add("enclavis-reauth", "Your Enclavis account needs signing in again", "Hosted resources remain unavailable until the account is reauthenticated.", "Waiting", "account");
   if (product.enclavisAccount.state === "unavailable") add("enclavis-unavailable", "Your Enclavis account is unavailable", product.enclavisAccount.reason ?? "The hosted account is not answering.", "Degraded", "account");
   if (product.workbench.status === "unavailable") add("workbench", "The local Workbench is unavailable", product.workbench.reason.replaceAll("_", " "), "Degraded", "agents");
-  if (product.workbench.status === "ready" && product.workbench.updateAvailable) add("workbench-update", "A Workbench update is available", product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is available.` : "An update is available.", "Waiting", "agents");
+  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is available", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is available.` : "An update is available.", level: "Waiting", act: "Review", to: { open: "agents" }, controlAction: "workbench_update" });
   for (const authorization of [...(product.connections.pendingAuthorizations ?? []), ...(product.enclavisConnections.pendingAuthorizations ?? [])]) {
     add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for authorization`, authorization.state === "authorized" ? "Authorization completed and is waiting to be applied." : "Finish authorization in your browser, then return to Connect.", "Waiting", "connections");
   }
-  for (const approval of status.pendingApprovals) add(`approval-${approval.invocationId}`, "An agent is waiting for approval", approval.prompt, "Waiting", "attention");
+  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: "An agent is waiting for approval", body: approval.prompt, level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: approval.prompt } });
   return items;
 };
 
@@ -158,7 +158,8 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
   }
   world.models.marks = [...providers.values()];
   world.connections.marks = tools.map(toolSource);
-  world.agents.marks = product.agentAccess.agents.map(agent);
+  const workbenchAgents = product.workbench.status === "ready" ? new Set(product.workbench.compatibleAgentIds) : new Set<string>();
+  world.agents.marks = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId)));
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
 
   const attend = attention(status);

@@ -10,45 +10,58 @@ type Decision = "approve" | "deny";
 type Pending = { readonly label: string; readonly actionId: string; readonly planId: string; readonly planDigest: string; readonly plan: unknown };
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
-export type ConnectionIntent =
+export type ProductIntent =
   | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
-  | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string };
+  | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
+  | { readonly kind: "agent_action"; readonly command: "attach" | "detach" | "update"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
+  | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
+  | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
+  | { readonly kind: "workbench_update"; readonly unavailableReason?: string }
+  | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string };
 
 const envelope = (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId, operation, input });
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect could not complete that action.";
+const authorityOf = (intent: ProductIntent): AuthorityId => "authorityId" in intent ? intent.authorityId ?? "local" : "local";
 
-const intentTitle = (intent: ConnectionIntent): string => {
+const intentTitle = (intent: ProductIntent): string => {
   switch (intent.kind) {
     case "add_model": return "Add model provider";
     case "add_tool_source": return "Add tool source";
     case "reauthorize": return `Reauthorize ${intent.label}`;
     case "disconnect": return `Disconnect ${intent.label}`;
+    case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : "Attach"} ${intent.label}`;
+    case "resume_approval": return "Agent approval";
+    case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open agent pane";
+    case "workbench_update": return "Update Workbench";
+    case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
   }
 };
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
-export function Ceremony({ intent, transport, refresh, onClose }: { intent: ConnectionIntent; transport: ControlTransport; refresh: () => Promise<void>; onClose: () => void }) {
+export function Ceremony({ intent, transport, refresh, onClose }: { intent: ProductIntent; transport: ControlTransport; refresh: () => Promise<void>; onClose: () => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [authorityId, setAuthorityId] = useState<AuthorityId>(intent.authorityId ?? "local");
+  const [authorityId, setAuthorityId] = useState<AuthorityId>(authorityOf(intent));
   const [provider, setProvider] = useState(intent.kind === "add_model" ? intent.provider ?? "" : "");
   const [endpoint, setEndpoint] = useState(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
   const [label, setLabel] = useState("label" in intent ? intent.label ?? "" : "");
   const [protocol, setProtocol] = useState<ToolProtocolV1>(intent.kind === "add_tool_source" && intent.protocol ? intent.protocol : "mcp");
   const [source, setSource] = useState(intent.kind === "add_tool_source" ? intent.source ?? "" : "");
   const [secret, setSecret] = useState("");
+  const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
 
   useEffect(() => {
-    setPending(null); setMessage(null); setBusy(false); setAuthorityId(intent.authorityId ?? "local");
+    setPending(null); setMessage(null); setBusy(false); setAuthorityId(authorityOf(intent));
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
     setProtocol(intent.kind === "add_tool_source" && intent.protocol ? intent.protocol : "mcp");
     setSource(intent.kind === "add_tool_source" ? intent.source ?? "" : "");
+    setAgentId(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
     setSecret("");
   }, [intent]);
 
@@ -63,10 +76,13 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Conn
     const credential = secret ? { kind: "api_key" as const, value: secret } : { kind: "none" as const };
     if (intent.kind === "add_model") return { actionId: "connections.add", label: "model provider", input: { kind: "add_model", authorityId, provider: provider.trim(), endpoint: endpoint.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential } };
     if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential } };
-    return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
+    if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
+    if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId } };
+    return intent.kind === "workbench_update" ? { actionId: "workbench.update", label: "Workbench", input: {} } : null;
   }, [authorityId, endpoint, intent, label, protocol, provider, secret, source]);
-  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : true;
+  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" ? !intent.unavailableReason : intent.kind === "lifecycle" ? !intent.unavailableReason : true;
   const prepare = async () => {
+    if (!draft) return;
     const plan = await run(draft.actionId, "prepare", draft.input);
     setSecret("");
     const value = record(plan);
@@ -84,6 +100,20 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Conn
     await refresh();
     if (result !== undefined) close();
   };
+  const direct = async (decision?: Decision) => {
+    if (intent.kind === "resume_approval") {
+      const result = await run("invocations.resume", "resume", { authorityId: intent.authorityId, invocationId: intent.invocationId, continuationId: intent.continuationId, decision });
+      await refresh(); if (result !== undefined) close(); return;
+    }
+    if (intent.kind === "workbench_open") {
+      const result = await run("workbench.open", "commit", { agentKind: agentId });
+      await refresh(); if (result !== undefined) close(); return;
+    }
+    if (intent.kind === "lifecycle") {
+      const result = await run("product.lifecycle", "commit", { action: intent.action });
+      await refresh(); if (result !== undefined) close();
+    }
+  };
 
   return <Sheet label={intentTitle(intent)} onClose={close}>
     <div className="panel" aria-label={intentTitle(intent)}>
@@ -100,9 +130,14 @@ export function Ceremony({ intent, transport, refresh, onClose }: { intent: Conn
             <p><label>Source<input value={source} onChange={(event) => setSource(event.target.value)} placeholder="Source address" autoComplete="url" /></label></p>
             <p><label>Connection label <input value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></label></p>
           </>}
-        </> : <p className="thing-line under">{intent.kind === "reauthorize" ? "Connect will ask this connection’s owner to renew its authorization." : "Disconnecting removes this connection through its owner."}</p>}
+        </> : intent.kind === "reauthorize" || intent.kind === "disconnect" ? <p className="thing-line under">{intent.kind === "reauthorize" ? "Connect will ask this connection’s owner to renew its authorization." : "Disconnecting removes this connection through its owner."}</p>
+          : intent.kind === "agent_action" ? <p className="thing-line under">{intent.unavailableReason ?? `Connect will ask the agent owner to ${intent.command} this detected agent.`}</p>
+            : intent.kind === "resume_approval" ? <p className="thing-line under">{intent.prompt}</p>
+              : intent.kind === "workbench_open" ? <>{intent.unavailableReason ? <p className="acct-note warn">{intent.unavailableReason}</p> : intent.candidates ? <p><label>Agent<select value={agentId} onChange={(event) => setAgentId(event.target.value)}><option value="">Choose an attached agent</option>{intent.candidates.map((candidate) => <option key={candidate.agentId} value={candidate.agentId}>{candidate.label}</option>)}</select></label></p> : <p className="thing-line under">Connect Desktop will ask Finder for a folder, then pass an opaque folder handle to the Workbench owner.</p>}</>
+                : intent.kind === "workbench_update" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? "Connect will prepare the available Workbench update for your review."}</p>
+                  : <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will ${intent.action} after you confirm.`}</p>}
         {intent.kind === "add_model" || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <><p><label>Authority<select value={authorityId} onChange={(event) => setAuthorityId(event.target.value as AuthorityId)}><option value="local">This Mac</option><option value="enclavis">Enclavis</option></select></label></p><p><label>API key (optional)<input value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></label></p></> : null}
-        <div className="note-acts"><button className="cta" type="button" disabled={busy || !valid} onClick={() => void prepare()}>Review change</button><button className="pill" type="button" disabled={busy} onClick={close}>Cancel</button></div>
+        <div className="note-acts">{intent.kind === "resume_approval" ? <><button className="cta" type="button" disabled={busy} onClick={() => void direct("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button></> : intent.kind === "workbench_open" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void direct()}>Open Workbench</button> : intent.kind === "lifecycle" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void direct()}>Confirm</button> : <button className="cta" type="button" disabled={busy || !valid} onClick={() => void prepare()}>Review change</button>}<button className="pill" type="button" disabled={busy} onClick={close}>Cancel</button></div>
       </section>}
     </div>
   </Sheet>;

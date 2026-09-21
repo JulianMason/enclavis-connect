@@ -166,6 +166,7 @@ export function ThingPanel({
   world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
+  onAgentAction, onWorkbench,
 }: {
   world: World;
   section: { key: SectionKey; label: string };
@@ -195,6 +196,8 @@ export function ThingPanel({
   onUsage: (spot: Spot) => void;
   start: (flow: Flow | Promise<Flow>) => void;
   onConnectionIntent?: (intent: "reauthorize" | "disconnect", thing: Thing) => void;
+  onAgentAction?: (thing: Thing, command?: "attach" | "detach" | "update") => void;
+  onWorkbench?: (thing: Thing) => void;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
   /* An agent's page ends in a state and a button, and the two are worked out
@@ -202,7 +205,7 @@ export function ThingPanel({
      Detached offers the attach, Needs attention offers the repair. An attached
      agent whose pane is not certified for this Mac has no button at all, which
      is why this can come back empty. */
-  const deed: { word: string; run: () => Flow | Promise<Flow> } | null = section.key === "agents"
+  const deed: { word: string; run: () => Flow | Promise<Flow> } | null = section.key === "agents" && !onAgentAction
     ? (() => {
       const d = agentDeed(thing, mood, (t) => installAgentFlow(world, t, mood),
         (t) => attachHeldFlow(world, t, mood), limited);
@@ -264,6 +267,13 @@ export function ThingPanel({
             {ICONS["agents"]}<span>Reauthorize</span>
           </button>
           <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Disconnect</button>
+        </div>
+      ) : null}
+      {section.key === "agents" && thing.agentControl && onAgentAction ? (
+        <div className="thing-do">
+          {thing.agentControl.updateAvailable ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
+          {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Attach</span></button>}
+          {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open Workbench</button> : null}
         </div>
       ) : null}
       <div className="scroll">

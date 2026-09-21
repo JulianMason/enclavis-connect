@@ -50,7 +50,7 @@ import { Spine } from "./Spine";
 import { useHold } from "./nav";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
-import type { ConnectionIntent } from "../product-control";
+import type { ProductIntent } from "../product-control";
 
 /* What the Connections page holds, in the order it holds it. Apps and data
    first because that is what somebody came for; skills and packages after,
@@ -82,7 +82,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "models", label: "Models" },
 ];
 
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, onSignInAction, onSignOutAction, onConnectionIntent }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, onSignInAction, onSignOutAction, onProductIntent, desktop = false }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -105,7 +105,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountWho?: Who | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
-  onConnectionIntent?: (intent: ConnectionIntent) => void;
+  onProductIntent?: (intent: ProductIntent) => void;
+  desktop?: boolean;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -367,17 +368,17 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
 
   const productionAdd = (key: "models" | "connections") => {
-    if (!readOnly || !onConnectionIntent) return false;
-    onConnectionIntent(key === "models" ? { kind: "add_model" } : { kind: "add_tool_source" });
+    if (!readOnly || !onProductIntent) return false;
+    onProductIntent(key === "models" ? { kind: "add_model" } : { kind: "add_tool_source" });
     return true;
   };
-  const modelIntent = (option: Option): ConnectionIntent => ({
+  const modelIntent = (option: Option): ProductIntent => ({
     kind: "add_model",
     provider: option.name,
     ...(typeof option.address === "string" ? { endpoint: option.address } : {}),
     label: option.name,
   });
-  const toolIntent = (option: Option): ConnectionIntent => {
+  const toolIntent = (option: Option): ProductIntent => {
     if (option.manual === true) return { kind: "add_tool_source" };
     const protocol = option.kind === "MCP over HTTP" ? "mcp"
       : option.kind === "OpenAPI 3.0" || option.kind === "OpenAPI 3.1" ? "openapi"
@@ -387,17 +388,35 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       ? { kind: "add_tool_source", protocol, ...(typeof option.address === "string" ? { source: option.address } : {}), label: option.name }
       : { kind: "add_tool_source", label: option.name, unavailableReason: option.kind === "Command line" ? "Command line sources are not supported by the current Product Control command." : "This catalogue entry does not carry a Product Control protocol mapping." };
   };
-  const connectionControl = readOnly && onConnectionIntent
+  const connectionControl = readOnly && onProductIntent
     ? (kind: "reauthorize" | "disconnect", thing: Thing) => {
       if (!thing.control) return;
-      onConnectionIntent({ kind, ...thing.control, label: thing.name });
+      onProductIntent({ kind, ...thing.control, label: thing.name });
     }
     : undefined;
+  const agentIntent = (thing: Thing, requested?: "attach" | "detach" | "update"): ProductIntent => {
+    const control = thing.agentControl;
+    if (!control) return { kind: "agent_action", command: "attach", agentId: "", label: thing.name, unavailableReason: "Connect did not report an owner identity for this agent." };
+    if (!control.supported) return { kind: "agent_action", command: "attach", agentId: control.agentId, label: thing.name, unavailableReason: "This detected agent is not supported by the current Connect owner." };
+    const command = requested ?? (control.updateAvailable ? "update" : control.attached ? "detach" : "attach");
+    if (command === "attach" && !control.installed) return { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: "Connect can only attach an agent after its owner reports it installed." };
+    return { kind: "agent_action", command, agentId: control.agentId, label: thing.name };
+  };
+  const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update") => onProductIntent(agentIntent(thing, command)) : undefined;
+  const openWorkbench = (selected?: Thing) => {
+    if (!onProductIntent) return;
+    const candidates = (selected ? [selected] : world.agents.marks).flatMap((thing) => thing.agentControl?.attached && thing.agentControl.workbenchEligible
+      ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
+    onProductIntent(!desktop
+      ? { kind: "workbench_open", unavailableReason: "Opening a Workbench needs Connect Desktop." }
+      : candidates.length ? { kind: "workbench_open", candidates }
+        : { kind: "workbench_open", unavailableReason: "No attached agent is currently compatible with the local Workbench." });
+  };
 
   /* A provider picked from the catalogue has already answered the flow's first
      question, so the panel opens on the second one. */
   const addPlace = (o: Option) => {
-    if (readOnly) { onConnectionIntent?.(modelIntent(o)); return; }
+    if (readOnly) { onProductIntent?.(modelIntent(o)); return; }
     setMenu(false);
     setZoom(null);
     setSheet(true);
@@ -427,12 +446,17 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   /* The application menu. Host rows are kept and disabled in a browser rather
      than dropped, so a browser never quietly claims to be the app and nobody
      hunts for a button that is only unavailable. */
-  const actions = limitTo(menuFor(stage.health, signed, stage.who), !!stage.limited);
+  const menuActions = menuFor(stage.health, signed, stage.who);
+  const actions = readOnly && !desktop
+    ? menuActions.map((action) => action.host && action.label !== "Stop Connect" ? { ...action, off: "Available in Connect Desktop." } : action)
+    : limitTo(menuActions, !readOnly && !!stage.limited);
 
   /* A thing that needs you carries the one action that settles it. Where it
      leads is written on the item, so this does not have to know what any of
      them mean. */
   const onAttend = (item: Attend) => {
+    if (readOnly && item.controlApproval) { onProductIntent?.({ kind: "resume_approval", ...item.controlApproval }); return; }
+    if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update" } : { kind: "workbench_update", unavailableReason: "Updating the Workbench needs Connect Desktop." }); return; }
     /* A waiting request is answered where it stands. Sending somebody to the
        connection page to find it would be Connect knowing which account is
        asking and making them look for it. */
@@ -475,6 +499,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
      the row is no longer on shows the change by subtraction. It lands on the
      agent instead. */
   const getAgent = (o: Option) => {
+    if (readOnly) {
+      onProductIntent?.({ kind: "agent_action", command: "attach", agentId: "", label: o.name, unavailableReason: "This catalogue agent has not been detected by Connect, so no owner command can be prepared." });
+      return;
+    }
     setMenu(false);
     setZoom(null);
     const built = attachAgentFlow(world, stage.agent, !!stage.limited);
@@ -491,7 +519,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
      question, so the panel opens on the second one. Anything else would show
      you the catalogue again with the row you just picked still in it. */
   const addService = (o: Option) => {
-    if (readOnly) { onConnectionIntent?.(toolIntent(o)); return; }
+    if (readOnly) { onProductIntent?.(toolIntent(o)); return; }
     setMenu(false);
     setZoom(null);
     setSheet(true);
@@ -521,6 +549,17 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (action.go) { openList(action.go); return; }
     /* Starting has no questions to ask and nothing to warn about, so it opens
        no flow: the window plays its own boot in place. */
+    if (readOnly && (action.start || action.run === "Stop Connect" || action.run === "Restart Connect")) {
+      const lifecycle = action.start ? "start" : action.run === "Stop Connect" ? "stop" : "restart";
+      setMenu(false);
+      onProductIntent?.({ kind: "lifecycle", action: lifecycle, ...(!desktop && lifecycle !== "stop" ? { unavailableReason: "Starting and restarting require Connect Desktop." } : {}) });
+      return;
+    }
+    if (readOnly && action.run === "Remove Connect") {
+      setMenu(false);
+      onProductIntent?.({ kind: "lifecycle", action: "stop", unavailableReason: "Removing Connect is not bound to Product Control in this UI yet." });
+      return;
+    }
     if (action.start) { setMenu(false); onStart(); return; }
     if (action.run) start(lifecycleFlow(action.run, { fails: stage.restartFails }));
   };
@@ -714,12 +753,13 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           if (key === "models" || key === "connections") {
             if (productionAdd(key)) return;
           }
+          if (key === "agents" && readOnly) { openList("agents"); return; }
           start(addFlow(key));
         }}
         onAttend={onAttend}
         onStart={onStart}
         onUpdate={() => start(updateFlow(stage))}
-        onBench={() => { setMenu(false); setZoom(null); start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
+        onBench={() => { setMenu(false); setZoom(null); if (readOnly) openWorkbench(); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
       />
 
       {/* The opened section reads as a calm document beside the spine. Its
@@ -795,6 +835,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onOffer={offerModel} onDropKey={dropKey}
             onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={setRule}
             onUsage={openUsage} start={start} onConnectionIntent={connectionControl}
+            onAgentAction={agentControl}
+            onWorkbench={readOnly ? openWorkbench : undefined}
           />
         ) : (
           <div className="panel" key={`l:${section.key}`}>
@@ -986,6 +1028,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                    the same flow, worked out in the same place, so a row can
                    never offer something the page then refuses. */
                 onDeed={(row) => {
+                  if (readOnly) { agentControl?.(row); return; }
                   const deed = agentDeed(
                     row, stage.agent, (t) => installAgentFlow(world, t, stage.agent),
                     (t) => attachHeldFlow(world, t, stage.agent), !!stage.limited,
@@ -1026,6 +1069,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={setRule}
               onUsage={(goes) => fromSheet(() => openUsage(goes))}
               start={start} onConnectionIntent={connectionControl}
+              onAgentAction={agentControl}
+              onWorkbench={readOnly ? openWorkbench : undefined}
             />
           ) : null}
         </Sheet>
