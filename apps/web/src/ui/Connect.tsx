@@ -50,6 +50,7 @@ import { Spine } from "./Spine";
 import { useHold } from "./nav";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
+import type { ConnectionIntent } from "../product-control";
 
 /* What the Connections page holds, in the order it holds it. Apps and data
    first because that is what somebody came for; skills and packages after,
@@ -81,7 +82,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "models", label: "Models" },
 ];
 
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, onSignInAction, onSignOutAction }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, onSignInAction, onSignOutAction, onConnectionIntent }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -104,6 +105,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountWho?: Who | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
+  onConnectionIntent?: (intent: ConnectionIntent) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -364,9 +366,38 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     ];
   };
 
+  const productionAdd = (key: "models" | "connections") => {
+    if (!readOnly || !onConnectionIntent) return false;
+    onConnectionIntent(key === "models" ? { kind: "add_model" } : { kind: "add_tool_source" });
+    return true;
+  };
+  const modelIntent = (option: Option): ConnectionIntent => ({
+    kind: "add_model",
+    provider: option.name,
+    ...(typeof option.address === "string" ? { endpoint: option.address } : {}),
+    label: option.name,
+  });
+  const toolIntent = (option: Option): ConnectionIntent => {
+    if (option.manual === true) return { kind: "add_tool_source" };
+    const protocol = option.kind === "MCP over HTTP" ? "mcp"
+      : option.kind === "OpenAPI 3.0" || option.kind === "OpenAPI 3.1" ? "openapi"
+        : option.kind === "GraphQL" ? "graphql"
+          : option.kind === "Google Discovery" ? "discovery" : undefined;
+    return protocol
+      ? { kind: "add_tool_source", protocol, ...(typeof option.address === "string" ? { source: option.address } : {}), label: option.name }
+      : { kind: "add_tool_source", label: option.name, unavailableReason: option.kind === "Command line" ? "Command line sources are not supported by the current Product Control command." : "This catalogue entry does not carry a Product Control protocol mapping." };
+  };
+  const connectionControl = readOnly && onConnectionIntent
+    ? (kind: "reauthorize" | "disconnect", thing: Thing) => {
+      if (!thing.control) return;
+      onConnectionIntent({ kind, ...thing.control, label: thing.name });
+    }
+    : undefined;
+
   /* A provider picked from the catalogue has already answered the flow's first
      question, so the panel opens on the second one. */
   const addPlace = (o: Option) => {
+    if (readOnly) { onConnectionIntent?.(modelIntent(o)); return; }
     setMenu(false);
     setZoom(null);
     setSheet(true);
@@ -460,6 +491,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
      question, so the panel opens on the second one. Anything else would show
      you the catalogue again with the row you just picked still in it. */
   const addService = (o: Option) => {
+    if (readOnly) { onConnectionIntent?.(toolIntent(o)); return; }
     setMenu(false);
     setZoom(null);
     setSheet(true);
@@ -479,8 +511,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const fromSheet = (run: () => void) => { setSheet(false); setFlow(null); run(); };
 
   const hands = { world, openSheet, holdSheet: () => setSheet(true), start };
-  const deedsFor = (o: Option) => deedsForOption(hands, o);
-  const forGroup = (head: string, rows: Thing[]) => deedsForGroup(hands, head, rows);
+  const deedsFor = (o: Option) => readOnly
+    ? (o.got ? [{ name: "Manage", run: () => openSheet(o.name) }] : null)
+    : deedsForOption(hands, o);
+  const forGroup = (head: string, rows: Thing[]) => readOnly ? [] : deedsForGroup(hands, head, rows);
 
   const runAction = (action: Action) => {
     if (action.off) return;
@@ -676,7 +710,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         zoom={spine ? null : zoom} hover={hover}
         setZoom={setZoom} setHover={setHover}
         onThing={openThing} onList={openList}
-        onAct={(key) => start(addFlow(key))}
+        onAct={(key) => {
+          if (key === "models" || key === "connections") {
+            if (productionAdd(key)) return;
+          }
+          start(addFlow(key));
+        }}
         onAttend={onAttend}
         onStart={onStart}
         onUpdate={() => start(updateFlow(stage))}
@@ -755,7 +794,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onModel={(name) => openThing("models", name)}
             onOffer={offerModel} onDropKey={dropKey}
             onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={setRule}
-            onUsage={openUsage} start={start}
+            onUsage={openUsage} start={start} onConnectionIntent={connectionControl}
           />
         ) : (
           <div className="panel" key={`l:${section.key}`}>
@@ -986,7 +1025,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               onOffer={offerModel} onDropKey={dropKey}
               onHomeKey={homeKey} onTurn={setTurn} onRotate={rotateKey} onRule={setRule}
               onUsage={(goes) => fromSheet(() => openUsage(goes))}
-              start={start}
+              start={start} onConnectionIntent={connectionControl}
             />
           ) : null}
         </Sheet>

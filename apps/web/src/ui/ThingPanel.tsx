@@ -165,6 +165,7 @@ const Rotation = ({ thing, onTurn }: { thing: Thing; onTurn: (turn: Turn) => voi
 export function ThingPanel({
   world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
+  onConnectionIntent,
 }: {
   world: World;
   section: { key: SectionKey; label: string };
@@ -193,6 +194,7 @@ export function ThingPanel({
   onRule: (name: string, area: string, act: string | null, rule: Rule) => void;
   onUsage: (spot: Spot) => void;
   start: (flow: Flow | Promise<Flow>) => void;
+  onConnectionIntent?: (intent: "reauthorize" | "disconnect", thing: Thing) => void;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
   /* An agent's page ends in a state and a button, and the two are worked out
@@ -219,7 +221,7 @@ export function ThingPanel({
       /* And a connection: Setup required offers the setup, Needs attention
          offers the sign in, paused offers the un pausing. A Ready connection
          offers nothing, because the page below is already everything. */
-      : section.key === "connections"
+      : section.key === "connections" && !onConnectionIntent
         ? (() => {
           const d = linkDeed(thing);
           return d ? { word: d.word, run: () => d.flow(world) } : null;
@@ -254,6 +256,14 @@ export function ThingPanel({
           <button className="say-do" onClick={() => start(deed.run())}>
             {ICONS["agents"]}<span>{deed.word}</span>
           </button>
+        </div>
+      ) : null}
+      {section.key === "connections" && thing.control && onConnectionIntent ? (
+        <div className="thing-do">
+          <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
+            {ICONS["agents"]}<span>Reauthorize</span>
+          </button>
+          <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Disconnect</button>
         </div>
       ) : null}
       <div className="scroll">
@@ -376,7 +386,7 @@ export function ThingPanel({
                 the second. Somebody who wants an agent to stop using a
                 connection for a week should not have to hand the credentials
                 back and build it again. */}
-            {section.key === "connections" ? (
+            {section.key === "connections" && !onConnectionIntent ? (
               <button className="quiet" onClick={() => start(pauseFlow(world, thing))}>
                 {thing.link?.off ? `Turn ${titleOf(thing)} back on` : `Pause ${titleOf(thing)}`}
               </button>

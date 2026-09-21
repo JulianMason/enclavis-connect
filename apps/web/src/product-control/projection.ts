@@ -30,6 +30,7 @@ const connectedModel = (model: ControlStatusV1["product"]["connections"]["models
   meta: model.provider,
   from: model.provider,
   authority: model.authorityId === "enclavis" ? "Enclavis" : undefined,
+  control: { authorityId: model.authorityId, connectionId: model.connectionId },
   fields: fields(
     ["Provider", model.provider],
     ["Connection", model.label],
@@ -54,6 +55,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
   state: source.enabled ? "Ready" : "Disabled",
   meta: source.protocol,
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
+  control: { authorityId: source.authorityId, connectionId: source.connectionId },
   what: source.label,
   fields: fields(
     ["Protocol", source.protocol],

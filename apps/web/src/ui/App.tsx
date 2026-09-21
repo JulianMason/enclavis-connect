@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
-import { createControlTransport, projectControlStatus, type ProductControlProjection } from "../product-control";
+import { Ceremony, createControlTransport, projectControlStatus, type ConnectionIntent, type ProductControlProjection } from "../product-control";
 import type { ControlStatusV1 } from "../../../../packages/connect/src/contracts/types";
 import { useBox } from "./box";
 import { Connect } from "./Connect";
@@ -46,6 +46,7 @@ export function App() {
   const [projection, setProjection] = useState<ProductControlProjection | null>(null);
   const [status, setStatus] = useState<ControlStatusV1 | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [connectionIntent, setConnectionIntent] = useState<ConnectionIntent | null>(null);
   const transport = useMemo(() => createControlTransport(), []);
   const refresh = useCallback(async () => {
     setFailure(null);
@@ -196,7 +197,8 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => void refresh()} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onConnectionIntent={SCENARIOS ? undefined : setConnectionIntent} />
+        {!SCENARIOS && connectionIntent ? <Ceremony intent={connectionIntent} transport={transport} refresh={refresh} onClose={() => setConnectionIntent(null)} /> : null}
         {starting ? (
           <p className="lifting">
             <span>Starting Connect…</span>
