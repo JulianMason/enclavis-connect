@@ -35,10 +35,10 @@ try {
   const parsed = new URL(origin);
   if (parsed.hostname !== "127.0.0.1") throw new Error(`browser listener is not loopback-only: ${origin}`);
   const staticPage = await http(`${origin}/`, { headers: { Host: parsed.host } });
-  if (staticPage.status !== 200 || staticPage.body !== readFileSync(join(root, "apps/desktop/src/index.html"), "utf8")) throw new Error("browser did not serve the exact shared index.html");
-   for (const asset of ["app.js", "render.js", "styles.css", "refresh-controller.js"]) {
+  if (staticPage.status !== 200 || staticPage.body !== readFileSync(join(root, "apps/web/dist/index.html"), "utf8")) throw new Error("browser did not serve the shared web index.html");
+  for (const asset of ["app.js", "render.js", "styles.css", "refresh-controller.js"]) {
     const response = await http(`${origin}/${asset}`, { headers: { Host: parsed.host } });
-    if (response.status !== 200 || response.body !== readFileSync(join(root, "apps/desktop/src", asset), "utf8")) throw new Error(`browser did not serve the exact shared ${asset}`);
+    if (response.status !== 404) throw new Error(`legacy desktop asset remained reachable: ${asset}`);
   }
   const ticketResponse = await unix("/v1/control/browser-ticket", "POST");
   const ticket = json(ticketResponse);

@@ -663,6 +663,8 @@ const mapFiles = (directory, prefix = "") => readdirSync(directory, { withFileTy
 });
 const builtUi = join(root, "apps/web/dist");
 const packagedUi = join(root, "packages/connect/dist/ui");
+if (existsSync(join(root, "apps/desktop/src"))) fail("apps/desktop/src is retired; production UI must remain in apps/web");
+if (existsSync(join(root, "scripts/ui-build-digest.mjs"))) fail("scripts/ui-build-digest.mjs is retired; use scripts/web-build-digest.mjs");
 if (existsSync(builtUi) && existsSync(packagedUi)) {
   const expected = treeFiles(builtUi).sort();
   const actual = treeFiles(packagedUi).sort();

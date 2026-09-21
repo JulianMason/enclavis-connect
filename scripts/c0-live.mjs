@@ -10,7 +10,7 @@ import { probeSqliteOwner } from "./sqlite-owner-probe.mjs";
 import { findTauriLease, matchesTauriLease } from "./tauri-lease.mjs";
 import { blockedLiveError, failedLiveError, finalizeBlockedProof, serializeLiveFailure } from "./c0-live-blocked.mjs";
 import { parseC0LifecycleSidecarResult, waitFor, waitForReadyPid, waitForStoppedWithState } from "./live-async-observations.mjs";
-import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
+import { digestWebUiFiles, webUiFiles } from "./web-build-digest.mjs";
 import { containsHostPath, redactHostPaths } from "./host-path.mjs";
 
 export const currentLiveProofSchema = "LiveProofV10";
@@ -414,7 +414,8 @@ try {
     const initialBrowserStatusRead = browser.observer.lastStatusRead;
     assertEmptyProduct("initial browser", browserStatus);
     assertProjection("initial browser", browser.rendered.projection);
-    const browserUiSha = digestUiFiles(await browser.observer.cdp.evaluate(`Promise.all(${JSON.stringify(uiFiles)}.map(async (name) => ({ name, content: await (await fetch(name === "index.html" ? "/" : "/" + name)).text() })))`));
+    const webAssets = webUiFiles(join(root, "apps/web/dist")).map(({ name }) => name);
+    const browserUiSha = digestWebUiFiles(await browser.observer.cdp.evaluate(`Promise.all(${JSON.stringify(webAssets)}.map(async (name) => ({ name, content: await (await fetch(name === "index.html" ? "/" : "/" + name)).text() })))`));
    const initialStatusRequests = browser.rendered.statusRequests;
    const visibleCadenceBaselineStatusRequests = (await observeUi(browser.observer)).statusRequests;
   const session = await browser.observer.cdp.evaluate("sessionStorage.getItem('enclavis-connect-session')");

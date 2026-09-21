@@ -41,8 +41,6 @@ static C0_LAST_REPORTED_GENERATION: OnceLock<Mutex<u64>> = OnceLock::new();
 static C0_FRAME_TRANSACTION: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
 static C0_UI_BUILD_SHA256: OnceLock<String> = OnceLock::new();
 static C0_LAST_LIFECYCLE_RESULT: OnceLock<Mutex<Option<LifecycleSidecarResult>>> = OnceLock::new();
-#[cfg(test)]
-const UI_ASSET_NAMES: [&str; 10] = ["index.html", "app.js", "agentcard-panel.js", "channel-panel.js", "desktop-connection-panel.js", "desktop-source-pickers.js", "render.js", "styles.css", "refresh-controller.js", "workbench-panel.js"];
 // Produced from the exact shared UI bytes by build.rs. Referencing it below
 // makes a frontend-only change rebuild the Tauri context that embeds assets.
 const UI_BUILD_FINGERPRINT: &str = env!("ENCLAVIS_UI_BUILD_FINGERPRINT");
@@ -602,13 +600,8 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::accept_reported_generation;
     use super::RenderedFrameStatus;
-    use super::{app_context, UI_ASSET_NAMES};
-    use tauri::utils::assets::AssetKey;
-    use tauri::utils::config::DisabledCspModificationKind;
 
     #[test]
     fn a_refused_command_is_an_error_and_not_an_answer() {
@@ -714,32 +707,4 @@ mod tests {
         assert!(result.is_ok(), "sidecar should observe a PGID equal to its PID: {result:?}");
     }
 
-    #[test]
-    #[ignore]
-    fn production_context_embeds_exact_ui_source_bytes() {
-        assert!(!tauri::is_dev());
-        let context = app_context();
-        assert!(context.config().app.security.csp.is_some());
-        assert_eq!(context.config().app.security.dangerous_disable_asset_csp_modification, DisabledCspModificationKind::Flag(false));
-        let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src");
-        for name in UI_ASSET_NAMES {
-            let source = std::fs::read(source_root.join(name)).expect("UI source asset must be readable");
-            let embedded = context.assets().get(&AssetKey::from(name)).expect("UI asset must be embedded");
-            let embedded = embedded.as_ref();
-            // Tauri's CSP pass relocates terminal index.html whitespace; all product bytes still compare exactly.
-            let canonical = |bytes: &[u8]| -> Vec<u8> {
-                if name != "index.html" { return bytes.to_vec(); }
-                let close = b"</body></html>";
-                let Some(position) = bytes.windows(close.len()).rposition(|window| window == close) else { return bytes.to_vec(); };
-                let mut output = bytes[..position].to_vec();
-                while output.last().is_some_and(u8::is_ascii_whitespace) { output.pop(); }
-                output.extend_from_slice(close);
-                output
-            };
-            let source = canonical(&source);
-            let embedded = canonical(embedded);
-            let first_difference = source.iter().zip(embedded.iter()).position(|(left, right)| left != right).or_else(|| (source.len() != embedded.len()).then_some(source.len().min(embedded.len())));
-            assert!(first_difference.is_none(), "{name} differs after Tauri's documented index trailer normalization: source length {}, embedded length {}, first differing offset {:?}", source.len(), embedded.len(), first_difference);
-        }
-    }
 }
