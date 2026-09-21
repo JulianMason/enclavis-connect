@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
-import { createControlTransport, projectControlStatus, type ProductControlProjection } from "../product-control";
+import { Ceremony, createControlTransport, projectControlStatus, type ProductControlProjection } from "../product-control";
+import type { ControlStatusV1 } from "../../../../packages/connect/src/contracts/types";
 import { useBox } from "./box";
 import { Connect } from "./Connect";
 import { LAYOUTS, SHADOW } from "./geometry";
@@ -43,17 +44,26 @@ export function App() {
      for them. Production always starts with the daemon projection. */
   const [key, setKey] = useState("");
   const [projection, setProjection] = useState<ProductControlProjection | null>(null);
+  const [status, setStatus] = useState<ControlStatusV1 | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const transport = useMemo(() => createControlTransport(), []);
   const refresh = useCallback(async () => {
     setFailure(null);
     try {
-      setProjection(projectControlStatus(await createControlTransport().status()));
+      const next = await transport.status();
+      setStatus(next);
+      setProjection(projectControlStatus(next));
     } catch (error) {
       setProjection(null);
       setFailure(error instanceof Error ? error.message : "Connect is unavailable.");
     }
-  }, []);
+  }, [transport]);
   useEffect(() => { if (!SCENARIOS) void refresh(); }, [refresh]);
+  useEffect(() => {
+    if (SCENARIOS || status?.product.enclavisAccount.state !== "authorizing") return;
+    const poll = window.setInterval(() => void refresh(), 3_000);
+    return () => window.clearInterval(poll);
+  }, [refresh, status?.product.enclavisAccount.state]);
   const written = SCENARIOS ? stageOf(key || FIRST.key) : projection?.stage ?? LOADING_STAGE;
   /* One arrangement, kept in a list because the list is what the seats and
      the folds are written against. */
@@ -194,6 +204,8 @@ export function App() {
           </p>
         ) : null}
       </div>
+
+      {!SCENARIOS && status ? <Ceremony status={status} transport={transport} refresh={refresh} /> : null}
 
       {SCENARIOS ? <Scenarios stage={key || FIRST.key} setStage={setKey} /> : null}
     </div>
