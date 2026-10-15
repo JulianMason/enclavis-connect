@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { canonicalJson } from "../canonical-json.js";
 /** One local forward-only chain. Every step is one transaction and adds only tables its owner can prove. */
@@ -6,7 +6,7 @@ export interface MigrationStep {
   readonly version: number;
   readonly statements: readonly string[];
 }
-import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithCancellationTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable } from "./migration-schema-definitions.js";
+import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithCancellationTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable, productStateGenerationsTable, connectInstallationTable } from "./migration-schema-definitions.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -45,14 +45,6 @@ const attachmentsWithExternalMcpTable = attachmentsCredentialDetachingTable
     "delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file')",
     "delivery_mode IN ('auth_command', 'key_helper', 'native_credential_store', 'managed_credential_file', 'one_time_bearer')",
   );
-
-const productStateGenerationsTable = `CREATE TABLE product_state_generations (
-  authority_id TEXT NOT NULL CHECK (length(authority_id) BETWEEN 1 AND 128),
-  generation INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
-  state_json TEXT NOT NULL CHECK (length(state_json) BETWEEN 2 AND 262144),
-  created_at TEXT NOT NULL,
-  PRIMARY KEY (authority_id, generation)
-) STRICT`;
 
 /** Rebuilds the closed model transport constraint without losing connections or catalogue rows. */
 const modelConnectionsWithGeminiWireProfileTable = `
@@ -623,6 +615,9 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     version: 61,
     statements: [],
   },
+  // One random identity names this Connect installation to Enclavis without any
+  // path or machine detail; the owner database keeps it across restarts.
+  { version: 62, statements: [connectInstallationTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
@@ -792,6 +787,7 @@ export const migrateOwnerDatabase = (db: DatabaseSync, currentVersion: number): 
       for (const statement of step.statements) db.exec(statement);
       if (step.version === 47) rebuildCanaryCandidateProjection(db);
       if (step.version === 61) normalizeLegacyConductorHostedProjections(db);
+      if (step.version === 62) db.prepare("INSERT INTO connect_installation (singleton, installation_identity) VALUES (1, ?)").run(randomBytes(32).toString("base64url"));
       db.exec(`PRAGMA user_version = ${step.version}`);
       db.exec("COMMIT");
     } catch (error) {

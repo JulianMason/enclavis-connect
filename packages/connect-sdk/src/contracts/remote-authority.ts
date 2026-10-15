@@ -76,6 +76,8 @@ export interface RemoteAuthorityRegistrationV1 {
   readonly schema: "RemoteAuthorityRegistrationV1";
   readonly attachmentId: string;
   readonly attachmentGeneration: number;
+  /** Opaque, stable for one Connect installation; Enclavis keeps only its digest. */
+  readonly installationIdentity: string;
   readonly toolkitId: string;
   readonly toolkitGeneration: number;
 }
@@ -131,6 +133,7 @@ const contractShape = Object.freeze({
   requests: ["handshake", "registration.declare", "registration.undeclare", "connections.snapshot", "connections.command", "catalogue.search", "catalogue.describe", "invocation.start", "invocation.inspect", "invocation.resume", "invocation.cancel", "invocation.retry", "invocation.reconcile", "stream.replay", "artifact.open", "artifact.cancel", "ping"],
   server: ["response", "stream.event", "stream.terminal", "pong", "auth.required", "overload", "protocol.error"],
   capabilities: remoteAuthorityCapabilitiesV1,
+  registration: ["schema", "attachmentId", "attachmentGeneration", "installationIdentity", "toolkitId", "toolkitGeneration"],
 });
 
 export const remoteAuthorityContractDigestV1 = createHash("sha256").update(JSON.stringify(contractShape)).digest("hex");

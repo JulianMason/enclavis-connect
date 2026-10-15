@@ -543,3 +543,17 @@ CREATE TABLE channel_deliveries (
   updated_at             TEXT    NOT NULL
 ) STRICT
 `.trim();
+
+export const productStateGenerationsTable = `CREATE TABLE product_state_generations (
+  authority_id TEXT NOT NULL CHECK (length(authority_id) BETWEEN 1 AND 128),
+  generation INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  state_json TEXT NOT NULL CHECK (length(state_json) BETWEEN 2 AND 262144),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (authority_id, generation)
+) STRICT`;
+
+/** Exactly one row: 32 random bytes in base64url, written once when the database reaches v62. */
+export const connectInstallationTable = `CREATE TABLE connect_installation (
+  singleton INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1),
+  installation_identity TEXT NOT NULL CHECK (length(installation_identity) = 43)
+) STRICT`;

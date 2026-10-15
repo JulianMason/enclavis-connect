@@ -237,7 +237,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const projection = createProductProjection(productControlQuery);
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;
-      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.lifecycleState === "attached").flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
+      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.lifecycleState === "attached").flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, installationIdentity: database.installationIdentity, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
       await enclavis.replaceRegistrations(registrations);
     };
     const startedAgent = await startModelEndpoint({

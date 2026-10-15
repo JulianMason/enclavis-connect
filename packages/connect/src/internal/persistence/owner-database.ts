@@ -8,6 +8,8 @@ import { assertLocalFilesystem } from "./local-filesystem.js";
 export interface OwnerDatabase {
   readonly path: string;
   readonly schemaVersion: number;
+  /** The opaque random identity this Connect installation presents to Enclavis. */
+  readonly installationIdentity: string;
   /** The one open handle. Only the persistence seam may hold it; hosts read `schemaVersion`. */
   readonly database: DatabaseSync;
   /**
@@ -54,6 +56,7 @@ export const plannedTableNames = [
   "model_route_generations",
   "product_state_generations",
   "channel_deliveries",
+  "connect_installation",
 ] as const;
 
 const defaultDataDirectory = (): string =>
@@ -162,10 +165,13 @@ export const openOwnerDatabase = (path = databasePath()): OwnerDatabase => {
     db.close();
     throw error;
   }
+  const installationIdentity = sqliteText(db.prepare("SELECT installation_identity FROM connect_installation WHERE singleton = 1").get(), "installation_identity");
+  if (!/^[A-Za-z0-9_-]{43}$/.test(installationIdentity)) { db.close(); throw new Error("connectd database has no installation identity"); }
   const identity = fileIdentity(path);
   return {
     path,
     schemaVersion: version,
+    installationIdentity,
     database: db,
     verifyIdentity: () => {
       let current: string;

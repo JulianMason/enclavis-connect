@@ -23,8 +23,8 @@
     },
     "registration": {
       "type": "object", "additionalProperties": false,
-      "required": ["schema", "attachmentId", "attachmentGeneration", "toolkitId", "toolkitGeneration"],
-      "properties": { "schema": { "const": "RemoteAuthorityRegistrationV1" }, "attachmentId": { "type": "string" }, "attachmentGeneration": { "$ref": "#/$defs/generation" }, "toolkitId": { "type": "string" }, "toolkitGeneration": { "$ref": "#/$defs/generation" } }
+      "required": ["schema", "attachmentId", "attachmentGeneration", "installationIdentity", "toolkitId", "toolkitGeneration"],
+      "properties": { "schema": { "const": "RemoteAuthorityRegistrationV1" }, "attachmentId": { "type": "string" }, "attachmentGeneration": { "$ref": "#/$defs/generation" }, "installationIdentity": { "type": "string", "minLength": 43, "maxLength": 43, "pattern": "^[A-Za-z0-9_-]{43}$" }, "toolkitId": { "type": "string" }, "toolkitGeneration": { "$ref": "#/$defs/generation" } }
     },
     "streamEvent": {
       "type": "object", "additionalProperties": false,
