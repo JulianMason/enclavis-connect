@@ -106,8 +106,10 @@ const objectAt = (holder: Record<string, unknown>, name: string): Record<string,
  */
 const credentialHelperShape = (value: unknown, format?: "http-headers"): value is string => {
   if (typeof value !== "string" || helperCommand === undefined) return false;
-  const prefix = `${shellArg(helperCommand)} credential-helper --agent ${agentId} --generation `;
-  if (!value.startsWith(prefix)) return false;
+  // Any Connect sidecar path is Connect's words: a file written by an earlier
+  // version names that version's sidecar, and it is still Connect's to replace.
+  const prefix = new RegExp(`^(?:/[A-Za-z0-9_./:-]*/connectd(?:-macos-arm64)?|'/(?:[^']|'\\\\'')*/connectd(?:-macos-arm64)?') credential-helper --agent ${agentId} --generation `).exec(value)?.[0];
+  if (prefix === undefined) return false;
   const suffix = format === undefined ? "" : ` --format ${format}`;
   const match = /^([1-9][0-9]*) --socket (.+)$/.exec(value.slice(prefix.length));
   if (match === null || !match[2].endsWith(suffix)) return false;
@@ -115,6 +117,8 @@ const credentialHelperShape = (value: unknown, format?: "http-headers"): value i
   return /^\/[^\0 ]+$/.test(socket) || /^'\/(?:[^']|'\\'')+'$/.test(socket);
 };
 const headersHelperShape = (value: unknown): value is string => credentialHelperShape(value, "http-headers");
+/** Only the helper this daemon is reached through sends Claude Code here. */
+const currentHelper = (value: string): boolean => helperCommand !== undefined && value.startsWith(`${shellArg(helperCommand)} credential-helper `);
 const ourToolShape = (entry: Record<string, unknown>): boolean =>
   entry.type === "http" && typeof entry.url === "string" && headersHelperShape(entry.headersHelper);
 
@@ -451,11 +455,10 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // A credential of the owner's own alongside ours would be the one Claude
     // Code sent, and it is not a credential for Connect.
     if (env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) return false;
-    const configuredHelper = typeof settings.apiKeyHelper === "string" ? settings.apiKeyHelper : undefined;
-    if (!headersHelperShape(settings.apiKeyHelper) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
+    if (!credentialHelperShape(settings.apiKeyHelper) || !currentHelper(settings.apiKeyHelper) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
     if (env[toolModeName] === "none") return held.tools === undefined;
     if (env[toolModeName] !== "mcp" || held.tools === undefined) return false;
-    return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headersHelperShape(held.tools.headersHelper);
+    return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headersHelperShape(held.tools.headersHelper) && currentHelper(held.tools.headersHelper);
   };
 
   const launchArguments = (installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {

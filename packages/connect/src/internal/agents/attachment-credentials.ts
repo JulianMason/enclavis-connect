@@ -1,6 +1,8 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { isAbsolute, basename } from "node:path";
+import { realpathSync } from "node:fs";
+import { isAbsolute, basename, join } from "node:path";
 import { execPath } from "node:process";
+import { connectDataRuntimeRoot } from "../lifecycle/data-directory.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import type { DatabaseSync } from "node:sqlite";
 
@@ -8,7 +10,11 @@ export type AttachmentCredentialDeliveryModeV1 = "auth_command" | "key_helper" |
 /** The signed daemon executable is the only binary allowed to service helpers. */
 export const packagedHelperCommand = (): string | undefined => {
   const candidate = process.env.ENCLAVIS_CONNECT_SIDECAR ?? execPath;
-  return isAbsolute(candidate) && (basename(candidate) === "connectd" || basename(candidate) === "connectd-macos-arm64") ? candidate : undefined;
+  if (!isAbsolute(candidate) || (basename(candidate) !== "connectd" && basename(candidate) !== "connectd-macos-arm64")) return undefined;
+  // Agents keep this path across upgrades, so it names the stable link
+  // lifecycle install points at this very sidecar, never its versioned file.
+  const stable = join(connectDataRuntimeRoot(), "connectd");
+  try { return realpathSync(stable) === realpathSync(candidate) ? stable : candidate; } catch { return candidate; }
 };
 export interface AttachmentCredentialLeafV1 {
   readonly schema: "AttachmentCredentialLeafV1";

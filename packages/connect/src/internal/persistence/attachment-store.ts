@@ -227,6 +227,11 @@ export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, r
   }
 };
 
+/** Records the bytes a reconciled attachment now holds. Its generation and credential are unchanged. */
+export const rewriteAttachedManaged = (db: DatabaseSync, attachmentId: string, managedDigest: string, managedEffectDigest: string, at: string): void => {
+  db.prepare("UPDATE attachments SET managed_digest = ?, managed_effect_digest = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'attached'").run(managedDigest, managedEffectDigest, at, attachmentId);
+};
+
 /** Turns a staged change into an attachment. A model-only generation carries
  * `skipped`; it never represents that value as a passed tool canary. */
 export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, model: "pass" | "skipped", tool: "pass" | "skipped", restore: Pick<AttachmentRow, "restoreDigest" | "restoreBytes">, at: string): void => {

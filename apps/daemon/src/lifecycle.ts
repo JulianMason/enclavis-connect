@@ -1,7 +1,7 @@
 import { getAsset, isSea } from "node:sea";
 import { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
-import { accessSync, chmodSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, renameSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { accessSync, chmodSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, renameSync, rmdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative } from "node:path";
 import { databasePath, isConnectDatabase, dataDirectory, prepareOwnerDatabaseForPreservation } from "../../../packages/connect/src/internal/persistence/owner-database.js";
@@ -100,6 +100,8 @@ const installedConductorRuntimePath = () => join(runtimeDirectory(), "conductor-
 const installedConductorManifestPath = () => join(runtimeDirectory(), "conductor-runtime-manifest.json");
 const installedPiExtensionPath = () => join(runtimeDirectory(), "pi-connect-extension.mjs");
 const runtimeManifestPath = () => join(runtimeDirectory(), "runtime-manifest.json");
+/** The helper path agents keep in their files. It outlives every runtime version. */
+const stableHelperPath = () => join(dataDirectory(), "runtime", "connectd");
 const conductorSourceDirectory = () => process.env.ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR ?? dirname(sidecarPath());
 const conductorSourcePath = () => join(conductorSourceDirectory(), "conductor-runtime.cjs");
 const conductorSourceManifestPath = () => join(conductorSourceDirectory(), "conductor-runtime-manifest.json");
@@ -198,6 +200,22 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
   return true;
 };
 
+/**
+ * Points the stable helper path at this version's sidecar.
+ *
+ * An agent's file names this path, so an upgrade only moves the link and every
+ * attached agent keeps asking the daemon that is running now.
+ */
+const linkStableHelper = (): boolean => {
+  const target = join(runtimeVersion(), "connectd-macos-arm64");
+  try { if (readlinkSync(stableHelperPath()) === target) return false; } catch {}
+  const temporary = `${stableHelperPath()}.tmp-${process.pid}`;
+  try { unlinkSync(temporary); } catch {}
+  symlinkSync(target, temporary);
+  renameSync(temporary, stableHelperPath());
+  return true;
+};
+
 /** The Pi bridge is a signed SEA asset, materialized beside its matching sidecar. */
 const installPiExtension = (): boolean => {
   const source = isSea() ? getAsset("pi-connect-extension.mjs", "utf8") : undefined;
@@ -282,10 +300,11 @@ const install = async (socketTimeout = 30_000): Promise<void> => {
     writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(installedSidecarPath()), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
   }
   const piExtensionChanged = installPiExtension();
+  const helperLinkChanged = linkStableHelper();
   mkdirSync(registrationDirectoryForHome(homedir()), { recursive: true, mode: 0o700 });
   const desired = launchAgentPlist();
   const current = existsSync(launchAgentPath()) ? readFileSync(launchAgentPath(), "utf8") : undefined;
-  const changed = sidecarChanged || conductorChanged || piExtensionChanged || current !== desired;
+  const changed = sidecarChanged || conductorChanged || piExtensionChanged || helperLinkChanged || current !== desired;
   if (!changed) {
     if (!(await loaded())) {
       await launchctl(["bootstrap", launchDomain(), launchAgentPath()]);

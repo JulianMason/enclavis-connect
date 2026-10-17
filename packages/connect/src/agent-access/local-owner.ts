@@ -93,7 +93,8 @@ export const createLocalAgentAccess = ({
   const refused = new Map<string, AgentResultV1>();
   const answered = new Map<string, AgentResultV1>();
   const externalHandshakeStages = new Map<string, ReadonlySet<"initialize" | "tools_list">>();
-  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
+  const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
+  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials, surface: surfaceNow });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
@@ -153,7 +154,6 @@ export const createLocalAgentAccess = ({
    * what a change left behind.
    */
   const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recoverStaged); };
-  const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
   /**
    * Puts an agent's file back exactly as Connect found it.
    *
