@@ -11,7 +11,8 @@ interface RotationV1 { readonly rotationRequestId: string; readonly deliveryId?:
 /** With `authorizationId` the grant is a sign-in delivery stored before its ack: no principal or refresh value yet, and the ack is replayed until it is promoted or refused. */
 interface StoredGrantV2 { readonly schema: "EnclavisAccountGrantV2"; readonly deployment: string; readonly principal?: string; readonly sessionGeneration: number; readonly refreshToken?: string; readonly rotation?: RotationV1; readonly authorizationId?: string }
 interface AccessGrantV1 { readonly accessToken: string; readonly expiresAtMs: number }
-interface PendingSignIn { readonly authorizationId: string; readonly state: string; readonly verifier: string; readonly rotationRequestId: string; readonly expiresAtMs: number }
+/** `epoch` is the authentication epoch the sign-in began in; `priorState` and `priorReason` are what a cancel restores. */
+interface PendingSignIn { readonly authorizationId: string; readonly state: string; readonly verifier: string; readonly rotationRequestId: string; readonly expiresAtMs: number; readonly epoch: number; readonly priorState: EnclavisAccountStateV1; readonly priorReason: string | undefined }
 interface PendingDeliveryV1 { readonly deliveryId: string; readonly pendingValue: string }
 
 export interface EnclavisAccountSession {
@@ -85,6 +86,8 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   let pending: PendingSignIn | undefined;
   let refreshFlight: Promise<string | undefined> | undefined;
   let signingOut = false;
+  // Sign-out advances the epoch before it awaits anything, so a sign-in begun or completed under an older epoch can never outlive it.
+  let epoch = 0;
   let accessTokenRefreshes = 0;
   let origin = "";
   let displayName: string | undefined;
@@ -103,27 +106,31 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       const code = url.searchParams.get("code"); const returnedState = url.searchParams.get("state");
       const current = pending;
       if (url.pathname !== callbackPath || current === undefined || current.expiresAtMs <= Date.now() || returnedState !== current.state) { response.writeHead(400, headers); response.end("<p>This Enclavis sign in is no longer valid. Return to Connect and start again.</p>"); return; }
-      if (url.searchParams.get("error") === "access_denied") { pending = undefined; state = stored === undefined ? "signed_out" : "ready"; reason = undefined; response.writeHead(200, headers); response.end("<p>Enclavis sign in was cancelled. You can close this window.</p>"); return; }
+      // A cancel restores what the sign-in replaced, unless something newer has already replaced that.
+      if (url.searchParams.get("error") === "access_denied") { pending = undefined; if (state === "authorizing") { state = current.priorState; reason = current.priorReason; } response.writeHead(200, headers); response.end("<p>Enclavis sign in was cancelled. You can close this window.</p>"); return; }
       if (code === null || code.length === 0 || code.length > 128) { response.writeHead(400, headers); response.end("<p>This Enclavis sign in is no longer valid. Return to Connect and start again.</p>"); return; }
       pending = undefined;
       const authorization = `${authorizations}/${encodeURIComponent(current.authorizationId)}`;
       const redirectUri = `${origin}${callbackPath}`;
       let delivery: PendingDeliveryV1;
+      let voided = false;
       try {
         await send(`${authorization}/code-ack`, { authorization_code: code });
         delivery = pendingDelivery(await send(`${authorization}/exchange`, { client_id: nativeClientId, authorization_code: code, redirect_uri: redirectUri, state: current.state, code_verifier: current.verifier, rotation_request_id: current.rotationRequestId }), current.authorizationId);
       } catch {
-        state = "reauth_required"; reason = "token_exchange_failed";
+        if (current.epoch === epoch) { state = "reauth_required"; reason = "token_exchange_failed"; }
         response.writeHead(502, headers); response.end("<p>Enclavis could not complete sign in. Return to Connect and try again.</p>");
         return;
       }
       // The delivery is stored before the ack activates it, so a crash in between replays the ack instead of losing the refresh value.
       const token = await serialized(async () => {
+        if (current.epoch !== epoch) { voided = true; return undefined; }
         try { await store({ schema: "EnclavisAccountGrantV2", deployment, sessionGeneration: 0, authorizationId: current.authorizationId, rotation: { rotationRequestId: current.rotationRequestId, ...delivery } }); }
         catch { access = undefined; state = "reauth_required"; reason = "credential_store_failed"; return undefined; }
         displayName = undefined;
         return refresh();
       });
+      if (voided) { response.writeHead(400, headers); response.end("<p>This Enclavis sign in is no longer valid. Return to Connect and start again.</p>"); return; }
       if (token === undefined) { response.writeHead(502, headers); response.end(reason === "credential_store_failed" ? "<p>Enclavis could not store sign in securely. Return to Connect and try again.</p>" : "<p>Enclavis could not complete sign in. Return to Connect and try again.</p>"); return; }
       response.writeHead(200, headers); response.end("<p>Enclavis sign in completed. You can close this window.</p>");
     })().catch(() => { response.writeHead(500, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); response.end("Enclavis callback failed."); });
@@ -190,19 +197,22 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
     callbackOrigin: origin,
     snapshot,
     beginSignIn: async () => {
+      const started = epoch;
       const verifier = randomBytes(32).toString("base64url"); const nextState = randomBytes(32).toString("base64url"); const nextRotation = rotationRequestId();
       const prepared = await send(authorizations, { client_id: nativeClientId, redirect_uri: `${origin}${callbackPath}`, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: nextState, rotation_request_id: nextRotation });
       const authorizationId = prepared.authorization_id; const expiresAtMs = Math.min(Date.now() + challengeLifetimeMs, Date.parse(String(prepared.expires_at)));
       let browser: URL; try { browser = new URL(String(prepared.browser_authorization_url)); } catch { throw new EnclavisAccountResponseError("Enclavis returned an invalid sign in page"); }
       // Only the deployment's own sign-in page is opened: exact origin, path and query keys.
       if (prepared.schema_version !== "native-authorization-preparation.v1" || !text(authorizationId, 64) || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now() || browser.origin !== signInOrigin || browser.username || browser.password || browser.hash || browser.pathname !== "/connect/authorize" || [...browser.searchParams.keys()].sort().join("&") !== "authorization_id&state" || browser.searchParams.get("authorization_id") !== authorizationId || browser.searchParams.get("state") !== nextState) throw new EnclavisAccountResponseError("Enclavis returned an invalid sign in page");
-      pending = { authorizationId, state: nextState, verifier, rotationRequestId: nextRotation, expiresAtMs }; state = "authorizing"; reason = undefined;
+      if (signingOut || started !== epoch) throw new Error("Enclavis sign out cancelled this sign in");
+      const prior = pending ?? { priorState: state, priorReason: reason };
+      pending = { authorizationId, state: nextState, verifier, rotationRequestId: nextRotation, expiresAtMs, epoch: started, priorState: prior.priorState, priorReason: prior.priorReason }; state = "authorizing"; reason = undefined;
       return { schema: "EnclavisSignInChallengeV1", authorizationUrl: browser.toString(), expiresAt: new Date(expiresAtMs).toISOString() };
     },
     accessToken,
     // Sign-out waits for any refresh already running and no new one starts until it settles.
     signOut: async () => {
-      signingOut = true; pending = undefined;
+      signingOut = true; epoch += 1; pending = undefined;
       try {
         await serialized(async () => {
           if (stored === undefined) { access = undefined; state = "signed_out"; reason = undefined; return undefined; }

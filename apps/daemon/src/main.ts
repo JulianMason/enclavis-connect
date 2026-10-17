@@ -1,11 +1,11 @@
-#!/usr/bin/env node
-import { markServing } from "./fatal.js";
 import { composeProductionHost, isProductionStartupCleanupError } from "../../../packages/connect/src/internal/composition/compose.js";
 import { runLifecycleCommand } from "./lifecycle.js";
 import { createDaemonStopController } from "./stop-controller.js";
 import { runDaemon } from "./daemon-runner.js";
 import { requestAttachmentCredential } from "../../../packages/connect/src/internal/control/control-client.js";
 
+/** Started by bootstrap.ts once its bounded fatal handler is installed; `markServing` tells it the daemon has served. */
+export const startDaemon = (markServing: () => void): void => {
 if (process.argv[2] === "credential-helper") {
   const agent = process.argv[3] === "--agent" ? process.argv[4] : undefined;
   const generation = process.argv[5] === "--generation" ? Number(process.argv[6]) : NaN;
@@ -38,3 +38,4 @@ void runDaemon({
   process.exitCode = 1;
 });
 }
+};
