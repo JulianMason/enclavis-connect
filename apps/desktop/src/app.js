@@ -339,7 +339,7 @@ enclavisSignIn?.addEventListener("click", () => {
     enclavisStatus.textContent = "Continue sign-in using the link below.";
     refreshController.reconcile();
     void Promise.resolve(host.openAuthorization(enclavisAuthorization.authorizationUrl)).catch(() => undefined);
-  }).catch((error) => { enclavisStatus.textContent = `Enclavis sign-in could not start: ${failureText(error)}`; enclavisSignIn.hidden = false; }).finally(() => { enclavisSignIn.disabled = false; });
+  }).catch((error) => { enclavisStatus.textContent = (controlErrorCode(error) ?? failureText(error)) === "enclavis_signing_out" ? "Enclavis is still signing out. Sign in again once it finishes." : `Enclavis sign-in could not start: ${failureText(error)}`; enclavisSignIn.hidden = false; }).finally(() => { enclavisSignIn.disabled = false; });
 });
 enclavisAuthorizationLink?.addEventListener("click", (event) => {
   const current = parseEnclavisAuthorization(enclavisAuthorization, enclavisSignInOrigin);

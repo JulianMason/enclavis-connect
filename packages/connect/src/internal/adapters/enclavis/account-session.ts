@@ -34,6 +34,8 @@ const text = (value: unknown, maximum = 4096): value is string => typeof value =
 const rotationRequestId = () => `rrq_v1.${randomBytes(32).toString("base64url")}`;
 class EnclavisAccountEndpointError extends Error { constructor(readonly status: number) { super(`Enclavis account endpoint refused the request (${status})`); } }
 class EnclavisAccountResponseError extends Error {}
+/** A sign-in that a sign-out refused or overtook; the control surface answers it with its own code. */
+export class EnclavisSigningOutError extends Error { constructor() { super("Enclavis sign out cancelled this sign in"); } }
 const parseStored = (raw: string | undefined, deployment: string): StoredGrantV2 | undefined => {
   if (raw === undefined) return undefined;
   try {
@@ -85,7 +87,8 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   let access: AccessGrantV1 | undefined;
   let pending: PendingSignIn | undefined;
   let refreshFlight: Promise<string | undefined> | undefined;
-  let signingOut = false;
+  // Concurrent sign-outs share one flight, so sign-out stays in progress until every caller has settled.
+  let signOutFlight: Promise<void> | undefined;
   // Sign-out advances the epoch before it awaits anything, so a sign-in begun or completed under an older epoch can never outlive it.
   let epoch = 0;
   let accessTokenRefreshes = 0;
@@ -185,18 +188,20 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   };
   const cachedToken = (): string | undefined => access !== undefined && access.expiresAtMs - Date.now() > 30_000 ? access.accessToken : undefined;
   const accessToken = async (forceRefresh = false): Promise<string | undefined> => {
-    if (signingOut) return undefined;
+    if (signOutFlight !== undefined) return undefined;
     const cached = forceRefresh ? undefined : cachedToken();
     if (cached !== undefined) return cached;
     // A refresh that settles after sign-out began must not hand its token to a caller.
     const token = await (refreshFlight ?? serialized(refresh));
-    return signingOut ? undefined : token;
+    return signOutFlight === undefined ? token : undefined;
   };
   if (stored?.authorizationId !== undefined) void accessToken();
   return {
     callbackOrigin: origin,
     snapshot,
     beginSignIn: async () => {
+      // Refused before preparation is sent: a sign-in started during sign-out must not outlive it.
+      if (signOutFlight !== undefined) throw new EnclavisSigningOutError();
       const started = epoch;
       const verifier = randomBytes(32).toString("base64url"); const nextState = randomBytes(32).toString("base64url"); const nextRotation = rotationRequestId();
       const prepared = await send(authorizations, { client_id: nativeClientId, redirect_uri: `${origin}${callbackPath}`, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: nextState, rotation_request_id: nextRotation });
@@ -204,27 +209,27 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       let browser: URL; try { browser = new URL(String(prepared.browser_authorization_url)); } catch { throw new EnclavisAccountResponseError("Enclavis returned an invalid sign in page"); }
       // Only the deployment's own sign-in page is opened: exact origin, path and query keys.
       if (prepared.schema_version !== "native-authorization-preparation.v1" || !text(authorizationId, 64) || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now() || browser.origin !== signInOrigin || browser.username || browser.password || browser.hash || browser.pathname !== "/connect/authorize" || [...browser.searchParams.keys()].sort().join("&") !== "authorization_id&state" || browser.searchParams.get("authorization_id") !== authorizationId || browser.searchParams.get("state") !== nextState) throw new EnclavisAccountResponseError("Enclavis returned an invalid sign in page");
-      if (signingOut || started !== epoch) throw new Error("Enclavis sign out cancelled this sign in");
+      if (signOutFlight !== undefined || started !== epoch) throw new EnclavisSigningOutError();
       const prior = pending ?? { priorState: state, priorReason: reason };
       pending = { authorizationId, state: nextState, verifier, rotationRequestId: nextRotation, expiresAtMs, epoch: started, priorState: prior.priorState, priorReason: prior.priorReason }; state = "authorizing"; reason = undefined;
       return { schema: "EnclavisSignInChallengeV1", authorizationUrl: browser.toString(), expiresAt: new Date(expiresAtMs).toISOString() };
     },
     accessToken,
-    // Sign-out waits for any refresh already running and no new one starts until it settles.
-    signOut: async () => {
-      signingOut = true; epoch += 1; pending = undefined;
-      try {
-        await serialized(async () => {
-          if (stored === undefined) { access = undefined; state = "signed_out"; reason = undefined; return undefined; }
-          const token = cachedToken() ?? await refresh();
-          if (token === undefined && state !== "reauth_required") throw new Error("Enclavis could not be reached to sign out");
-          if (token !== undefined) await revokeRemoteSession(deployment, token);
-          access = undefined; state = "reauth_required"; reason = "sign_out_cleanup_failed";
-          await credentials.remove(grantLocator);
-          stored = undefined; displayName = undefined; state = "signed_out"; reason = undefined;
-          return undefined;
-        });
-      } finally { signingOut = false; }
+    // Sign-out waits for any refresh already running and no new one starts until it settles; a sign-out already running is joined, not repeated.
+    signOut: () => {
+      if (signOutFlight !== undefined) return signOutFlight;
+      epoch += 1; pending = undefined;
+      const flight: Promise<void> = serialized(async () => {
+        if (stored === undefined) { access = undefined; state = "signed_out"; reason = undefined; return undefined; }
+        const token = cachedToken() ?? await refresh();
+        if (token === undefined && state !== "reauth_required") throw new Error("Enclavis could not be reached to sign out");
+        if (token !== undefined) await revokeRemoteSession(deployment, token);
+        access = undefined; state = "reauth_required"; reason = "sign_out_cleanup_failed";
+        await credentials.remove(grantLocator);
+        stored = undefined; displayName = undefined; state = "signed_out"; reason = undefined;
+        return undefined;
+      }).then(() => undefined).finally(() => { signOutFlight = undefined; });
+      return signOutFlight = flight;
     },
     close: () => closeServer(server),
   };

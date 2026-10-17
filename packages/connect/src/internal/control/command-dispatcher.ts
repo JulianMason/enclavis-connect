@@ -18,6 +18,7 @@ import type { ControlStatusV1 } from "../../contracts/types.js";
 import { dispatchProductControl } from "./product-control.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import { EnclavisSigningOutError } from "../adapters/enclavis/account-session.js";
 
 const handleWorkbenchOpen = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
   let input: unknown;
@@ -107,7 +108,11 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/apps/open") return await handleMcpAppOpen(apps, raw);
     if (path === "/apps/read") return await handleMcpAppRead(apps, raw);
     if (path === "/enclavis/account") return enclavis === undefined ? unavailable("enclavis_unavailable") : { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) };
-    if (path === "/enclavis/sign-in") return enclavis === undefined ? unavailable("enclavis_unavailable") : { status: 200, body: JSON.stringify(await enclavis.beginSignIn()) };
+    if (path === "/enclavis/sign-in") {
+      if (enclavis === undefined) return unavailable("enclavis_unavailable");
+      try { return { status: 200, body: JSON.stringify(await enclavis.beginSignIn()) }; }
+      catch (error) { if (error instanceof EnclavisSigningOutError) return { status: 409, body: JSON.stringify({ error: "enclavis_signing_out" }) }; throw error; }
+    }
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
