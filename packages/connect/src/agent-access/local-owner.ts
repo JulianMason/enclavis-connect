@@ -94,7 +94,7 @@ export const createLocalAgentAccess = ({
   const answered = new Map<string, AgentResultV1>();
   const externalHandshakeStages = new Map<string, ReadonlySet<"initialize" | "tools_list">>();
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
-  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials, surface: surfaceNow });
+  const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
@@ -347,7 +347,7 @@ export const createLocalAgentAccess = ({
       if (attached && adapter.attachmentCredentialLeaf !== undefined && (cached === undefined || cached.attachmentId !== row?.attachmentId || cached.generation !== row?.generation || cached.verifierDigest !== row?.verifierDigest || cached.managedDigest !== row?.managedDigest)) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
       if (attached && installation !== undefined) {
         try {
-          if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin())) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
+          if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin(), row?.generation)) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
         } catch { attached = false; needsRepair = true; }
       }
       let summary: AgentSummaryV1 = {
@@ -648,7 +648,7 @@ export const createLocalAgentAccess = ({
           || installation.binaryVersion !== row.binaryVersion
           || installation.configPath !== row.configPath) return undefined;
         const source = await adapter.readSource(installation);
-        if (!adapter.holdsConnect(source, modelOrigin())
+        if (!adapter.holdsConnect(source, modelOrigin(), row.generation)
           || (sourceDigest(source) !== row.managedDigest && adapter.holdsConnectAfterCanary?.(source, modelOrigin()) !== true)) return undefined;
         const runtime = agentId === "pi" ? (() => { const path = process.env.ENCLAVIS_CONNECT_PI_EXTENSION; return path !== undefined && isAbsolute(path) ? { piExtensionPath: path } : undefined; })() : undefined;
         if (agentId === "pi" && runtime === undefined) return undefined;

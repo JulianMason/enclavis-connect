@@ -1,6 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { isAbsolute, basename, join } from "node:path";
+import { isAbsolute, basename, join, sep } from "node:path";
 import { execPath } from "node:process";
 import { connectDataRuntimeRoot } from "../lifecycle/data-directory.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
@@ -13,8 +13,11 @@ export const packagedHelperCommand = (): string | undefined => {
   if (!isAbsolute(candidate) || (basename(candidate) !== "connectd" && basename(candidate) !== "connectd-macos-arm64")) return undefined;
   // Agents keep this path across upgrades, so it names the stable link
   // lifecycle install points at this very sidecar, never its versioned file.
-  const stable = join(connectDataRuntimeRoot(), "connectd");
-  try { return realpathSync(stable) === realpathSync(candidate) ? stable : candidate; } catch { return candidate; }
+  // Attestation calls this again at each delivery: a link that no longer
+  // resolves inside the runtime root to the running sidecar is not the helper.
+  const root = connectDataRuntimeRoot();
+  const stable = join(root, "connectd");
+  try { const target = realpathSync(stable); return target === realpathSync(candidate) && target.startsWith(realpathSync(root) + sep) ? stable : candidate; } catch { return candidate; }
 };
 export interface AttachmentCredentialLeafV1 {
   readonly schema: "AttachmentCredentialLeafV1";

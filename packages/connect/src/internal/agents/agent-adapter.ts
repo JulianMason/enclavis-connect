@@ -238,9 +238,16 @@ export interface AgentAdapter {
    *
    * The launcher asks before it puts a pass into an agent's environment. An
    * agent pointed somewhere else would carry the pass there, and a pass is
-   * only ever for Connect.
+   * only ever for Connect. Given an attachment's generation, the adapter also
+   * requires its credential command to name exactly that generation.
    */
-  holdsConnect(source: string | undefined, modelOrigin: string): boolean;
+  holdsConnect(source: string | undefined, modelOrigin: string, generation?: number): boolean;
+  /**
+   * These exact managed bytes with an earlier Connect sidecar's helper path
+   * moved to the current one, or nothing when anything else would change.
+   * Start-up reconcile uses it only for bytes its attachment row recorded.
+   */
+  migrateLegacyHelper?(source: string | undefined, generation: number): string | undefined;
   /**
    * A narrowly validated post-canary configuration shape an agent is known to
    * create for itself. It does not authorize arbitrary drift: when present,

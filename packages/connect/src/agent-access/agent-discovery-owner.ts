@@ -3,10 +3,8 @@ import type { CredentialStore } from "../internal/credentials/os-credential-stor
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import { liveAttachments, rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
-import { attachmentCredentialEffectDigest, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
-import { controlSocketPath } from "../internal/control/control-client.js";
+import { attachmentCredentialEffectDigest, packagedHelperCommand, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { binaryIdentity, sourceDigest } from "./agent-access-primitives.js";
-import type { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
 
 interface AgentDiscoveryOwnerOptions {
   readonly database: DatabaseSync;
@@ -14,10 +12,9 @@ interface AgentDiscoveryOwnerOptions {
   readonly witness: CanaryWitness;
   readonly modelOrigin: () => string;
   readonly credentials?: CredentialStore;
-  readonly surface: ReturnType<typeof createAgentSurfaceResolver>;
 }
 
-export const createAgentDiscoveryOwner = ({ database, adapters, witness, modelOrigin, credentials, surface }: AgentDiscoveryOwnerOptions) => {
+export const createAgentDiscoveryOwner = ({ database, adapters, witness, modelOrigin, credentials }: AgentDiscoveryOwnerOptions) => {
 const byId = new Map(adapters.map((adapter) => [adapter.agentId, adapter]));
 const capabilities = (adapter: AgentAdapter): { readonly model: boolean; readonly tools: boolean } => adapter.capabilities ?? { model: true, tools: true };
 type Discovery =
@@ -52,8 +49,11 @@ const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | un
     const discovery = adapter === undefined ? undefined : discoveries.get(row.agentId);
     const installation = discovery?.status === "ready" ? discovery.installation : undefined;
     if (adapter === undefined || installation === undefined || discovery?.status !== "ready" || discovery.binaryIdentity === undefined || discovery.binaryIdentity !== binaryIdentity(installation.binaryPath) || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return undefined;
+    // The stable helper link is resolved again at every delivery, so a link
+    // moved since this daemon started no longer names its own sidecar.
+    if (adapter.attachmentCredentialLeaf !== undefined && adapter.attachmentCredentialLeaf.command !== packagedHelperCommand()) return undefined;
     const source = await adapter.readSource(installation);
-    return adapter.holdsConnect(source, modelOrigin()) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
+    return adapter.holdsConnect(source, modelOrigin(), row.generation) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
   } catch { return undefined; }
 };
 
@@ -79,28 +79,30 @@ const cachedAttachmentCredential = async (agentId: string, generation: number): 
 };
 
 /**
- * Brings an attached agent's file back to the route this daemon serves.
+ * Moves an attached agent's file from an earlier sidecar's helper path to the
+ * stable one.
  *
- * A file written by an earlier version names that version's helper. While the
- * file still carries Connect's own fragment, the adapter compiles the same
- * generation over it, keeping the owner's other settings, and writes it through
- * its own write path. Anything else is left for the owner to repair.
+ * Only the exact bytes this row recorded qualify, so every route, tool and
+ * binding in them is still the row's. The adapter changes the helper path and
+ * nothing else; any other drift is left for the owner to repair. What landed
+ * is read back, and the row moves only if it is still the one read here.
  */
-const reconcileAttachment = async (row: AttachmentRow): Promise<void> => {
+const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   const adapter = byId.get(row.agentId);
   const discovery = discoveries.get(row.agentId);
   const installation = discovery?.status === "ready" ? discovery.installation : undefined;
   const leaf = adapter?.attachmentCredentialLeaf;
-  if (adapter === undefined || leaf === undefined || installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return;
+  if (adapter?.migrateLegacyHelper === undefined || leaf === undefined || installation === undefined || installation.configPath !== row.configPath || installation.binaryPath !== row.binaryPath || installation.binaryVersion !== row.binaryVersion) return false;
   const source = await adapter.readSource(installation);
-  if (!adapter.holdsOwnFragment(source) || adapter.holdsConnect(source, modelOrigin())) return;
-  const current = await surface(row.toolCanary !== "skipped", row.modelCanary !== "skipped");
-  if (current === undefined || current === "model_selection_required" || (row.credentialModelKey !== undefined && current.modelKey !== row.credentialModelKey)) return;
-  const fragment = adapter.compileManagedFragment(installation, source, { ...current, credentialLeaf: { ...leaf, args: [...leaf.args ?? [], "--generation", String(row.generation), "--socket", controlSocketPath()] } });
-  if (fragment === undefined || !adapter.holdsConnect(fragment.bytes, modelOrigin())) return;
-  await adapter.applyManagedFragment(installation, fragment.bytes, source);
-  rewriteAttachedManaged(database, row.attachmentId, sourceDigest(fragment.bytes), attachmentCredentialEffectDigest(leaf, fragment.bytes), new Date().toISOString());
-  console.error(JSON.stringify({ event: "attachment_reconciled", agentId: row.agentId, generation: row.generation }));
+  if (sourceDigest(source) !== row.managedDigest) return false;
+  const migrated = adapter.migrateLegacyHelper(source, row.generation);
+  if (migrated === undefined || !adapter.holdsConnect(migrated, modelOrigin(), row.generation)) return false;
+  await adapter.applyManagedFragment(installation, migrated, source);
+  const after = await adapter.readSource(installation);
+  if (!adapter.holdsConnect(after, modelOrigin(), row.generation)) return false;
+  const recorded = rewriteAttachedManaged(database, row, sourceDigest(after), attachmentCredentialEffectDigest(leaf, after), new Date().toISOString());
+  console.error(JSON.stringify({ event: recorded ? "attachment_reconciled" : "attachment_reconcile_conflict", agentId: row.agentId, generation: row.generation }));
+  return recorded;
 };
 
 const rehydrateAttachmentCredentials = async (): Promise<void> => {
@@ -109,7 +111,7 @@ const rehydrateAttachmentCredentials = async (): Promise<void> => {
   for (const listed of liveAttachments(database)) {
     if (listed.lifecycleState !== "attached" || listed.verifierDigest === undefined) continue;
     try {
-      if (await attestedAttachment(listed) === undefined) await reconcileAttachment(listed).catch(() => undefined);
+      if (await attestedAttachment(listed) === undefined && !await reconcileAttachment(listed).catch(() => false)) continue;
       const row = liveAttachments(database).find((candidate) => candidate.attachmentId === listed.attachmentId && candidate.lifecycleState === "attached");
       if (row?.verifierDigest === undefined || await attestedAttachment(row) === undefined) continue;
       const secret = await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);

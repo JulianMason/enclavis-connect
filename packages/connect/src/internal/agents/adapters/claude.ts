@@ -7,6 +7,8 @@ import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binar
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
+import { controlSocketPath } from "../../control/control-client.js";
+import { connectDataRuntimeRoot } from "../../lifecycle/data-directory.js";
 
 /**
  * What Connect knows about the Claude Code command line agent.
@@ -95,32 +97,40 @@ const objectAt = (holder: Record<string, unknown>, name: string): Record<string,
   const found = holder[name];
   return found === undefined ? {} : record(found) ? found : undefined;
 };
+/** Connect's exact words for one sidecar and generation, at this daemon's socket. */
+const helperWords = (path: string, generation: number, format?: "http-headers"): string =>
+  [path, ...attachmentCredentialLeaf.args, "--generation", String(generation), "--socket", controlSocketPath(), ...(format === undefined ? [] : ["--format", format])].map(shellArg).join(" ");
+/** A release version as it names its own runtime directory. */
+const releaseVersion = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?$/;
+/**
+ * Which Connect sidecar a helper command names, when it is exactly Connect's.
+ *
+ * The current helper is the stable link. A file written before that link
+ * existed names its own version's sidecar, and only the exact canonical layout
+ * under Connect's runtime root counts. Anything else, however it ends, is not
+ * Connect's words: the whole command must be rebuilt byte for byte.
+ */
+const helperIn = (value: string, format?: "http-headers"): { readonly path: string; readonly generation: number } | undefined => {
+  if (helperCommand === undefined) return undefined;
+  const generation = new RegExp(` credential-helper --agent ${agentId} --generation ([1-9][0-9]{0,8}) --socket `).exec(value)?.[1];
+  const head = value.slice(0, value.indexOf(" credential-helper "));
+  const version = /\/([^/]+)\/connectd-macos-arm64'?$/.exec(head)?.[1];
+  const path = head === shellArg(helperCommand) ? helperCommand : version !== undefined && releaseVersion.test(version) ? join(connectDataRuntimeRoot(), version, "connectd-macos-arm64") : undefined;
+  return generation !== undefined && path !== undefined && value === helperWords(path, Number(generation), format) ? { path, generation: Number(generation) } : undefined;
+};
+const isConnectHelper = (value: unknown, format?: "http-headers"): value is string => typeof value === "string" && helperIn(value, format) !== undefined;
+const isConnectHeadersHelper = (value: unknown): value is string => isConnectHelper(value, "http-headers");
 /**
  * Whether a tool server under Connect's name is one Connect wrote.
  *
  * The name is Connect's by convention, not by right. An owner may already keep
  * a server of their own called this, and Connect writing over it would leave
  * them with neither server once they detach. Connect's own entry is known by
- * its shape: it speaks HTTP and its credential is the launcher's, which holds
- * no value of the owner's.
+ * its shape: it speaks HTTP and its credential is exactly Connect's helper,
+ * which holds no value of the owner's.
  */
-const credentialHelperShape = (value: unknown, format?: "http-headers"): value is string => {
-  if (typeof value !== "string" || helperCommand === undefined) return false;
-  // Any Connect sidecar path is Connect's words: a file written by an earlier
-  // version names that version's sidecar, and it is still Connect's to replace.
-  const prefix = new RegExp(`^(?:/[A-Za-z0-9_./:-]*/connectd(?:-macos-arm64)?|'/(?:[^']|'\\\\'')*/connectd(?:-macos-arm64)?') credential-helper --agent ${agentId} --generation `).exec(value)?.[0];
-  if (prefix === undefined) return false;
-  const suffix = format === undefined ? "" : ` --format ${format}`;
-  const match = /^([1-9][0-9]*) --socket (.+)$/.exec(value.slice(prefix.length));
-  if (match === null || !match[2].endsWith(suffix)) return false;
-  const socket = match[2].slice(0, match[2].length - suffix.length);
-  return /^\/[^\0 ]+$/.test(socket) || /^'\/(?:[^']|'\\'')+'$/.test(socket);
-};
-const headersHelperShape = (value: unknown): value is string => credentialHelperShape(value, "http-headers");
-/** Only the helper this daemon is reached through sends Claude Code here. */
-const currentHelper = (value: string): boolean => helperCommand !== undefined && value.startsWith(`${shellArg(helperCommand)} credential-helper `);
 const ourToolShape = (entry: Record<string, unknown>): boolean =>
-  entry.type === "http" && typeof entry.url === "string" && headersHelperShape(entry.headersHelper);
+  entry.type === "http" && typeof entry.url === "string" && isConnectHeadersHelper(entry.headersHelper);
 
 const atOrigin = (value: unknown, origin: string): boolean => {
   if (typeof value !== "string") return false;
@@ -242,7 +252,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const env = objectAt(held, "env");
     if (env === undefined) return undefined;
     const marked = env[markerName] === "1";
-    const carriesOtherProviderRoute = (held.apiKeyHelper !== undefined && !credentialHelperShape(held.apiKeyHelper)) || clashingEnvNames.some((name) => env[name] !== undefined);
+    const carriesOtherProviderRoute = (held.apiKeyHelper !== undefined && !isConnectHelper(held.apiKeyHelper)) || clashingEnvNames.some((name) => env[name] !== undefined);
     if (!marked && carriesOtherProviderRoute && !isLocalCliProxyRoute(held, env)) return undefined;
     // A tool server of the owner's already stands under this name. Connect will
     // not take it out to stand there itself.
@@ -320,7 +330,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (standing !== undefined && ourToolShape(standing)) return true;
     const held = parsed(settings);
     if (!record(held)) return false;
-    if (credentialHelperShape(held.apiKeyHelper)) return true;
+    if (isConnectHelper(held.apiKeyHelper)) return true;
     const env = objectAt(held, "env");
     return env !== undefined && addressOnThisMachine(env.ANTHROPIC_BASE_URL);
   };
@@ -345,7 +355,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       const kept: Record<string, unknown> = { ...held };
       // The owner may have written their own command here since they attached.
       // Only the command Connect wrote is Connect's to take out again.
-      if (credentialHelperShape(kept.apiKeyHelper)) delete kept.apiKeyHelper;
+      if (isConnectHelper(kept.apiKeyHelper)) delete kept.apiKeyHelper;
       if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
       // A file holding nothing but what Connect put there is not a file the
       // owner had, so taking Connect out takes it with them. A file they
@@ -446,7 +456,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
    * carry the pass is checked, not just the model one: an agent whose tool
    * server names another port sends the pass to that port the moment it starts.
    */
-  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => {
+  const holdsConnect = (source: string | undefined, modelOrigin: string, generation?: number): boolean => {
     const held = sourceFrom(source);
     const settings = parsed(held.settings);
     if (!record(settings)) return false;
@@ -455,10 +465,27 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // A credential of the owner's own alongside ours would be the one Claude
     // Code sent, and it is not a credential for Connect.
     if (env.ANTHROPIC_API_KEY !== undefined || env.ANTHROPIC_AUTH_TOKEN !== undefined) return false;
-    if (!credentialHelperShape(settings.apiKeyHelper) || !currentHelper(settings.apiKeyHelper) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
+    // Only the current helper, for one generation, at this daemon's socket.
+    const model = isConnectHelper(settings.apiKeyHelper) ? helperIn(settings.apiKeyHelper) : undefined;
+    if (model === undefined || model.path !== helperCommand || (generation !== undefined && model.generation !== generation) || !atOrigin(env.ANTHROPIC_BASE_URL, modelOrigin) || env[unknownModelWindowName] !== "1" || env[autoCompactWindowName] !== "200000") return false;
     if (env[toolModeName] === "none") return held.tools === undefined;
     if (env[toolModeName] !== "mcp" || held.tools === undefined) return false;
-    return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && headersHelperShape(held.tools.headersHelper) && currentHelper(held.tools.headersHelper);
+    const tools = isConnectHeadersHelper(held.tools.headersHelper) ? helperIn(held.tools.headersHelper, "http-headers") : undefined;
+    return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && tools !== undefined && tools.path === helperCommand && tools.generation === model.generation;
+  };
+
+  const migrateLegacyHelper = (source: string | undefined, generation: number): string | undefined => {
+    const { settings, tools } = sourceFrom(source);
+    const held = parsed(settings);
+    if (!record(held) || helperCommand === undefined) return undefined;
+    const model = isConnectHelper(held.apiKeyHelper) ? helperIn(held.apiKeyHelper) : undefined;
+    const tool = tools !== undefined && isConnectHeadersHelper(tools.headersHelper) ? helperIn(tools.headersHelper, "http-headers") : undefined;
+    // Both commands must name the same earlier sidecar and this generation.
+    if (model === undefined || model.path === helperCommand || model.generation !== generation || (tools !== undefined && (tool?.path !== model.path || tool.generation !== generation))) return undefined;
+    return sourceBytes({
+      settings: settingsBytes({ ...held, apiKeyHelper: helperWords(helperCommand, generation) }, settings),
+      tools: tools === undefined ? undefined : { ...tools, headersHelper: helperWords(helperCommand, generation, "http-headers") },
+    });
   };
 
   const launchArguments = (installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
@@ -475,8 +502,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
-  // Claude Code owns and may normalize its MCP file while a real canary runs.
-  // Its exact Connect route is still independently checked here, so that
-  // harmless rewrite is not mistaken for a foreign configuration change.
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, launchArguments, runCanary };
 };
