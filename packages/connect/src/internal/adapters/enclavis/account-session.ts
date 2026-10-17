@@ -28,7 +28,6 @@ const callbackPath = "/enclavis/auth/callback";
 const timeoutMs = 15_000;
 const challengeLifetimeMs = 10 * 60_000;
 const maximumResponseBytes = 128 * 1024;
-const grantLocator = (deployment: string) => credentialLocator(createHash("sha256").update(deployment).digest("hex"), "account_session", 1);
 const object = (value: unknown): value is Record<string, unknown> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
 const text = (value: unknown, maximum = 4096): value is string => typeof value === "string" && value.length > 0 && value.length <= maximum;
 const rotationRequestId = () => `rrq_v1.${randomBytes(32).toString("base64url")}`;
@@ -74,10 +73,12 @@ const revokeRemoteSession = async (deployment: string, accessToken: string): Pro
 };
 const closeServer = (server: Server): Promise<void> => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 
-export const startEnclavisAccountSession = async (credentials: CredentialStore, rawDeployment: string, signInOrigin: string): Promise<EnclavisAccountSession> => {
+export const startEnclavisAccountSession = async (credentials: CredentialStore, installationIdentity: string, rawDeployment: string, signInOrigin: string): Promise<EnclavisAccountSession> => {
   const deployment = normalizeEnclavisDeployment(rawDeployment);
+  // The Keychain is shared by every installation of this macOS user; scoping the grant to one installation, whose owner lock admits one daemon, keeps one writer per refresh family.
+  const grantLocator = credentialLocator(createHash("sha256").update(JSON.stringify([installationIdentity, deployment])).digest("hex"), "account_session", 1);
   const authorizations = `${deployment}/v1/auth/native/authorizations`;
-  let stored = parseStored(await credentials.read(grantLocator(deployment)), deployment);
+  let stored = parseStored(await credentials.read(grantLocator), deployment);
   let state: EnclavisAccountStateV1 = stored === undefined ? "signed_out" : stored.authorizationId === undefined ? "ready" : "authorizing";
   let reason: string | undefined;
   let access: AccessGrantV1 | undefined;
@@ -92,7 +93,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       if (stored?.principal === principal) displayName = [me.display_name, me.email].find((value): value is string => text(value, 256) && value !== me.user_id && value !== me.account_id);
     }, () => {});
   };
-  const store = async (grant: StoredGrantV2): Promise<void> => { await credentials.put(grantLocator(deployment), JSON.stringify(grant)); stored = grant; };
+  const store = async (grant: StoredGrantV2): Promise<void> => { await credentials.put(grantLocator, JSON.stringify(grant)); stored = grant; };
   const server = createServer({ maxHeaderSize: 8 * 1024, requireHostHeader: true }, (request, response) => {
     void (async () => {
       const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
@@ -154,7 +155,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       access = undefined;
       // A refused sign-in ack never succeeds on replay; a transient failure keeps the delivery for the next attempt.
       if (current.authorizationId !== undefined && (error instanceof EnclavisAccountResponseError || error instanceof EnclavisAccountEndpointError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429)) {
-        await credentials.remove(grantLocator(deployment)).catch(() => {});
+        await credentials.remove(grantLocator).catch(() => {});
         stored = undefined; state = "signed_out"; reason = "token_exchange_failed"; return undefined;
       }
       if (error instanceof EnclavisAccountEndpointError && error.status !== 401) { state = "ready"; reason = "refresh_unavailable"; }
@@ -197,7 +198,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       if (token === undefined && state !== "reauth_required") throw new Error("Enclavis could not be reached to sign out");
       if (token !== undefined) await revokeRemoteSession(deployment, token);
       access = undefined; pending = undefined; state = "reauth_required"; reason = "sign_out_cleanup_failed";
-      await credentials.remove(grantLocator(deployment));
+      await credentials.remove(grantLocator);
       stored = undefined; displayName = undefined; state = "signed_out"; reason = undefined;
     },
     close: () => closeServer(server),
