@@ -13,14 +13,13 @@ export const packagedHelperCommand = (): string | undefined => {
   if (!isAbsolute(candidate) || (basename(candidate) !== "connectd" && basename(candidate) !== "connectd-macos-arm64")) return undefined;
   // Agents keep this path across upgrades, so an installed sidecar is named by
   // the stable link lifecycle install points at it, never its versioned file.
-  // Attestation calls this again at each delivery. A link that is missing or no
-  // longer resolves to the running sidecar is no helper at all; only a sidecar
-  // run from outside the runtime root (an unpackaged build) names itself.
+  // Attestation calls this again at each delivery. A sidecar outside the
+  // runtime root, or a link that is missing or no longer resolves to the
+  // running sidecar, is no helper at all.
   const root = connectDataRuntimeRoot();
   try {
     const sidecar = realpathSync(candidate);
-    if (!sidecar.startsWith(realpathSync(root) + sep)) return candidate;
-    return realpathSync(join(root, "connectd")) === sidecar ? join(root, "connectd") : undefined;
+    return sidecar.startsWith(realpathSync(root) + sep) && realpathSync(join(root, "connectd")) === sidecar ? join(root, "connectd") : undefined;
   } catch { return undefined; }
 };
 export interface AttachmentCredentialLeafV1 {

@@ -126,21 +126,6 @@ const isConnectHeadersHelper = (value: unknown): value is string => isConnectHel
  */
 const ourToolShape = (entry: Record<string, unknown>): boolean =>
   entry.type === "http" && typeof entry.url === "string" && isConnectHeadersHelper(entry.headersHelper);
-/**
- * Whether a tool server under Connect's name is Connect's to replace or take out.
- *
- * The name is Connect's by convention, not by right. An owner may already keep
- * a server of their own called this, and Connect writing over it would leave
- * them with neither server once they detach. So it is Connect's only beside
- * Connect's settings mark, with Connect's exact helper for the attachment's
- * generation. With no attachment on record, only an earlier sidecar's exact
- * layout counts, so a release's fragment from before the stable link can still
- * be replaced once.
- */
-const ownsToolEntry = (entry: NonNullable<ClaudeSourceV1["tools"]>, marked: boolean, generation: number | undefined): boolean => {
-  const helper = marked && ourToolShape(entry) && isConnectHeadersHelper(entry.headersHelper) ? helperIn(entry.headersHelper, "http-headers") : undefined;
-  return helper !== undefined && (generation === undefined ? helper.path !== helperCommand : helper.generation === generation);
-};
 
 const atOrigin = (value: unknown, origin: string): boolean => {
   if (typeof value !== "string") return false;
@@ -169,6 +154,28 @@ const sourceFrom = (bytes: string | undefined): ClaudeSourceV1 => {
     settings: typeof held.settings === "string" ? held.settings : undefined,
     tools: record(held.tools) ? held.tools : undefined,
   };
+};
+
+/**
+ * Whether the pass command and tool server here are Connect's to replace or
+ * take out.
+ *
+ * The name and the command are Connect's by convention, not by right. An owner
+ * may already keep their own under them, and Connect writing over those would
+ * leave them with neither once they detach. So they are Connect's only for an
+ * attachment on record, and only when every part Connect wrote for it agrees:
+ * the mark, both commands naming the current helper, that generation and this
+ * daemon's socket, and a tool server at the exact address the settings send
+ * Claude Code to. Anything else is a collision.
+ */
+const ownsAttachment = (source: string | undefined, generation: number | undefined): boolean => {
+  const { settings, tools } = sourceFrom(source);
+  const held = parsed(settings);
+  if (generation === undefined || helperCommand === undefined || !record(held)) return false;
+  const env = objectAt(held, "env");
+  if (env?.[markerName] !== "1" || held.apiKeyHelper !== helperWords(helperCommand, generation)) return false;
+  return tools === undefined || (env[toolModeName] === "mcp" && Object.keys(tools).length === 3 && tools.type === "http"
+    && tools.url === `${String(env.ANTHROPIC_BASE_URL)}/mcp` && tools.headersHelper === helperWords(helperCommand, generation, "http-headers"));
 };
 
 /** The owner's own spacing, so a file Connect writes back still looks like theirs. */
@@ -262,12 +269,13 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const env = objectAt(held, "env");
     if (env === undefined) return undefined;
     const marked = env[markerName] === "1";
-    const carriesOtherProviderRoute = (held.apiKeyHelper !== undefined && !isConnectHelper(held.apiKeyHelper)) || clashingEnvNames.some((name) => env[name] !== undefined);
-    if (!marked && carriesOtherProviderRoute && !isLocalCliProxyRoute(held, env)) return undefined;
-    // A tool server of the owner's already stands under this name. Connect will
-    // not take it out to stand there itself.
+    const proxyRoute = !marked && isLocalCliProxyRoute(held, env);
+    // A pass command or tool server of the owner's already stands here. Connect
+    // will not take it out to stand there itself.
     const standing = sourceFrom(source).tools;
-    if (standing !== undefined && !ownsToolEntry(standing, marked, generation)) return undefined;
+    const owned = ownsAttachment(source, generation);
+    if (!owned && (standing !== undefined || (held.apiKeyHelper !== undefined && !proxyRoute))) return undefined;
+    if (!marked && !proxyRoute && clashingEnvNames.some((name) => env[name] !== undefined)) return undefined;
     const value = {
       ...held,
       apiKeyHelper: [surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? [])].map(shellArg).join(" "),
@@ -281,7 +289,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       // Connect's own changes, in the owner's language. No value of theirs is
       // repeated back here, because this text is shown and stored.
       redactedChanges: [
-        ...(!marked && isLocalCliProxyRoute(held, env) ? ["Replaces the existing local CLIProxyAPI Claude route; detaching restores it exactly."] : []),
+        ...(proxyRoute ? ["Replaces the existing local CLIProxyAPI Claude route; detaching restores it exactly."] : []),
         "Sends Claude Code to Connect for models, and names the model you chose.",
         "Lets Claude Code use a recognised local model name; Connect maps it to the model you chose with its standard 200k context window.",
         ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
@@ -348,17 +356,15 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // were theirs all along.
     const held = markedSettings(settings);
     if (held === undefined) return undefined;
-    // A server standing under Connect's name that Connect did not write stays
-    // where it is. Detach gives the owner their machine back, and taking away
-    // something of theirs is not that.
-    const ourServer = standing !== undefined && ownsToolEntry(standing, true, options.generation);
+    // A pass command or server that Connect did not write for this attachment
+    // stays where it is, and so does everything else. Detach gives the owner
+    // their machine back, and taking away something of theirs is not that.
+    if ((held.apiKeyHelper !== undefined || standing !== undefined) && !ownsAttachment(source, options.generation)) return undefined;
     const keptSettings = (): string | undefined => {
       const env = objectAt(held, "env") ?? {};
       const keptEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !ourEnvNames.some((ours) => ours === name)));
       const kept: Record<string, unknown> = { ...held };
-      // The owner may have written their own command here since they attached.
-      // Only the command Connect wrote is Connect's to take out again.
-      if (isConnectHelper(kept.apiKeyHelper)) delete kept.apiKeyHelper;
+      delete kept.apiKeyHelper;
       if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
       // A file holding nothing but what Connect put there is not a file the
       // owner had, so taking Connect out takes it with them. A file they
@@ -367,11 +373,10 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       return Object.keys(kept).length === 0 && !options.fileExistedBefore ? undefined : settingsBytes(kept, settings);
     };
     const left = keptSettings();
-    const keptTools = ourServer ? undefined : standing;
     return {
       // Nothing of either file left is no source at all, which is what reading
       // it back would say. Anything else and the two digests would never meet.
-      bytes: left === undefined && keptTools === undefined ? undefined : sourceBytes({ settings: left, tools: keptTools }),
+      bytes: left === undefined ? undefined : sourceBytes({ settings: left, tools: undefined }),
       redactedChanges: ["Takes out the enclavis-connect tool server.", "Takes out the model lines and the pass command Connect added.", "Leaves every other setting of yours as it is."],
     };
   };
