@@ -102,6 +102,8 @@ export interface ManagedRemovalOptionsV1 {
   readonly sourceMatchesManaged?: boolean;
   /** Active local origin, used only for strict legacy-table cleanup. */
   readonly modelOrigin?: string;
+  /** The attachment's generation; omitted when no attachment is on record. */
+  readonly generation?: number;
 }
 
 /** The file with Connect's own lines taken out. Nothing means the file itself goes. */
@@ -188,7 +190,8 @@ export interface AgentAdapter {
   detect(): Promise<AgentInstallationV1 | undefined>;
   /** The bytes at the configuration source, or nothing when there is no file. */
   readSource(installation: AgentInstallationV1): Promise<string | undefined>;
-  compileManagedFragment(installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined;
+  /** `generation` is the attachment on record, if any, whose entry the fragment may replace. */
+  compileManagedFragment(installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1, generation?: number): ManagedFragmentV1 | undefined;
   removeManagedFragment(installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined;
   /**
    * Whether these bytes hold anything Connect wrote.

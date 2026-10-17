@@ -121,16 +121,26 @@ const helperIn = (value: string, format?: "http-headers"): { readonly path: stri
 const isConnectHelper = (value: unknown, format?: "http-headers"): value is string => typeof value === "string" && helperIn(value, format) !== undefined;
 const isConnectHeadersHelper = (value: unknown): value is string => isConnectHelper(value, "http-headers");
 /**
- * Whether a tool server under Connect's name is one Connect wrote.
- *
- * The name is Connect's by convention, not by right. An owner may already keep
- * a server of their own called this, and Connect writing over it would leave
- * them with neither server once they detach. Connect's own entry is known by
- * its shape: it speaks HTTP and its credential is exactly Connect's helper,
- * which holds no value of the owner's.
+ * Whether a tool server under Connect's name is shaped like one Connect wrote.
+ * Shape alone only says so to the owner; it never makes the entry Connect's.
  */
 const ourToolShape = (entry: Record<string, unknown>): boolean =>
   entry.type === "http" && typeof entry.url === "string" && isConnectHeadersHelper(entry.headersHelper);
+/**
+ * Whether a tool server under Connect's name is Connect's to replace or take out.
+ *
+ * The name is Connect's by convention, not by right. An owner may already keep
+ * a server of their own called this, and Connect writing over it would leave
+ * them with neither server once they detach. So it is Connect's only beside
+ * Connect's settings mark, with Connect's exact helper for the attachment's
+ * generation. With no attachment on record, only an earlier sidecar's exact
+ * layout counts, so a release's fragment from before the stable link can still
+ * be replaced once.
+ */
+const ownsToolEntry = (entry: NonNullable<ClaudeSourceV1["tools"]>, marked: boolean, generation: number | undefined): boolean => {
+  const helper = marked && ourToolShape(entry) && isConnectHeadersHelper(entry.headersHelper) ? helperIn(entry.headersHelper, "http-headers") : undefined;
+  return helper !== undefined && (generation === undefined ? helper.path !== helperCommand : helper.generation === generation);
+};
 
 const atOrigin = (value: unknown, origin: string): boolean => {
   if (typeof value !== "string") return false;
@@ -241,7 +251,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return sourceBytes({ settings, tools });
   };
 
-  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
+  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1, generation?: number): ManagedFragmentV1 | undefined => {
     if (!installation.supported || helperCommand === undefined || surface.credentialLeaf?.command === undefined) return undefined;
     const settings = sourceFrom(source).settings;
     const held = settings === undefined ? {} : parsed(settings);
@@ -257,7 +267,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // A tool server of the owner's already stands under this name. Connect will
     // not take it out to stand there itself.
     const standing = sourceFrom(source).tools;
-    if (standing !== undefined && !ourToolShape(standing)) return undefined;
+    if (standing !== undefined && !ownsToolEntry(standing, marked, generation)) return undefined;
     const value = {
       ...held,
       apiKeyHelper: [surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? [])].map(shellArg).join(" "),
@@ -296,16 +306,12 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   };
 
   /**
-   * Whether either of Claude Code's two files holds work of Connect's.
+   * Whether Claude Code's files hold work of Connect's.
    *
-   * Connect writes them one after the other, so a daemon that stopped between
-   * the two leaves its mark in one and not the other. Either mark alone is
-   * enough to know there is something here to take back.
+   * The settings mark is the only mark: a tool server is Connect's only beside
+   * it, so a file without it holds nothing Connect may take back.
    */
-  const holdsOwnFragment = (source: string | undefined): boolean => {
-    const { settings, tools: standing } = sourceFrom(source);
-    return markedSettings(settings) !== undefined || (standing !== undefined && ourToolShape(standing));
-  };
+  const holdsOwnFragment = (source: string | undefined): boolean => markedSettings(sourceFrom(source).settings) !== undefined;
 
   /**
    * Whether settings shaped like Connect's are still in these files, mark or no
@@ -339,17 +345,14 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const { settings, tools: standing } = sourceFrom(source);
     // Without the marker these are not Connect's keys to take out. The owner
     // gets their settings back untouched rather than emptied of settings that
-    // were theirs all along. The tool server is judged on its own, because a
-    // daemon that stopped between the two writes leaves one file marked and
-    // the other not, and what landed is still Connect's to take back.
+    // were theirs all along.
     const held = markedSettings(settings);
+    if (held === undefined) return undefined;
     // A server standing under Connect's name that Connect did not write stays
     // where it is. Detach gives the owner their machine back, and taking away
     // something of theirs is not that.
-    const ourServer = standing !== undefined && ourToolShape(standing);
-    if (held === undefined && !ourServer) return undefined;
+    const ourServer = standing !== undefined && ownsToolEntry(standing, true, options.generation);
     const keptSettings = (): string | undefined => {
-      if (held === undefined) return settings;
       const env = objectAt(held, "env") ?? {};
       const keptEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !ourEnvNames.some((ours) => ours === name)));
       const kept: Record<string, unknown> = { ...held };

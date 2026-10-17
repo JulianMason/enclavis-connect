@@ -85,7 +85,8 @@ const cachedAttachmentCredential = async (agentId: string, generation: number): 
  * Only the exact bytes this row recorded qualify, so every route, tool and
  * binding in them is still the row's. The adapter changes the helper path and
  * nothing else; any other drift is left for the owner to repair. What landed
- * is read back, and the row moves only if it is still the one read here.
+ * must read back as exactly those bytes, and the row moves only if it is still
+ * the one read here.
  */
 const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   const adapter = byId.get(row.agentId);
@@ -98,8 +99,9 @@ const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   const migrated = adapter.migrateLegacyHelper(source, row.generation);
   if (migrated === undefined || !adapter.holdsConnect(migrated, modelOrigin(), row.generation)) return false;
   await adapter.applyManagedFragment(installation, migrated, source);
+  // Claude Code leaves these bytes as written; any difference is not ours to record.
   const after = await adapter.readSource(installation);
-  if (!adapter.holdsConnect(after, modelOrigin(), row.generation)) return false;
+  if (after !== migrated) return false;
   const recorded = rewriteAttachedManaged(database, row, sourceDigest(after), attachmentCredentialEffectDigest(leaf, after), new Date().toISOString());
   console.error(JSON.stringify({ event: recorded ? "attachment_reconciled" : "attachment_reconcile_conflict", agentId: row.agentId, generation: row.generation }));
   return recorded;

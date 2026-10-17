@@ -180,7 +180,7 @@ export const createLocalAgentAccess = ({
       // so this tells it, exactly as a detach does.
       const removal = adapter.removeManagedFragment(installation, current, {
         fileExistedBefore: row.sourceDigest !== sourceDigest(undefined),
-        restoreBytes: row.restoreBytes,
+        restoreBytes: row.restoreBytes, generation: row.generation,
         sourceMatchesManaged: sourceDigest(current) === row.managedDigest,
       });
       if (removal === undefined) return "changed";
@@ -267,7 +267,7 @@ export const createLocalAgentAccess = ({
         if (!adapter.holdsOwnFragment(source) || !adapter.holdsConnect(source, modelOrigin())) continue;
         const removal = adapter.removeManagedFragment(discovered, source, {
           fileExistedBefore: row.sourceDigest !== sourceDigest(undefined),
-          restoreBytes: row.restoreBytes,
+          restoreBytes: row.restoreBytes, generation: row.generation,
           sourceMatchesManaged: sourceDigest(source) === row.managedDigest,
           modelOrigin: modelOrigin(),
         });
@@ -541,7 +541,7 @@ export const createLocalAgentAccess = ({
     let restoreAfterApply: string | undefined;
     if (repairBaseline !== undefined) restoreAfterApply = repairBaseline;
     if ((command.kind === "attach" || command.kind === "attach_model" || command.kind === "repair") && source !== undefined && adapter.holdsOwnFragment(source) && !adapter.holdsConnect(source, modelOrigin())) {
-      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false });
+      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false, generation: live?.generation });
       if (removal === undefined) return { reason: "conflict" };
       baseline = removal.bytes;
       restoreAfterApply = baseline;
@@ -574,7 +574,7 @@ export const createLocalAgentAccess = ({
       // so the transition tells it.
       const removal = adapter.removeManagedFragment(installation, source, {
         fileExistedBefore: live?.sourceDigest !== sourceDigest(undefined),
-        restoreBytes: live?.restoreBytes,
+        restoreBytes: live?.restoreBytes, generation: live?.generation,
         // A repair can be an ownership-only transition: the owner changed an
         // unrelated field while Connect's fragment already has the exact
         // desired bytes. In that case the repair's managed and restore
@@ -612,18 +612,18 @@ export const createLocalAgentAccess = ({
     const plannedSurface = mcpOAuth === undefined
       ? { ...surface, credentialLeaf }
       : { ...surface, credentialLeaf, mcpOAuth };
-    let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface);
+    let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface, live?.generation);
     if (fragment === undefined) return { reason: "unsupported_in_c0" };
     if (repairingExactManagedSource && repairBaseline === undefined) {
       // A restart deliberately leaves an accepted attachment alone. An owner
       // can explicitly repair it when the current deterministic projection no
       // longer matches the exact bytes Connect recorded as its own.
       if (mcpOAuth !== undefined || live?.restoreBytes === undefined) return { reason: "conflict" };
-      const current = adapter.compileManagedFragment(installation, live.restoreBytes, { ...surface, credentialLeaf: credentialLeafFor(live.generation) });
+      const current = adapter.compileManagedFragment(installation, live.restoreBytes, { ...surface, credentialLeaf: credentialLeafFor(live.generation) }, live.generation);
       if (current === undefined || sourceDigest(current.bytes) === expectedSourceDigest) return { reason: "conflict" };
       repairBaseline = live.restoreBytes;
       restoreAfterApply = repairBaseline;
-      fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface);
+      fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface, live.generation);
       if (fragment === undefined) return { reason: "unsupported_in_c0" };
     }
     const completedPlan = { ...shared, bytes: fragment.bytes, changes: [`Uses Toolkit ${selectedToolkitId}.`, ...fragment.redactedChanges], surface: plannedSurface };
@@ -632,7 +632,7 @@ export const createLocalAgentAccess = ({
 
   let attachmentLeaf: NonNullable<AgentAccess["attachmentLeaf"]>;
   return {
-    recover: async () => { await initialDiscovery; await serialize(recoverStaged); await rehydrateAttachmentCredentials(); },
+    recover: async () => { await initialDiscovery; await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); },
     packageProjectionTargets,
 
     attachmentLeaf: attachmentLeaf = async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {

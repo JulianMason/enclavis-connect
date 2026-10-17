@@ -11,13 +11,17 @@ export type AttachmentCredentialDeliveryModeV1 = "auth_command" | "key_helper" |
 export const packagedHelperCommand = (): string | undefined => {
   const candidate = process.env.ENCLAVIS_CONNECT_SIDECAR ?? execPath;
   if (!isAbsolute(candidate) || (basename(candidate) !== "connectd" && basename(candidate) !== "connectd-macos-arm64")) return undefined;
-  // Agents keep this path across upgrades, so it names the stable link
-  // lifecycle install points at this very sidecar, never its versioned file.
-  // Attestation calls this again at each delivery: a link that no longer
-  // resolves inside the runtime root to the running sidecar is not the helper.
+  // Agents keep this path across upgrades, so an installed sidecar is named by
+  // the stable link lifecycle install points at it, never its versioned file.
+  // Attestation calls this again at each delivery. A link that is missing or no
+  // longer resolves to the running sidecar is no helper at all; only a sidecar
+  // run from outside the runtime root (an unpackaged build) names itself.
   const root = connectDataRuntimeRoot();
-  const stable = join(root, "connectd");
-  try { const target = realpathSync(stable); return target === realpathSync(candidate) && target.startsWith(realpathSync(root) + sep) ? stable : candidate; } catch { return candidate; }
+  try {
+    const sidecar = realpathSync(candidate);
+    if (!sidecar.startsWith(realpathSync(root) + sep)) return candidate;
+    return realpathSync(join(root, "connectd")) === sidecar ? join(root, "connectd") : undefined;
+  } catch { return undefined; }
 };
 export interface AttachmentCredentialLeafV1 {
   readonly schema: "AttachmentCredentialLeafV1";
