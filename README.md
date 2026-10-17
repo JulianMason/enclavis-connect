@@ -24,7 +24,7 @@ hdiutil detach /tmp/enclavis-connect-dmg
 open "/Applications/Enclavis Connect.app"
 ```
 
-Or install the CLI and open Connect in the browser: `npm install -g ./artifacts/enclavis-connect-0.1.0-c4.0.tgz && enclavis-connect`. Connect signs in to `https://api.enclavis.io` by default; set `ENCLAVIS_CONNECT_DEPLOYMENT` to use another Enclavis deployment.
+Or install the CLI and open Connect in the browser: `npm install -g ./artifacts/enclavis-connect-0.1.0-c4.0.tgz && enclavis-connect`. Connect signs in to `https://api.enclavis.io` by default; set `ENCLAVIS_CONNECT_DEPLOYMENT` and `ENCLAVIS_CONNECT_SIGN_IN_ORIGIN` (the origin of that deployment's sign-in page) to use another Enclavis deployment.
 
 The public developer-preview command is `enclavis-connect` (or `npx enclavis-connect` after publication). With no subcommand it ensures the one local `connectd` owner, invokes macOS `/usr/bin/open` for a one-use capability URL, and succeeds only after the shipped page redeems that exact capability. `status`, `install`, `start`, `stop`, and explicit `uninstall --preserve|--remove` are the supported lifecycle/status commands. The exact packed tarball can be tested without a registry with `npm install ./artifacts/enclavis-connect-0.1.0-c0.0.tgz`.
 

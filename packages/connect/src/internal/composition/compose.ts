@@ -56,7 +56,7 @@ import { createFederatedCatalogue } from "../../catalogue/federated-owner.js";
 import { createFederatedConnections } from "../../connections/federated-owner.js";
 import { createLocalAuthorityAdapter } from "../adapters/local-authority-adapter.js";
 import { startEnclavisAccountSession } from "../adapters/enclavis/account-session.js";
-import { DEFAULT_ENCLAVIS_DEPLOYMENT } from "../adapters/enclavis/deployment.js";
+import { DEFAULT_ENCLAVIS_DEPLOYMENT, enclavisSignInOrigin, normalizeEnclavisDeployment } from "../adapters/enclavis/deployment.js";
 import { createEnclavisAuthorityAdapter, type EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
@@ -189,9 +189,14 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     let authorityCatalogue: Catalogue | undefined;
     const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, authorityCatalogue: () => authorityCatalogue ?? localCatalogue });
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
-    const deployment = process.env.ENCLAVIS_CONNECT_DEPLOYMENT ?? DEFAULT_ENCLAVIS_DEPLOYMENT;
-    if (deployment !== undefined && deployment.trim().length > 0) {
-      const account = await startEnclavisAccountSession(credentials, deployment);
+    // Production is the shipped default; only an invalid override leaves hosted access unavailable.
+    let hosted: { readonly deployment: string; readonly signInOrigin: string } | undefined;
+    try {
+      const deployment = normalizeEnclavisDeployment(process.env.ENCLAVIS_CONNECT_DEPLOYMENT?.trim() || DEFAULT_ENCLAVIS_DEPLOYMENT);
+      hosted = { deployment, signInOrigin: enclavisSignInOrigin(deployment, process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN) };
+    } catch {}
+    if (hosted !== undefined) {
+      const account = await startEnclavisAccountSession(credentials, hosted.deployment, hosted.signInOrigin);
       enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId);
     }
     const remoteConnections: Connections = enclavis?.connections ?? { snapshot: async () => ({ schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "empty", models: [], toolSources: [], generation: 0 }), prepare: async () => ({ schema: "ConnectionPlanV1", planId: "enclavis-unavailable", status: "rejected", reason: "not_authorized" }), apply: async () => ({ schema: "ConnectionResultV1", status: "rejected", planId: "enclavis-unavailable", reason: "unsupported_in_c0" }) };
@@ -233,7 +238,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
-    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_not_configured" }) });
+    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_invalid" }) });
     const projection = createProductProjection(productControlQuery);
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;
