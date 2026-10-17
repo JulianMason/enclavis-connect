@@ -31,6 +31,7 @@
     "live:c2": "node scripts/c2-live.mjs",
     "release:macos": "node scripts/release-preview-macos.mjs",
     "release:preview": "node scripts/release-preview-macos.mjs",
+    "release:statement": "pnpm --filter @enclavis/connect-sdk build && node scripts/release-statement.mjs",
     "release:c5": "ENCLAVIS_RELEASE_MODE=production node scripts/release-preview-macos.mjs",
     "validate:c5": "node scripts/validate-c5-release.mjs",
     "package:daemon": "pnpm run build:types && pnpm --filter @enclavis/daemon build && node scripts/package-daemon.mjs",

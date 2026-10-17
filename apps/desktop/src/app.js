@@ -326,7 +326,7 @@ const renderEnclavisAccount = (value) => {
   const hasAuthorization = account.state === "authorizing" && restoreEnclavisAuthorization(enclavisDeployment);
   if (account.state !== "authorizing") clearEnclavisAuthorization();
   const channel = account.channel?.state ? ` · channel ${account.channel.state}` : "";
-  enclavisStatus.textContent = account.state === "ready" ? `Signed in as ${account.principal}${channel}` : account.state === "authorizing" && hasAuthorization ? "Continue sign-in using the link below." : account.state === "authorizing" ? "This sign-in cannot be continued. Start again." : account.state === "reauth_required" ? "Your Enclavis session needs sign-in again." : account.state === "unavailable" ? "Set ENCLAVIS_CONNECT_DEPLOYMENT to enable hosted Enclavis access." : "Not signed in to Enclavis.";
+  enclavisStatus.textContent = account.state === "ready" ? `${account.displayName ? `Signed in as ${account.displayName}` : "Signed in"}${channel}` : account.state === "authorizing" && hasAuthorization ? "Continue sign-in using the link below." : account.state === "authorizing" ? "This sign-in cannot be continued. Start again." : account.state === "reauth_required" ? "Your Enclavis session needs sign-in again." : account.state === "unavailable" ? "Set ENCLAVIS_CONNECT_DEPLOYMENT to enable hosted Enclavis access." : "Not signed in to Enclavis.";
   enclavisSignIn.textContent = account.state === "authorizing" ? "Restart Enclavis sign-in" : "Sign in to Enclavis";
   enclavisSignIn.hidden = account.state === "ready" || account.state === "unavailable" || account.state === "authorizing" && hasAuthorization;
   enclavisSignOut.hidden = account.state !== "ready" && account.state !== "reauth_required";
