@@ -270,11 +270,12 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     if (env === undefined) return undefined;
     const marked = env[markerName] === "1";
     const proxyRoute = !marked && isLocalCliProxyRoute(held, env);
-    // A pass command or tool server of the owner's already stands here. Connect
-    // will not take it out to stand there itself.
+    // A pass command or tool server of the owner's already stands here, or a
+    // mark no attachment on record can vouch for. Connect will not take it out
+    // to stand there itself.
     const standing = sourceFrom(source).tools;
     const owned = ownsAttachment(source, generation);
-    if (!owned && (standing !== undefined || (held.apiKeyHelper !== undefined && !proxyRoute))) return undefined;
+    if (!owned && (marked || standing !== undefined || (held.apiKeyHelper !== undefined && !proxyRoute))) return undefined;
     if (!marked && !proxyRoute && clashingEnvNames.some((name) => env[name] !== undefined)) return undefined;
     const value = {
       ...held,
@@ -350,16 +351,17 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   };
 
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
-    const { settings, tools: standing } = sourceFrom(source);
+    const { settings } = sourceFrom(source);
     // Without the marker these are not Connect's keys to take out. The owner
     // gets their settings back untouched rather than emptied of settings that
     // were theirs all along.
     const held = markedSettings(settings);
     if (held === undefined) return undefined;
-    // A pass command or server that Connect did not write for this attachment
-    // stays where it is, and so does everything else. Detach gives the owner
-    // their machine back, and taking away something of theirs is not that.
-    if ((held.apiKeyHelper !== undefined || standing !== undefined) && !ownsAttachment(source, options.generation)) return undefined;
+    // A mark is only a claim. Unless this attachment on record proves it, the
+    // keys under it stay where they are, and so does everything else. Detach
+    // gives the owner their machine back, and taking away something of theirs
+    // is not that.
+    if (!ownsAttachment(source, options.generation)) return undefined;
     const keptSettings = (): string | undefined => {
       const env = objectAt(held, "env") ?? {};
       const keptEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !ourEnvNames.some((ours) => ours === name)));

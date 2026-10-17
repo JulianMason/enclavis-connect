@@ -613,7 +613,7 @@ export const createLocalAgentAccess = ({
       ? { ...surface, credentialLeaf }
       : { ...surface, credentialLeaf, mcpOAuth };
     let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface, live?.generation);
-    if (fragment === undefined) return { reason: "unsupported_in_c0" };
+    if (fragment === undefined) return { reason: adapter.holdsOwnFragment(source) ? "conflict" : "unsupported_in_c0" };
     if (repairingExactManagedSource && repairBaseline === undefined) {
       // A restart deliberately leaves an accepted attachment alone. An owner
       // can explicitly repair it when the current deterministic projection no
