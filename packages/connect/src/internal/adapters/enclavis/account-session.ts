@@ -84,6 +84,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   let access: AccessGrantV1 | undefined;
   let pending: PendingSignIn | undefined;
   let refreshFlight: Promise<string | undefined> | undefined;
+  let signingOut = false;
   let accessTokenRefreshes = 0;
   let origin = "";
   let displayName: string | undefined;
@@ -135,7 +136,8 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   const refresh = async (): Promise<string | undefined> => {
     if (stored === undefined) return undefined;
     let current = stored;
-    let granted: Awaited<ReturnType<typeof acknowledgeDelivery>>;
+    let granted: Awaited<ReturnType<typeof acknowledgeDelivery>> | undefined;
+    let delivered = false;
     try {
       if (current.rotation === undefined) await store(current = { ...current, rotation: { rotationRequestId: rotationRequestId() } });
       let rotation = current.rotation as RotationV1;
@@ -143,21 +145,22 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
         const delivery = pendingDelivery(await send(`${deployment}/v1/auth/refresh`, { refresh_token: current.refreshToken, rotation_request_id: rotation.rotationRequestId }), null);
         await store(current = { ...current, rotation: rotation = { ...rotation, ...delivery } });
       }
-      try { granted = await acknowledgeDelivery(deployment, { deliveryId: rotation.deliveryId as string, pendingValue: rotation.pendingValue as string }, rotation.rotationRequestId, current.authorizationId ?? null); }
-      catch (error) {
-        // An expired delivery leaves the refresh value usable: forget it so the same request stages a fresh one next time.
-        if (current.authorizationId === undefined && error instanceof EnclavisAccountEndpointError && error.status === 401) { await store({ ...current, rotation: { rotationRequestId: rotation.rotationRequestId } }); access = undefined; state = "ready"; reason = "refresh_unavailable"; return undefined; }
-        throw error;
-      }
+      delivered = true;
+      granted = await acknowledgeDelivery(deployment, { deliveryId: rotation.deliveryId as string, pendingValue: rotation.pendingValue as string }, rotation.rotationRequestId, current.authorizationId ?? null);
       if (current.principal !== undefined && (granted.principal !== current.principal || granted.sessionGeneration < current.sessionGeneration)) { access = undefined; state = "reauth_required"; reason = "refresh_failed"; return undefined; }
       await store({ schema: "EnclavisAccountGrantV2", deployment, principal: granted.principal, sessionGeneration: granted.sessionGeneration, refreshToken: rotation.pendingValue as string });
     } catch (error) {
       access = undefined;
-      // A refused sign-in ack never succeeds on replay; a transient failure keeps the delivery for the next attempt.
-      if (current.authorizationId !== undefined && (error instanceof EnclavisAccountResponseError || error instanceof EnclavisAccountEndpointError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429)) {
-        await credentials.remove(grantLocator).catch(() => {});
-        stored = undefined; state = "signed_out"; reason = "token_exchange_failed"; return undefined;
+      const signingIn = current.authorizationId !== undefined;
+      const refused = error instanceof EnclavisAccountEndpointError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+      // A refused ack never succeeds on replay. Enclavis refuses an expired delivery and one it acknowledged before a crash alike, so the
+      // predecessor may already be consumed and presenting it again would revoke the whole session family: drop the grant instead.
+      if (delivered && granted === undefined && (refused || signingIn && error instanceof EnclavisAccountResponseError)) {
+        try { await credentials.remove(grantLocator); } catch { state = "reauth_required"; reason = "credential_store_failed"; return undefined; }
+        stored = undefined; displayName = undefined; state = signingIn ? "signed_out" : "reauth_required"; reason = signingIn ? "token_exchange_failed" : "refresh_failed"; return undefined;
       }
+      // A sign-in is not usable until its grant is stored: keep the delivery for replay and offer sign-in again.
+      if (signingIn) { state = "reauth_required"; reason = granted === undefined ? "token_exchange_failed" : "credential_store_failed"; return undefined; }
       if (error instanceof EnclavisAccountEndpointError && error.status !== 401) { state = "ready"; reason = "refresh_unavailable"; }
       else if (error instanceof EnclavisAccountResponseError || error instanceof EnclavisAccountEndpointError) { state = "reauth_required"; reason = "refresh_failed"; }
       else { state = "ready"; reason = "refresh_unavailable"; }
@@ -168,14 +171,19 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
     if (current.authorizationId === undefined) accessTokenRefreshes = Math.min(Number.MAX_SAFE_INTEGER, accessTokenRefreshes + 1);
     state = "ready"; reason = undefined; return granted.accessToken;
   };
-  // Every grant write runs in one flight, so a rotation of the previous grant cannot overwrite a newly stored sign-in.
+  // Every grant write, sign-in promotion and sign-out runs in one queue, so none of them can overwrite or resurrect another's grant.
   const serialized = (work: () => Promise<string | undefined>): Promise<string | undefined> => {
-    const flight: Promise<string | undefined> = (refreshFlight ?? Promise.resolve(undefined)).then(work).finally(() => { if (refreshFlight === flight) refreshFlight = undefined; });
+    const flight: Promise<string | undefined> = (refreshFlight ?? Promise.resolve(undefined)).catch(() => undefined).then(work).finally(() => { if (refreshFlight === flight) refreshFlight = undefined; });
     return refreshFlight = flight;
   };
+  const cachedToken = (): string | undefined => access !== undefined && access.expiresAtMs - Date.now() > 30_000 ? access.accessToken : undefined;
   const accessToken = async (forceRefresh = false): Promise<string | undefined> => {
-    if (!forceRefresh && access !== undefined && access.expiresAtMs - Date.now() > 30_000) return access.accessToken;
-    return refreshFlight ?? serialized(refresh);
+    if (signingOut) return undefined;
+    const cached = forceRefresh ? undefined : cachedToken();
+    if (cached !== undefined) return cached;
+    // A refresh that settles after sign-out began must not hand its token to a caller.
+    const token = await (refreshFlight ?? serialized(refresh));
+    return signingOut ? undefined : token;
   };
   if (stored?.authorizationId !== undefined) void accessToken();
   return {
@@ -192,14 +200,21 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       return { schema: "EnclavisSignInChallengeV1", authorizationUrl: browser.toString(), expiresAt: new Date(expiresAtMs).toISOString() };
     },
     accessToken,
+    // Sign-out waits for any refresh already running and no new one starts until it settles.
     signOut: async () => {
-      if (stored === undefined) { access = undefined; pending = undefined; state = "signed_out"; reason = undefined; return; }
-      const token = await accessToken();
-      if (token === undefined && state !== "reauth_required") throw new Error("Enclavis could not be reached to sign out");
-      if (token !== undefined) await revokeRemoteSession(deployment, token);
-      access = undefined; pending = undefined; state = "reauth_required"; reason = "sign_out_cleanup_failed";
-      await credentials.remove(grantLocator);
-      stored = undefined; displayName = undefined; state = "signed_out"; reason = undefined;
+      signingOut = true; pending = undefined;
+      try {
+        await serialized(async () => {
+          if (stored === undefined) { access = undefined; state = "signed_out"; reason = undefined; return undefined; }
+          const token = cachedToken() ?? await refresh();
+          if (token === undefined && state !== "reauth_required") throw new Error("Enclavis could not be reached to sign out");
+          if (token !== undefined) await revokeRemoteSession(deployment, token);
+          access = undefined; state = "reauth_required"; reason = "sign_out_cleanup_failed";
+          await credentials.remove(grantLocator);
+          stored = undefined; displayName = undefined; state = "signed_out"; reason = undefined;
+          return undefined;
+        });
+      } finally { signingOut = false; }
     },
     close: () => closeServer(server),
   };

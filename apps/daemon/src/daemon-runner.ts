@@ -25,13 +25,16 @@ const retryDelayMs = 250;
 
 /**
  * Runs the daemon process without ever dropping ownership of a Package child.
- * A failed startup is reported as a failure, but its retained cleanup owner is
- * deliberately supervised until the child has actually stopped.
+ * A failed startup is reported once and exits successfully, so launchd's
+ * crash-only KeepAlive leaves it stopped until the next explicit start instead
+ * of respawning it forever; its retained cleanup owner is deliberately
+ * supervised until the child has actually stopped.
  */
 export const runDaemon = async (options: DaemonRunnerOptionsV1): Promise<void> => {
   if (await options.runLifecycle(options.args)) return;
   let retainedCleanup: RetainedStartupCleanupV1 | undefined;
   let retaining: Promise<void> | undefined;
+  let cleanupPending = false;
   let stop: ((signal: string) => Promise<void>) | undefined;
   let pendingSignal: "SIGINT" | "SIGTERM" | undefined;
   const superviseRetainedCleanup = (failure: RetainedStartupCleanupV1): Promise<void> => {
@@ -43,10 +46,11 @@ export const runDaemon = async (options: DaemonRunnerOptionsV1): Promise<void> =
         try {
           await failure.retryCleanup();
           options.report("connectd startup cleanup completed; exiting without serving");
-          options.setExitCode(1);
+          options.setExitCode(0);
           return;
         } catch (cleanupError) {
-          options.report("connectd startup cleanup is still pending; retrying while retaining ownership", cleanupError instanceof Error ? cleanupError : new Error("connectd startup cleanup rejected with a non-Error value"));
+          if (!cleanupPending) options.report("connectd startup cleanup is still pending; retrying while retaining ownership", cleanupError instanceof Error ? cleanupError : new Error("connectd startup cleanup rejected with a non-Error value"));
+          cleanupPending = true;
           await options.wait(retryDelayMs);
         }
       }
@@ -83,7 +87,9 @@ export const runDaemon = async (options: DaemonRunnerOptionsV1): Promise<void> =
     const startupError = error instanceof Error ? error : new Error("connectd startup failed with a non-Error rejection");
     if (!options.isRetainedStartupCleanup(startupError)) {
       unregisterSignals();
-      throw startupError;
+      options.report("connectd did not start; staying stopped until the next start", startupError);
+      options.setExitCode(0);
+      return;
     }
     try {
       await superviseRetainedCleanup(startupError);

@@ -227,7 +227,7 @@ const agentRows = (agents, toolkits, unavailable) => {
 };
 
 const runtimeIdentityText = (binding) => {
-  if (binding?.status !== "verified") return binding?.reason === "binding_changed" ? "Build identity unavailable · binding changed" : "Build identity unavailable · unconfigured";
+  if (binding?.status !== "verified") return binding?.reason === "binding_changed" ? "Build identity unavailable · binding changed" : `Enclavis Connect ${binding?.version ?? ""}`.trim();
   const identity = binding.identity;
   return `Build ${identity.commit.slice(0, 12)} · exe ${identity.executable_digest.slice(0, 12)} · PID ${identity.process_identity.value}`;
 };

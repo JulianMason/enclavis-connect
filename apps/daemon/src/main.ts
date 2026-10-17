@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { markServing } from "./fatal.js";
 import { composeProductionHost, isProductionStartupCleanupError } from "../../../packages/connect/src/internal/composition/compose.js";
 import { runLifecycleCommand } from "./lifecycle.js";
 import { createDaemonStopController } from "./stop-controller.js";
@@ -21,8 +22,9 @@ void runDaemon({
   runLifecycle: runLifecycleCommand,
   start: composeProductionHost,
   isRetainedStartupCleanup: isProductionStartupCleanupError,
-  report: (message, error) => { console.error(message, error ?? ""); },
-  ready: (message) => { console.log(message); },
+  // Each report is bounded, so a failing start cannot grow the error log without limit.
+  report: (message, error) => { console.error(message, error === undefined ? "" : (error.stack ?? error.message).slice(0, 2048)); },
+  ready: (message) => { markServing(); console.log(message); },
   setExitCode: (code) => { process.exitCode = code; },
   wait: async (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
   signals: process,
