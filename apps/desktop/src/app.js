@@ -294,8 +294,7 @@ const parseEnclavisAuthorization = (value, deployment) => {
   try {
     const deploymentUrl = new URL(deployment);
     const authorizationUrl = new URL(value.authorizationUrl);
-    const deploymentPath = deploymentUrl.pathname.replace(/\/+$/, "");
-    if (deploymentUrl.protocol !== "https:" || deploymentUrl.username || deploymentUrl.password || deploymentUrl.search || deploymentUrl.hash || authorizationUrl.protocol !== "https:" || authorizationUrl.origin !== deploymentUrl.origin || authorizationUrl.pathname !== `${deploymentPath}/v1/connect/native/authorize` || authorizationUrl.username || authorizationUrl.password || authorizationUrl.hash) return undefined;
+    if (deploymentUrl.protocol !== "https:" || deploymentUrl.username || deploymentUrl.password || deploymentUrl.search || deploymentUrl.hash || authorizationUrl.protocol !== "https:" || !authorizationUrl.pathname.endsWith("/connect/authorize") || !authorizationUrl.searchParams.get("authorization_id") || !authorizationUrl.searchParams.get("state") || authorizationUrl.username || authorizationUrl.password || authorizationUrl.hash) return undefined;
     return { schema: "EnclavisSignInChallengeV1", authorizationUrl: authorizationUrl.toString(), expiresAt: new Date(expiresAtMs).toISOString() };
   } catch { return undefined; }
 };

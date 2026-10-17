@@ -6,9 +6,12 @@ import { credentialLocator } from "../../credentials/os-credential-store.js";
 import { sendOutbound } from "../../upstream/http-request.js";
 import { normalizeEnclavisDeployment } from "./deployment.js";
 
-interface StoredGrantV1 { readonly schema: "EnclavisAccountGrantV1"; readonly deployment: string; readonly principal: string; readonly sessionGeneration: number; readonly refreshToken: string }
+/** A rotation is recorded before each step so a restart replays the same request instead of forking the session family. */
+interface RotationV1 { readonly rotationRequestId: string; readonly deliveryId?: string; readonly pendingValue?: string }
+interface StoredGrantV2 { readonly schema: "EnclavisAccountGrantV2"; readonly deployment: string; readonly principal: string; readonly sessionGeneration: number; readonly refreshToken: string; readonly rotation?: RotationV1 }
 interface AccessGrantV1 { readonly accessToken: string; readonly expiresAtMs: number }
-interface PendingSignIn { readonly state: string; readonly verifier: string; readonly expiresAtMs: number }
+interface PendingSignIn { readonly authorizationId: string; readonly state: string; readonly verifier: string; readonly rotationRequestId: string; readonly expiresAtMs: number }
+interface PendingDeliveryV1 { readonly deliveryId: string; readonly pendingValue: string }
 
 export interface EnclavisAccountSession {
   readonly callbackOrigin: string;
@@ -19,39 +22,58 @@ export interface EnclavisAccountSession {
   close(): Promise<void>;
 }
 
+const nativeClientId = "enclavis_macos";
+const callbackPath = "/enclavis/auth/callback";
 const timeoutMs = 15_000;
 const challengeLifetimeMs = 10 * 60_000;
 const maximumResponseBytes = 128 * 1024;
 const grantLocator = (deployment: string) => credentialLocator(createHash("sha256").update(deployment).digest("hex"), "account_session", 1);
 const object = (value: unknown): value is Record<string, unknown> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
+const text = (value: unknown, maximum = 4096): value is string => typeof value === "string" && value.length > 0 && value.length <= maximum;
+const rotationRequestId = () => `rrq_v1.${randomBytes(32).toString("base64url")}`;
 class EnclavisAccountEndpointError extends Error { constructor(readonly status: number) { super(`Enclavis account endpoint refused the request (${status})`); } }
 class EnclavisAccountResponseError extends Error {}
-const parseStored = (raw: string | undefined, deployment: string): StoredGrantV1 | undefined => {
+const parseStored = (raw: string | undefined, deployment: string): StoredGrantV2 | undefined => {
   if (raw === undefined) return undefined;
   try {
     const value: unknown = JSON.parse(raw);
-    if (!object(value) || value.schema !== "EnclavisAccountGrantV1" || value.deployment !== deployment || typeof value.principal !== "string" || value.principal.length === 0 || value.principal.length > 512 || !Number.isSafeInteger(value.sessionGeneration) || Number(value.sessionGeneration) < 1 || typeof value.refreshToken !== "string" || value.refreshToken.length === 0) return undefined;
-    return value as unknown as StoredGrantV1;
+    if (!object(value) || value.schema !== "EnclavisAccountGrantV2" || value.deployment !== deployment || !text(value.principal, 512) || !Number.isSafeInteger(value.sessionGeneration) || Number(value.sessionGeneration) < 0 || !text(value.refreshToken)) return undefined;
+    const rotation = value.rotation;
+    if (rotation !== undefined && (!object(rotation) || !text(rotation.rotationRequestId, 64) || (rotation.deliveryId === undefined) !== (rotation.pendingValue === undefined) || rotation.deliveryId !== undefined && (!text(rotation.deliveryId, 64) || !text(rotation.pendingValue, 256)))) return undefined;
+    return value as unknown as StoredGrantV2;
   } catch { return undefined; }
 };
-const jsonRequest = async (url: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
-  const response = await sendOutbound({ url, method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify(body), timeoutMs, overallTimeoutMs: timeoutMs, maximumBytes: maximumResponseBytes });
+const post = async (url: string, body: Record<string, unknown>, bearer?: string): Promise<Record<string, unknown>> => {
+  const response = await sendOutbound({ url, method: "POST", headers: { "content-type": "application/json", accept: "application/json", ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}` }) }, body: JSON.stringify(body), timeoutMs, overallTimeoutMs: timeoutMs, maximumBytes: maximumResponseBytes });
   if (response.status < 200 || response.status >= 300) throw new EnclavisAccountEndpointError(response.status);
   let value: unknown; try { value = JSON.parse(response.body); } catch { throw new EnclavisAccountResponseError("Enclavis account endpoint returned invalid JSON"); }
   if (!object(value)) throw new EnclavisAccountResponseError("Enclavis account endpoint returned an invalid object");
   return value;
 };
-const revokeRemoteSession = async (deployment: string, grant: StoredGrantV1): Promise<void> => {
-  const response = await sendOutbound({ url: `${deployment}/v1/connect/native/logout`, method: "POST", headers: { "content-type": "application/json", accept: "application/json" }, body: JSON.stringify({ schema: "EnclavisNativeLogoutRequestV1", refreshToken: grant.refreshToken }), timeoutMs, overallTimeoutMs: timeoutMs, maximumBytes: maximumResponseBytes });
-  if (response.status === 401) return;
-  if (response.status < 200 || response.status >= 300) throw new Error(`Enclavis account endpoint refused sign-out (${response.status})`);
-  let value: unknown; try { value = JSON.parse(response.body); } catch { throw new Error("Enclavis account endpoint returned invalid sign-out JSON"); }
-  if (!object(value) || value.schema !== "EnclavisNativeLogoutResultV1" || value.status !== "logged_out" || !Number.isSafeInteger(value.accountSessionGeneration) || Number(value.accountSessionGeneration) <= grant.sessionGeneration) throw new Error("Enclavis account endpoint returned an invalid sign-out result");
+const pendingDelivery = (value: Record<string, unknown>, nativeAuthorizationId: string | null): PendingDeliveryV1 => {
+  if (value.schema_version !== "pending-session-delivery.v1" || value.status !== "pending_ack" || !text(value.delivery_id, 64) || !text(value.pending_value, 256) || value.credential_channel !== "macos_companion_refresh" || (value.native_authorization_id ?? null) !== nativeAuthorizationId) throw new EnclavisAccountResponseError("Enclavis returned an invalid session delivery");
+  return { deliveryId: value.delivery_id, pendingValue: value.pending_value };
+};
+/** Activates a staged refresh value; a replay of an acknowledged delivery mints a fresh access token. */
+const acknowledgeDelivery = async (deployment: string, delivery: PendingDeliveryV1, rotationRequestIdValue: string, nativeAuthorizationId: string | null): Promise<AccessGrantV1 & { readonly principal: string; readonly sessionGeneration: number }> => {
+  const value = await post(`${deployment}/v1/auth/session-deliveries/${encodeURIComponent(delivery.deliveryId)}/ack`, { pending_value: delivery.pendingValue, rotation_request_id: rotationRequestIdValue, native_authorization_id: nativeAuthorizationId });
+  const accessToken = value.access_token; const expiresIn = value.expires_in;
+  if (value.schema_version !== "acknowledged-session-delivery.v1" || value.status !== "acknowledged" || value.delivery_id !== delivery.deliveryId || value.credential_channel !== "macos_companion_refresh" || !text(accessToken, 8192) || typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > 86400) throw new EnclavisAccountResponseError("Enclavis returned an invalid access grant");
+  // The bearer is Enclavis's own signed claims; the account and its generation are what the remote channel handshake answers with.
+  let claims: unknown; try { claims = JSON.parse(Buffer.from(accessToken.split(".")[0] ?? "", "base64url").toString("utf8")); } catch { claims = undefined; }
+  if (!object(claims) || !text(claims.account_id, 512) || !Number.isSafeInteger(claims.security_generation) || Number(claims.security_generation) < 0) throw new EnclavisAccountResponseError("Enclavis returned an access grant without an account");
+  return { accessToken, expiresAtMs: Date.now() + expiresIn * 1000, principal: claims.account_id, sessionGeneration: Number(claims.security_generation) };
+};
+/** Revokes the whole companion session family the bearer belongs to; an already revoked bearer is already signed out. */
+const revokeRemoteSession = async (deployment: string, accessToken: string): Promise<void> => {
+  try { await post(`${deployment}/v1/auth/logout`, {}, accessToken); }
+  catch (error) { if (!(error instanceof EnclavisAccountEndpointError && error.status === 401)) throw error; }
 };
 const closeServer = (server: Server): Promise<void> => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 
 export const startEnclavisAccountSession = async (credentials: CredentialStore, rawDeployment: string): Promise<EnclavisAccountSession> => {
   const deployment = normalizeEnclavisDeployment(rawDeployment);
+  const authorizations = `${deployment}/v1/auth/native/authorizations`;
   let stored = parseStored(await credentials.read(grantLocator(deployment)), deployment);
   let state: EnclavisAccountStateV1 = stored === undefined ? "signed_out" : "ready";
   let reason: string | undefined;
@@ -60,6 +82,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   let refreshFlight: Promise<string | undefined> | undefined;
   let accessTokenRefreshes = 0;
   let origin = "";
+  const store = async (grant: StoredGrantV2): Promise<void> => { await credentials.put(grantLocator(deployment), JSON.stringify(grant)); stored = grant; };
   const server = createServer({ maxHeaderSize: 8 * 1024, requireHostHeader: true }, (request, response) => {
     void (async () => {
       const headers = { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "referrer-policy": "no-referrer", "x-content-type-options": "nosniff" };
@@ -67,31 +90,35 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       const url = new URL(request.url ?? "/", origin);
       const code = url.searchParams.get("code"); const returnedState = url.searchParams.get("state");
       const current = pending;
-      if (url.pathname !== "/enclavis/auth/callback" || current === undefined || current.expiresAtMs <= Date.now() || returnedState !== current.state || code === null || code.length > 4096) { response.writeHead(400, headers); response.end("<p>This Enclavis sign-in is no longer valid. Return to Connect and start again.</p>"); return; }
+      if (url.pathname !== callbackPath || current === undefined || current.expiresAtMs <= Date.now() || returnedState !== current.state) { response.writeHead(400, headers); response.end("<p>This Enclavis sign in is no longer valid. Return to Connect and start again.</p>"); return; }
+      if (url.searchParams.get("error") === "access_denied") { pending = undefined; state = stored === undefined ? "signed_out" : "ready"; reason = undefined; response.writeHead(200, headers); response.end("<p>Enclavis sign in was cancelled. You can close this window.</p>"); return; }
+      if (code === null || code.length === 0 || code.length > 128) { response.writeHead(400, headers); response.end("<p>This Enclavis sign in is no longer valid. Return to Connect and start again.</p>"); return; }
       pending = undefined;
-      let replacement: StoredGrantV1;
+      const authorization = `${authorizations}/${encodeURIComponent(current.authorizationId)}`;
+      const redirectUri = `${origin}${callbackPath}`;
+      let replacement: StoredGrantV2;
       let replacementAccess: AccessGrantV1;
       try {
-        const token = await jsonRequest(`${deployment}/v1/connect/native/token`, { schema: "EnclavisNativeTokenRequestV1", grantType: "authorization_code", code, codeVerifier: current.verifier, redirectUri: `${origin}/enclavis/auth/callback` });
-        const refreshToken = token.refreshToken; const accessToken = token.accessToken; const principal = token.principal; const sessionGeneration = token.accountSessionGeneration; const expiresIn = token.expiresIn;
-        if (typeof refreshToken !== "string" || refreshToken.length === 0 || typeof accessToken !== "string" || accessToken.length === 0 || typeof principal !== "string" || principal.length === 0 || principal.length > 512 || !Number.isSafeInteger(sessionGeneration) || Number(sessionGeneration) < 1 || typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > 86400) throw new Error("Enclavis returned an invalid native account grant");
-        replacement = { schema: "EnclavisAccountGrantV1", deployment, principal, sessionGeneration: Number(sessionGeneration), refreshToken };
-        replacementAccess = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 };
+        await post(`${authorization}/code-ack`, { authorization_code: code });
+        const delivery = pendingDelivery(await post(`${authorization}/exchange`, { client_id: nativeClientId, authorization_code: code, redirect_uri: redirectUri, state: current.state, code_verifier: current.verifier, rotation_request_id: current.rotationRequestId }), current.authorizationId);
+        const granted = await acknowledgeDelivery(deployment, delivery, current.rotationRequestId, current.authorizationId);
+        replacement = { schema: "EnclavisAccountGrantV2", deployment, principal: granted.principal, sessionGeneration: granted.sessionGeneration, refreshToken: delivery.pendingValue };
+        replacementAccess = { accessToken: granted.accessToken, expiresAtMs: granted.expiresAtMs };
       } catch {
         state = "reauth_required"; reason = "token_exchange_failed";
-        response.writeHead(502, headers); response.end("<p>Enclavis could not complete sign-in. Return to Connect and try again.</p>");
+        response.writeHead(502, headers); response.end("<p>Enclavis could not complete sign in. Return to Connect and try again.</p>");
         return;
       }
       try {
-        await credentials.put(grantLocator(deployment), JSON.stringify(replacement));
+        await store(replacement);
       } catch {
-        try { await revokeRemoteSession(deployment, replacement); } catch {}
+        try { await revokeRemoteSession(deployment, replacementAccess.accessToken); } catch {}
         access = undefined; state = "reauth_required"; reason = "credential_store_failed";
-        response.writeHead(502, headers); response.end("<p>Enclavis could not store sign-in securely. Return to Connect and try again.</p>");
+        response.writeHead(502, headers); response.end("<p>Enclavis could not store sign in securely. Return to Connect and try again.</p>");
         return;
       }
-      stored = replacement; access = replacementAccess; state = "ready"; reason = undefined;
-      response.writeHead(200, headers); response.end("<p>Enclavis sign-in completed. You can close this window.</p>");
+      access = replacementAccess; state = "ready"; reason = undefined;
+      response.writeHead(200, headers); response.end("<p>Enclavis sign in completed. You can close this window.</p>");
     })().catch(() => { response.writeHead(500, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); response.end("Enclavis callback failed."); });
   });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ host: "127.0.0.1", port: 0 }, resolve); });
@@ -101,10 +128,23 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   const snapshot = (): EnclavisAccountSnapshotV1 => ({ schema: "EnclavisAccountSnapshotV1", state, deployment, ...(stored === undefined ? {} : { principal: stored.principal }), sessionGeneration: stored?.sessionGeneration ?? 0, accessTokenRefreshes, ...(reason === undefined ? {} : { reason }) });
   const refresh = async (): Promise<string | undefined> => {
     if (stored === undefined) return undefined;
-    const current = stored;
-    let token: Record<string, unknown>;
+    let current = stored;
+    let granted: Awaited<ReturnType<typeof acknowledgeDelivery>>;
     try {
-      token = await jsonRequest(`${deployment}/v1/connect/native/token`, { schema: "EnclavisNativeTokenRequestV1", grantType: "refresh_token", refreshToken: current.refreshToken });
+      if (current.rotation === undefined) await store(current = { ...current, rotation: { rotationRequestId: rotationRequestId() } });
+      let rotation = current.rotation as RotationV1;
+      if (rotation.deliveryId === undefined) {
+        const delivery = pendingDelivery(await post(`${deployment}/v1/auth/refresh`, { refresh_token: current.refreshToken, rotation_request_id: rotation.rotationRequestId }), null);
+        await store(current = { ...current, rotation: rotation = { ...rotation, ...delivery } });
+      }
+      try { granted = await acknowledgeDelivery(deployment, { deliveryId: rotation.deliveryId as string, pendingValue: rotation.pendingValue as string }, rotation.rotationRequestId, null); }
+      catch (error) {
+        // An expired delivery leaves the refresh value usable: forget it so the same request stages a fresh one next time.
+        if (error instanceof EnclavisAccountEndpointError && error.status === 401) { await store({ ...current, rotation: { rotationRequestId: rotation.rotationRequestId } }); access = undefined; state = "ready"; reason = "refresh_unavailable"; return undefined; }
+        throw error;
+      }
+      if (granted.principal !== current.principal || granted.sessionGeneration < current.sessionGeneration) { access = undefined; state = "reauth_required"; reason = "refresh_failed"; return undefined; }
+      await store({ schema: "EnclavisAccountGrantV2", deployment, principal: current.principal, sessionGeneration: granted.sessionGeneration, refreshToken: rotation.pendingValue as string });
     } catch (error) {
       access = undefined;
       if (error instanceof EnclavisAccountEndpointError && error.status !== 401) { state = "ready"; reason = "refresh_unavailable"; }
@@ -112,36 +152,30 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       else { state = "ready"; reason = "refresh_unavailable"; }
       return undefined;
     }
-    const accessToken = token.accessToken; const refreshToken = token.refreshToken; const principal = token.principal; const sessionGeneration = token.accountSessionGeneration; const expiresIn = token.expiresIn;
-    if (typeof accessToken !== "string" || accessToken.length === 0 || typeof principal !== "string" || principal !== current.principal || !Number.isSafeInteger(sessionGeneration) || Number(sessionGeneration) < current.sessionGeneration || typeof expiresIn !== "number" || !Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > 86400) {
-      access = undefined; state = "reauth_required"; reason = "refresh_failed"; return undefined;
-    }
-    if (typeof refreshToken === "string" && refreshToken.length > 0 || Number(sessionGeneration) !== current.sessionGeneration) {
-      const replacement = { ...current, refreshToken: typeof refreshToken === "string" && refreshToken.length > 0 ? refreshToken : current.refreshToken, sessionGeneration: Number(sessionGeneration) };
-      try { await credentials.put(grantLocator(deployment), JSON.stringify(replacement)); }
-      catch { access = undefined; state = "reauth_required"; reason = "credential_store_failed"; return undefined; }
-      stored = replacement;
-    }
-    access = { accessToken, expiresAtMs: Date.now() + expiresIn * 1000 }; accessTokenRefreshes = Math.min(Number.MAX_SAFE_INTEGER, accessTokenRefreshes + 1); state = "ready"; reason = undefined; return accessToken;
+    access = { accessToken: granted.accessToken, expiresAtMs: granted.expiresAtMs }; accessTokenRefreshes = Math.min(Number.MAX_SAFE_INTEGER, accessTokenRefreshes + 1); state = "ready"; reason = undefined; return granted.accessToken;
+  };
+  const accessToken = async (forceRefresh = false): Promise<string | undefined> => {
+    if (!forceRefresh && access !== undefined && access.expiresAtMs - Date.now() > 30_000) return access.accessToken;
+    return refreshFlight ??= refresh().finally(() => { refreshFlight = undefined; });
   };
   return {
     callbackOrigin: origin,
     snapshot,
     beginSignIn: async () => {
-      const verifier = randomBytes(32).toString("base64url"); const nextState = randomBytes(32).toString("base64url"); const expiresAtMs = Date.now() + challengeLifetimeMs;
-      pending = { state: nextState, verifier, expiresAtMs }; state = "authorizing"; reason = undefined;
-      const url = new URL(`${deployment}/v1/connect/native/authorize`);
-      url.searchParams.set("client_id", "enclavis-connect"); url.searchParams.set("redirect_uri", `${origin}/enclavis/auth/callback`); url.searchParams.set("state", nextState); url.searchParams.set("code_challenge", createHash("sha256").update(verifier).digest("base64url")); url.searchParams.set("code_challenge_method", "S256");
-      return { schema: "EnclavisSignInChallengeV1", authorizationUrl: url.toString(), expiresAt: new Date(expiresAtMs).toISOString() };
+      const verifier = randomBytes(32).toString("base64url"); const nextState = randomBytes(32).toString("base64url"); const nextRotation = rotationRequestId();
+      const prepared = await post(authorizations, { client_id: nativeClientId, redirect_uri: `${origin}${callbackPath}`, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", state: nextState, rotation_request_id: nextRotation });
+      const authorizationId = prepared.authorization_id; const expiresAtMs = Math.min(Date.now() + challengeLifetimeMs, Date.parse(String(prepared.expires_at)));
+      let browser: URL; try { browser = new URL(String(prepared.browser_authorization_url)); } catch { throw new EnclavisAccountResponseError("Enclavis returned an invalid sign in page"); }
+      if (prepared.schema_version !== "native-authorization-preparation.v1" || !text(authorizationId, 64) || !Number.isFinite(expiresAtMs) || expiresAtMs <= Date.now() || browser.protocol !== new URL(deployment).protocol || browser.username || browser.password || browser.hash || !browser.pathname.endsWith("/connect/authorize") || browser.searchParams.get("authorization_id") !== authorizationId || browser.searchParams.get("state") !== nextState) throw new EnclavisAccountResponseError("Enclavis returned an invalid sign in page");
+      pending = { authorizationId, state: nextState, verifier, rotationRequestId: nextRotation, expiresAtMs }; state = "authorizing"; reason = undefined;
+      return { schema: "EnclavisSignInChallengeV1", authorizationUrl: browser.toString(), expiresAt: new Date(expiresAtMs).toISOString() };
     },
-    accessToken: async (forceRefresh = false) => {
-      if (!forceRefresh && access !== undefined && access.expiresAtMs - Date.now() > 30_000) return access.accessToken;
-      return refreshFlight ??= refresh().finally(() => { refreshFlight = undefined; });
-    },
+    accessToken,
     signOut: async () => {
-      const grant = stored;
-      if (grant === undefined) { access = undefined; pending = undefined; state = "signed_out"; reason = undefined; return; }
-      await revokeRemoteSession(deployment, grant);
+      if (stored === undefined) { access = undefined; pending = undefined; state = "signed_out"; reason = undefined; return; }
+      const token = await accessToken();
+      if (token === undefined && state !== "reauth_required") throw new Error("Enclavis could not be reached to sign out");
+      if (token !== undefined) await revokeRemoteSession(deployment, token);
       access = undefined; pending = undefined; state = "reauth_required"; reason = "sign_out_cleanup_failed";
       await credentials.remove(grantLocator(deployment));
       stored = undefined; state = "signed_out"; reason = undefined;
