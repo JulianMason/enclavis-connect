@@ -459,6 +459,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         send(response, issued.status, issued.body); return;
       }
 
+      if (path === "/healthz" && (request.method === "GET" || request.method === "HEAD")) { send(response, 200, { status: "ok" }); return; }
+
       // Claude Code checks an Anthropic gateway with this unauthenticated HEAD
       // before it asks its configured key helper for a model request. It is a
       // liveness response only: no state, catalogue, or credential is exposed.

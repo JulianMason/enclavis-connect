@@ -115,6 +115,8 @@ export interface ControlServerParts {
   readonly enclavis?: EnclavisAuthorityAdapter;
   readonly usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>;
   readonly toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
+  /** A cheap liveness answer that reads no owner state. */
+  readonly health?: () => { readonly schema: "ConnectHealthV1"; readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number };
   readonly registrationsChanged?: () => Promise<void>;
   readonly imports?: AgentImports;
 }
@@ -141,6 +143,7 @@ export const startControlServer = async ({
   enclavis,
   usage,
   toolCalls,
+  health,
   registrationsChanged,
   imports,
   socketPath = controlSocketPath(),
@@ -201,6 +204,7 @@ export const startControlServer = async ({
     grants.timesRevoked(asked.agentId) !== asked.revokedBefore;
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
+    if (req.method === "GET" && routeIs(req.url, "/v1/health") && health !== undefined) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(health())); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined && attachmentCredential !== undefined) {
       const query = new URL(req.url ?? "/", "http://connect.invalid").searchParams;
       const agentId = query.get("agent");
