@@ -1029,7 +1029,7 @@ export interface EnclavisHostedImpactV1 {
   readonly toolSources: readonly EnclavisHostedToolImpactV1[];
 }
 export interface EnclavisAccountSnapshotV1 { readonly schema: "EnclavisAccountSnapshotV1"; readonly state: EnclavisAccountStateV1; readonly deployment?: string; readonly signInOrigin?: string; readonly principal?: string; readonly displayName?: string; readonly profile?: EnclavisAccountProfileV1; readonly hostedImpact?: EnclavisHostedImpactV1; readonly sessionGeneration: number; readonly accessTokenRefreshes: number; readonly channel?: EnclavisRemoteChannelEvidenceV1; readonly roomWake?: EnclavisRoomWakeSnapshotV1; readonly reason?: string }
-export interface EnclavisRoomWakeV1 { readonly requestedBy: string; readonly status: "claiming" | "running" | "completed" | "failed" | "refused"; readonly startedAt: string; readonly endedAt?: string; readonly message?: string }
+export interface EnclavisRoomWakeV1 { readonly requestedBy: string; readonly status: "claiming" | "running" | "completed" | "failed" | "refused" | "cancelled"; readonly startedAt: string; readonly endedAt?: string; readonly message?: string }
 export interface EnclavisRoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly enabled: boolean; readonly online: boolean; readonly running: boolean; readonly folder: string; readonly lastWake?: EnclavisRoomWakeV1 }
 export interface EnclavisRoomWakeSnapshotV1 { readonly agents: readonly EnclavisRoomWakeAgentV1[] }
 export interface EnclavisSignInChallengeV1 { readonly schema: "EnclavisSignInChallengeV1"; readonly authorizationUrl: string; readonly expiresAt: string }

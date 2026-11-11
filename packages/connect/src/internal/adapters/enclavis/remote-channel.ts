@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import WebSocket from "ws";
-import { decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCapabilityV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
+import { decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
 
@@ -19,10 +19,12 @@ export interface RemoteChannel {
   stream(kind: "invocation.start" | "stream.replay" | "artifact.open", payload: JsonV1, onEvent: (value: JsonV1) => void, signal?: AbortSignal): Promise<RemoteStreamResultV1>;
   signOut(): Promise<void>;
   close(): Promise<void>;
-  /** Room wake hears each opted in handshake and each server pushed offer. */
+  /** True when the current socket's handshake negotiated this optional capability. */
+  negotiated(capability: string): boolean;
+  /** Room wake hears each opted in handshake and each server pushed offer and cancel. */
   onRoomWake(handler: RoomWakeChannelHandlerV1): void;
 }
-export interface RoomWakeChannelHandlerV1 { ready(): void; offer(payload: JsonV1): void }
+export interface RoomWakeChannelHandlerV1 { ready(): void; offer(payload: JsonV1): void; cancel(payload: JsonV1): void }
 
 const maximumQueue = 256;
 const maximumPriorityQueue = 32;
@@ -32,6 +34,10 @@ const requestTimeoutMs = 30_000;
 const stabilityWindowMs = 30_000;
 const baseReconnectMs = 250;
 const maximumReconnectMs = 15_000;
+// A server that refuses an optional capability gets the next smaller set; the full set is asked
+// again on the first connect after an hour.
+const optionalCapabilityTiers: readonly (readonly string[])[] = [[roomWakeCapabilityV1, roomWakeCancelCapabilityV1], [roomWakeCapabilityV1], []];
+const optionalCapabilityRetryMs = 60 * 60_000;
 class RemoteStreamReplayUnavailableError extends Error {}
 const increment = (value: number): number => Math.min(Number.MAX_SAFE_INTEGER, value + 1);
 const add = (left: number, right: number): number => Math.min(Number.MAX_SAFE_INTEGER, left + right);
@@ -80,6 +86,9 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   const streams = new Map<string, Stream>();
   let registrations = new Map<string, RemoteAuthorityRegistrationV1>();
   let roomWake: RoomWakeChannelHandlerV1 | undefined;
+  let capabilityTier = 0;
+  let capabilityRetryAt = 0;
+  let negotiated = new Set<string>();
 
   const observeQueue = (): void => {
     ordinaryHighWaterMark = Math.max(ordinaryHighWaterMark, ordinary.length);
@@ -177,9 +186,17 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   const onMessage = (actorGeneration: number, raw: WebSocket.RawData): void => {
     if (actorGeneration !== generation) return;
     const text = asText(raw); const incoming = text === undefined ? undefined : decodeRemoteAuthorityServerEnvelopeV1(text);
-    if (incoming === undefined || incoming.socketGeneration !== actorGeneration) { socket?.close(1002, "invalid remote authority frame"); return; }
+    // Before the handshake a server does not know this socket's generation and stamps its protocol.error 1.
+    if (incoming === undefined || (incoming.socketGeneration !== actorGeneration && !(state === "handshaking" && incoming.kind === "protocol.error"))) { socket?.close(1002, "invalid remote authority frame"); return; }
     if (incoming.kind === "auth.required") { if (!refreshing) { refreshing = true; state = "refreshing_auth"; void account.accessToken(true).then((token) => { refreshing = false; if (token === undefined) { state = "reauth_required"; socket?.close(1000, "reauth required"); } else socket?.close(4001, "refresh authentication"); }); } return; }
-    if (incoming.kind === "protocol.error") { socket?.close(1002, errorMessage(incoming.payload).slice(0, 120)); return; }
+    if (incoming.kind === "protocol.error") {
+      const message = errorMessage(incoming.payload);
+      if (state === "handshaking" && message.includes("capabilities") && capabilityTier < optionalCapabilityTiers.length - 1) {
+        capabilityTier += 1; capabilityRetryAt = Date.now() + optionalCapabilityRetryMs;
+        console.error(JSON.stringify({ event: "remote_capabilities_refused", retryWith: optionalCapabilityTiers[capabilityTier] }));
+      }
+      socket?.close(1002, message.slice(0, 120)); return;
+    }
     if (incoming.kind === "stream.event" || incoming.kind === "stream.terminal") {
       if (!object(incoming.payload) || typeof incoming.payload.streamId !== "string" || !Number.isSafeInteger(incoming.payload.sequence) || typeof incoming.payload.digest !== "string" || !/^[a-f0-9]{64}$/.test(incoming.payload.digest)) { socket?.close(1002, "invalid stream frame"); return; }
       const active = streams.get(incoming.payload.streamId); if (active === undefined || active.generation !== actorGeneration) return;
@@ -206,6 +223,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       return;
     }
     if (incoming.kind === "wake.offer") { if (state === "ready") roomWake?.offer(incoming.payload); return; }
+    if (incoming.kind === "wake.cancel") { roomWake?.cancel(incoming.payload); return; }
     if (incoming.requestId !== undefined) {
       const waiter = waiters.get(incoming.requestId); if (waiter === undefined || waiter.generation !== actorGeneration) return;
       waiters.delete(incoming.requestId); clearTimeout(waiter.timer); completedRequests = increment(completedRequests);
@@ -221,7 +239,8 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       const refreshed = account.snapshot(); state = refreshed.state === "reauth_required" ? "reauth_required" : "reconnecting";
       throw new Error(refreshed.state === "reauth_required" ? "Enclavis account needs sign-in" : "Enclavis account refresh is temporarily unavailable");
     }
-    generation += 1; const actorGeneration = generation; state = "connecting";
+    generation += 1; const actorGeneration = generation; state = "connecting"; negotiated = new Set();
+    if (capabilityTier > 0 && Date.now() >= capabilityRetryAt) capabilityTier = 0;
     const ws = new WebSocket(deploymentSocketUrl(accountSnapshot.deployment!), { headers: { authorization: `Bearer ${token}` }, maxPayload: 1024 * 1024, perMessageDeflate: false, handshakeTimeout: requestTimeoutMs }); socket = ws;
     try {
       await new Promise<void>((resolve, reject) => { ws.once("open", resolve); ws.once("error", reject); });
@@ -232,12 +251,13 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       const handshakeId = randomBytes(24).toString("base64url");
       const handshake = await new Promise<JsonV1>((resolve, reject) => {
         const timer = setTimeout(() => { waiters.delete(handshakeId); reject(new Error("Enclavis handshake timed out")); }, requestTimeoutMs); timer.unref(); waiters.set(handshakeId, { generation: actorGeneration, resolve, reject, timer }); observeQueue();
-        ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: [...remoteAuthorityCapabilitiesV1, roomWakeCapabilityV1], requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
+        ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: [...remoteAuthorityCapabilitiesV1, ...optionalCapabilityTiers[capabilityTier]!], requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
       });
       const capabilities = object(handshake) && Array.isArray(handshake.capabilities) ? handshake.capabilities : undefined;
       if (!object(handshake) || handshake.schema !== "RemoteAuthorityHandshakeResultV1" || handshake.protocolVersion !== remoteAuthorityProtocolVersionV1 || handshake.principal !== accountSnapshot.principal || handshake.accountSessionGeneration !== accountSnapshot.sessionGeneration || capabilities === undefined || !remoteAuthorityCapabilitiesV1.every((capability) => capabilities.includes(capability)) || !Number.isSafeInteger(handshake.maximumInflight) || Number(handshake.maximumInflight) < 1 || !Number.isSafeInteger(handshake.heartbeatMs) || Number(handshake.heartbeatMs) < 1_000) { ws.close(1002, "incompatible handshake"); throw new Error("Enclavis remote authority handshake is incompatible"); }
+      negotiated = new Set(capabilities.filter((capability): capability is string => typeof capability === "string"));
       negotiatedInflight = Math.min(256, Number(handshake.maximumInflight)); negotiatedHeartbeatMs = Math.min(60_000, Number(handshake.heartbeatMs));
-      await replayRegistrations(); await replayStreams(); state = "ready"; startHeartbeat(); flush(); roomWake?.ready();
+      await replayRegistrations(); await replayStreams(); state = "ready"; startHeartbeat(); flush(); if (negotiated.has(roomWakeCapabilityV1)) roomWake?.ready();
     } catch (error) {
       if (actorGeneration === generation) {
         stopClocks();
@@ -291,6 +311,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
         if (signal?.aborted === true) cancel(); else signal?.addEventListener("abort", cancel, { once: true });
       });
     },
+    negotiated: (capability) => state === "ready" && negotiated.has(capability),
     onRoomWake: (handler) => { roomWake = handler; },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },
