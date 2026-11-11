@@ -59,6 +59,7 @@ export function App() {
   const [failure, setFailure] = useState<string | null>(null);
   const [accountNote, setAccountNote] = useState<string | null>(null);
   const [productIntent, setProductIntent] = useState<ProductIntent | null>(null);
+  const [seek, setSeek] = useState(0);
   const [packageSources, setPackageSources] = useState<readonly PackageCatalogueItem[]>([]);
   const [packageSourceFailure, setPackageSourceFailure] = useState<string | null>(null);
   const transport = useMemo(() => createControlTransport(), []);
@@ -255,7 +256,12 @@ export function App() {
             that word is not "Ready". A working app saying it is working is the
             interface reading its own screen out loud: the circles are already
             there, and they are only there because it is running. */}
-        {health === "Ready" ? null : (
+        {health === "Ready" ? null : health === "Needs attention" ? (
+          <button type="button" className="well needs-attention" onClick={() => setSeek((n) => n + 1)}>
+            <i></i>
+            <span>{health}</span>
+          </button>
+        ) : (
           <span className={`well ${health.toLowerCase().replace(/ /g, "-")}`}>
             <i></i>
             <span>{health}</span>
@@ -273,7 +279,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : (agentKey, enabled) => void roomWakeAction(agentKey, enabled)} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : (agentKey, enabled) => void roomWakeAction(agentKey, enabled)} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} /> : null}
         {starting ? (
           <p className="lifting">
