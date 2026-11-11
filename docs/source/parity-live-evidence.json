@@ -2,21 +2,22 @@
   "schema": "ParityLiveEvidenceV1",
   "observed_on": "2026-11-11",
   "artifact": { "name": "connectd-macos-arm64", "build": "pnpm run package:daemon", "signed": false, "sha256": "e699ba1c68fef468f607966c6437560f524da19372083a9d45a6f345dd54ae41" },
-  "method": "Isolated daemon with scratch data directory, scratch keychain service and local fixtures. Agent calls through a real MCP client with a Hermes grant. Owner actions through the control socket prepare and commit flow.",
+  "method": "Isolated daemon with scratch data directory, scratch keychain service and local fixtures. Agent calls through a real MCP client with a Hermes grant. Owner actions through the control socket prepare and commit flow. Verdicts changed on 2026-11-11 for routing, local lifecycle, Gemini native, request compatibility and local access were observed with the built daemon from apps/daemon/dist, not the packaged artifact above.",
   "outcomes": {
     "executor-discovery": { "status": "equivalent_proven", "observed": "HTTP MCP, OpenAPI, GraphQL and stdio MCP sources added, discovered and listed; each returned a completed InvocationResultV1." },
     "executor-qualified-catalogue": { "status": "equivalent_proven", "observed": "search returned qualified tools across two accounts of one service; describe returned schemas; invoke completed per account; Hermes attached and listed 10 tools." },
     "executor-confined-composition": { "status": "equivalent_proven", "observed": "execute composed three child invocations; an approval paused it; after daemon restart the owner approved and the parent resumed to completed with child lineage intact." },
     "executor-confined-execution": { "status": "equivalent_proven", "observed": "execute ran confined code and returned canonical InvocationResultV1 with child invocation ids; an owner denied invocation failed closed with permission_denied." },
     "executor-skills-guidance": { "status": "equivalent_proven", "observed": "skills tool returned named guidance for the native tools." },
-    "executor-policy-approval": { "status": "equivalent_proven", "observed": "policy set as data required approval; approve and deny both settled; a pending approval survived a daemon restart and resumed; the agent read the settled value through the result tool." },
+    "executor-policy-approval": { "status": "equivalent_proven", "observed": "policy set as data required approval; approve and deny both settled; a pending approval survived a daemon restart and resumed; the agent read the settled value through the result tool. An MCP client answered approvals and missing inputs through elicitation and resumed paused calls." },
     "executor-artifact-mcp-apps": { "status": "partial", "observed": "artifact create, show, update and delete work and stale tickets return 401. No list tool and no MCP Apps inline widget surface." },
     "cliproxyapi-model-catalogue": { "status": "equivalent_proven", "observed": "the local models route returned 200 with the configured provider models; Anthropic messages returned 200." },
-    "cliproxyapi-request-compatibility": { "status": "partial", "observed": "chat, stream, responses, responses compact, messages and count_tokens return 200. An Anthropic model through chat completions returns 503." },
-    "cliproxyapi-routing": { "status": "partial", "observed": "round robin across accounts proven. Failover retries only certified origins; no quota or retry configuration." },
+    "cliproxyapi-request-compatibility": { "status": "partial", "observed": "chat, stream, responses, responses compact, messages and count_tokens return 200. An Anthropic model through chat completions and responses now returns 200, with tools and streaming. Legacy completions and image generation pass through to OpenAI accounts; legacy completions to an Anthropic account return 503." },
+    "cliproxyapi-routing": { "status": "equivalent_proven", "observed": "round robin across accounts proven. A route declares which upstream statuses move a call to the next account and how long a failing account rests; a resting account was skipped on the next call, and a route without failover stopped at the first refusal." },
     "cliproxyapi-account-configuration": { "status": "partial", "observed": "four provider profiles added and used. No Vertex service account import." },
-    "cliproxyapi-local-lifecycle": { "status": "partial", "observed": "launchd KeepAlive plist renders and loads under a scratch label. No healthz or keep-alive route on the model endpoint (404)." },
-    "cliproxyapi-gemini-native": { "status": "genuine_gap", "observed": "native v1beta models and generateContent return 404; Gemini models work only through chat completions." },
-    "composio-source-candidates": { "status": "equivalent_proven", "observed": "package source browsing returned the three Composio records as setup_required with attribution." }
+    "cliproxyapi-local-lifecycle": { "status": "equivalent_proven", "observed": "health route answers 200 to GET and HEAD; doctor reports running, start time, version and start at login. Under a scratch launchd label the daemon restarted on its own after kill -9." },
+    "cliproxyapi-gemini-native": { "status": "partial", "observed": "native v1beta models, generateContent with tools, streamGenerateContent and countTokens return 200 for a Gemini account with the Connect grant as the key; no key returns 401. A non Gemini model through the native route returns 503." },
+    "composio-source-candidates": { "status": "equivalent_proven", "observed": "package source browsing returned the three Composio records as setup_required with attribution." },
+    "executor-local-access-documentation": { "status": "equivalent_proven", "observed": "enclavis-connect docs prints the local model and MCP addresses and each agent attach state; doctor and log commands answer from the running daemon." }
   }
 }
