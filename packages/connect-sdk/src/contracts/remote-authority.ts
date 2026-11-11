@@ -34,19 +34,22 @@ export type RemoteAuthorityRequestKindV1 =
   | "artifact.cancel"
   | "ping"
   | RoomWakeRequestKindV1;
-export type RemoteAuthorityServerKindV1 = "response" | "stream.event" | "stream.terminal" | "pong" | "auth.required" | "overload" | "protocol.error" | "wake.offer";
+export type RemoteAuthorityServerKindV1 = "response" | "stream.event" | "stream.terminal" | "pong" | "auth.required" | "overload" | "protocol.error" | "wake.offer" | "wake.cancel";
 
 /** Optional extension outside the V1 digest; the V1 list and digest stay byte identical. */
 export const roomWakeCapabilityV1 = "room-wake.v1" as const;
+/** Opts in to the server pushed ``wake.cancel``; a server sends it only to a client that asked. */
+export const roomWakeCancelCapabilityV1 = "room-wake.cancel.v1" as const;
 export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });
 export interface RoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly canWake: boolean }
 export interface RoomWakeAgentsReportV1 { readonly schema: "RoomWakeAgentsReportV1"; readonly installationIdentity: string; readonly agents: readonly RoomWakeAgentV1[] }
 export interface RoomWakeOfferV1 { readonly schema: "RoomWakeOfferV1"; readonly wakeId: string; readonly agentKey: string }
+export interface RoomWakeCancelV1 { readonly schema: "RoomWakeCancelV1"; readonly wakeId: string }
 export interface RoomWakeClaimV1 { readonly schema: "RoomWakeClaimV1"; readonly wakeId: string }
 export interface RoomWakeJobV1 { readonly schema: "RoomWakeJobV1"; readonly wakeId: string; readonly agentKey: string; readonly prompt: string; readonly conversationId: string; readonly runId: string; readonly requestedBy: { readonly displayName: string }; readonly leaseSeconds: number }
 export interface RoomWakeOutputV1 { readonly schema: "RoomWakeOutputV1"; readonly wakeId: string; readonly seq: number; readonly text: string }
-export interface RoomWakeSettleV1 { readonly schema: "RoomWakeSettleV1"; readonly wakeId: string; readonly status: "completed" | "failed" | "refused"; readonly finalText?: string; readonly errorText?: string }
+export interface RoomWakeSettleV1 { readonly schema: "RoomWakeSettleV1"; readonly wakeId: string; readonly status: "completed" | "failed" | "refused" | "cancelled"; readonly finalText?: string; readonly errorText?: string }
 
 export interface RemoteAuthorityClientEnvelopeV1 {
   readonly schema: "RemoteAuthorityClientEnvelopeV1";

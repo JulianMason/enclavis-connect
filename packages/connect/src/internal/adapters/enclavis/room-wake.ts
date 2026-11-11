@@ -1,14 +1,14 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { roomWakeLimitsV1, type JsonV1 } from "@enclavis/connect-sdk/contracts";
-import type { RoomWakeRunV1 } from "../../../agent-access/channel-wake.js";
+import { roomWakeCapabilityV1, roomWakeLimitsV1, type JsonV1 } from "@enclavis/connect-sdk/contracts";
+import type { RoomWakeProcessV1, RoomWakeRunV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { RemoteChannel } from "./remote-channel.js";
 
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
 export interface RoomWakeOwner { snapshot(): EnclavisRoomWakeSnapshotV1; setEnabled(agentKey: string, enabled: boolean): Promise<boolean>; close(): void }
-type WakeRecord = Omit<EnclavisRoomWakeV1, "status" | "requestedBy"> & { readonly wakeId: string; readonly agentKey: string; readonly requestedBy?: string; readonly status: EnclavisRoomWakeV1["status"] | "skipped" };
-type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly signal: AbortSignal };
+type WakeRecord = Omit<EnclavisRoomWakeV1, "status" | "requestedBy"> & { readonly wakeId: string; readonly agentKey: string; readonly requestedBy?: string; readonly status: EnclavisRoomWakeV1["status"] | "skipped"; readonly process?: RoomWakeProcessV1 };
+type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal };
 
 const object = (value: JsonV1 | undefined): value is { readonly [key: string]: JsonV1 } => value !== null && value !== undefined && !Array.isArray(value) && typeof value === "object";
 const refusal = (value: JsonV1): string | undefined => object(value) && value.schema === "RemoteAuthorityErrorV1" ? String(value.message) : undefined;
@@ -28,7 +28,7 @@ const chunks = (text: string): string[] => {
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
-export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1> }): RoomWakeOwner => {
+export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean> }): RoomWakeOwner => {
   const { channel, root } = options;
   const statePath = join(root, "state.json");
   const timeoutMs = Math.min(roomWakeLimitsV1.timeoutMs, Number(process.env.ENCLAVIS_CONNECT_ROOM_WAKE_TIMEOUT_MS) || roomWakeLimitsV1.timeoutMs);
@@ -40,9 +40,15 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   const write = (next: WakeRecord): void => { state.wakes = [...state.wakes.filter((wake) => wake.wakeId !== next.wakeId), next].slice(-keptWakes); save(); };
   const recordFor = (wakeId: string): WakeRecord | undefined => state.wakes.find((wake) => wake.wakeId === wakeId);
   const enabled = (agentKey: string): boolean => state.enabled[agentKey] !== false;
-  // A wake this Mac claimed and never settled is never run again; it settles failed.
+  // A wake this Mac claimed and never settled is never run again; its process group is ended and it settles failed.
   const orphans = new Set(state.wakes.filter((wake) => wake.status === "claiming" || wake.status === "running").map((wake) => wake.wakeId));
+  const orphansStopped = Promise.all(state.wakes.filter((wake) => orphans.has(wake.wakeId) && wake.process !== undefined).map(async (wake) => {
+    const stopped = await options.stopOrphan(wake.process!).catch(() => false);
+    console.error(JSON.stringify({ event: "room_wake_orphan", wakeId: wake.wakeId, pid: wake.process!.pid, stopped }));
+  }));
   const running = new Map<string, AbortController>();
+  const cancelled = new Set<string>();
+  const runningWakes = new Map<string, AbortController>();
   let agents: readonly RoomWakeLocalAgentV1[] = [];
   let reported: string | undefined;
   let reportedKeys = new Set<string>();
@@ -68,6 +74,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     reported = key; reportedKeys = new Set(payload.agents.filter((agent) => agent.canWake).map((agent) => agent.agentKey));
   });
   const settleOrphans = async (): Promise<void> => {
+    await orphansStopped;
     for (const wakeId of [...orphans]) {
       const wake = recordFor(wakeId); if (wake === undefined) { orphans.delete(wakeId); continue; }
       const message = `${nameOf(wake.agentKey)} stopped when Enclavis Connect restarted on this Mac. Ask again.`;
@@ -76,12 +83,12 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       orphans.delete(wakeId); write({ ...wake, status: "failed", endedAt: new Date().toISOString(), message });
     }
   };
-  const settle = async (wake: WakeRecord, status: "completed" | "failed" | "refused", message?: string): Promise<void> => {
+  const settle = async (wake: WakeRecord, status: "completed" | "failed" | "refused" | "cancelled", message?: string): Promise<void> => {
     let code: string | undefined;
     try { code = refusal(await exchange("wake.settle", { schema: "RoomWakeSettleV1", wakeId: wake.wakeId, status, ...(message === undefined ? {} : { errorText: message.slice(0, roomWakeLimitsV1.errorText) }) })); }
     catch { if (closed) return; code = "connection_lost"; }
     if (closed) return;
-    if (code !== undefined) console.error(JSON.stringify({ event: "room_wake_settle_refused", code }));
+    if (code !== undefined && status !== "cancelled") console.error(JSON.stringify({ event: "room_wake_settle_refused", code }));
     write({ ...wake, status, endedAt: new Date().toISOString(), ...(message === undefined ? {} : { message }) });
   };
 
@@ -99,7 +106,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     if (!enabled(agentKey)) return settle(wake, "refused", `Room wake is turned off for ${name} on this Mac.`);
     if (running.has(agentKey)) return settle(wake, "refused", `${name} on this Mac is busy with another request. Ask again when it finishes.`);
     if (job.prompt.length === 0 || job.prompt.length > roomWakeLimitsV1.prompt) return settle(wake, "refused", `The request is too long for ${name}.`);
-    const controller = new AbortController(); running.set(agentKey, controller);
+    if (cancelled.delete(wakeId)) return settle(wake, "cancelled", "Stopped from the room.");
+    const controller = new AbortController(); running.set(agentKey, controller); runningWakes.set(wakeId, controller);
     wake = { ...wake, status: "running" }; write(wake);
     const cwd = join(root, agentKey); mkdirSync(cwd, { recursive: true, mode: 0o700 });
     let seq = 0; let total = 0; let pending = ""; let lastSent = Date.now(); let sendFailure: string | undefined; let overflow = false;
@@ -119,14 +127,15 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       else if (Date.now() - lastSent >= keepAliveMs) send("");
     };
     const flusher = setInterval(flush, flushMs); flusher.unref();
-    const result = await options.run({ agentId: agentKey, executablePath: agent.executablePath, prompt: job.prompt, cwd, timeoutMs, signal: controller.signal, onOutput: (text) => {
+    const result = await options.run({ agentId: agentKey, executablePath: agent.executablePath, prompt: job.prompt, cwd, timeoutMs, signal: controller.signal, onStart: (started) => { if (runningWakes.has(wakeId)) { wake = { ...wake, process: started }; write(wake); } }, onOutput: (text) => {
       if (overflow) return;
       if (total + text.length > roomWakeLimitsV1.output) { overflow = true; controller.abort(); return; }
       total += text.length; pending += text;
     } });
     clearInterval(flusher); flush(); await outputs;
-    running.delete(agentKey);
+    running.delete(agentKey); runningWakes.delete(wakeId);
     if (closed) return;
+    if (cancelled.delete(wakeId)) return settle(wake, "cancelled", "Stopped from the room.");
     if (sendFailure !== undefined) return settle(wake, "failed", `${name} lost its link to the room before it finished. Ask again.`);
     if (overflow) return settle(wake, "failed", `${name} wrote more than a room message can hold and was stopped.`);
     if (result.status === "timed_out") return settle(wake, "failed", `${name} did not finish within ${timeoutMs < 90_000 ? `${Math.round(timeoutMs / 1000)} seconds` : `${Math.round(timeoutMs / 60_000)} minutes`} and was stopped.`);
@@ -141,7 +150,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     agents = await options.agents();
     if (!options.accountReady() || agents.length === 0) { lease?.(); lease = undefined; reported = undefined; reportedKeys = new Set(); return; }
     if (lease === undefined || channel.snapshot().state === "idle") { const previous = lease; lease = channel.acquireLease(); previous?.(); return; }
-    if (channel.snapshot().state === "ready") await report();
+    if (channel.snapshot().state === "ready" && channel.negotiated(roomWakeCapabilityV1)) await report();
   };
   channel.onRoomWake({
     ready: () => { reported = undefined; void report(true).then(settleOrphans).catch(() => undefined); },
@@ -150,13 +159,19 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       if (recordFor(payload.wakeId) !== undefined) return;
       void serve(payload.wakeId, payload.agentKey).catch((error: unknown) => console.error(JSON.stringify({ event: "room_wake_failed", message: error instanceof Error ? error.message : "unknown" })));
     },
+    cancel: (payload) => {
+      if (closed || !object(payload) || payload.schema !== "RoomWakeCancelV1" || typeof payload.wakeId !== "string") return;
+      const wake = recordFor(payload.wakeId);
+      if (wake === undefined || (wake.status !== "claiming" && wake.status !== "running")) return;
+      cancelled.add(payload.wakeId); runningWakes.get(payload.wakeId)?.abort();
+    },
   });
   const poller = setInterval(() => { void tick().catch(() => undefined); }, pollMs); poller.unref();
   void tick().catch(() => undefined);
 
   return {
     snapshot: () => {
-      const live = options.accountReady() && channel.snapshot().state === "ready";
+      const live = options.accountReady() && channel.negotiated(roomWakeCapabilityV1);
       return { agents: agents.map((agent) => {
         const last = [...state.wakes].reverse().find((wake) => wake.agentKey === agent.agentKey && wake.status !== "skipped");
         return { agentKey: agent.agentKey, displayName: agent.displayName, enabled: enabled(agent.agentKey), online: live && reportedKeys.has(agent.agentKey), running: running.has(agent.agentKey), folder: join(root, agent.agentKey), ...(last === undefined ? {} : { lastWake: { requestedBy: last.requestedBy ?? "", status: last.status as EnclavisRoomWakeV1["status"], startedAt: last.startedAt, ...(last.endedAt === undefined ? {} : { endedAt: last.endedAt }), ...(last.message === undefined ? {} : { message: last.message }) } }) };
@@ -165,7 +180,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     setEnabled: async (agentKey, value) => {
       if (!agents.some((agent) => agent.agentKey === agentKey)) return false;
       state.enabled = { ...state.enabled, [agentKey]: value }; save();
-      if (options.accountReady() && channel.snapshot().state === "ready") await report().catch(() => undefined);
+      if (options.accountReady() && channel.negotiated(roomWakeCapabilityV1)) await report().catch(() => undefined);
       return true;
     },
     close: () => { closed = true; clearInterval(poller); for (const controller of running.values()) controller.abort(); lease?.(); lease = undefined; },
