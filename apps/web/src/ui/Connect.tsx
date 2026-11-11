@@ -63,7 +63,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "providers", label: "Providers" },
   { key: "models", label: "Models" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -90,6 +90,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   desktop?: boolean;
   productionSelf?: Self;
   onDiagnosticsExport?: () => void;
+  /** Changes each time the bar's Needs attention is pressed. */
+  seek?: number;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -263,7 +265,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         : key === "agents" ? attachAgentFlow(world, stage.agent, !!stage.limited)
           : key === "skills" ? enableSkillFlow(world, stage.skill, !!stage.limited)
             : installPackageFlow(world);
-  const menuActions = menuFor(stage.health, signed, stage.who);
+  const menuActions = menuFor(stage.health, signed, stage.who).filter((action) => !readOnly || action.run !== "Remove Connect");
   const actions = readOnly && !desktop
     ? menuActions.map((action) => action.host ? { ...action, off: "Available in Connect Desktop." } : action)
     : limitTo(menuActions, !readOnly && !!stage.limited);
@@ -275,6 +277,11 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (item.to?.open === "update") { start(updateFlow(stage)); return; }
     if (item.to) go({ open: item.to.open, detail: item.to.detail ?? null, spot: null });
   };
+  useEffect(() => {
+    if (!seek) return;
+    const item = wants.find((want) => want.id === "daemon") ?? (wants.length === 1 ? wants[0] : undefined);
+    if (item) onAttend(item); else openList("attention");
+  }, [seek]);
   const recover = (run: string | undefined) => {
     if (!run) return;
     if (run === "start") { onStart(); return; }
@@ -290,7 +297,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const getAgent = (o: Option) => {
     if (readOnly) {
-      onProductIntent?.({ kind: "agent_action", command: "attach", agentId: "", label: o.name, unavailableReason: "This catalogue agent has not been detected by Connect, so no owner command can be prepared." });
+      onProductIntent?.({ kind: "agent_action", command: "attach", agentId: "", label: o.name, unavailableReason: `Install ${o.name} on this Mac first. Then Connect can attach it.` });
       return;
     }
     setMenu(false);
@@ -330,12 +337,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (readOnly && (action.start || action.run === "Stop Connect" || action.run === "Restart Connect")) {
       const lifecycle = action.start ? "start" : action.run === "Stop Connect" ? "stop" : "restart";
       setMenu(false);
-      onProductIntent?.({ kind: "lifecycle", action: lifecycle, ...(!desktop ? { unavailableReason: "Controlling the local service requires Connect Desktop." } : {}) });
-      return;
-    }
-    if (readOnly && action.run === "Remove Connect") {
-      setMenu(false);
-      onProductIntent?.({ kind: "lifecycle", action: "stop", unavailableReason: "Removing Connect is not bound to Product Control in this UI yet." });
+      onProductIntent?.({ kind: "lifecycle", action: lifecycle, ...(!desktop ? { unavailableReason: "Open Connect on your Mac to do this." } : {}) });
       return;
     }
     if (action.start) { setMenu(false); onStart(); return; }
@@ -390,8 +392,9 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         if (detail) setDetail(null); else setOpen(null);
         return;
       }
+      const typing = event.target instanceof HTMLElement && event.target.closest("input,textarea,select,[contenteditable]");
       const hit = HITS[event.key];
-      if (hit) openList(hit);
+      if (hit && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && !document.querySelector("[aria-modal=true]")) openList(hit);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -435,7 +438,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         onMenu={() => setMenu(!menu)}
         onAction={runAction}
       />
-      {}
       <div
         style={{
           position: "absolute", zIndex: 3, pointerEvents: "none",
@@ -445,12 +447,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       >
         <Mark size={markSize} run={run} />
       </div>
-      {}
-      <span className={`wordmark${spine ? " left" : ""}`} style={{ ...wordStyle, opacity: ready ? 1 : 0 }}>
+      <span className={`wordmark${spine ? " left" : ""}`} style={{ ...wordStyle, opacity: ready && !spine ? 1 : 0 }} aria-hidden={spine || undefined}>
         <span className="wm-name">Enclavis</span>
         <span className="wm-sub">Connect</span>
       </span>
-      {}
       <div className="crown" style={{ opacity: ready ? 1 : 0 }}>
         <Bell list={wants} open={worries} onOpen={() => openList("attention")} />
       </div>
@@ -473,8 +473,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         onUpdate={() => start(updateFlow(stage))}
         onBench={() => { setMenu(false); setZoom(null); if (readOnly) openWorkbench(); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
       />
-      {}
-      {}
       <div
         inert={!spine}
         className={`body ${spine ? "in" : "out"}`}
@@ -484,9 +482,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           height: box.h - 129, zIndex: 1,
         }}
       >
-        {}
         {canBack ? <button className="back" title="Back" onClick={stepBack}>{ICONS.back}</button> : null}
-        {}
         {canOn ? <button className="back on" title="Forward" onClick={stepOn}>{ICONS.twist}</button> : null}
         {flow && !sheet ? (
           <FlowPanel flow={flow} onSet={setFlow} onOut={outFlow} onShut={() => setFlow(null)} onQuit={quitFlow} onEnd={endFlow}
@@ -541,11 +537,9 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : (
           <div className="panel" key={`l:${section.key}`}>
             <div className="body-top">
-              {}
               <h3>{section.key === "connections" || section.key === "models" || section.key === "agents"
                 ? section.label
                 : <>{section.label}<span className="count num">{countOf(world, section.key)}</span></>}</h3>
-              {}
               {section.key === "connections" || section.key === "models"
                 || section.key === "agents" ? null : (
                 <button
@@ -554,7 +548,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 >{body.add}</button>
               )}
             </div>
-            {}
             {section.key === "models" ? (
               <div className="tabs" role="tablist" aria-label="Models">
                 {MODEL_TABS.map(({ key, label }) => (
@@ -586,7 +579,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                     {label}<span className="count num">{countOf(world, key)}</span>
                   </button>
                 ))}
-                {}
                 {tab === "connections" || readOnly ? null : (
                   <button className="add quiet" onClick={() => start(addFlow(tab))}>{world[tab].add}</button>
                 )}
@@ -716,7 +708,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           </div>
         )}
       </div>
-      {}
       {sheet ? (
         <Sheet
           label={flow ? flow.title : detail || "Connection"}
@@ -745,7 +736,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           ) : null}
         </Sheet>
       ) : null}
-      {}
       <p
         className={`hint${spine || menu || !ready || wants.length || stage.update || stage.progress !== undefined || stage.health === "Stopped" ? " fade-out" : ""}`}
         style={{ top: box.h - 26 }}

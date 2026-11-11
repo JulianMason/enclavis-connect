@@ -1,0 +1,46 @@
+const SAID: Record<string, string> = {
+  invalid_confirmation: "The confirmation did not match. Try again.",
+  owner_denied: "You turned this down, so nothing changed.",
+  plan_expired: "This change waited too long. Start it again.",
+  generation_conflict: "Something changed while you were looking. Start again.",
+  verification_failed: "Connect could not reach it. Check the address and that it is running, then try again.",
+  apply_failed: "Connect could not save the change. Try again.",
+  unsupported_in_c0: "This Mac cannot do that yet.",
+  invalid_command: "Connect did not understand that request.",
+  conflict: "Something else is changing this. Wait a moment, then try again.",
+  not_authorized: "You are not allowed to make this change.",
+  source_changed: "It changed while you were looking. Start again.",
+  model_selection_required: "Pick a model first.",
+  model_not_configured: "Add a model first.",
+  herdr_not_installed: "The Workbench is not installed.",
+  herdr_incompatible: "This version of the Workbench does not work with Connect.",
+  herdr_protocol_unsupported: "This version of the Workbench does not work with Connect.",
+  herdr_update_available: "A Workbench update is ready.",
+  herdr_integration_unavailable: "The Workbench needs a repair.",
+  owner_unavailable: "The Connect service is not answering.",
+  stale_projection: "Connect is catching up. This clears on its own.",
+  recovery: "Connect is recovering from a stop.",
+  source_unavailable: "A connection is not answering.",
+  verification_required: "A connection needs you to sign in again.",
+  partial_catalogue: "Some models are still loading.",
+  authority_unavailable: "Your Enclavis account is not answering.",
+  agent_unavailable: "An agent is not answering.",
+  not_stored: "Not saved",
+  not_verified: "Not checked yet",
+  malformed: "Not readable",
+  invalid_request: "The request was not valid.",
+  stale_address: "The tool moved. Ask again.",
+  dispatch_failed: "The tool did not answer.",
+  permission_denied: "That is not allowed.",
+  policy_changed: "The rules changed before it ran.",
+  cancelled: "It was cancelled.",
+  model_canary_failed: "The model did not answer a test call, so the change was undone.",
+  mcp_canary_failed: "The tools did not answer a test call, so the change was undone.",
+  both_canaries_failed: "The model and tools did not answer a test call, so the change was undone.",
+};
+
+/** A reason code from the service, said as a person would say it. */
+export const plain = (reason: string | undefined | null): string => {
+  if (!reason) return "Something went wrong. Try again.";
+  return SAID[reason] ?? `${reason.charAt(0).toUpperCase()}${reason.slice(1).replaceAll("_", " ")}.`;
+};

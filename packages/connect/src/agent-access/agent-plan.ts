@@ -50,9 +50,9 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
         configPath: externalMcpMarker,
         supported: true,
       };
-      const action = command.kind === "detach" ? "Revoke this external client's current generation credential and remove its Toolkit binding."
-        : command.kind === "repair" ? `Rotate the external client's credential into generation ${nextGeneration}; the prior credential stops working immediately.`
-        : `Create external MCP attachment generation ${nextGeneration} and show its random credential once.`;
+      const action = command.kind === "detach" ? "Turn off the other app's key and take away its tools."
+        : command.kind === "repair" ? "Make a new key for the other app. The old key stops working at once."
+        : "Let another app use your tools. Connect shows its key once.";
       return {
         command,
         toolkitId: selectedToolkitId,
@@ -63,7 +63,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
         expectedSourceDigest: sourceDigest(undefined),
         bytes: undefined,
         restoreBytes: undefined,
-        changes: command.kind === "detach" ? [action] : [action, `Scope the client to Toolkit ${selectedToolkitId}.`, "Keep the attachment pending until the real client completes MCP initialize and tools/list."],
+        changes: command.kind === "detach" ? [action] : [action, "It can use only the tools you allow.", "It is ready once the other app opens and asks for its tools."],
         surface: undefined,
       };
     }

@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import type { PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
+import { plain } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit } from "../data/types";
 
@@ -31,24 +32,23 @@ export type ProductIntent =
 
 const envelope = (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId, operation, input });
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect could not complete that action.";
-const words = (value: string): string => value.replaceAll("_", " ");
+const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect could not do that. Try again.";
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
 const disposition = (result: unknown): ResultDisposition => {
   const value = record(result);
   if (value?.schema === "LifecycleAcceptedV1" && value.status === "failed") {
     const stopped = value.terminal === "stopped";
-    return { kind: "failure", message: stopped ? "Connect did not return. Start Connect to recover your existing setup." : "Connect is still running, but that lifecycle action did not complete. You can try again." };
+    return { kind: "failure", message: stopped ? "Connect did not come back. Start Connect again. Your setup is safe." : "Connect is still running, but that did not finish. Try again." };
   }
   if (value?.schema === "LifecycleAcceptedV1" && ["settling", "stopped", "ready"].includes(String(value.terminal))) return { kind: "success" };
-  if (value === undefined || typeof value.status !== "string") return { kind: "failure", message: "Connect returned a result the UI could not verify." };
+  if (value === undefined || typeof value.status !== "string") return { kind: "failure", message: "Connect gave an answer it could not check. Refresh, then try again." };
   const status = value.status;
   if (["applied", "acquired", "updated", "detached", "settled", "opened", "completed", "revoked", "stopped", "scheduled", "focused", "started", "resumed", "fresh_start"].includes(status)) return { kind: "success" };
-  if (status === "authorization_pending" && typeof value.authorizationUrl === "string") return { kind: "pending", url: value.authorizationUrl, message: "Finish authorization in the browser, then return to Connect." };
-  if (status === "vendor_acquisition_pending" && typeof value.vendorJourneyUrl === "string") return { kind: "pending", url: value.vendorJourneyUrl, message: typeof value.detection === "string" ? value.detection : "Finish the vendor installation, then return to Connect." };
-  if (status === "external_configuration_pending") return { kind: "pending", message: "Add the one-time connection details below to the external MCP client, then let it initialize and list tools.", detail: value };
-  if (status === "pending") return { kind: "pending", message: typeof value.reason === "string" ? words(value.reason) : "This change is still settling." };
-  return { kind: "failure", message: typeof value.reason === "string" ? `${words(value.reason)}. Nothing was applied.` : `${words(status)}. Nothing was applied.` };
+  if (status === "authorization_pending" && typeof value.authorizationUrl === "string") return { kind: "pending", url: value.authorizationUrl, message: "Finish signing in in your browser, then come back to Connect." };
+  if (status === "vendor_acquisition_pending" && typeof value.vendorJourneyUrl === "string") return { kind: "pending", url: value.vendorJourneyUrl, message: typeof value.detection === "string" ? value.detection : "Finish the install in your browser, then come back to Connect." };
+  if (status === "external_configuration_pending") return { kind: "pending", message: "Copy these details into the other app. Then open it once so it can find its tools.", detail: value };
+  if (status === "pending") return { kind: "pending", message: typeof value.reason === "string" ? plain(value.reason) : "Connect is still finishing this change." };
+  return { kind: "failure", message: `${plain(typeof value.reason === "string" ? value.reason : status)} Nothing changed.` };
 };
 const authorityOf = (intent: ProductIntent): AuthorityId => "authorityId" in intent ? intent.authorityId ?? "local" : "local";
 const readOperation = (action: AccessTarget["actions"][number]): boolean => /^(read|list|search|get|fetch|view|watch|count|describe|explain|preview|export)\b/i.test(`${action.label} ${action.operationKey}`);
@@ -90,17 +90,17 @@ const accessCommand = (access: AccessControl, selected: Readonly<Record<string, 
 
 const intentTitle = (intent: ProductIntent): string => {
   switch (intent.kind) {
-    case "add_model": return "Add model provider";
-    case "add_tool_source": return "Add tool source";
-    case "reauthorize": return `Reauthorize ${intent.label}`;
+    case "add_model": return "Add a model provider";
+    case "add_tool_source": return "Add a connection";
+    case "reauthorize": return `Sign in to ${intent.label} again`;
     case "disconnect": return `Disconnect ${intent.label}`;
     case "select_model": return `Use ${intent.label} for agents`;
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Agent access"}`;
-    case "resume_approval": return "Agent approval";
-    case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open agent pane";
-    case "workbench_update": return intent.operation === "install" ? "Install Workbench" : intent.operation === "repair" ? "Repair Workbench" : "Update Workbench";
-    case "skill_import": return "Import a Skill";
+    case "resume_approval": return "An agent is asking";
+    case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Workbench";
+    case "workbench_update": return intent.operation === "install" ? "Install the Workbench" : intent.operation === "repair" ? "Repair the Workbench" : "Update the Workbench";
+    case "skill_import": return "Add a skill";
     case "agent_import": return "Import from your agents";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
@@ -194,7 +194,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     const value = record(plan);
     if (!value) return;
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
-      setMessage(typeof value.reason === "string" ? value.reason : "Connect could not prepare this change.");
+      setMessage(typeof value.reason === "string" ? plain(value.reason) : "Connect could not get this change ready. Try again.");
       return;
     }
     setPending({ label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan });
@@ -205,10 +205,10 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
       const plan = await transport.prepareSkillImport();
       const value = record(plan);
       if (!value || typeof value.planId !== "string" || typeof value.planDigest !== "string") {
-        setMessage(typeof value?.reason === "string" ? words(value.reason) : "Connect could not prepare this Skill import.");
+        setMessage(typeof value?.reason === "string" ? plain(value.reason) : "Connect could not read that skill folder. Choose a folder with a SKILL.md file in it.");
         return;
       }
-      const planLabel = typeof value.label === "string" ? value.label : "local Skill";
+      const planLabel = typeof value.label === "string" ? value.label : "skill";
       setPending({ label: planLabel, actionId: "packages.install", planId: value.planId, planDigest: value.planDigest, plan });
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
@@ -238,52 +238,94 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     }
   };
 
+  const summary = planLines(pending?.plan);
+  const primary = () => intent.kind === "workbench_open" || intent.kind === "lifecycle" ? direct() : intent.kind === "skill_import" ? prepareSkill() : intent.kind === "resume_approval" ? direct("approve") : prepare();
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && valid) void primary(); };
+  const say = (text: string) => <p className="ask">{text}</p>;
+  const warn = (text: string) => <p className="acct-note warn">{text}</p>;
+  const note = (reason: string | undefined, text: string) => reason ? warn(reason) : say(text);
+  const select = (id: string, text: string, value: string, set: (value: string) => void, options: readonly (readonly [string, string])[]) =>
+    <Box id={id} label={text}><select id={id} value={value} onChange={(event) => set(event.target.value)}>{options.map(([key, word]) => <option key={key} value={key}>{word}</option>)}</select></Box>;
+
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   return <Sheet label={intentTitle(intent)} onClose={close}>
     <div className="panel" aria-label={intentTitle(intent)}>
-      <div className="body-top"><h3>{pending ? `Review ${intentTitle(intent)}` : intentTitle(intent)}</h3></div>
-      {message ? <p className="acct-note warn">{message}</p> : null}
-      {continuation ? <pre className="at-tech">{JSON.stringify(continuation, null, 2)}</pre> : null}
-      {pending ? <section className="scroll"><p className="thing-line under">Connect prepared this change. Approval applies the access choices you reviewed and keeps the owner plan bound to this generation.</p>{intent.kind === "access_change" ? <p className="thing-line under">Access remains available through Connect. Credentials are not copied into an agent.</p> : <pre className="at-tech">{JSON.stringify(pending.plan, null, 2)}</pre>}<div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void decide("deny")}>Deny</button></div></section> : <section className="scroll">
+      <div className="body-top"><h3>{pending ? `Check: ${intentTitle(intent)}` : intentTitle(intent)}</h3></div>
+      {message ? warn(message) : null}
+      {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
+      {pending ? <section className="scroll">
+        {say("Check the change below. Nothing changes until you approve it.")}
+        <ul className="lines">{summary.map((line) => <li key={line}>{line}</li>)}</ul>
+        <div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void decide("deny")}>Cancel</button></div>
+      </section> : <form className="scroll" onSubmit={submit}>
         {intent.kind === "add_model" ? <>
-          <p><label>Provider<input value={provider} onChange={(event) => setProvider(event.target.value)} autoComplete="off" /></label></p>
-          <p><label>Endpoint<input value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="Provider endpoint" autoComplete="url" /></label></p>
-          <p><label>Connection label <input value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></label></p>
+          <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
+          <Box id="cer-endpoint" label="Address"><input id="cer-endpoint" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://api.example.com/v1" autoComplete="url" spellCheck={false} /></Box>
+          <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
         </> : intent.kind === "add_tool_source" ? <>
-          {intent.unavailableReason ? <p className="acct-note warn">{intent.unavailableReason}</p> : <>
-            <p><label>Protocol<select value={protocol} onChange={(event) => setProtocol(event.target.value as ToolProtocolV1)}><option value="mcp">MCP</option><option value="openapi">OpenAPI</option><option value="graphql">GraphQL</option><option value="discovery">Discovery</option><option value="website">Website</option><option value="custom">Custom</option></select></label></p>
-            <p><label>Source<input value={source} onChange={(event) => setSource(event.target.value)} placeholder="Source address" autoComplete="url" /></label></p>
-            <p><label>Connection label <input value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></label></p>
+          {intent.unavailableReason ? warn(intent.unavailableReason) : <>
+            {select("cer-kind", "Kind", protocol, (value) => setProtocol(value as ToolProtocolV1), [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Find it from its address"], ["website", "Website"], ["custom", "Custom"]])}
+            <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} placeholder={protocol === "openapi" ? "https://example.com/openapi.json" : "https://example.com/mcp"} autoComplete="url" spellCheck={false} /></Box>
+            <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
           </>}
-        </> : intent.kind === "reauthorize" || intent.kind === "disconnect" ? <p className="thing-line under">{intent.kind === "reauthorize" ? "Connect will ask this connection’s owner to renew its authorization." : "Disconnecting removes this connection through its owner."}</p>
-          : intent.kind === "select_model" ? <p className="thing-line under">Connect will make this discovered model the starting route for attached agents.</p>
-          : intent.kind === "agent_action" ? <p className="thing-line under">{intent.unavailableReason ?? (intent.command === "attach_model" ? "Connect will attach the selected model now; tools can be added after a tool source is connected." : `Connect will ask the agent owner to ${intent.command} this detected agent.`)}</p>
-            : intent.kind === "access_change" ? <>
-              <p className="thing-line under">Choose which {intent.access.kind === "agent" ? "connections this agent may use" : "agents may use this connection"}. Read only blocks changes, asking before changes waits for your approval, and allowing changes remains subject to the source’s own rules.</p>
-              <ul className="rows">{intent.access.targets.map((target) => {
-                const id = targetKey(target);
-                const checked = accessSelected[id] ?? target.selected;
-                return <li key={`${target.agentId ?? "connection"}-${id}`} className="row">
-                  <label><input type="checkbox" checked={checked} disabled={target.disabledReason !== undefined} onChange={(event) => setAccessSelected((current) => ({ ...current, [id]: event.target.checked }))} /> <span>{target.label}</span></label>
-                  <span className="thing-line under">{target.mixed ? "Mixed action policy" : target.limit === "read" ? "Read only" : target.limit === "ask" ? "Ask before changes" : "Allow changes"}{target.disabledReason ? ` · ${target.disabledReason}` : ""}</span>
-                </li>;
-              })}</ul>
-              <p><label>How far may the selected rows go?<select value={accessLimitChoice} onChange={(event) => {
-                const value = event.target.value as Limit | "mixed";
-                setAccessLimitChoice(value);
-                if (value !== "mixed") setAccessLimits((current) => Object.fromEntries(Object.keys(current).map((key) => [key, value])));
-              }}><option value="mixed">Leave each as it is</option><option value="read">Read only</option><option value="ask">Ask before changes</option><option value="write">Allow changes</option></select></label></p>
-            </>
-            : intent.kind === "resume_approval" ? <p className="thing-line under">{intent.prompt}</p>
-              : intent.kind === "workbench_open" ? <>{intent.unavailableReason ? <p className="acct-note warn">{intent.unavailableReason}</p> : intent.candidates ? <p><label>Agent<select value={agentId} onChange={(event) => setAgentId(event.target.value)}><option value="">Choose an attached agent</option>{intent.candidates.map((candidate) => <option key={candidate.agentId} value={candidate.agentId}>{candidate.label}</option>)}</select></label></p> : <p className="thing-line under">Connect Desktop will ask Finder for a folder, then pass an opaque folder handle to the Workbench owner.</p>}</>
-                : intent.kind === "workbench_update" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will prepare the ${intent.operation === "install" ? "verified Workbench installation" : intent.operation === "repair" ? "Herdr-owned OpenCode integration repair" : "available Workbench update"}${intent.targetVersion && intent.operation !== "repair" ? ` to Herdr ${intent.targetVersion}` : ""} for your review.`}</p>
-                  : intent.kind === "skill_import" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? "Finder will ask you for one folder. Connect will validate SKILL.md, show the owner-bound revision and digest, then wait for your approval before enabling it."}</p>
-                    : intent.kind === "lifecycle" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? (intent.action === "stop" ? "Agents temporarily lose their Connect models and Connections, and running work may stop. Nothing is deleted; your models, credentials, Connections, Skills, Packages and agent configuration remain." : intent.action === "restart" ? "Current agent operations may be interrupted. Nothing in your setup is removed, and Connect will return automatically." : "Connect will start the existing service and restore access to your current setup.")}</p>
-                    : intent.kind === "package_install" ? <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will install the owner-pinned ${intent.label} package after you review its plan.`}</p>
-                      : <p className={intent.unavailableReason ? "acct-note warn" : "thing-line under"}>{intent.unavailableReason ?? `Connect will ${intent.command} this package after you confirm.`}</p>}
-        {intent.kind === "add_model" || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <><p><label>Authority<select value={authorityId} onChange={(event) => setAuthorityId(event.target.value as AuthorityId)}><option value="local">This Mac</option><option value="enclavis">Enclavis</option></select></label></p><p><label>API key (optional)<input value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></label></p></> : null}
-        <div className="note-acts">{intent.kind === "resume_approval" ? <><button className="cta" type="button" disabled={busy} onClick={() => void direct("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button></> : intent.kind === "workbench_open" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void direct()}>Open Workbench</button> : intent.kind === "skill_import" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void prepareSkill()}>Choose Skill folder</button> : intent.kind === "lifecycle" ? <button className="cta" type="button" disabled={busy || !valid} onClick={() => void direct()}>Confirm</button> : <button className="cta" type="button" disabled={busy || !valid} onClick={() => void prepare()}>Review change</button>}<button className="pill" type="button" disabled={busy} onClick={close}>Cancel</button></div>
-      </section>}
+        </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
+          : intent.kind === "disconnect" ? say("Agents stop using this connection, and Connect deletes its saved sign in. You can add it again later.")
+          : intent.kind === "select_model" ? say("Attached agents start with this model. They can still pick another one.")
+          : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this agent your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this agent. The agent stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this agent." : "Connect adds its settings to this agent so it can use your models and tools.")
+          : intent.kind === "access_change" ? <>
+            {say(`Choose which ${intent.access.kind === "agent" ? "connections this agent can use" : "agents can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
+            <ul className="rows">{intent.access.targets.map((target) => {
+              const id = targetKey(target);
+              const checked = accessSelected[id] ?? target.selected;
+              return <li key={`${target.agentId ?? "connection"}-${id}`} className="row">
+                <label><input type="checkbox" checked={checked} disabled={target.disabledReason !== undefined} onChange={(event) => setAccessSelected((current) => ({ ...current, [id]: event.target.checked }))} /> <span>{target.label}</span></label>
+                <span className="thing-meta">{target.disabledReason ?? (target.mixed ? "Mixed" : target.limit === "read" ? "Read only" : target.limit === "ask" ? "Ask first" : "Can make changes")}</span>
+              </li>;
+            })}</ul>
+            {select("cer-limit", "What can the ticked ones do?", accessLimitChoice, (value) => {
+              setAccessLimitChoice(value as Limit | "mixed");
+              if (value !== "mixed") setAccessLimits((current) => Object.fromEntries(Object.keys(current).map((key) => [key, value as Limit])));
+            }, [["mixed", "Keep each as it is"], ["read", "Read only"], ["ask", "Ask first before changes"], ["write", "Make changes"]])}
+          </>
+          : intent.kind === "resume_approval" ? say(intent.prompt)
+          : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Agent", agentId, setAgentId, [["", "Choose an attached agent"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the agent there."))
+          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "Connect installs the Workbench, then asks you to approve it." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Workbench." : `Connect updates the Workbench${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
+          : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and shows you the skill before it turns on.")
+          : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Agents lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
+          : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} after you check it.`)
+          : note(intent.unavailableReason, `Connect will ${intent.command} ${intent.label} after you check it.`)}
+        {intent.kind === "add_model" || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>
+          {select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]])}
+          <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Agents never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
+        </> : null}
+        <div className="note-acts">
+          <button className="cta" type="submit" disabled={busy || !valid}>{intent.kind === "resume_approval" ? "Approve" : intent.kind === "workbench_open" ? "Open" : intent.kind === "skill_import" ? "Choose folder" : intent.kind === "lifecycle" ? `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect` : "Review change"}</button>
+          {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button> : null}
+          <button className="pill" type="button" disabled={busy} onClick={close}>Cancel</button>
+        </div>
+      </form>}
     </div>
   </Sheet>;
 }
+
+const Box = ({ id, label, note, children }: { id: string; label: string; note?: string; children: ReactNode }) => <>
+  <div className="field"><label htmlFor={id}>{label}</label>{children}</div>
+  {note ? <p className="field-note">{note}</p> : null}
+</>;
+
+/* The plan says what it will change in its own lines. Where it carries none,
+   one plain line stands in, because the step before already said what. */
+/** What the other app needs to reach Connect, and nothing it does not. */
+const handoff = (detail: Record<string, unknown>): (readonly [string, string, string])[] => {
+  const text = (key: string) => typeof detail[key] === "string" ? detail[key] as string : "";
+  const value = [text("authorizationScheme"), text("credential")].filter(Boolean).join(" ");
+  return ([["handoff-address", "Address", text("endpoint")], ["handoff-header", "Header name", text("headerName")], ["handoff-value", "Header value", value]] as const).filter(([, , item]) => item);
+};
+
+const planLines = (plan: unknown): string[] => {
+  const lines = record(record(plan)?.changeSummary)?.redactedChanges;
+  const said = Array.isArray(lines) ? lines.filter((line): line is string => typeof line === "string" && line.trim() !== "") : [];
+  return said.length === 0
+    ? ["Approve to make the change you asked for."]
+    : said.map((line) => `${line.charAt(0).toUpperCase()}${line.slice(1)}${/[.!?]$/.test(line) ? "" : "."}`);
+};

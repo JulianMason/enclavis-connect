@@ -19,7 +19,7 @@ export const agentOption = (a: Agent): Option => ({
  *  an install for something already listed above is the page arguing with
  *  itself. */
 export const agentsToGet = (world: World): Agent[] => {
-  const held = new Set(marksOf(world, "agents").map((a) => a.name));
+  const held = new Set(listOf(world, "agents").map((a) => a.name));
   return AGENTS.filter((a) => !held.has(a.name));
 };
 

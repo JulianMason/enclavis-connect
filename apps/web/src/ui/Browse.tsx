@@ -252,11 +252,11 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
           <p>{commas(from + 1)} to {commas(from + seen.length)} of {commas(met.length)}</p>
           <div>
             <button
-              className="step" title="Back a page" aria-label="Back a page"
+              className="step" title="Previous page" aria-label="Previous page"
               disabled={at === 0} onClick={() => setPage(at - 1)}
             >{ICONS.back}</button>
             <button
-              className="step" title="On a page" aria-label="On a page"
+              className="step" title="Next page" aria-label="Next page"
               disabled={at >= pages - 1} onClick={() => setPage(at + 1)}
             >{ICONS.twist}</button>
           </div>

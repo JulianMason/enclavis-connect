@@ -8,7 +8,7 @@ import { faceOf } from "../data/ways";
 import type { Bucket, Call, Split, UsageMood } from "../data/types";
 import { Calendar } from "./Calendar";
 import { Face } from "./Cluster";
-import { ICONS } from "./icons";
+import { ICONS, Logo } from "./icons";
 import { MORPH } from "./geometry";
 
 /** The window switch, repeated wherever a page is cut to a stretch of time.
@@ -280,7 +280,7 @@ export const Meter = ({ plan, limit, bare, mood }: {
     <li className={it.known ? "" : "unsure"}>
       <div className="m-top">
         <span className="m-name">
-          {bare ? null : <span className="logo" style={{ "--src": `url(./vendor/logos/${plan.logo})` } as React.CSSProperties}></span>}
+          {bare ? null : <Logo file={plan.logo} />}
           {bare ? it.label : `${plan.name} · ${it.label}`}
           <em className={`said ${it.said}`}>{SAID_WORD[it.said]}</em>
         </span>

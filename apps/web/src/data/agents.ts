@@ -250,3 +250,9 @@ export const AGENTS: Agent[] = SHELVES.flatMap((s) => s.of.map((a) => faced(a, s
 export const KNOWN: Agent[] = [...STARTERS.map((a) => faced(a)), ...AGENTS];
 
 export const factsFor = (name: string): Agent | undefined => KNOWN.find((a) => a.name === name);
+
+/** The face an agent wears wherever it is listed, known or not. */
+export const agentFace = (name: string): { logo: string } | { letters: string } => {
+  const logo = factsFor(name)?.logo;
+  return logo ? { logo } : { letters: letterFace(name) };
+};

@@ -58,7 +58,7 @@ export function SkillList({ world, onSkill, onDeed, onAdd, onImport, available }
           placeholder="Search skills" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
-        {onImport ? <button type="button" className="add quiet" onClick={onImport}>Import from this Mac</button> : null}
+        {onImport ? <button type="button" className="add" onClick={onImport}>Import from this Mac</button> : null}
       </div>
       <div className="shelves agents">
         {mine.length ? (
@@ -123,7 +123,7 @@ export function SkillList({ world, onSkill, onDeed, onAdd, onImport, available }
             </ul>
           </section>
         ) : null}
-        {!mine.length && !more.length ? <p className="a-none">Nothing by that name.</p> : null}
+        {!mine.length && !more.length ? <p className="a-none">{hunt ? "Nothing by that name." : `No skills yet. ${onImport ? "Import a skill folder from this Mac, or install" : "Install"} a package that brings skills.`}</p> : null}
       </div>
     </>
   );

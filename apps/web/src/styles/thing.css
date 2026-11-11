@@ -12,6 +12,9 @@
 
 .thing-line { display: flex; align-items: center; gap: 12px; margin: -8px 0 18px; }
 .thing-line.under { padding-left: 42px; }
+/* The indent lines the line up with a title that wears a face. A title with
+   no face starts at the edge, so the line does too. */
+.body-top:not(:has(h3.thing)) + .thing-line.under { padding-left: 0; }
 
 /* The one thing this agent wants, standing where the state was just read and
    above the fields that qualify it. It sits under the same left edge as the
