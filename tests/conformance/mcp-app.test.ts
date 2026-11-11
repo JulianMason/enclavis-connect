@@ -68,13 +68,13 @@ describe("MCP App artifact admission", () => {
     expect(readMcpAppArtifact(artifacts, html.artifactId)).toBeUndefined();
   });
 
-  it("mints no app URL until a specific immutable artifact has passed admission", () => {
+  it("mints no app URL until a specific immutable artifact has passed admission", async () => {
     const calls: string[] = [];
-    const browser = { openMcpApp: (artifactId: string) => { calls.push(artifactId); return { schema: "McpAppOpenV1" as const, artifactId, sha256: "a".repeat(64), url: "http://127.0.0.1:1/v1/apps/token" }; } };
+    const browser = { openMcpApp: async ({ artifactId }: { artifactId: string }) => { calls.push(artifactId); return { schema: "McpAppOpenV1" as const, artifactId, sha256: "a".repeat(64), declaredArtifactIds: [artifactId], bridgeToken: "t".repeat(43), url: "http://127.0.0.1:1/v1/apps/token" }; } };
     const valid = "123e4567-e89b-12d3-a456-426614174000";
-    expect(handleMcpAppOpen(browser, JSON.stringify({ artifactId: valid }))).toMatchObject({ status: 200 });
+    expect(await handleMcpAppOpen(browser, JSON.stringify({ artifactId: valid }))).toMatchObject({ status: 200 });
     expect(calls).toEqual([valid]);
-    expect(handleMcpAppOpen(browser, JSON.stringify({ artifactId: "../owner.sqlite" }))).toMatchObject({ status: 400 });
+    expect(await handleMcpAppOpen(browser, JSON.stringify({ artifactId: "../owner.sqlite" }))).toMatchObject({ status: 400 });
     expect(calls).toEqual([valid]);
   });
 
@@ -84,7 +84,7 @@ describe("MCP App artifact admission", () => {
     const empty = {} as never;
     const browser = await startBrowserServer(empty, empty, empty, empty, empty, undefined, artifacts);
     try {
-      const app = browser.openMcpApp(stored.artifactId);
+      const app = await browser.openMcpApp({ artifactId: stored.artifactId });
       expect(app).toBeDefined();
       const served = await fetch(app!.url);
       expect(served.status).toBe(200);
@@ -104,12 +104,12 @@ describe("MCP App artifact admission", () => {
     const empty = {} as never;
     const browser = await startBrowserServer(empty, empty, empty, empty, empty, undefined, artifacts);
     try {
-      const app = browser.openMcpApp(bundle.artifactId);
+      const app = await browser.openMcpApp({ artifactId: bundle.artifactId });
       expect(app).toBeDefined();
-      expect(browser.readMcpAppArtifact(app!.bridgeToken, declared.artifactId)).toBeUndefined();
+      expect(await browser.readMcpAppArtifact(app!.bridgeToken, declared.artifactId)).toBeUndefined();
       expect((await fetch(app!.url)).status).toBe(200);
-      expect(browser.readMcpAppArtifact(app!.bridgeToken, declared.artifactId)).toMatchObject({ schema: "McpAppArtifactReadV1", artifactId: declared.artifactId, sha256: declared.sha256, contentBase64: Buffer.from('{"message":"declared"}').toString("base64") });
-      expect(browser.readMcpAppArtifact(app!.bridgeToken, undeclared.artifactId)).toBeUndefined();
+      expect(await browser.readMcpAppArtifact(app!.bridgeToken, declared.artifactId)).toMatchObject({ schema: "McpAppArtifactReadV1", artifactId: declared.artifactId, sha256: declared.sha256, contentBase64: Buffer.from('{"message":"declared"}').toString("base64") });
+      expect(await browser.readMcpAppArtifact(app!.bridgeToken, undeclared.artifactId)).toBeUndefined();
       expect((await fetch(app!.url)).status).toBe(404);
     } finally { await browser.close(); }
   });

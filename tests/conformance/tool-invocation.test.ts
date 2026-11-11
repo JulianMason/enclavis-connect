@@ -201,25 +201,23 @@ describe("calling one connected tool", () => {
       settleStagedAttachment(scoped.owner.database, "attachment-1", "pass", "pass", { restoreDigest: "a".repeat(64), restoreBytes: undefined }, at);
       const program = `
         const page = await catalogue.search({ resourceKind: "tool", sourceLabel: "   ", cursor: "", attachmentId: "spoofed" });
-        const blocked = await catalogue.describe({ address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "tools-1", connectionGeneration: 1, operationKey: "google-books" }, catalogueRevision: page.authorityRevision, attachmentId: "spoofed", ignored: true });
+        const blocked = await catalogue.describe({ address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "tools-1", connectionGeneration: 1, operationKey: "google-books" }, catalogueRevision: page.authorityRevision, attachmentId: "spoofed", ignored: true }).then(() => "accepted", () => "refused");
         const allowed = page.items.find((item) => item.address.operationKey === "countries");
         const invoked = await catalogue.invoke({ address: allowed.address, catalogueRevision: page.authorityRevision, input: {} });
-        const malformed = await catalogue.search({ resourceKind: "tool", cursor: "malformed" });
-        return { labels: page.items.map((item) => item.label), blocked: blocked.status, invoked: invoked.status, malformed: malformed.status };
+        const malformed = await catalogue.search({ resourceKind: "tool", cursor: "malformed" }).then(() => "accepted", () => "refused");
+        return { labels: page.items.map((item) => item.label), blocked, invoked: invoked.status, malformed };
       `;
       const request = { schema: "ConductorRunRequestV1" as const, clientRequestId: "scoped-program", attachmentId: "attachment-1", code: program };
       const completed = await scoped.catalogue.execute(request);
       expect(completed).toMatchObject({ status: "completed" });
       if (completed.status !== "completed" || completed.output.kind !== "inline_json") throw new Error("the scoped program did not complete inline");
-      expect(JSON.parse(completed.output.canonicalJson)).toEqual({ labels: ["Countries"], blocked: "not_found", invoked: "completed", malformed: "catalogue_changed" });
+      expect(JSON.parse(completed.output.canonicalJson)).toEqual({ labels: ["Countries"], blocked: "refused", invoked: "completed", malformed: "refused" });
       // SAFETY: The SELECT projects these three columns from invocation rows filtered to this parent.
       const callbacks = scoped.owner.database.prepare("SELECT attachment_id, child_ordinal, request_inline FROM invocations WHERE parent_invocation_id = ? ORDER BY child_ordinal").all(completed.invocationId) as Array<{ attachment_id: string; child_ordinal: number; request_inline: string }>;
-      expect(callbacks).toHaveLength(4);
+      // The unadmitted describe and the malformed cursor are refused before they earn a ledger row.
+      expect(callbacks).toHaveLength(2);
       expect(callbacks.every((callback) => callback.attachment_id === "attachment-1")).toBe(true);
-      expect(JSON.parse(callbacks[0]?.request_inline ?? "null")).toEqual({ attachmentId: "attachment-1", resourceKind: "tool" });
-      expect(JSON.parse(callbacks[1]?.request_inline ?? "null")).toMatchObject({ address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "tools-1", connectionGeneration: 1, operationKey: "google-books" }, catalogueRevision: expect.any(Number) });
-      expect(JSON.parse(callbacks[1]?.request_inline ?? "null")).not.toHaveProperty("attachmentId");
-      expect(JSON.parse(callbacks[3]?.request_inline ?? "null")).toEqual({ attachmentId: "attachment-1", resourceKind: "tool", cursor: "malformed" });
+      expect(JSON.parse(callbacks[0]?.request_inline ?? "null")).toEqual({ schema: "ConductorSearchCallbackIdentityV1", attachmentId: "attachment-1", resourceKind: "tool" });
       const invalid = await scoped.catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: "invalid-address-program", attachmentId: "attachment-1", code: `return await catalogue.describe({ address: { schema: "ResourceAddressV1", authorityId: "local", resourceKind: "tool", connectionId: "tools-1", connectionGeneration: 0, operationKey: "countries" }, catalogueRevision: 1 });` });
       expect(invalid).toMatchObject({ status: "failed", reason: "dispatch_failed" });
     } finally { await server.close(); }
