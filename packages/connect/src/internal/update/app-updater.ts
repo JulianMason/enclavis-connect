@@ -3,8 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { basename, dirname, join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
+import { copyDatabaseInto } from "../persistence/database-access.js";
 import { sendOutbound } from "../upstream/http-request.js";
 import { appUpdateConfig, type AppUpdateConfigV1 } from "./update-config.js";
 import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, updateSignatureMatches } from "./update-verify.js";
@@ -148,9 +149,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       const backup = join(work, "connect.sqlite");
       try {
         if ((await bundleIdentity(config.installPath))?.version !== plan.fromVersion) return result("failed", "The installed app changed since the update was checked. Nothing was replaced.");
-        database.exec(`VACUUM INTO '${backup.replaceAll("'", "''")}'`);
-        const copy = new DatabaseSync(backup, { readOnly: true });
-        try { if (copy.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced."); } finally { copy.close(); }
+        if (!copyDatabaseInto(database, backup)) return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced.");
         renameSync(config.installPath, previous);
         try { renameSync(staged, config.installPath); } catch { renameSync(previous, config.installPath); return result("failed", "Connect could not put the new version in place. The previous version is still installed."); }
         const problem = await healthProblem(config.installPath, plan.toVersion, config);

@@ -1,17 +1,8 @@
-import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import { request } from "node:http";
-import { homedir } from "node:os";
-import { join } from "node:path";
 import { controlSocketPath } from "../control/control-client.js";
+import { invokePackagedLifecycle } from "../host/sidecar-client.js";
 
 interface Health { readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number }
-
-const productionLabel = "com.enclavis.connect.connectd";
-const launchLabel = (): string => {
-  const candidate = process.env.ENCLAVIS_CONNECT_LAUNCH_LABEL;
-  return candidate !== undefined && /^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(candidate) ? candidate : productionLabel;
-};
 
 export const readHealth = (socketPath: string): Promise<Health | undefined> => new Promise((resolve) => {
   const req = request({ socketPath, path: "/v1/health", method: "GET", timeout: 3_000 }, (res) => {
@@ -28,10 +19,13 @@ export const readHealth = (socketPath: string): Promise<Health | undefined> => n
   req.end();
 });
 
-/** Only reads launchd; it never loads, unloads or edits a job. */
-const isLoaded = (label: string): Promise<boolean> => new Promise((resolve) => {
-  execFile("launchctl", ["print", `gui/${process.getuid?.() ?? ""}/${label}`], { timeout: 5_000 }, (error) => { resolve(error === null); });
-});
+/** Asks the daemon's lifecycle module, which owns start at login, without changing anything. */
+const readStartAtLogin = async (): Promise<{ readonly installed: boolean; readonly loaded: boolean } | undefined> => {
+  try {
+    const status = JSON.parse(await invokePackagedLifecycle(["status"])) as { installed?: unknown; running?: unknown };
+    return typeof status.installed === "boolean" && typeof status.running === "boolean" ? { installed: status.installed, loaded: status.running } : undefined;
+  } catch { return undefined; }
+};
 
 const since = (startedAt: string): string => {
   const minutes = Math.max(0, Math.floor((Date.now() - Date.parse(startedAt)) / 60_000));
@@ -42,19 +36,18 @@ const since = (startedAt: string): string => {
 /** Answers whether Connect runs, since when, which version, and whether it starts at login. */
 export const runDoctorCommand = async (args: readonly string[]): Promise<number> => {
   if (args.some((arg) => arg !== "--json")) { console.error("Usage: enclavis-connect doctor [--json]"); return 2; }
-  const label = launchLabel();
   const health = await readHealth(controlSocketPath());
-  const plist = join(homedir(), "Library", "LaunchAgents", `${label}.plist`);
-  const installed = existsSync(plist);
-  const loaded = await isLoaded(label);
+  const startAtLogin = await readStartAtLogin();
   if (args.includes("--json")) {
-    process.stdout.write(`${JSON.stringify({ schema: "ConnectDoctorV1", running: health !== undefined, ...(health === undefined ? {} : { startedAt: health.startedAt, version: health.version, processId: health.processId }), startAtLogin: { installed, loaded } }, null, 2)}\n`);
+    process.stdout.write(`${JSON.stringify({ schema: "ConnectDoctorV1", running: health !== undefined, ...(health === undefined ? {} : { startedAt: health.startedAt, version: health.version, processId: health.processId }), ...(startAtLogin === undefined ? {} : { startAtLogin }) }, null, 2)}\n`);
     return health === undefined ? 1 : 0;
   }
   const lines = health === undefined
     ? ["Connect is not running."]
     : ["Connect is running.", `Running since ${since(health.startedAt)}.`, `Version ${health.version}.`];
-  lines.push(installed && loaded ? "Start at login is installed. Connect starts when you log in and restarts if it stops unexpectedly."
+  const { installed, loaded } = startAtLogin ?? { installed: false, loaded: false };
+  lines.push(startAtLogin === undefined ? "Connect could not check whether it starts at login."
+    : installed && loaded ? "Start at login is installed. Connect starts when you log in and restarts if it stops unexpectedly."
     : installed ? "Start at login is installed but not active. It takes effect at your next login."
     : loaded ? "Connect is registered with the system for this session only. It will not start at your next login."
     : "Start at login is not installed. Run enclavis-connect install to start Connect when you log in.");

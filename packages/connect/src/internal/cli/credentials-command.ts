@@ -1,11 +1,12 @@
 import { existsSync } from "node:fs";
-import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
+import type { SQLOutputValue } from "node:sqlite";
 import { accountSessionLocator } from "../adapters/enclavis/account-session.js";
 import { DEFAULT_ENCLAVIS_DEPLOYMENT, normalizeEnclavisDeployment } from "../adapters/enclavis/deployment.js";
 import { attachmentCredentialLocator } from "../agents/attachment-credentials.js";
 import { mcpOAuthLocator } from "../agents/mcp-oauth.js";
 import { controlSocketPath } from "../control/control-client.js";
 import { credentialChunkVersion, credentialLocator, credentialServiceName, listCredentialAccounts, removeCredentialAccount } from "../credentials/os-credential-store.js";
+import { readDatabase } from "../persistence/database-access.js";
 import { databasePath } from "../persistence/owner-database.js";
 import { readHealth } from "./doctor-command.js";
 
@@ -20,50 +21,47 @@ const whole = (value: SQLOutputValue | undefined): number | undefined => typeof 
  * connection that is not disconnected, so their absence means this database
  * and this keychain do not belong together.
  */
-const referencedLocators = (path: string): { readonly kept: ReadonlySet<string>; readonly required: ReadonlySet<string> } => {
-  const db = new DatabaseSync(path, { readOnly: true });
+const referencedLocators = (path: string): { readonly kept: ReadonlySet<string>; readonly required: ReadonlySet<string> } => readDatabase(path, (db) => {
   const kept = new Set<string>();
   const required = new Set<string>();
-  try {
-    const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((row) => String(row.name)));
-    const all = (table: string): Row[] => tables.has(table) ? db.prepare(`SELECT * FROM "${table}"`).all() : [];
-    for (const table of tables) {
-      const columns = db.prepare(`SELECT name FROM pragma_table_info(?)`).all(table).map((row) => String(row.name)).filter((name) => name.endsWith("locator"));
-      for (const column of columns) for (const row of db.prepare(`SELECT "${column}" AS value FROM "${table}"`).all()) {
-        const value = text(row.value);
-        if (value !== undefined && baseName.test(value)) kept.add(value);
-      }
+  const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").all().map((row) => String(row.name)));
+  const all = (table: string): Row[] => tables.has(table) ? db.prepare(`SELECT * FROM "${table}"`).all() : [];
+  for (const table of tables) {
+    const columns = db.prepare(`SELECT name FROM pragma_table_info(?)`).all(table).map((row) => String(row.name)).filter((name) => name.endsWith("locator"));
+    for (const column of columns) for (const row of db.prepare(`SELECT "${column}" AS value FROM "${table}"`).all()) {
+      const value = text(row.value);
+      if (value !== undefined && baseName.test(value)) kept.add(value);
     }
-    for (const table of ["model_connections", "tool_connections"]) for (const row of all(table)) {
-      const connectionId = text(row.connection_id);
-      const generation = whole(row.generation);
-      if (connectionId === undefined || generation === undefined) continue;
-      for (const kind of ["api_key", "oauth_grant", "onepassword_service"] as const) kept.add(credentialLocator(connectionId, kind, generation).account);
-      const locator = text(row.credential_locator);
-      if (locator !== undefined && baseName.test(locator) && row.lifecycle_state !== "disconnected") required.add(locator);
-    }
-    for (const row of all("attachments")) {
-      const attachmentId = text(row.attachment_id);
-      const generation = whole(row.generation);
-      if (attachmentId === undefined || generation === undefined) continue;
-      kept.add(attachmentCredentialLocator(attachmentId, generation).account);
-      kept.add(mcpOAuthLocator(attachmentId, generation).account);
-    }
-    for (const row of all("oauth_operations")) {
-      const operationId = text(row.operation_id);
-      if (operationId === undefined) continue;
-      kept.add(credentialLocator(operationId, "oauth_operation", 1).account);
-      kept.add(credentialLocator(operationId, "oauth_grant", 1).account);
-    }
-    const deployments = new Set([DEFAULT_ENCLAVIS_DEPLOYMENT]);
-    try { deployments.add(normalizeEnclavisDeployment(process.env.ENCLAVIS_CONNECT_DEPLOYMENT?.trim() || DEFAULT_ENCLAVIS_DEPLOYMENT)); } catch {}
-    for (const row of all("connect_installation")) {
-      const identity = text(row.installation_identity);
-      if (identity !== undefined) for (const deployment of deployments) kept.add(accountSessionLocator(identity, deployment).account);
-    }
-  } finally { db.close(); }
+  }
+  for (const table of ["model_connections", "tool_connections"]) for (const row of all(table)) {
+    const connectionId = text(row.connection_id);
+    const generation = whole(row.generation);
+    if (connectionId === undefined || generation === undefined) continue;
+    for (const kind of ["api_key", "oauth_grant", "onepassword_service"] as const) kept.add(credentialLocator(connectionId, kind, generation).account);
+    const locator = text(row.credential_locator);
+    if (locator !== undefined && baseName.test(locator) && row.lifecycle_state !== "disconnected") required.add(locator);
+  }
+  for (const row of all("attachments")) {
+    const attachmentId = text(row.attachment_id);
+    const generation = whole(row.generation);
+    if (attachmentId === undefined || generation === undefined) continue;
+    kept.add(attachmentCredentialLocator(attachmentId, generation).account);
+    kept.add(mcpOAuthLocator(attachmentId, generation).account);
+  }
+  for (const row of all("oauth_operations")) {
+    const operationId = text(row.operation_id);
+    if (operationId === undefined) continue;
+    kept.add(credentialLocator(operationId, "oauth_operation", 1).account);
+    kept.add(credentialLocator(operationId, "oauth_grant", 1).account);
+  }
+  const deployments = new Set([DEFAULT_ENCLAVIS_DEPLOYMENT]);
+  try { deployments.add(normalizeEnclavisDeployment(process.env.ENCLAVIS_CONNECT_DEPLOYMENT?.trim() || DEFAULT_ENCLAVIS_DEPLOYMENT)); } catch {}
+  for (const row of all("connect_installation")) {
+    const identity = text(row.installation_identity);
+    if (identity !== undefined) for (const deployment of deployments) kept.add(accountSessionLocator(identity, deployment).account);
+  }
   return { kept, required };
-};
+});
 
 interface Survey { readonly total: number; readonly inUse: number; readonly unused: readonly string[]; readonly unknown: number; readonly missing: number; readonly required: number }
 
