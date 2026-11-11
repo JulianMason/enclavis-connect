@@ -10,7 +10,7 @@ import type { EnclavisRoomWakeSnapshotV1 } from "../../../contracts/types.js";
 
 export type RoomWakeLinkV1 = EnclavisRoomWakeSnapshotV1["links"][number];
 export type RoomWakeProposalV1 = EnclavisRoomWakeSnapshotV1["proposals"][number];
-export type RoomWakeChangeV1 = { readonly agentKey: string; readonly enabled: boolean } | { readonly agentKey: string; readonly allowProposals: boolean } | { readonly projectId: string; readonly folder: string | null } | { readonly proposalId: string; readonly decision: "accept" | "discard" };
+export type RoomWakeChangeV1 = { readonly agentKey: string; readonly enabled: boolean } | { readonly agentKey: string; readonly allowProposals: boolean } | { readonly projectId: string; readonly folder: string | null } | { readonly proposalId: string; readonly decision: "accept" | "discard" } | { readonly projects: "refresh" };
 export interface RoomWakeCheckoutV1 { readonly mode: RoomWakeModeV1; readonly repo: string; readonly worktree: string; readonly branch: string; readonly startCommit: string; readonly dirty: boolean }
 
 const diffLimit = 200_000;
@@ -26,6 +26,7 @@ export const parseRoomWakeChange = (value: unknown): RoomWakeChangeV1 | undefine
   if (keys === "agentKey,allowProposals" && agentKey !== undefined && typeof item.allowProposals === "boolean") return { agentKey, allowProposals: item.allowProposals };
   if (keys === "folder,projectId" && roomWakeProjectId(item.projectId) && (item.folder === null || (typeof item.folder === "string" && item.folder.length > 0 && item.folder.length <= 4096))) return { projectId: item.projectId, folder: item.folder };
   if (keys === "decision,proposalId" && typeof item.proposalId === "string" && /^[a-f0-9-]{36}$/.test(item.proposalId) && (item.decision === "accept" || item.decision === "discard")) return { proposalId: item.proposalId, decision: item.decision };
+  if (keys === "projects" && item.projects === "refresh") return { projects: "refresh" };
   return undefined;
 };
 
