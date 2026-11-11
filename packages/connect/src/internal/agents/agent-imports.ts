@@ -77,11 +77,12 @@ const serversOf = (installation: AgentInstallationV1): Array<[string, unknown]> 
   return [];
 };
 
-/** Where each agent keeps its own Skills. */
-const skillRootOf = ({ agentId, configPath }: AgentInstallationV1): string | undefined =>
-  ["claude-code", "codex", "hermes", "grok-build", "kimi-code", "droid"].includes(agentId) ? join(dirname(configPath), "skills")
-    : agentId === "opencode" || agentId === "pi" ? join(homedir(), ".agents", "skills")
-      : agentId === "kilo-code" ? join(homedir(), ".kilo", "skills") : undefined;
+/** Where each agent keeps its own Skills. Cursor's built-in `skills-cursor` folder is not the owner's. */
+const skillRootsOf = ({ agentId, configPath }: AgentInstallationV1): readonly string[] =>
+  ["claude-code", "codex", "hermes", "grok-build", "kimi-code", "droid", "cursor-cli"].includes(agentId) ? [join(dirname(configPath), "skills")]
+    : agentId === "opencode" ? [join(dirname(configPath), "skill"), join(dirname(configPath), "skills"), join(homedir(), ".agents", "skills")]
+      : agentId === "pi" ? [join(homedir(), ".agents", "skills")]
+        : agentId === "kilo-code" ? [join(homedir(), ".kilo", "skills")] : [];
 
 const serverFrom = (name: string, value: unknown): Omit<Found, "item"> & { readonly item: Omit<Found["item"], "agents" | "itemId"> & { readonly identity: readonly unknown[] } } | undefined => {
   const entry = record(value);
@@ -139,11 +140,12 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
         add(identity, agent, () => ({ ...server, item }));
         for (const setting of item.settingNames) found.get(idOf(identity))!.item.settingNames.add(setting);
       }
-      const skillRoot = skillRootOf(installation);
-      const skills = skillRoot === undefined || !existsSync(skillRoot) ? [] : readdirSync(skillRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !projected.has(entry.name) && existsSync(join(skillRoot, entry.name, "SKILL.md")));
-      for (const skill of skills) {
-        const root = join(skillRoot!, skill.name);
-        add(["skill", root], agent, () => ({ env: {}, root, item: { kind: "skill", label: skill.name.slice(0, 128), settingNames: new Set() } }));
+      for (const skillRoot of skillRootsOf(installation)) {
+        const skills = existsSync(skillRoot) ? readdirSync(skillRoot, { withFileTypes: true }).filter((entry) => entry.isDirectory() && !projected.has(entry.name) && existsSync(join(skillRoot, entry.name, "SKILL.md"))) : [];
+        for (const skill of skills) {
+          const root = join(skillRoot, skill.name);
+          add(["skill", root], agent, () => ({ env: {}, root, item: { kind: "skill", label: skill.name.slice(0, 128), settingNames: new Set() } }));
+        }
       }
       if (installation.agentId === "claude-code") {
         const plugins = entries(record(readJson(join(dirname(installation.configPath), "plugins", "installed_plugins.json")))?.plugins);
