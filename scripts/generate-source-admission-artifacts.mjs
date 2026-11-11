@@ -191,6 +191,14 @@ try {
 } catch {
   throw new Error(`audited admission baseline ${admissionBaseline} is not a resolvable ancestor of the current lane`);
 }
+const liveEvidencePath = "docs/source/parity-live-evidence.json";
+const liveVerdicts = JSON.parse(readFileSync(join(root, liveEvidencePath), "utf8")).outcomes;
+for (const [outcomeId, verdict] of Object.entries(liveVerdicts)) {
+  const outcome = outcomes.get(outcomeId);
+  if (outcome === undefined || outcome.status === "deliberate_non_goal") throw new Error(`live verdict has no admitted outcome: ${outcomeId}`);
+  outcome.status = verdict.status;
+  outcome.evidence_refs.push(`${liveEvidencePath}#${outcomeId}`);
+}
 const ledgerBase = {
   schema: "ParityOutcomeLedgerV1",
   connect_commit: admissionBaseline,
