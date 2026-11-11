@@ -54,10 +54,11 @@ export const wakeCurrentCertifiedAgent = (input: Parameters<typeof wakeCertified
 // A CLI whose help lists the JSON event stream runs in it and only assistant
 // text leaves this module; otherwise its plain text output is the answer.
 type RoomWakeFormat = "text" | "events";
-const roomWakeArguments = (agentId: string, prompt: string, format: RoomWakeFormat): readonly string[] | undefined => {
+// A worktree is a git repository, so codex runs there without --skip-git-repo-check.
+const roomWakeArguments = (agentId: string, prompt: string, format: RoomWakeFormat, repo = false): readonly string[] | undefined => {
   const events = format === "events";
   if (agentId === "claude-code") return ["-p", "--output-format", ...(events ? ["stream-json", "--verbose", "--include-partial-messages"] : ["text"]), "--", prompt];
-  if (agentId === "codex") return ["exec", "--skip-git-repo-check", "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
+  if (agentId === "codex") return ["exec", ...(repo ? [] : ["--skip-git-repo-check"]), "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
   return undefined;
 };
 
@@ -115,9 +116,9 @@ export const stopRoomWakeOrphan = async (orphan: RoomWakeProcessV1): Promise<boo
 export type RoomWakeRunV1 = { readonly status: "completed" } | { readonly status: "failed"; readonly code: number | null } | { readonly status: "timed_out" | "stopped" };
 
 /** Streams one native headless turn in its own process group. The prompt is one argv element and no shell is involved. */
-export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
+export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
   const format = await formatFor(input.agentId, input.executablePath);
-  const argv = roomWakeArguments(input.agentId, input.prompt, format);
+  const argv = roomWakeArguments(input.agentId, input.prompt, format, input.repo === true);
   if (argv === undefined) return { status: "failed", code: null };
   return new Promise((resolve) => {
     const child = spawn(input.executablePath, argv, { cwd: input.cwd, env: process.env, stdio: ["ignore", "pipe", "ignore"], detached: true });

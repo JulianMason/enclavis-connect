@@ -45,9 +45,10 @@ const readJson = async <T>(response: Response): Promise<T> => {
   if (!response.ok) {
     const error = value as Partial<ProductControlError>;
     const code = typeof error.error === "string" ? error.error : "control_request_failed";
+    const message = (value as { readonly message?: unknown }).message;
     throw new ControlTransportFailure(code, code === "invalid_or_expired_session" || code === "invalid_or_expired_ticket"
       ? "Your Connect session has expired. Reload Connect from its signed link."
-      : "Connect could not complete that request.", response.status);
+      : code === "room_wake_refused" && typeof message === "string" ? message : "Connect could not complete that request.", response.status);
   }
   return value as T;
 };

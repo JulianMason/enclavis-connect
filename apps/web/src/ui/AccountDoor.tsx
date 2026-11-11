@@ -22,7 +22,7 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
   note?: string | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
-  onRoomWakeAction?: (agentKey: string, enabled: boolean) => void;
+  onRoomWakeAction?: (change: Readonly<Record<string, string | boolean | null>>) => void;
 }) {
   return (
     <Account

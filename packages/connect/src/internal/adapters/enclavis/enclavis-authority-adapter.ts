@@ -6,6 +6,7 @@ import type { ConnectionCommandV1, ConnectionPlanV1, ConnectionResultV1, Connect
 import type { EnclavisAccountSession } from "./account-session.js";
 import { createRemoteChannel, type RemoteChannel } from "./remote-channel.js";
 import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
+import type { RoomWakeChangeV1 } from "./room-wake-project.js";
 
 const object = (value: JsonV1): value is { readonly [key: string]: JsonV1 } => value !== null && !Array.isArray(value) && typeof value === "object";
 const failure = (message: string): InvocationOutcomeV1 => ({ schema: "InvocationResultV1", status: "failed", invocationId: createHash("sha256").update(message).digest("hex"), reason: "dispatch_failed", message });
@@ -23,7 +24,7 @@ export interface EnclavisAuthorityAdapter {
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
   startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady">): void;
-  setRoomWake(agentKey: string, enabled: boolean): Promise<boolean>;
+  changeRoomWake(change: RoomWakeChangeV1): Promise<string | undefined>;
   close(): Promise<void>;
 }
 
@@ -80,7 +81,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
       const bytes = Buffer.concat(chunks); if (bytes.length !== reference.size || createHash("sha256").update(bytes).digest("hex") !== reference.sha256) throw new Error("Enclavis artifact digest did not match its reference"); return bytes;
     },
     startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
-    setRoomWake: async (agentKey, enabled) => roomWake?.setEnabled(agentKey, enabled) ?? false,
+    changeRoomWake: async (change) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change),
     close: async () => { roomWake?.close(); await channel.close(); await account.close(); },
   };
 };

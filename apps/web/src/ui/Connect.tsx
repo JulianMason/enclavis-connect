@@ -85,7 +85,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountNote?: string | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
-  onRoomWakeAction?: (agentKey: string, enabled: boolean) => void;
+  onRoomWakeAction?: (change: Readonly<Record<string, string | boolean | null>>) => void;
   onProductIntent?: (intent: ProductIntent) => void;
   desktop?: boolean;
   productionSelf?: Self;
