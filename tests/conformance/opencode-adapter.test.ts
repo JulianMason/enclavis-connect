@@ -102,11 +102,14 @@ describe("the OpenCode configuration Connect writes", () => {
       const binary = join(directory, "hang.cjs");
       writeFileSync(binary, `#!${process.execPath}\nconst { writeFileSync } = require("node:fs"); const { dirname, join } = require("node:path"); writeFileSync(join(dirname(process.argv[1]), "pid"), String(process.pid)); process.stdout.write(JSON.stringify({ type: "step_start", part: { text: "private body ${token}" } }) + "\\n"); process.stderr.write("/private/path private body ${token}\\n"); setInterval(() => {}, 1000);\n`, { mode: 0o700 });
       const adapter = createOpenCodeAdapter();
+      // The budget also pays for the sealed 888 file plugin runtime the canary
+      // writes first, which takes over a second when the whole suite runs.
+      const budgetMs = 5_000;
       const startedAt = Date.now();
-      const result = await adapter.runCanary!({ installation: { ...installation(join(directory, "opencode.jsonc")), binaryPath: binary }, surface: { ...modelOnlySurface, credentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: process.execPath, args: ["-e", ""], refreshBehavior: "per_request", removal: "revoke_store_entry" } }, grantToken: token, budgetMs: 2_000 }, "model");
+      const result = await adapter.runCanary!({ installation: { ...installation(join(directory, "opencode.jsonc")), binaryPath: binary }, surface: { ...modelOnlySurface, credentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: process.execPath, args: ["-e", ""], refreshBehavior: "per_request", removal: "revoke_store_entry" } }, grantToken: token, budgetMs }, "model");
       const detail = JSON.parse(result.detail) as { readonly schema: string; readonly stage: string; readonly elapsedMs: number; readonly exitCode: number | null; readonly signal: string | null; readonly stdoutTail: string; readonly stderrTail: string };
       expect(result.ran).toBe(false);
-      expect(Date.now() - startedAt).toBeLessThan(2_000);
+      expect(Date.now() - startedAt).toBeLessThan(budgetMs);
       expect(detail).toMatchObject({ schema: "OpenCodeCanaryTimeoutV1", stage: "initialized", exitCode: null, signal: "SIGKILL", stdoutTail: "event:step_start", stderrTail: "[redacted]" });
       expect(JSON.stringify(detail)).not.toContain(token);
       expect(JSON.stringify(detail)).not.toContain("private body");
@@ -118,7 +121,7 @@ describe("the OpenCode configuration Connect writes", () => {
       else process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR = previous;
       rmSync(directory, { recursive: true, force: true });
     }
-  });
+  }, 15_000);
 
   it("isolates its canary from the user's global OpenCode configuration", () => {
     const config = JSON.parse(openCodeCanaryConfig(surface)) as Record<string, unknown>;
