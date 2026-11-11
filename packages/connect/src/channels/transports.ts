@@ -1,11 +1,16 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { execFile } from "node:child_process";
 import { readLocalMessagesAfter } from "../internal/persistence/local-messages-reader.js";
+import { sendOutbound } from "../internal/upstream/http-request.js";
 import type { ChannelAdapterV1, ChannelDeliveryReceiptV1, ChannelMessageV1 } from "./index.js";
 
 const text = (value: unknown, maximum = 4096): string | undefined => typeof value === "string" && value.length > 0 && value.length <= maximum ? value : undefined;
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-const json = async (response: Response): Promise<unknown> => { if (!response.ok) throw new Error(`provider_http_${response.status}`); return response.json(); };
+const json = async (url: string, init?: { readonly method: "POST"; readonly headers: Readonly<Record<string, string>>; readonly body: string }): Promise<unknown> => {
+  const response = await sendOutbound({ url, method: init?.method ?? "GET", ...(init === undefined ? {} : { headers: init.headers, body: init.body }), timeoutMs: 15_000, overallTimeoutMs: 30_000, maximumBytes: 4 * 1024 * 1024 });
+  if (response.status < 200 || response.status > 299) throw new Error(`provider_http_${response.status}`);
+  return JSON.parse(response.body);
+};
 const sendAppleScript = (script: string, args: readonly string[]): Promise<void> => new Promise((resolve, reject) => execFile("/usr/bin/osascript", ["-e", script, "--", ...args], { timeout: 15_000, maxBuffer: 16 * 1024 }, (error) => error === null ? resolve() : reject(new Error("messages_app_automation_denied"))));
 
 /** Official Bot API long-poll adapter. The token is in memory only for this request. */
@@ -15,7 +20,7 @@ export const createTelegramAdapter = (token: string): ChannelAdapterV1 => ({
     if (offset !== undefined && (!Number.isSafeInteger(offset) || offset < 0)) throw new Error("telegram_cursor_invalid");
     const query = new URLSearchParams({ timeout: "0", allowed_updates: JSON.stringify(["message"]) });
     if (offset !== undefined) query.set("offset", String(offset));
-    const body = await json(await fetch(`https://api.telegram.org/bot${token}/getUpdates?${query}`));
+    const body = await json(`https://api.telegram.org/bot${token}/getUpdates?${query}`);
     const result = record(body);
     return Array.isArray(result?.result) ? result.result : [];
   },
@@ -28,7 +33,7 @@ export const createTelegramAdapter = (token: string): ChannelAdapterV1 => ({
   },
   send: async (target, message) => {
     try {
-      const body = await json(await fetch(`https://api.telegram.org/bot${token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: target.conversationId, text: message }) }));
+      const body = await json(`https://api.telegram.org/bot${token}/sendMessage`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ chat_id: target.conversationId, text: message }) });
       const result = record(body); const sent = record(result?.result); const id = sent?.message_id;
       return { provider: "telegram", eventId: target.conversationId, status: "sent", ...(Number.isSafeInteger(id) ? { providerReceiptId: String(id) } : {}) };
     } catch (cause) { return { provider: "telegram", eventId: target.conversationId, status: "failed", reason: cause instanceof Error ? cause.message : "telegram_send_failed" }; }
@@ -57,7 +62,7 @@ export const createWhatsAppBusinessAdapter = (token: string, phoneNumberId: stri
   },
   send: async (target, message) => {
     try {
-      const body = await json(await fetch(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: target.conversationId, type: "text", text: { body: message } }) }));
+      const body = await json(`https://graph.facebook.com/v21.0/${phoneNumberId}/messages`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ messaging_product: "whatsapp", to: target.conversationId, type: "text", text: { body: message } }) });
       const response = record(body); const messages = Array.isArray(response?.messages) ? record(response.messages[0]) : undefined;
       return { provider: "whatsapp_business", eventId: target.conversationId, status: "sent", ...(text(messages?.id) === undefined ? {} : { providerReceiptId: text(messages?.id)! }) };
     } catch (cause) { return { provider: "whatsapp_business", eventId: target.conversationId, status: "failed", reason: cause instanceof Error ? cause.message : "whatsapp_business_send_failed" }; }

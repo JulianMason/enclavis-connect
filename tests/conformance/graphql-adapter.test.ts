@@ -40,7 +40,7 @@ describe("the GraphQL protocol adapter", () => {
       const adapter = createGraphqlProtocolAdapter();
       const discovered = await adapter.discoverTools(endpoint, "graphql-owner-key");
       expect(discovered?.tools.map((tool) => tool.operationKey)).toEqual(["query.pet", "query.pets", "mutation.renamePet"]);
-      expect(introspections[0]?.match(/ofType/g)?.length).toBe(4);
+      expect(introspections[0]?.match(/ofType/g)?.length).toBe(5);
       const pet = discovered?.tools.find((tool) => tool.operationKey === "query.pet");
       await expect(adapter.callTool?.(endpoint, "graphql-owner-key", "query.pet", pet?.deliveryRecipe, { id: "cat" })).resolves.toEqual({ outcome: "answered", result: { pet: { id: "cat", name: "Paws" } } });
       expect(calls).toEqual([{ query: "query Pet($id: ID!) { pet(id: $id) { id name } }", variables: { id: "cat" }, authorization: "Bearer graphql-owner-key" }]);

@@ -362,7 +362,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): boolean => address.resourceKind !== "tool" || policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities)).action !== "block";
 
   /** Private lineage cannot be forged by a request arriving through MCP. */
-  const conductorInvocationLineage = new WeakMap<InvocationRequestV1, { readonly parentInvocationId: string; readonly childOrdinal: number }>();
+  const conductorInvocationLineage = new Map<string, { readonly parentInvocationId: string; readonly childOrdinal: number }>(); const lineageKey = (request: InvocationRequestV1): string => `${request.attachmentId}\u0000${request.clientRequestId}`;
 
   const owner: Catalogue = {
     search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
@@ -528,9 +528,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const policies = policiesFor(availableTools);
       const capabilities = capabilitiesFor(availableTools);
       const policy = policyForAttachment(request.attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities));
-      const lineage = conductorInvocationLineage.get(request);
+      const lineage = conductorInvocationLineage.get(lineageKey(request));
       const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
-      conductorInvocationLineage.delete(request);
+      conductorInvocationLineage.delete(lineageKey(request));
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
       const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => {
@@ -779,10 +779,10 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           };
           const frozenChild = address.authorityId === "local" ? frozenConductorChildInvocation(database, invocationId, childOrdinal) : undefined;
           const admittedChild = frozenChild === undefined ? child : { ...child, catalogueRevision: frozenChild.catalogue_revision };
-          conductorInvocationLineage.set(admittedChild, { parentInvocationId: invocationId, childOrdinal });
-          return frozenChild === undefined
-            ? (authorityCatalogue?.() ?? owner).invoke(admittedChild, Math.max(1, deadline - Date.now()))
-            : owner.invoke(admittedChild, Math.max(1, deadline - Date.now()));
+          conductorInvocationLineage.set(lineageKey(admittedChild), { parentInvocationId: invocationId, childOrdinal });
+          try {
+            return await (frozenChild === undefined ? (authorityCatalogue?.() ?? owner) : owner).invoke(admittedChild, Math.max(1, deadline - Date.now()));
+          } finally { conductorInvocationLineage.delete(lineageKey(admittedChild)); }
         },
       });
       if (result.status === "continuation") {

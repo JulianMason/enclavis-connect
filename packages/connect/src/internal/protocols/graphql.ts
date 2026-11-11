@@ -106,10 +106,11 @@ const recipe = (value: string | undefined, operationKey: string): GraphqlDeliver
   return parsed as unknown as GraphqlDeliveryRecipeV1;
 };
 
-// Two `ofType` levels stay below public endpoint depth limits. A deeper wrapper
-// is rendered as a bounded `__typename` selection rather than making source
-// discovery fail or emitting an invalid selection-less composite query.
-const introspection = `query EnclavisConnectIntrospection { __schema { queryType { name } mutationType { name } types { kind name fields { name description args { name type { kind name ofType { kind name ofType { kind name } } } } type { kind name ofType { kind name ofType { kind name } } } } } } }`;
+// The argument branch sets the query depth, so a return type may take one more
+// `ofType` level at the same depth and reach the item of `[Item!]!`. A deeper
+// wrapper is rendered as a bounded `__typename` selection rather than making
+// source discovery fail or emitting an invalid selection-less composite query.
+const introspection = `query EnclavisConnectIntrospection { __schema { queryType { name } mutationType { name } types { kind name fields { name description args { name type { kind name ofType { kind name ofType { kind name } } } } type { kind name ofType { kind name ofType { kind name ofType { kind name } } } } } } } }`;
 
 const fetchSchema = async (source: string, secret: string | undefined): Promise<Record<string, unknown> | undefined> => {
   if (secret !== undefined && !mayCarryCredential(source)) return undefined;
