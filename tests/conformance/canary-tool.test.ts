@@ -92,7 +92,10 @@ describe("agent tool canary selection", () => {
         deliveryRecipe: graphRecipe({ operationKey: `operation-${String(index).padStart(5, "0")}`, path: `/operation-${index}` }),
       }));
       tools.push({ connectionId: "graph", connectionGeneration: 1, operationKey: "me", label: "me", description: "me", inputSchema: JSON.stringify({ type: "object" }), deliveryRecipe: graphRecipe() });
+      // One transaction, as the owner writes a catalogue, rather than 20,001 synced commits.
+      owner.database.exec("BEGIN IMMEDIATE");
       replaceCatalogueTools(owner.database, "graph", tools, at);
+      owner.database.exec("COMMIT");
       settleStagedToolConnection(owner.database, "graph", at);
 
       expect(findCanaryTool(owner.database)).toMatchObject({ tool: { operationKey: "me" }, input: {}, retrySafe: true });
