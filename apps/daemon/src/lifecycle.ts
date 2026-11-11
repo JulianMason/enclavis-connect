@@ -30,6 +30,10 @@ const sidecarPath = (): string => {
   if (isSea()) return process.execPath;
   throw new Error("packaged connectd lifecycle requires ENCLAVIS_CONNECT_SIDECAR outside a Node SEA");
 };
+/** The app this service was installed from, which is what an update replaces. */
+const installedAppPath = (): string | undefined => {
+  try { return /^(\/.+\.app)\/Contents\/MacOS\/connectd$/.exec(sidecarPath())?.[1]; } catch { return undefined; }
+};
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 // A SEA cannot read its checked-out package manifest at runtime, so esbuild
 // embeds this one authoritative build-time identity.  The environment remains
@@ -142,7 +146,8 @@ export const launchAgentPlist = (): string => {
   const configuredDeployment = process.env.ENCLAVIS_CONNECT_DEPLOYMENT;
   const deployment = configuredDeployment === undefined ? undefined : configuredDeployment.trim().length === 0 ? "" : normalizeEnclavisDeployment(configuredDeployment);
   const signInOrigin = process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN;
-  const runtimeInputs = `${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}${isolatedAgentPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>${xml(isolatedAgentPath)}</string>`}${handoffResult === undefined ? "" : `<key>ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH</key><string>${xml(handoffResult)}</string>`}${deployment === undefined ? "" : `<key>ENCLAVIS_CONNECT_DEPLOYMENT</key><string>${xml(deployment)}</string>`}${signInOrigin === undefined ? "" : `<key>ENCLAVIS_CONNECT_SIGN_IN_ORIGIN</key><string>${xml(signInOrigin)}</string>`}`;
+  const appPath = installedAppPath();
+  const runtimeInputs = `${appPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_INSTALL_PATH</key><string>${xml(appPath)}</string>`}${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}${isolatedAgentPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>${xml(isolatedAgentPath)}</string>`}${handoffResult === undefined ? "" : `<key>ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH</key><string>${xml(handoffResult)}</string>`}${deployment === undefined ? "" : `<key>ENCLAVIS_CONNECT_DEPLOYMENT</key><string>${xml(deployment)}</string>`}${signInOrigin === undefined ? "" : `<key>ENCLAVIS_CONNECT_SIGN_IN_ORIGIN</key><string>${xml(signInOrigin)}</string>`}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -603,6 +608,7 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   }
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
+  else if (command === "version") process.stdout.write(`${runtimeVersion()}\n`);
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
@@ -615,6 +621,6 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
     const ownedEntries = entries.filter((entry) => isConnectOwnedDataEntry(entry, data));
     const foreignEntries = entries.filter((entry) => !isConnectOwnedDataEntry(entry, data));
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: data, connect_database_identity: existsSync(database) && isConnectDatabase(database), remaining_entries: { owned_count: ownedEntries.length, foreign_count: foreignEntries.length, classification: foreignEntries.length > 0 ? ownedEntries.length > 0 ? "mixed" : "foreign" : ownedEntries.length > 0 ? "owned" : "empty" } })}\n`);
-  } else throw new Error("usage: connectd lifecycle open | install | start | restart | stop | uninstall --preserve|--remove | status");
+  } else throw new Error("usage: connectd lifecycle open | install | start | restart | stop | uninstall --preserve|--remove | status | version");
   return true;
 };

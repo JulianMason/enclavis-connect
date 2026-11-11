@@ -85,6 +85,7 @@ type ProductStatusV1 = { readonly kind: "product_status" };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
+type ProductUpdateV1 = { readonly kind: "product_update" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
@@ -92,7 +93,7 @@ type UsageRangeActionV1 = { readonly kind: "usage_range"; readonly query: UsageR
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_sign_out" } | { readonly kind: "enclavis_room_wake"; readonly agentKey: string; readonly enabled: boolean };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -139,6 +140,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
   { actionId: "product.network", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "OutboundProxySettingV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/network" },
+  { actionId: "product.update", version: 1, effect: "owner.command", owner: "Updater", legalOperations: ["prepare", "commit"], inputContract: "ProductUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/update" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/status" },
   { actionId: "workbench.open", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["commit"], inputContract: "WorkbenchOpenV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/open" },
   { actionId: "workbench.update", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["prepare", "commit"], inputContract: "WorkbenchUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/update" },
@@ -238,7 +240,7 @@ const policyFor = (id: string): ProductStateDraftPolicyV1 | undefined => {
 };
 const action = (id: string, operation: ProductControlOperationV1, value: WireValue | undefined, draftPolicy?: ProductStateDraftPolicyV1): ProductControlActionV1 | undefined => {
   if (operation === "commit" && ["connections.add", "connections.add_tool_source", "connections.add_agentcard", "connections.reauthorize", "connections.disconnect", "connections.select_model", "connections.configure_model_route", "agents.attach", "agents.update", "toolkits.configure", "packages.install", "channels.configure"].includes(id)) return confirmation(value);
-  if (operation === "commit" && id === "workbench.update") return confirmation(value);
+  if (operation === "commit" && (id === "workbench.update" || id === "product.update")) return confirmation(value);
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation && operation === "query") {
     const query = parsePolicyExplanationQuery(value);
     return query === undefined ? undefined : { kind: "catalogue_explain_policy", query };
@@ -279,6 +281,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "agents.attach") return parseAgentCommand(value);
   if (id === "agents.update") return parseAgentCommand({ ...(object(value) ?? {}), kind: "update" });
   if (id === "workbench.update" && operation === "prepare" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "workbench_update" };
+  if (id === "product.update" && operation === "prepare" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "product_update" };
   if (id === "toolkits.configure") return parseToolkitCommand(value);
   if (id === "packages.install") return parsePackageCommand(value);
   if (id === "packages.recipe") { const parsed = parsePackageRecipeReference(JSON.stringify(value)); if (parsed === undefined) return undefined; return { kind: "package_recipe", packageId: parsed.reference.packageId, revision: parsed.reference.revision, contributionId: parsed.reference.contributionId, credential: parsed.credential }; }
@@ -359,6 +362,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (!humanCaller) return error(403, "local_user_required");
     return (await execute(typed.kind === "agent_import" ? "/agent-imports/apply" : "/agent-imports/preview", JSON.stringify(typed.kind === "agent_import" ? { itemIds: typed.itemIds } : {}))) ?? error(404, "not_found");
   }
+  if (descriptor.actionId === "product.update" && !(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
   if (typed.kind === "package_source_search") return (await execute("/package-sources/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "usage_range") return (await execute("/usage/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "tool_call_log") return (await execute("/tool-calls/query", JSON.stringify(typed.query))) ?? error(404, "not_found");

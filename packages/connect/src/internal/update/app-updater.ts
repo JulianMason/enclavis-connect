@@ -1,0 +1,168 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { once } from "node:events";
+import { basename, dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { promisify } from "node:util";
+import { sendOutbound } from "../upstream/http-request.js";
+import { appUpdateConfig, type AppUpdateConfigV1 } from "./update-config.js";
+import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, updateSignatureMatches } from "./update-verify.js";
+
+const run = promisify(execFile);
+const bundleIdentifier = "com.enclavis.connect";
+const platform = "darwin-aarch64";
+const planLifetimeMs = 10 * 60_000;
+
+export type AppUpdatePlanV1 =
+  | { readonly schema: "ConnectUpdatePlanV1"; readonly status: "unavailable" | "current"; readonly reason: string; readonly installedVersion?: string }
+  | { readonly schema: "ConnectUpdatePlanV1"; readonly status: "ready"; readonly planId: string; readonly planDigest: string; readonly expiresAt: string; readonly fromVersion: string; readonly toVersion: string; readonly artifactSha256: string; readonly releaseMode: boolean; readonly checks: readonly string[] };
+export type AppUpdateResultV1 = { readonly schema: "ConnectUpdateResultV1"; readonly status: "applied" | "rolled_back" | "failed"; readonly message: string; readonly version?: string; readonly backup?: { readonly app: string; readonly database: string } };
+export interface AppUpdater {
+  prepare(): Promise<AppUpdatePlanV1>;
+  apply(confirmation: { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }): Promise<AppUpdateResultV1>;
+}
+
+class UpdateRefusal extends Error {}
+const refuse = (message: string): never => { throw new UpdateRefusal(message); };
+const result = (status: AppUpdateResultV1["status"], message: string, extra: Partial<AppUpdateResultV1> = {}): AppUpdateResultV1 => ({ schema: "ConnectUpdateResultV1", status, message, ...extra });
+
+const parseManifest = (body: string): { version: string; url: string; signature: string; sha256: string } => {
+  let value: Record<string, unknown>;
+  try { value = JSON.parse(body) as Record<string, unknown>; } catch { return refuse("The update server sent something that is not an update list."); }
+  const entry = (value.platforms as Record<string, Record<string, unknown>> | undefined)?.[platform];
+  const { url, signature, artifact_sha256: sha256 } = entry ?? {};
+  if (value.schema !== "ConnectUpdaterManifestV1" || typeof value.version !== "string" || !isVersion(value.version) || typeof url !== "string" || typeof signature !== "string" || typeof sha256 !== "string" || !/^[a-f0-9]{64}$/.test(sha256)) return refuse("The update list is not one Connect can read.");
+  return { version: value.version, url, signature, sha256 };
+};
+
+const download = async (url: string, path: string): Promise<{ sha256: string; blake2b512: Buffer }> => {
+  const sha = createHash("sha256");
+  const blake = createHash("blake2b512");
+  const file = createWriteStream(path, { mode: 0o600 });
+  let status = 0;
+  try {
+    await sendOutbound({ url, method: "GET", timeoutMs: 30_000, overallTimeoutMs: 30 * 60_000, maximumBytes: 2 * 1024 ** 3, incremental: {
+      head: (code) => { status = code; },
+      chunk: (bytes) => { if (status < 200 || status > 299) return true; sha.update(bytes); blake.update(bytes); return file.write(bytes); },
+      drain: async () => { await once(file, "drain"); },
+    } });
+  } finally { file.end(); await once(file, "close"); }
+  if (status < 200 || status > 299) refuse("The update could not be downloaded.");
+  return { sha256: sha.digest("hex"), blake2b512: blake.digest() };
+};
+
+const extractApp = async (dmg: string, work: string): Promise<string> => {
+  const mount = join(work, "mount");
+  mkdirSync(mount);
+  await run("/usr/bin/hdiutil", ["attach", "-nobrowse", "-noautoopen", "-readonly", "-mountpoint", mount, dmg], { timeout: 120_000 });
+  try {
+    const apps = readdirSync(mount).filter((name) => name.endsWith(".app"));
+    if (apps.length !== 1) refuse("The update does not hold exactly one app.");
+    const staged = join(work, "incoming.app");
+    await run("/usr/bin/ditto", [join(mount, apps[0]), staged], { timeout: 300_000 });
+    return staged;
+  } finally { await run("/usr/bin/hdiutil", ["detach", mount, "-force"], { timeout: 60_000 }).then(() => rmdirSync(mount)).catch(() => undefined); }
+};
+
+/** Why an app at this path is not the build the plan names, or undefined. */
+const bundleProblem = async (path: string, version: string, config: AppUpdateConfigV1): Promise<string | undefined> => {
+  const identity = await bundleIdentity(path);
+  if (identity?.identifier !== bundleIdentifier) return "The update is not Enclavis Connect.";
+  if (identity.version !== version) return "The update's version is not the one the update list names.";
+  if (!existsSync(join(path, "Contents", "MacOS", "connectd"))) return "The update is missing Connect's background service.";
+  if (config.releaseMode) { const problem = await codeSignatureProblem(path, config.teamId ?? ""); if (problem !== undefined) return `The update was refused because ${problem}.`; }
+  return undefined;
+};
+
+/** The new app's own service must start and report the version it was built as. */
+const healthProblem = async (path: string, version: string, config: AppUpdateConfigV1): Promise<string | undefined> => {
+  const problem = await bundleProblem(path, version, config);
+  if (problem !== undefined) return problem;
+  try {
+    const { stdout } = await run(join(path, "Contents", "MacOS", "connectd"), ["lifecycle", "version"], { timeout: 20_000, env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME ?? "" } });
+    return stdout.trim() === version ? undefined : "The new version's service reported a different version.";
+  } catch { return "The new version's service did not start."; }
+};
+
+export const createAppUpdater = ({ database, dataDirectory }: { readonly database: DatabaseSync; readonly dataDirectory: string }): AppUpdater => {
+  const plans = new Map<string, { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly config: AppUpdateConfigV1; readonly work: string; readonly staged: string }>();
+  const root = join(dataDirectory, "updates");
+  const preparing = new Set<string>();
+  let busy = false;
+  const discard = (planId: string): void => { const held = plans.get(planId); plans.delete(planId); if (held !== undefined) rmSync(held.work, { recursive: true, force: true }); };
+  const sweep = (): void => {
+    for (const [planId, held] of plans) if (Date.parse(held.plan.expiresAt) <= Date.now()) discard(planId);
+    if (!existsSync(root)) return;
+    for (const name of readdirSync(root)) if (!plans.has(name) && !preparing.has(name) && !busy && !existsSync(join(root, name, "connect.sqlite"))) rmSync(join(root, name), { recursive: true, force: true });
+  };
+  return {
+    prepare: async () => {
+      sweep();
+      const configured = appUpdateConfig();
+      if (configured.status !== "ready") return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: configured.reason };
+      const { config } = configured;
+      const installed = await bundleIdentity(config.installPath);
+      if (installed?.identifier !== bundleIdentifier || !isVersion(installed.version)) return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: "Connect could not read the installed app's version." };
+      const planId = randomUUID();
+      const work = join(root, planId);
+      mkdirSync(work, { recursive: true, mode: 0o700 });
+      preparing.add(planId);
+      try {
+        if (statSync(work).dev !== statSync(dirname(config.installPath)).dev) refuse("Connect's data and the app are on different disks, so the update cannot be swapped in safely.");
+        const answer = await sendOutbound({ url: config.manifestUrl, method: "GET", timeoutMs: 15_000, overallTimeoutMs: 30_000, maximumBytes: 64 * 1024 });
+        if (answer.status !== 200) refuse("The update server did not answer.");
+        const manifest = parseManifest(answer.body);
+        if (compareVersions(manifest.version, installed.version) <= 0) { rmSync(work, { recursive: true, force: true }); return { schema: "ConnectUpdatePlanV1", status: "current", reason: "Connect is up to date.", installedVersion: installed.version }; }
+        let artifactUrl: URL;
+        try { artifactUrl = new URL(manifest.url); } catch { return refuse("The update list points to an address that is not valid."); }
+        if (artifactUrl.protocol !== "https:" && (config.releaseMode || artifactUrl.protocol !== "http:")) refuse("The update must be downloaded over HTTPS.");
+        const dmg = join(work, "update.dmg");
+        const digests = await download(manifest.url, dmg);
+        if (digests.sha256 !== manifest.sha256) refuse("The downloaded update does not match the update list.");
+        if (!updateSignatureMatches(config.publicKey, manifest.signature, digests.blake2b512)) refuse("The update was refused because it is not signed with Connect's update key.");
+        const staged = await extractApp(dmg, work);
+        rmSync(dmg, { force: true });
+        const problem = await bundleProblem(staged, manifest.version, config);
+        if (problem !== undefined) refuse(problem);
+        const checks = ["The download matches the update list.", "The update is signed with Connect's update key.", config.releaseMode ? "The app is signed by the expected team." : "The app's code signature was not checked because this is not a release build."];
+        const base = { planId, expiresAt: new Date(Date.now() + planLifetimeMs).toISOString(), fromVersion: installed.version, toVersion: manifest.version, artifactSha256: manifest.sha256, releaseMode: config.releaseMode, checks };
+        const plan = { schema: "ConnectUpdatePlanV1" as const, status: "ready" as const, ...base, planDigest: createHash("sha256").update(JSON.stringify({ ...base, installPath: config.installPath })).digest("hex") };
+        plans.set(planId, { plan, config, work, staged });
+        return plan;
+      } catch (error) {
+        rmSync(work, { recursive: true, force: true });
+        return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: error instanceof UpdateRefusal ? error.message : "Connect could not check for an update.", installedVersion: installed.version };
+      } finally { preparing.delete(planId); }
+    },
+    apply: async (confirmation) => {
+      sweep();
+      const held = plans.get(confirmation.planId);
+      if (held === undefined || held.plan.planDigest !== confirmation.planDigest) return result("failed", "This update plan has expired or changed. Check for updates again.");
+      if (confirmation.decision === "deny") { discard(confirmation.planId); return result("failed", "You declined the update. Nothing changed."); }
+      if (busy) return result("failed", "An update is already being applied.");
+      busy = true;
+      const { plan, config, work, staged } = held;
+      plans.delete(confirmation.planId);
+      const previous = join(work, `previous-${basename(config.installPath)}`);
+      const backup = join(work, "connect.sqlite");
+      try {
+        if ((await bundleIdentity(config.installPath))?.version !== plan.fromVersion) return result("failed", "The installed app changed since the update was checked. Nothing was replaced.");
+        database.exec(`VACUUM INTO '${backup.replaceAll("'", "''")}'`);
+        const copy = new DatabaseSync(backup, { readOnly: true });
+        try { if (copy.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced."); } finally { copy.close(); }
+        renameSync(config.installPath, previous);
+        try { renameSync(staged, config.installPath); } catch { renameSync(previous, config.installPath); return result("failed", "Connect could not put the new version in place. The previous version is still installed."); }
+        const problem = await healthProblem(config.installPath, plan.toVersion, config);
+        if (problem === undefined) return result("applied", `Connect ${plan.toVersion} is installed. Restart Connect to use it.`, { version: plan.toVersion, backup: { app: previous, database: backup } });
+        renameSync(config.installPath, join(work, "refused.app"));
+        renameSync(previous, config.installPath);
+        const restored = (await bundleIdentity(config.installPath))?.version;
+        return result("rolled_back", `${problem} Connect put version ${restored ?? plan.fromVersion} back. Your data was not changed.`, { version: restored ?? plan.fromVersion });
+      } catch {
+        if (!existsSync(config.installPath) && existsSync(previous)) renameSync(previous, config.installPath);
+        return result("failed", "Connect could not finish the update. The previous version is still installed.");
+      } finally { busy = false; }
+    },
+  };
+};

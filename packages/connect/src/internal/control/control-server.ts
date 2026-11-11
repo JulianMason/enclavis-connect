@@ -15,6 +15,7 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
 import type { AgentImports } from "../agents/agent-imports.js";
+import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
@@ -119,6 +120,7 @@ export interface ControlServerParts {
   readonly health?: () => { readonly schema: "ConnectHealthV1"; readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number };
   readonly registrationsChanged?: () => Promise<void>;
   readonly imports?: AgentImports;
+  readonly updater?: AppUpdater;
 }
 
 type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch?: AgentAttachmentLeafV1 } | { readonly error: string };
@@ -146,6 +148,7 @@ export const startControlServer = async ({
   health,
   registrationsChanged,
   imports,
+  updater,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
   const commands = createPostAuthenticationCommandDispatcher({
@@ -165,6 +168,7 @@ export const startControlServer = async ({
     enclavis,
     registrationsChanged,
     imports,
+    updater,
   });
   /**
    * Whether a pass may be issued for the agent this request names.
