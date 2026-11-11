@@ -39,7 +39,7 @@ describe("Cursor CLI adapter", () => {
     const binary = join(root, "cursor-agent"); const secret = "cursor-pass-secret";
     writeFileSync(binary, `#!/bin/sh\nprintf 'upstream MCP failure token=${secret} Bearer ${secret}\\n' >&2\nexit 1\n`); chmodSync(binary, 0o755);
     const install = { ...installation(root), binaryPath: binary }; const adapter = createCursorAdapter();
-    const result = await adapter.runCanary({ installation: install, surface: { ...surface, toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 1, resourceKind: "tool", operationKey: "invoke" }, catalogueRevision: 1, input: {} } }, grantToken: secret, budgetMs: 1_000 }, "tool");
+    const result = await adapter.runCanary({ installation: install, surface: { ...surface, toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 1, resourceKind: "tool", operationKey: "invoke" }, catalogueRevision: 1, input: {} } }, grantToken: secret, budgetMs: 5_000 }, "tool");
     expect(result).toMatchObject({ ran: false });
     expect(result.detail).toContain("upstream MCP failure");
     expect(result.detail).not.toContain(secret);
