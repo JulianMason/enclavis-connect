@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import { canonicalJson } from "../canonical-json.js";
 import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionQueryV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, UsageRangeQueryV1, UsageSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
+import type { ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import type { ChannelBindingCommandV1 } from "../../channels/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
@@ -85,7 +86,7 @@ type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
-type UsageRangeActionV1 = { readonly kind: "usage_range"; readonly query: UsageRangeQueryV1 };
+type UsageRangeActionV1 = { readonly kind: "usage_range"; readonly query: UsageRangeQueryV1 } | { readonly kind: "tool_call_log"; readonly query: ToolCallLogQueryV1 };
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_sign_out" } | { readonly kind: "enclavis_room_wake"; readonly agentKey: string; readonly enabled: boolean };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
@@ -96,6 +97,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.connections, version: 1, effect: "owner.query", owner: "Connections", legalOperations: ["query"], inputContract: "ConnectionSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount, version: 1, effect: "owner.query", owner: "EnclavisAuthorityAdapter", legalOperations: ["query"], inputContract: "EnclavisAccountQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.usage, version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "UsageRangeQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/usage" },
+  { actionId: "invocations.tool_calls", version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "ToolCallLogQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/tool-calls" },
   { actionId: "enclavis.sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-in" },
   { actionId: "enclavis.sign_out", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignOutV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-out" },
   { actionId: "enclavis.room_wake", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisRoomWakeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/room-wake" },
@@ -249,6 +251,11 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "agents.import" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["itemIds"]) && Array.isArray(item.itemIds) && item.itemIds.length > 0 && item.itemIds.length <= 256 && item.itemIds.every((itemId) => isWireText(itemId) && /^[a-f0-9]{32}$/.test(itemId)) ? { kind: "agent_import", itemIds: item.itemIds as string[] } : undefined; }
   if (id === "enclavis.room_wake" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["agentKey", "enabled"]) && typeof item.agentKey === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(item.agentKey) && typeof item.enabled === "boolean" ? { kind: "enclavis_room_wake", agentKey: item.agentKey, enabled: item.enabled } : undefined; }
   if (id === "packages.sources" && operation === "query") { const query = parsePackageSourceSearch(value); return query === undefined ? undefined : { kind: "package_source_search", query }; }
+  if (id === "invocations.tool_calls" && operation === "query") {
+    const item = object(value);
+    if (item === undefined || !exact(item, ["limit", "tool", "failed"]) || item.limit !== undefined && !(Number.isSafeInteger(item.limit) && Number(item.limit) >= 1 && Number(item.limit) <= 500) || item.tool !== undefined && !(isWireText(item.tool) && item.tool.length <= 256) || item.failed !== undefined && typeof item.failed !== "boolean") return undefined;
+    return { kind: "tool_call_log", query: { ...(item.limit === undefined ? {} : { limit: Number(item.limit) }), ...(item.tool === undefined ? {} : { tool: item.tool }), ...(item.failed === undefined ? {} : { failed: item.failed }) } };
+  }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.usage && operation === "query") {
     const item = object(value);
     if (item === undefined || !exact(item, ["from", "to"]) || !isWireText(item.from) || !isWireText(item.to)) return undefined;
@@ -349,6 +356,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   }
   if (typed.kind === "package_source_search") return (await execute("/package-sources/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "usage_range") return (await execute("/usage/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
+  if (typed.kind === "tool_call_log") return (await execute("/tool-calls/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "product_state_get") {
     try { return { status: 200, body: JSON.stringify(await productState!.get(typed.authority, policyFor, validateDraft)) }; } catch (cause) { return error(cause instanceof ProductStateValidationError ? 400 : 503, cause instanceof ProductStateValidationError ? cause.code : "product_state_unavailable"); }
   }

@@ -16,6 +16,7 @@ import type { AgentImports } from "../agents/agent-imports.js";
 import { isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
 import type { ControlStatusV1, UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
+import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 import { dispatchProductControl } from "./product-control.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
@@ -58,6 +59,7 @@ type DispatcherParts = {
   readonly productState?: ProductState;
   readonly status?: () => Promise<ControlStatusV1>;
   readonly usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>;
+  readonly toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
   readonly lifecycle?: (raw: string) => Promise<CommandResponse>;
   readonly presentation?: SurfaceSessionAuthority;
   readonly enclavis?: EnclavisAuthorityAdapter;
@@ -89,7 +91,7 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, usage, lifecycle, presentation, enclavis, registrationsChanged, imports }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports }: DispatcherParts) => {
   const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply"].includes(path)) return undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
@@ -133,6 +135,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       try { query = JSON.parse(raw) as UsageRangeQueryV1; } catch { return { status: 400, body: JSON.stringify({ error: "invalid_usage_range" }) }; }
       return { status: 200, body: JSON.stringify(await usage(query)) };
     }
+    if (path === "/tool-calls/query") return toolCalls === undefined ? unavailable("usage_unavailable") : { status: 200, body: JSON.stringify(await toolCalls(JSON.parse(raw) as ToolCallLogQueryV1)) };
     if (path === "/lifecycle") return lifecycle === undefined ? unavailable("lifecycle_unavailable") : lifecycle(raw);
     return undefined;
   };

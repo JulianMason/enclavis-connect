@@ -198,6 +198,7 @@
         "byConnection": []
       }
     },
-    "providerLimits": []
+    "providerLimits": [],
+    "toolCalls": []
   }
 }

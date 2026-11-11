@@ -734,7 +734,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (!counted) {
           let observedCodexFailure: ModelConversionFailure | undefined;
           const idempotencyKeyHeader = request.headers["idempotency-key"];
-          const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
+          const attachmentId = principal.kind === "attachment" ? principal.attachmentId : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId) ?? `grant:${principal.agentId ?? "local"}`;
           const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
           const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
           const body = JSON.stringify(asked);

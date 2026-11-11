@@ -5,6 +5,7 @@ import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
 import { holdGrant, requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
 import { AGENT_METADATA, agentDisplayName } from "./internal/agents/agent-adapter.js";
+import { runLogCommand } from "./internal/cli/log-command.js";
 
 const command = process.argv[2] ?? "open";
 
@@ -13,9 +14,11 @@ const command = process.argv[2] ?? "open";
  * Connect's daemon-owned launch profile selects Connect without altering the
  * owner's normal agent login.
  */
-if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|import [--all|<item>...]|install|start|stop|uninstall --preserve|--remove]");
+if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import", "log"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|status|log|token|run <agent> [arguments]|import [--all|<item>...]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
+} else if (command === "log") {
+  try { process.exitCode = await runLogCommand(process.argv.slice(3)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
 } else if (command === "credential-helper") {
   const agentId = process.argv[3] === "--agent" ? process.argv[4] : undefined;
   const generation = Number(process.argv[5] === "--generation" ? process.argv[6] : NaN);

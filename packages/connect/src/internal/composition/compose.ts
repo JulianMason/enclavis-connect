@@ -66,6 +66,7 @@ import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contra
 import { liveAttachments } from "../persistence/attachment-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
 import { projectInvocationUsage, projectInvocationUsageRange } from "../projection/usage-projection.js";
+import { projectToolCallLog } from "../projection/tool-call-log.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -246,6 +247,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const usageContext = async () => ({ agents: await agentAccess.snapshot({}), connections: [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })] });
     const usageSnapshot = async () => { const context = await usageContext(); return projectInvocationUsage(database.database, context.agents, context.connections); };
     const usageRange = async (query: import("../../contracts/types.js").UsageRangeQueryV1) => { const context = await usageContext(); return projectInvocationUsageRange(database.database, context.agents, context.connections, new Date(query.from), new Date(query.to)); };
+    const toolCalls = async (query: import("../../contracts/tool-call-types.js").ToolCallLogQueryV1) => { const context = await usageContext(); return projectToolCallLog(database.database, context.agents, context.connections, query); };
     const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_invalid" }), usage: usageSnapshot });
     const projection = createProductProjection(productControlQuery, {
       startedAt: daemonStartedAt,
@@ -296,7 +298,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange, imports);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: runRoomWake, stopOrphan: stopRoomWakeOrphan, agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange, imports });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange, toolCalls, imports });
     control = startedControl;
 
     return {

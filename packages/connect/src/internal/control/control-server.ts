@@ -21,6 +21,7 @@ import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import type { UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
+import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 
 const valueTag = (value: string | undefined) => Object.prototype.toString.call(value);
 const isText = (value: string | undefined): value is string => valueTag(value) === "[object String]";
@@ -113,6 +114,7 @@ export interface ControlServerParts {
   readonly socketPath?: string;
   readonly enclavis?: EnclavisAuthorityAdapter;
   readonly usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>;
+  readonly toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
   readonly registrationsChanged?: () => Promise<void>;
   readonly imports?: AgentImports;
 }
@@ -138,6 +140,7 @@ export const startControlServer = async ({
   credentials,
   enclavis,
   usage,
+  toolCalls,
   registrationsChanged,
   imports,
   socketPath = controlSocketPath(),
@@ -155,6 +158,7 @@ export const startControlServer = async ({
     presentation: browser.presentation,
     status: () => createControlStatus(projection, database, browser, agent, catalogue),
     usage,
+    toolCalls,
     enclavis,
     registrationsChanged,
     imports,
