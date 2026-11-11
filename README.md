@@ -1,21 +1,33 @@
 # Enclavis Connect
 
-Enclavis Connect is a local connection point for AI agents. C0 establishes one daemon composition path, one shared browser/Tauri UI, and honest empty status surfaces.
+Enclavis Connect links the AI agents and tools on your Mac to Enclavis. One local daemon, `connectd`, owns all state. The desktop app, the browser UI and the CLI are clients of that daemon.
 
-## Development
+New to the repo? Read `docs/PLAN.md` first.
 
-Build on an Apple Silicon Mac with official Node 24.19.0, pnpm 10.33.0 and Rust from rustup first on `PATH`. A shell `node` function from nvm shadows `PATH`, so remove it with `unset -f node npm npx` before building.
+## Install
+
+The current release is an unsigned developer preview for Apple Silicon Macs on macOS 14 or later. You get it as a DMG. A signed and notarized download is coming. The npm package is not published yet.
+
+1. Download the DMG and `checksums-sha256.txt`, or build them yourself (see below).
+2. Check the DMG SHA-256 against the checksum file.
+3. Open the DMG and drag Enclavis Connect to Applications.
+4. The app is ad hoc signed. Right-click it in Finder, choose **Open**, then choose **Open** again in the macOS warning.
+
+See `docs/release/install.md` for details.
+
+## Build
+
+Use an Apple Silicon Mac with official Node 24.19.0, pnpm 10.33.0 and Rust from rustup first on `PATH`. An nvm shell `node` function shadows `PATH`, so run `unset -f node npm npx` first.
 
 ```sh
 cargo fetch --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
 pnpm install --frozen-lockfile
 pnpm run sources:fetch
-pnpm run release:preview   # refuses a dirty tracked tree; commit first
-pnpm test
-pnpm run guard
+pnpm run ci                # build, typecheck, tests and guards
+pnpm run release:preview   # needs a clean tracked tree; commit first
 ```
 
-Install and launch the desktop app built into `artifacts/`:
+`release:preview` writes the DMG, the CLI tarball, checksums and provenance to `artifacts/`. To install the build:
 
 ```sh
 hdiutil attach -nobrowse -mountpoint /tmp/enclavis-connect-dmg artifacts/Enclavis-Connect-0.1.0-c4.0-macos-arm64.dmg
@@ -24,16 +36,18 @@ hdiutil detach /tmp/enclavis-connect-dmg
 open "/Applications/Enclavis Connect.app"
 ```
 
-Or install the CLI and open Connect in the browser: `npm install -g ./artifacts/enclavis-connect-0.1.0-c4.0.tgz && enclavis-connect`. Connect signs in to `https://api.enclavis.io` by default; set `ENCLAVIS_CONNECT_DEPLOYMENT` and `ENCLAVIS_CONNECT_SIGN_IN_ORIGIN` (the origin of that deployment's sign-in page) to use another Enclavis deployment.
+Or install the CLI tarball and open Connect in the browser:
 
-The public developer-preview command is `enclavis-connect` (or `npx enclavis-connect` after publication). With no subcommand it ensures the one local `connectd` owner, invokes macOS `/usr/bin/open` for a one-use capability URL, and succeeds only after the shipped page redeems that exact capability. `status`, `install`, `start`, `stop`, and explicit `uninstall --preserve|--remove` are the supported lifecycle/status commands. The exact packed tarball can be tested without a registry with `npm install ./artifacts/enclavis-connect-0.1.0-c0.0.tgz`.
+```sh
+npm install -g ./artifacts/enclavis-connect-0.1.0-c4.0.tgz && enclavis-connect
+```
 
-The browser host is served by the same packaged `connectd` on `127.0.0.1`; it is capability-gated and does not expose an unauthenticated localhost admin API. Tauri and browser use the exact same UI source/build and observe the same daemon-owned SQLite projection.
+## Use
 
-The supported build/runtime baseline is official Node 24.19.0 LTS. The npm lifecycle copies the immutable sidecar into a versioned Connect-owned application-data runtime directory before registering one per-user LaunchAgent; it never points into an npm cache and uses no postinstall action.
+`enclavis-connect` with no subcommand starts the one local `connectd` and opens the UI with a one-use capability URL. `status`, `install`, `start`, `stop` and `uninstall --preserve|--remove` manage the daemon.
 
-The C0 developer preview supports Apple Silicon (`arm64`) on macOS 14+. Intel, Windows and Linux artifacts are deliberately not implied or shipped.
+Connect signs in to `https://api.enclavis.io` by default. To use another Enclavis deployment, set `ENCLAVIS_CONNECT_DEPLOYMENT` and `ENCLAVIS_CONNECT_SIGN_IN_ORIGIN` (the origin of that deployment's sign-in page).
 
-The website release is an unsigned/ad-hoc web download for Apple Silicon (`arm64`) macOS. The DMG is labelled `Developer Preview — not notarized`; it does not claim Apple Developer ID signing, warning-free Gatekeeper distribution, App Store distribution, or an updater service. To open an ad-hoc download, right-click the DMG or app in Finder and choose **Open**, then choose **Open** again in the macOS warning. The npm package is installed with `npm install enclavis-connect@0.1.0-c4.0` (or `npx --yes enclavis-connect@0.1.0-c4.0`). Download the exact DMG and checksums from the GitHub website release, verify SHA-256 before opening, and use the in-product **Update** action for Herdr, vendor-owned agents, or Connect-managed agents; those actions retain their existing owner, verification and rollback paths. Run `pnpm run release:preview` to create the exact DMG/npm inventory, checksums and provenance, `pnpm run smoke:browser` for browser security negatives, and `pnpm run live:c0` for the artifact-bound journey. See `docs/release/install.md` and `docs/live-proof/README.md`.
+The browser UI is served by `connectd` on `127.0.0.1`. It is capability gated. There is no unauthenticated localhost admin API. The desktop app and the browser load the same built UI from `apps/web/dist`.
 
-The Tauri shell is deliberately lightweight: no tray, updater, telemetry, watcher, background window or unnecessary plugin. Browser and Tauri embed the same built React UI from `apps/web/dist`, backed by the ProductControl adapter. Release inventory and C0-LIVE evidence measure the exact app/DMG/sidecar/UI sizes and the quiescent Tauri parent, WebKit children and `connectd` resource profile.
+The desktop shell stays light: no tray, updater, telemetry or background window. Use the in-product **Update** action for Herdr and agents.
