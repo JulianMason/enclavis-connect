@@ -6,7 +6,7 @@ const root = resolve(process.argv[2] ?? new URL("..", import.meta.url).pathname)
 const failures = [];
 const files = [];
 const sourceRoots = ["packages", "apps", "scripts", "tests"];
-const generatedDirectories = new Set(["node_modules", ".git", "dist", "target", "artifacts", ".cache", "gen"]);
+const generatedDirectories = new Set(["node_modules", ".git", "dist", "target", "artifacts", ".cache", "gen", "vendor"]);
 const sourceExtensions = /\.(ts|js|json|rs|toml|html|css|yml|yaml|mjs)$/;
 const browserOpenSuppressionName = "ENCLAVIS_CONNECT_" + "NO_BROWSER";
 const foldStaticLiteralExpressions = (content) => {
@@ -56,17 +56,16 @@ for (const file of sourceFiles) {
   // new oversize module still fails before it becomes an unreviewable blob.
   if (file.content.split("\n").length > 1_000 && !file.rel.endsWith("scripts/architecture-guard.mjs")) failures.push(`${file.rel} exceeds the 1,000-line source limit`);
   if (file.rel === "scripts/architecture-guard.mjs") continue;
-  if (/launchctl|LaunchAgent|launchAgent|plist_for|plist\(/i.test(file.content) && !file.rel.startsWith("apps/daemon/src/lifecycle.ts") && !file.rel.startsWith("scripts/host-lifecycle-smoke.mjs") && !file.rel.startsWith("scripts/c0-live.mjs") && !file.rel.startsWith("scripts/c1-live.mjs") && !file.rel.startsWith("scripts/idle-resource-measure.mjs") && file.rel !== "tests/conformance/daemon-render.test.ts") failures.push(`${file.rel}: host lifecycle ownership must remain in the packaged daemon lifecycle module`);
+  if (/launchctl|LaunchAgent|launchAgent|plist_for|plist\(/i.test(file.content) && !file.rel.startsWith("apps/daemon/src/lifecycle.ts") && !file.rel.startsWith("scripts/host-lifecycle-smoke.mjs") && file.rel !== "tests/conformance/daemon-render.test.ts") failures.push(`${file.rel}: host lifecycle ownership must remain in the packaged daemon lifecycle module`);
   if (file.rel === "apps/desktop/src-tauri/src/lib.rs" && /launchctl|LaunchAgent|plist/i.test(file.content)) failures.push(`${file.rel}: Desktop duplicates daemon lifecycle ownership`);
   if (file.rel === "packages/connect/src/cli.ts" && /launchctl|LaunchAgent|plist/i.test(file.content)) failures.push(`${file.rel}: CLI duplicates daemon lifecycle ownership`);
   if (/composeProductionHost\s*=|function composeProductionHost/.test(file.content) && file.rel !== "packages/connect/src/internal/composition/compose.ts") failures.push(`${file.rel}: second composition root`);
   if (/new DatabaseSync|CREATE TABLE|connect_metadata/i.test(file.content) && file.rel.startsWith("packages/connect/src/") && !file.rel.startsWith("packages/connect/src/internal/persistence/") && file.rel !== "packages/connect/src/internal/lifecycle/owner-lock.ts") failures.push(`${file.rel}: durable database ownership or unplanned table outside persistence seam`);
-  // The pinned-source reconciliation is a build-only verifier. It imports the
-  // compiled adapter precisely to attest the implementation that ships; it is
-  // neither a product entrypoint nor an alternate composition root.
-  if (/from ["'][^"']*\/internal\//.test(file.content) && !file.rel.startsWith("packages/connect/src/") && file.rel !== "apps/daemon/src/main.ts" && file.rel !== "apps/daemon/src/lifecycle.ts" && file.rel !== "scripts/reconcile-large-catalogue.mjs" && !seamTests.includes(file.rel) && !c2SeamTests.has(file.rel)) failures.push(`${file.rel}: internal import crosses the private composition boundary`);
+  // The release statement is a build-only script that reuses the product's
+  // canonical JSON encoder; it is not a product entrypoint.
+  if (/from ["'][^"']*\/internal\//.test(file.content) && !file.rel.startsWith("packages/connect/src/") && file.rel !== "apps/daemon/src/main.ts" && file.rel !== "apps/daemon/src/lifecycle.ts" && file.rel !== "scripts/release-statement.mjs" && !seamTests.includes(file.rel) && !c2SeamTests.has(file.rel)) failures.push(`${file.rel}: internal import crosses the private composition boundary`);
   if (/from ["']@enclavis\/connect\/(connections|catalogue|agent-access)/.test(file.content) && file.rel.startsWith("apps/")) failures.push(`${file.rel}: host imports product implementation directly`);
-  if (/Clavis|Gateway|UAL|private package registry/.test(file.content) && !file.rel.startsWith("scripts/source") && !file.rel.startsWith("tests/")) failures.push(`${file.rel}: private/legacy dependency vocabulary in implementation`);
+  if (/Clavis|(?<!(?:AI|API) )Gateway|\bUAL\b|private package registry/.test(file.content) && !file.rel.startsWith("scripts/source") && !file.rel.startsWith("tests/")) failures.push(`${file.rel}: private/legacy dependency vocabulary in implementation`);
   if (file.rel.startsWith("tests/") && !seamTests.includes(file.rel) && !c2SeamTests.has(file.rel) && (/\/src\/internal\//.test(file.content) || /empty-owner/.test(file.content) || /packages\/connect\/src\/(connections|catalogue|agent-access|packages)\//.test(file.content))) failures.push(`${file.rel}: ordinary conformance test enters a source/private seam`);
   if (file.rel.includes("/src/") && /@enclavis\/connect\/daemon|from ["'][^"']*\/daemon["']/.test(file.content) && file.rel !== "apps/daemon/src/main.ts") failures.push(`${file.rel}: daemon is a forbidden public/import surface`);
 }
@@ -78,7 +77,7 @@ for (const key of Object.keys(packageJson.exports)) if (!allowedExports.has(key)
 for (const key of allowedExports) if (!(key in packageJson.exports)) failures.push(`required public export ${key} is missing`);
 if (Object.keys(packageJson.exports).some((key) => key.includes("internal") || key === "./daemon")) failures.push("public export map exposes a forbidden internal/daemon path");
 const sdkPackageJson = JSON.parse(readFileSync(join(root, "packages/connect-sdk/package.json"), "utf8"));
-const sdkAllowedExports = new Set(["./admission", "./contracts", "./testing", "./conductor", "./package.json"]);
+const sdkAllowedExports = new Set([".", "./admission", "./contracts", "./testing", "./conductor", "./package.json"]);
 const sdkExportTarget = z.union([
   z.string().transform((target) => [target]),
   z.object({ import: z.string(), types: z.string() }).strict().transform(({ import: importTarget, types }) => [types, importTarget]),

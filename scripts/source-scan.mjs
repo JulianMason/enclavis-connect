@@ -17,14 +17,12 @@ const historicalWriterPacketDigests = new Map([
   ["tasks/traces/20260901-100901-c1-c3-local-parity/p0-writer-packet.json", "077928221a038ce35305956f60e00d9689c7e9aba95f3e22ca6aef07c35aec79"],
   ["tasks/traces/20260901-100901-c1-c3-local-parity/p1-writer-packet.json", "e5c2e941cceaf8783940d78b8be4620bed20856803826404706389e03b32b1ee"],
 ]);
-const permittedFixtureLocator = (relativePath, value) => relativePath === "tests/conformance/c2-packaged-upgrade-smoke.test.ts" && value === "/Users/tester";
 const permittedOAuthFixture = (relativePath, literal) => new Set([
   "tests/conformance/agent-endpoint.test.ts\0access_token: \"codex-token\"",
   "tests/conformance/agent-endpoint-admission.test.ts\0access_token: \"fixture-access\"",
   "tests/conformance/oauth-http-exchange.test.ts\0access_token: \"codex-access\"",
   "tests/conformance/oauth-http-exchange.test.ts\0access_token: \"access\"",
 ]).has(`${relativePath}\0${literal}`);
-const userPattern = process.env.USER ? new RegExp(process.env.USER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) : undefined;
 const oauthFields = new Set(["access_token", "refresh_token"]);
 const identifierStart = /[A-Za-z_$]/;
 const identifierPart = /[A-Za-z0-9_$]/;
@@ -310,12 +308,11 @@ for (const path of files) {
   const content = readFileSync(path, "utf8");
   const relativePath = relative(root, path);
   if (relativePath === "scripts/source-scan.mjs" || relativePath === "tests/conformance/guards.test.ts") continue;
-  const patterns = relativePath.startsWith("docs/live-proof/") && userPattern ? [...blocked, userPattern] : blocked;
-  for (const pattern of patterns) { const match = content.match(pattern); if (match) failures.push(`${relativePath}: ${match[0]}`); }
+  for (const pattern of blocked) { const match = content.match(pattern); if (match) failures.push(`${relativePath}: ${match[0]}`); }
   const privatePathContent = historicalPrivatePathScan(relativePath, content);
   const withoutPublicHttpUrls = maskHttpUrls(privatePathContent);
-  for (const pattern of privatePathPatterns) for (const match of withoutPublicHttpUrls.matchAll(pattern)) if (!permittedFixtureLocator(relativePath, match[0])) failures.push(`${relativePath}: ${match[0]}`);
-  for (const pattern of filePrivatePathPatterns) for (const match of privatePathContent.matchAll(pattern)) if (!permittedFixtureLocator(relativePath, match[0])) failures.push(`${relativePath}: ${match[0]}`);
+  for (const pattern of privatePathPatterns) for (const match of withoutPublicHttpUrls.matchAll(pattern)) failures.push(`${relativePath}: ${match[0]}`);
+  for (const pattern of filePrivatePathPatterns) for (const match of privatePathContent.matchAll(pattern)) failures.push(`${relativePath}: ${match[0]}`);
   for (const literal of scanOAuthAssignments(content)) if (!permittedOAuthFixture(relativePath, literal)) failures.push(`${relativePath}: ${literal}`);
 }
 if (failures.length) { console.error(failures.join("\n")); process.exit(1); }

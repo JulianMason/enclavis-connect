@@ -304,7 +304,7 @@ export const SECTIONS: World = {
       /* Runs here, as you. Nothing signed in, nothing to revoke upstream. */
       aConnection({
         service: "Filesystem", state: "Ready", logo: "filesystem.svg", acts: ACTS.Filesystem,
-        address: "/Users/owner/Developer",
+        address: "~/Developer",
         link: { by: "own", checked: "just now", found: countActs(ACTS.Filesystem) },
       }),
       /* Already running on this Mac, and nobody has connected it. Held apart

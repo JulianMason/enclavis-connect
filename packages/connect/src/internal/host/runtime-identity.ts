@@ -120,7 +120,7 @@ export const createRuntimeIdentity = (controlSocket: string): RuntimeIdentitySou
   const bindingPath = process.env[bindingEnvironment];
   if (bindingPath === undefined) {
     if (portOverride !== undefined) throw new Error("runtime identity browser port requires runtime binding");
-    // An ordinary install has no binding; the LaunchAgent still names the product version it installed.
+    // An ordinary install has no binding; the installed service still names the product version it installed.
     const version = process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION;
     return {
       port: 0,
