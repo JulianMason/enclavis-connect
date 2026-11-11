@@ -468,7 +468,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
 
       const ticketedArtifact = /^\/artifacts\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{43})$/.exec(path);
       if (ticketedArtifact !== null && request.method === "GET") {
-        if (!redeemArtifactTicket(ticketedArtifact[2], ticketedArtifact[1], (grant) => grants.holds(grant), artifacts)) { send(response, 401, failure("This artifact link is invalid or expired.", "invalid_grant")); return; }
+        if (!redeemArtifactTicket(ticketedArtifact[2], ticketedArtifact[1], artifacts)) { send(response, 401, failure("This artifact link is invalid or expired.", "invalid_grant")); return; }
         deliverArtifact(response, artifacts, ticketedArtifact[1]);
         return;
       }
@@ -544,7 +544,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // The grant owner is the endpoint's authenticated agent identity. Use
           // its current durable attachment for Toolkit policy resolution; the
           // old literal was only a pre-Toolkit compatibility fallback.
-          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = token === undefined ? undefined : issueArtifactTicket(artifacts, artifactId, token, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); });
+          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); });
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
