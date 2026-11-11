@@ -21,7 +21,11 @@ pub(crate) fn answer(response: &str) -> Result<serde_json::Value, String> {
     let (head, body) = response.split_once("\r\n\r\n").ok_or_else(|| "invalid connectd response".to_string())?;
     let status = head.lines().next().and_then(|line| line.split(' ').nth(1)).and_then(|code| code.parse::<u16>().ok()).ok_or_else(|| "invalid connectd response".to_string())?;
     let value: serde_json::Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
-    if !(200..300).contains(&status) { return Err(value.get("error").and_then(serde_json::Value::as_str).unwrap_or("connectd refused that request").to_string()); }
+    if !(200..300).contains(&status) {
+        let code = value.get("error").and_then(serde_json::Value::as_str).unwrap_or("connectd refused that request");
+        if let (Some(message), "room_wake_refused") = (value.get("message").and_then(serde_json::Value::as_str), code) { return Err(format!("room_wake_refused: {message}")); }
+        return Err(code.to_string());
+    }
     Ok(value)
 }
 

@@ -1,87 +1,146 @@
-import { useState } from "react";
 import type { EnclavisRoomWakeAgentV1, EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import { factsFor } from "../data/agents";
+import { Face } from "./Cluster";
 
-export type RoomWakeChange = Readonly<Record<string, string | boolean | null>>;
+export type RoomWakeLink = EnclavisRoomWakeSnapshotV1["links"][number];
+export type RoomWakeProposal = EnclavisRoomWakeSnapshotV1["proposals"][number];
+export const HIDDEN_PROJECT = "A Project you cannot open";
 
-const WAKE_ENDED: Record<NonNullable<EnclavisRoomWakeAgentV1["lastWake"]>["status"], string> = { claiming: "starting", running: "running now", completed: "answered", failed: "did not finish", refused: "turned down", cancelled: "stopped from the room" };
-const roomWakeLine = (agent: EnclavisRoomWakeAgentV1): string => {
-  const now = !agent.enabled ? "Off. Rooms are told room wake is turned off" : agent.running ? "Answering a room now" : agent.online ? "On. Online in Enclavis rooms" : "On. Offline until Connect reaches Enclavis";
-  const last = agent.lastWake === undefined ? "Not asked from a room yet" : `Last asked${agent.lastWake.requestedBy ? ` by ${agent.lastWake.requestedBy}` : ""} ${new Date(agent.lastWake.startedAt).toLocaleString()}, ${WAKE_ENDED[agent.lastWake.status]}`;
-  return `${now} · ${last} · Without a Project it works in ${agent.folder}`;
+const OUTCOME: Record<NonNullable<EnclavisRoomWakeAgentV1["lastWake"]>["status"], string> = { claiming: "starting", running: "running", completed: "answered", failed: "failed", refused: "declined", cancelled: "stopped" };
+const SPANS: readonly [Intl.RelativeTimeFormatUnit, number][] = [["day", 86_400], ["hour", 3_600], ["minute", 60]];
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+/** "5 minutes ago", "yesterday", or "just now". */
+export const ago = (iso: string): string => {
+  const seconds = (Date.parse(iso) - Date.now()) / 1000;
+  for (const [unit, size] of SPANS) if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
+  return "just now";
 };
-const files = (count: number): string => count === 1 ? "1 changed file" : `${count} changed files`;
+export const initials = (name: string): string => name.split(/\s+/).map((word) => word[0] ?? "").join("").slice(0, 2).toUpperCase();
+export const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
+export const lastPart = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || path;
+export const AgentFace = ({ name }: { name: string }) => <Face item={{ logo: factsFor(name)?.logo, letters: initials(name), icon: "agents" }} />;
 
-/** Room wake on this Mac: each agent's switch, the Project folders rooms may work in, and the changes teammates proposed. */
-export function RoomWakeRows({ roomWake, onChange }: { roomWake: EnclavisRoomWakeSnapshotV1; onChange?: (change: RoomWakeChange) => void }) {
-  const [projectId, setProjectId] = useState("");
-  const [folder, setFolder] = useState("");
-  const links = roomWake.links ?? [];
-  const projects = roomWake.projects ?? [];
-  const proposals = roomWake.proposals ?? [];
-  const chosen = projectId || projects.find((project) => !links.some((link) => link.projectId === project.projectId))?.projectId || "";
-  const act = (label: string, change: RoomWakeChange, disabled = false) => onChange
-    ? <button className="field-act" disabled={disabled} onClick={() => onChange(change)}>{label}</button>
-    : <span></span>;
+const agentState = (agent: EnclavisRoomWakeAgentV1): { word: string; tone: string } =>
+  !agent.enabled ? { word: "Turned off on this Mac", tone: " off" }
+    : agent.running ? { word: "Answering now", tone: "" }
+      : agent.online ? { word: "Online", tone: "" } : { word: "Offline", tone: " idle" };
+
+const lastAsked = (agent: EnclavisRoomWakeAgentV1): string => agent.lastWake === undefined
+  ? "Not asked from a room yet"
+  : `Asked by ${agent.lastWake.requestedBy || "a teammate"}, ${ago(agent.lastWake.startedAt)}, ${OUTCOME[agent.lastWake.status]}`;
+
+/** Each agent this Mac can offer to rooms, with its two switches. */
+export function AgentRows({ agents, busy, onToggle }: {
+  agents: readonly EnclavisRoomWakeAgentV1[];
+  busy: string | null;
+  onToggle?: (agent: EnclavisRoomWakeAgentV1, field: "enabled" | "allowProposals") => void;
+}) {
   return (
-    <>
-      {roomWake.agents.map((agent) => (
-        <div key={`wake-${agent.agentKey}`}>
-          <dt>Wake {agent.displayName} from Enclavis rooms</dt>
-          <dd>{roomWakeLine(agent)}</dd>
-          {act(agent.enabled ? "Turn off" : "Turn on", { agentKey: agent.agentKey, enabled: !agent.enabled })}
-        </div>
-      ))}
-      {roomWake.agents.map((agent) => (
-        <div key={`allow-${agent.agentKey}`}>
-          <dt>Teammate proposals to {agent.displayName}</dt>
-          <dd>{agent.allowProposals
-            ? `On. When a teammate asks ${agent.displayName} in a room, its changes wait here until you accept or discard them`
-            : `Off. A teammate who asks ${agent.displayName} gets an answer and nothing is kept`}</dd>
-          {act(agent.allowProposals ? "Turn off" : "Turn on", { agentKey: agent.agentKey, allowProposals: !agent.allowProposals })}
-        </div>
-      ))}
-      {links.map((link) => (
-        <div key={`link-${link.projectId}`}>
-          <dt>Project folder</dt>
-          <dd>Rooms work on {link.name} in a separate copy of {link.folder}. The folder itself is never edited. Your own requests leave a new branch in it. The copy is not a sandbox: the agent runs as you</dd>
-          {onChange
-            ? <span className="acct-acts">
-                <button className="field-act" onClick={() => { setProjectId(link.projectId); setFolder(link.folder); }}>Change</button>
-                <button className="field-act" onClick={() => onChange({ projectId: link.projectId, folder: null })}>Remove</button>
-              </span>
-            : <span></span>}
-        </div>
-      ))}
-      {onChange && projects.length > 0 ? (
-        <div>
-          <dt>Link a Project to a folder</dt>
-          <dd className="acct-link">
-            <select aria-label="Project" value={chosen} onChange={(event) => setProjectId(event.target.value)}>
-              {projects.map((project) => <option key={project.projectId} value={project.projectId}>{project.name}</option>)}
-            </select>
-            <input aria-label="Folder" value={folder} placeholder="Full path of a folder in a git repository" spellCheck={false} autoComplete="off" onChange={(event) => setFolder(event.target.value)} />
-          </dd>
-          <button className="field-act" disabled={!chosen || !folder.trim()} onClick={() => { onChange({ projectId: chosen, folder: folder.trim() }); setFolder(""); setProjectId(""); }}>{links.some((link) => link.projectId === chosen) ? "Change" : "Link"}</button>
-        </div>
-      ) : null}
-      {proposals.map((proposal) => {
-        const agent = roomWake.agents.find((candidate) => candidate.agentKey === proposal.agentKey)?.displayName ?? proposal.agentKey;
+    <ul className="rows acct-agents">
+      {agents.map((agent) => {
+        const state = agentState(agent);
         return (
-          <div key={proposal.proposalId}>
-            <dt>Waiting proposal in {proposal.projectName}</dt>
-            <dd>
-              {proposal.requestedBy || "A teammate"} asked {agent} for {files(proposal.files.length)}: {proposal.files.join(", ")}. Accept adds branch {proposal.branch} to your folder. Nothing is merged or pushed
-              <details className="acct-diff"><summary>Show the changes</summary><pre>{proposal.diff}</pre></details>
-            </dd>
-            {onChange
-              ? <span className="acct-acts">
-                  <button className="field-act" onClick={() => onChange({ proposalId: proposal.proposalId, decision: "accept" })}>Accept</button>
-                  <button className="field-act" onClick={() => onChange({ proposalId: proposal.proposalId, decision: "discard" })}>Discard</button>
-                </span>
-              : <span></span>}
-          </div>
+          <li key={agent.agentKey}>
+            <div className="acct-agent-top">
+              <span className="row-face">
+                <AgentFace name={agent.displayName} />
+                <span className="row-say"><h4>{agent.displayName}</h4><p>{lastAsked(agent)}</p></span>
+              </span>
+              <span className={`state${state.tone}`}>{state.word}</span>
+            </div>
+            <div className="acct-switch">
+              <span className="acct-switch-say"><span>Answer when mentioned in rooms</span></span>
+              <button className="sw" aria-pressed={agent.enabled} aria-label={`${agent.displayName}: answer when mentioned in rooms`} disabled={!onToggle || busy === `${agent.agentKey}:enabled`} onClick={() => onToggle?.(agent, "enabled")} />
+            </div>
+            <div className="acct-switch">
+              <span className="acct-switch-say">
+                <span>Let teammates propose changes</span>
+                <small>{agent.allowProposals ? "What a teammate asks for waits here until you accept or discard it." : "Teammates get an answer. Nothing they ask for is kept."}</small>
+              </span>
+              <button className="sw" aria-pressed={agent.allowProposals} aria-label={`${agent.displayName}: let teammates propose changes`} disabled={!onToggle || busy === `${agent.agentKey}:allowProposals`} onClick={() => onToggle?.(agent, "allowProposals")} />
+            </div>
+          </li>
         );
       })}
-    </>
+    </ul>
+  );
+}
+
+/** The linked Project folders. A Project this account cannot open shows no name and no actions. */
+export function FolderRows({ links, hidden, desktop, onReveal, onChange, onRemove }: {
+  links: readonly RoomWakeLink[];
+  hidden: (link: RoomWakeLink) => boolean;
+  desktop: boolean;
+  onReveal: (link: RoomWakeLink) => void;
+  onChange?: (link: RoomWakeLink, opener: HTMLElement) => void;
+  onRemove?: (link: RoomWakeLink, opener: HTMLElement) => void;
+}) {
+  return (
+    <ul className="rows acct-folders">
+      {links.map((link) => {
+        const shut = hidden(link);
+        return (
+          <li key={link.projectId}>
+            <span className="row-face">
+              <Face item={{ letters: shut ? undefined : initials(link.name), icon: "packages" }} />
+              <span className="row-say">
+                <h4>{shut ? HIDDEN_PROJECT : link.name}</h4>
+                {shut ? <p>Linked on this Mac before. Its folder is not shown.</p> : <p title={link.folder}>{lastPart(link.folder)} on this Mac</p>}
+              </span>
+            </span>
+            {shut ? null : (
+              <span className="row-end">
+                {desktop ? <button type="button" className="pill" onClick={() => onReveal(link)}>Show in Finder</button> : null}
+                {onChange ? <button type="button" className="pill" onClick={(event) => onChange(link, event.currentTarget)}>Change</button> : null}
+                {onRemove ? <button type="button" className="pill" onClick={(event) => onRemove(link, event.currentTarget)}>Remove</button> : null}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+export const proposalTitle = (proposal: RoomWakeProposal, agent: string, project: string): string =>
+  `${proposal.requestedBy || "A teammate"} asked ${agent} to change ${project}`;
+
+/** Changes teammates asked for, each waiting for the owner. */
+export function ProposalCards({ proposals, agentName, hidden, busy, onReview, onAccept, onDiscard }: {
+  proposals: readonly RoomWakeProposal[];
+  agentName: (agentKey: string) => string;
+  hidden: (proposal: RoomWakeProposal) => boolean;
+  busy: string | null;
+  onReview: (proposal: RoomWakeProposal, opener: HTMLElement) => void;
+  onAccept?: (proposal: RoomWakeProposal) => void;
+  onDiscard?: (proposal: RoomWakeProposal, opener: HTMLElement) => void;
+}) {
+  return (
+    <ul className="rows acct-waiting">
+      {proposals.map((proposal) => {
+        const agent = agentName(proposal.agentKey);
+        const working = busy === proposal.proposalId;
+        const shut = hidden(proposal);
+        return (
+          <li key={proposal.proposalId}>
+            <span className="row-face">
+              <AgentFace name={agent} />
+              <span className="row-say">
+                <h4>{proposalTitle(proposal, agent, shut ? "a Project you cannot open" : proposal.projectName)}</h4>
+                <p>{plural(proposal.files.length, "file")} changed, {ago(proposal.createdAt)}</p>
+              </span>
+            </span>
+            {shut ? null : (
+              <span className="row-end">
+                <button type="button" className="pill" onClick={(event) => onReview(proposal, event.currentTarget)}>Review</button>
+                {onAccept ? <button type="button" className="pill acct-go" disabled={working} onClick={() => onAccept(proposal)}>Accept</button> : null}
+                {onDiscard ? <button type="button" className="pill" disabled={working} onClick={(event) => onDiscard(proposal, event.currentTarget)}>Discard</button> : null}
+              </span>
+            )}
+          </li>
+        );
+      })}
+    </ul>
   );
 }

@@ -1,240 +1,273 @@
+import { useRef, useState } from "react";
 import { HOST, hostedNow, hostWell, hostWhy, type AccountMood, type Who } from "../data/enclavis";
 import type { SectionKey, World } from "../data/types";
-import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import { RoomWakeRows, type RoomWakeChange } from "./RoomWakeRows";
+import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1, EnclavisRoomWakeAgentV1 } from "../../../../packages/connect/src/contracts/types";
+import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeChange } from "./account-live";
+import { ChangesSheet, Confirm, FolderSheet } from "./AccountSheets";
+import { AgentRows, FolderRows, initials, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
 
-/* The Enclavis Account, which Connect does not need.
- *
- * This page exists to say that clearly and to keep saying it. Everything on
- * the canvas works with no account at all. Signing in adds models Enclavis
- * hosts, integrations Enclavis manages and somewhere other than this Mac to
- * run work. It unlocks nothing that was already working.
- *
- * What it adds joins the lists that already exist. There is no hosted models
- * page and no hosted connections page here, and there is nothing on this page
- * to grant a hosted resource with: that is the Agent access control on the
- * resource itself, the same one every local resource uses. */
+/* The Enclavis Account, which Connect does not need. Everything on the canvas
+ * works with no account at all. Signing in adds models Enclavis hosts,
+ * connections Enclavis manages, and lets your agents answer teammates in
+ * Enclavis rooms, working on Project folders you link on this Mac. */
 
-/** The two letters a missing picture falls back to. A provider that sent no
- *  avatar is not a state, so nothing here treats it as one. */
-const initials = (name: string): string =>
-  name.split(" ").map((w) => w[0] ?? "").join("").slice(0, 2).toUpperCase();
-
-/** What the last attempt did, where it did not end in an account. */
 const ENDED: Partial<Record<AccountMood, { say: string; why: string }>> = {
-  cancelled: {
-    say: "You cancelled on the Enclavis page",
-    why: "Nothing was signed in and nothing was written. Connect is exactly as you left it.",
-  },
-  expired: {
-    say: "That sign in expired",
-    why: "The page sat too long to be used. Nothing was signed in. Starting again makes a fresh one.",
-  },
-  "no-browser": {
-    say: "Connect could not open your browser",
-    why: "Connect never sees your password, so it will not ask for one here. Open the address below yourself instead.",
-  },
+  cancelled: { say: "You cancelled on the Enclavis page", why: "Nothing was signed in and nothing was written." },
+  expired: { say: "That sign in expired", why: "Nothing was signed in. Starting again makes a fresh one." },
+  "no-browser": { say: "Connect could not open your browser", why: "Connect never asks for your password here. Open the address below yourself instead." },
 };
-
 const WHERE = "https://enclavis.ai/connect/sign-in";
-const accountFactText = (fact: EnclavisAccountFactV1<string> | EnclavisAccountFactV1<readonly string[]>): string => {
-  if (fact.status === "available") return typeof fact.value === "string" ? fact.value : fact.value.join(", ") || "None";
-  return `Unavailable · ${fact.reason.replaceAll("_", " ")} (${fact.provenance.replaceAll("canonical_", "").replaceAll("_", " ")})`;
-};
+const QUIET = new Set([undefined, "ready", "idle"]);
+const CONNECTING = new Set<string | undefined>(["connecting", "handshaking", "replaying", "reconnecting", "refreshing_auth"]);
+const ADDS = [
+  { icon: "models", say: `Models ${HOST} hosts join your Models list.` },
+  { icon: "agents", say: "Your agents can answer teammates in Enclavis rooms." },
+  { icon: "connections", say: `Connections ${HOST} manages join your Connections list.` },
+] as const;
 
-export function Account({ mood, who, account, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake }: {
+const fact = (value?: EnclavisAccountFactV1<string>): string | undefined => value?.status === "available" && value.value ? value.value : undefined;
+const failed = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer, so nothing changed.";
+
+/** The account's state in one word, from the sign in and the line to Enclavis. */
+const stateOf = (mood: AccountMood, channel?: string): { word: string; tone: string } =>
+  mood === "reauth" ? { word: "Expired", tone: " warn" }
+    : mood === "hosted-down" ? { word: "Unreachable", tone: " warn" }
+      : QUIET.has(channel) ? { word: "Connected", tone: "" }
+        : CONNECTING.has(channel) ? { word: "Connecting", tone: " idle" } : { word: "Offline", tone: " warn" };
+
+type Open =
+  | { readonly kind: "folder"; readonly projectId?: string }
+  | { readonly kind: "remove"; readonly link: RoomWakeLink }
+  | { readonly kind: "review"; readonly proposalId: string }
+  | { readonly kind: "discard"; readonly proposalId: string; readonly fromReview: boolean };
+type Said = { readonly where: "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean };
+
+export function Account({ mood, who, account: given, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake }: {
   mood: AccountMood;
   who: Who | null;
   account?: EnclavisAccountSnapshotV1;
   note?: string | null;
   world: World;
-  /** Hand off to the system browser, or hand off again. */
   onSignIn: () => void;
   onCancel: () => void;
-  /** Read what signing out costs, before anything is signed out. */
   onSignOut: () => void;
   onThing: (key: SectionKey, name: string) => void;
-  /** Change room wake on this Mac: an agent's switches, a Project folder link or a waiting proposal. */
+  /** Present when the daemon is behind the page, so this screen can read and change the account itself. */
   onRoomWake?: (change: RoomWakeChange) => void;
 }) {
+  const { account, lost, change } = useLiveAccount(given, onRoomWake !== undefined);
+  const [open, setOpen] = useState<Open | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [said, setSaid] = useState<Said | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [listing, setListing] = useState(false);
+  const opener = useRef<HTMLElement | null>(null);
+  const top = useRef<HTMLHeadingElement>(null);
+  const desktop = onDesktop();
+
   const inn = mood === "in" || mood === "reauth" || mood === "hosted-down";
   const waiting = mood === "pending" || mood === "no-browser";
   const ended = ENDED[mood];
   const well = hostWell(mood);
   const held = hostedNow(world);
   const impact = account?.hostedImpact;
-  const hostedModels = impact?.models ?? held.models.map((model) => ({ connectionId: "scenario", label: model.name, enabled: true, generation: 0 }));
-  const hostedToolSources = impact?.toolSources ?? [];
-  const hostedConnections = impact?.connections ?? held.links.map((link) => ({ connectionId: "scenario", label: link.name }));
-  const hostedConnectionCount = impact?.connectionIds.length ?? held.links.length;
+  const models = impact?.models.length ?? held.models.length;
+  const connections = impact?.connectionIds.length ?? held.links.length;
+  const tools = impact?.toolSources ?? [];
+  const name = who?.name ?? fact(account?.profile?.displayName) ?? account?.displayName ?? "Your Enclavis account";
+  const mail = who?.mail ?? fact(account?.profile?.email);
+  const state = stateOf(mood, account?.channel?.state);
+  const roomWake = account?.roomWake;
+  const ready = QUIET.has(account?.channel?.state);
+  const known = new Set(roomWake?.projects.map((project) => project.projectId));
+  const hiddenId = (projectId: string, title: string) => !title || (account?.channel?.state === "ready" && !known.has(projectId));
+  const agentName = (agentKey: string) => roomWake?.agents.find((agent) => agent.agentKey === agentKey)?.displayName ?? "your agent";
+  const proposal = open?.kind === "review" || open?.kind === "discard" ? roomWake?.proposals.find((item) => item.proposalId === open.proposalId) : undefined;
+  const live = onRoomWake !== undefined;
+
+  const show = (next: Open, from?: HTMLElement | null) => { if (from) opener.current = from; setRefused(null); setOpen(next); };
+  const shut = () => {
+    setOpen(null);
+    requestAnimationFrame(() => { const back = opener.current; (back?.isConnected ? back : top.current)?.focus(); });
+  };
+  const run = async (key: string, input: RoomWakeChange): Promise<EnclavisAccountSnapshotV1 | string> => {
+    setBusy(key);
+    try { return await change(input); } catch (error) { return failed(error); } finally { setBusy(null); }
+  };
+
+  const toggle = async (agent: EnclavisRoomWakeAgentV1, field: "enabled" | "allowProposals") => {
+    setSaid(null);
+    const result = await run(`${agent.agentKey}:${field}`, { agentKey: agent.agentKey, [field]: !agent[field] });
+    if (typeof result === "string") setSaid({ where: "agents", text: result, warn: true });
+  };
+  const openFolders = async (from: HTMLElement, projectId?: string) => {
+    show({ kind: "folder", ...(projectId ? { projectId } : {}) }, from);
+    setListing(true);
+    await change({ projects: "refresh" }).catch(() => undefined);
+    setListing(false);
+  };
+  const link = async (project: { projectId: string; name: string }, folder: string): Promise<string | undefined> => {
+    const result = await run("link", { projectId: project.projectId, folder });
+    if (typeof result === "string") return result;
+    const linked = result.roomWake?.links.find((item) => item.projectId === project.projectId)?.folder ?? folder;
+    setSaid({ where: "folders", text: `Linked ${project.name} to ${lastPart(linked)} on this Mac.` });
+    shut();
+    return undefined;
+  };
+  const remove = async (item: RoomWakeLink) => {
+    shut();
+    const result = await run(`remove:${item.projectId}`, { projectId: item.projectId, folder: null });
+    setSaid(typeof result === "string" ? { where: "folders", text: result, warn: true } : { where: "folders", text: `Removed the folder for ${item.name}. The folder itself was not touched.` });
+  };
+  const reveal = (item: RoomWakeLink) => void revealFolder(item.projectId).catch((error: unknown) => setSaid({ where: "folders", text: failed(error), warn: true }));
+  const decide = async (item: RoomWakeProposal, accept: boolean) => {
+    setSaid(null); setRefused(null);
+    const result = await run(item.proposalId, { proposalId: item.proposalId, decision: accept ? "accept" : "discard" });
+    if (typeof result === "string") {
+      if (open?.kind === "review") setRefused(result); else { shut(); setSaid({ where: "waiting", text: result, warn: true }); }
+      return;
+    }
+    if (open !== null) shut();
+    setSaid(accept
+      ? { where: "waiting", text: `Added branch ${item.branch} to ${item.projectName}. Nothing was merged.` }
+      : { where: "waiting", text: `Discarded the change ${item.requestedBy || "a teammate"} proposed to ${item.projectName}.` });
+  };
+
+  const noteAt = (where: Said["where"]) => said?.where === where
+    ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS["fresh"]}<span>{said.text}</span></p>
+    : null;
 
   return (
-    <div className="panel" key="account">
+    <div className="panel acct" key="account">
       <div className="body-top">
-        <h3>{inn ? "Enclavis Account" : "Sign in to Enclavis"}</h3>
-        {mood === "reauth"
-          ? <button className="add" onClick={onSignIn}>Sign in again</button>
-          : inn
-            ? <button className="add quiet" onClick={onSignOut}>Sign out</button>
-            : waiting
-              ? <button className="add quiet" onClick={onCancel}>Cancel</button>
-              : <button className="add" onClick={onSignIn}>Sign in</button>}
+        <h3 ref={top} tabIndex={-1}>{inn ? "Enclavis Account" : waiting ? "Signing in to Enclavis" : "Sign in to Enclavis"}</h3>
+        {mood === "reauth" ? <button className="add" onClick={onSignIn}>Sign in again</button>
+          : inn ? <button className="add quiet" onClick={onSignOut}>Sign out</button>
+            : waiting ? <button className="add quiet" onClick={onCancel}>Cancel</button> : null}
       </div>
 
-      {/* Who you are, once the account is connected. Every line came back from
-          the sign in. Nothing here was typed, which is why the page may show
-          it at all. */}
       {inn ? (
         <div className="acct-who">
-          {who ? <><span className="acct-face" aria-hidden>{initials(who.name)}</span><span className="acct-named"><strong>{who.name}</strong><span>{who.mail}</span></span></> : account?.displayName ? <span className="acct-named"><strong>{account.displayName}</strong><span>Enclavis account</span></span> : null}
-          <span className={`state${well ? "" : " warn"}`}>{well ? "Account connected" : "Needs signing in again"}</span>
+          <span className="acct-face" aria-hidden>{initials(name)}</span>
+          <span className="acct-named"><strong>{name}</strong>{mail ? <span>{mail}</span> : null}</span>
+          <span className={`state${state.tone}`}>{state.word}</span>
         </div>
       ) : (
-        <p className="thing-line under">
-          <span className="state idle">{waiting ? "Waiting for your browser" : "Not signed in"}</span>
-          <span className="thing-meta">Connect works without this. Nothing on this Mac needs it.</span>
-        </p>
+        <div className="acct-who">
+          <span className="acct-named"><span>Connect works fully without an account. Your models, agents and files stay on this Mac.</span></span>
+          <span className={`state${waiting ? " idle" : " off"}`}>{waiting ? "Waiting" : "Signed out"}</span>
+        </div>
       )}
 
       {note ? <p className="acct-note warn">{ICONS["fresh"]}<span>{note}</span></p> : null}
-
-      {/* What happened last time, where it was not an account. It stands above
-          everything else because it is the only new fact on the page. */}
-      {ended ? (
-        <p className="acct-note">
-          {ICONS["fresh"]}
-          <span><strong>{ended.say}.</strong> {ended.why}</span>
-        </p>
-      ) : null}
-
-      {/* The hosted side is not answering. Said here as well as on Home,
-          because this is the page somebody comes to when they want to know
-          what their account is doing. */}
-      {inn && !well ? (
-        <p className="acct-note warn">
-          {ICONS["fresh"]}
-          <span>
-            <strong>{hostWhy(mood)}</strong>{" "}
-            Your local models, Connections, Skills and Packages are unaffected, and Connect is
-            not running hosted work anywhere else.
-          </span>
-        </p>
-      ) : null}
+      {ended ? <p className="acct-note">{ICONS["fresh"]}<span><strong>{ended.say}.</strong> {ended.why}</span></p> : null}
+      {inn && !well ? <p className="acct-note warn">{ICONS["fresh"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span></p> : null}
+      {inn && lost ? <p className="acct-note warn" role="alert">{ICONS["fresh"]}<span>Connect is not answering. What you see may be out of date.</span></p> : null}
 
       <div className="scroll">
         {waiting ? (
           <>
             <p className="acct-say">
               {mood === "no-browser"
-                ? `Connect has nothing to hand off to. Open the address below in any browser, sign in there, and Connect picks it up. This window keeps working meanwhile, and everything local keeps running.`
-                : `Your browser is open on the ${HOST} sign in page. Connect is waiting for it to come back. This window keeps working while it waits, and everything local keeps running.`}
+                ? "Open the address below in any browser and sign in there. Connect picks it up from there, and everything on this Mac keeps working."
+                : `Your browser is open on the ${HOST} sign in page. Connect picks it up when you finish there, and everything on this Mac keeps working.`}
             </p>
             <dl className="fields flat">
               <div>
                 <dt>The address</dt>
                 <dd className="num">{WHERE}</dd>
-                <button className="field-act" onClick={onSignIn}>
-                  {mood === "no-browser" ? "Try the browser again" : "Open browser again"}
-                </button>
-              </div>
-              <div>
-                <dt>What Connect sees</dt>
-                <dd>Never your password. Enclavis hands back a pass, and Connect keeps that on this Mac</dd>
-                <span></span>
+                <button className="field-act" onClick={onSignIn}>{mood === "no-browser" ? "Try the browser again" : "Open browser again"}</button>
               </div>
             </dl>
           </>
         ) : inn ? (
           <>
-            <p className="acct-say">
-              Hosted resources stand beside your own, in the lists you already have. Nothing
-              local moved, nothing local changed hands, and nothing local became an {HOST}{" "}
-              resource.
-            </p>
+            {roomWake && (roomWake.proposals.length > 0 || said?.where === "waiting") ? <>
+              <h4 className="a-head">Waiting for you</h4>
+              {noteAt("waiting")}
+              <ProposalCards
+                proposals={roomWake.proposals} agentName={agentName} busy={busy}
+                hidden={(item) => hiddenId(item.projectId, item.projectName)}
+                onReview={(item, from) => show({ kind: "review", proposalId: item.proposalId }, from)}
+                onAccept={live ? (item) => void decide(item, true) : undefined}
+                onDiscard={live ? (item, from) => show({ kind: "discard", proposalId: item.proposalId, fromReview: false }, from) : undefined}
+              />
+            </> : null}
+
+            <h4 className="a-head">Your agents in Enclavis rooms</h4>
+            {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach this Mac right now. Your agents answer again once Connect reconnects.</span></p> : null}
+            {noteAt("agents")}
+            {roomWake === undefined ? (
+              <p className="acct-say" role="status">{live ? "Loading your agents." : "Your agents appear here once Connect is running."}</p>
+            ) : roomWake.agents.length === 0 ? (
+              <p className="acct-say">No agent on this Mac can answer in rooms yet. Agents you add to Connect appear here.</p>
+            ) : (
+              <AgentRows agents={roomWake.agents} busy={busy} onToggle={live ? (agent, field) => void toggle(agent, field) : undefined} />
+            )}
+
+            {roomWake ? <>
+              <h4 className="a-head">Project folders</h4>
+              <p className="acct-say">Your own requests leave a new branch in the folder. Teammates work on a separate copy. Nothing is merged or pushed. The agent runs as you on this Mac.</p>
+              {noteAt("folders")}
+              {roomWake.links.length === 0
+                ? <p className="acct-say">No Project folders yet. Link one so your agents can work on it when someone asks.</p>
+                : <FolderRows
+                    links={roomWake.links} desktop={desktop} hidden={(item) => hiddenId(item.projectId, item.name)} onReveal={reveal}
+                    onChange={live ? (item, from) => void openFolders(from, item.projectId) : undefined}
+                    onRemove={live ? (item, from) => show({ kind: "remove", link: item }, from) : undefined}
+                  />}
+              {live ? <button type="button" className="add acct-more" onClick={(event) => void openFolders(event.currentTarget)}>Add a Project folder</button> : null}
+            </> : null}
+
+            <h4 className="a-head">What Enclavis can use from this Mac</h4>
             <dl className="fields flat">
-              {account?.profile ? <>
-                <div><dt>Profile name</dt><dd>{accountFactText(account.profile.displayName)}</dd><span></span></div>
-                <div><dt>Profile email</dt><dd>{accountFactText(account.profile.email)}</dd><span></span></div>
-                <div><dt>Profile avatar</dt><dd>{accountFactText(account.profile.avatarUrl)}</dd><span></span></div>
-                <div><dt>Workspaces</dt><dd>{accountFactText(account.profile.workspaceIds)}</dd><span></span></div>
-              </> : null}
-              <div>
-                <dt>Hosted models</dt>
-                <dd>
-                  {hostedModels.length === 1
-                    ? `1 in your Models list, labelled ${HOST}`
-                    : `${hostedModels.length} in your Models list, each labelled ${HOST}`}
-                  {hostedModels.length > 0 ? ` · ${hostedModels.map((model) => model.label).join(", ")}` : ""}
-                </dd>
-                <button className="field-act" onClick={() => onThing("models", HOST)}>Open the place</button>
-              </div>
-              <div>
-                <dt>Hosted connections</dt>
-                <dd>
-                  {hostedConnectionCount === 1
-                    ? `1 in your Connections list, labelled ${HOST}`
-                    : `${hostedConnectionCount} in your Connections list, each labelled ${HOST}`}
-                  {hostedConnections.length > 0 ? ` · ${hostedConnections.map((connection) => connection.label).join(", ")}` : ""}
-                </dd>
-                {held.links[0]
-                  ? <button className="field-act" onClick={() => onThing("connections", held.links[0]!.name)}>Open it</button>
-                  : <span></span>}
-              </div>
-              <div>
-                <dt>Hosted tools</dt>
-                <dd>{hostedToolSources.length === 0 ? "None currently projected" : hostedToolSources.map((source) => source.label).join(", ")}</dd>
-                <span></span>
-              </div>
-              <div>
-                <dt>Where hosted work runs</dt>
-                <dd>On {HOST} hosts. Only what an agent sends to a hosted resource leaves this Mac</dd>
-                <span></span>
-              </div>
-              <div>
-                <dt>What stays here</dt>
-                <dd>Your keys, your files, your local models and every credential you added yourself</dd>
-                <span></span>
-              </div>
-              <div>
-                <dt>Who may use a hosted resource</dt>
-                <dd>Whatever its own Agent access says, the same control every local resource uses</dd>
-                <span></span>
-              </div>
-              {account?.roomWake ? <RoomWakeRows roomWake={account.roomWake} onChange={onRoomWake} /> : null}
+              {models > 0 ? <div><dt>Models</dt><dd>{plural(models, `${HOST} model`)} in your Models list</dd><button className="field-act" onClick={() => onThing("models", "")}>Open Models</button></div> : null}
+              {connections > 0 ? <div><dt>Connections</dt><dd>{plural(connections, `${HOST} connection`)} in your Connections list</dd><button className="field-act" onClick={() => onThing("connections", "")}>Open Connections</button></div> : null}
+              {tools.length > 0 ? <div><dt>Tools</dt><dd>{tools.map((source) => source.label).join(", ")}</dd><span></span></div> : null}
+              <div><dt>What stays on this Mac</dt><dd>Your keys, your files, your local models and every credential you added yourself.</dd><span></span></div>
             </dl>
           </>
         ) : (
           <>
-            <p className="acct-say">
-              Connect works fully without an account. Your local models, agents, Skills,
-              Connections and Packages are on this Mac and stay there.
-            </p>
-            <dl className="fields flat">
-              <div>
-                <dt>What signing in adds</dt>
-                <dd>Models {HOST} hosts, integrations {HOST} manages, and somewhere other than this Mac to run work</dd>
-                <span></span>
-              </div>
-              <div>
-                <dt>What it does not add</dt>
-                <dd>Nothing local changes. Everything working now goes on working, signed in or out</dd>
-                <span></span>
-              </div>
-              <div>
-                <dt>What leaves this Mac</dt>
-                <dd>Only work you deliberately send to a hosted resource. Nothing is uploaded because you signed in</dd>
-                <span></span>
-              </div>
-              <div>
-                <dt>Your credentials and files</dt>
-                <dd>Stay here. Signing in reads none of them and sends none of them anywhere</dd>
-                <span></span>
-              </div>
-            </dl>
+            <ul className="acct-adds">
+              {ADDS.map((item) => <li key={item.icon}>{ICONS[item.icon]}<span>{item.say}</span></li>)}
+            </ul>
+            <button type="button" className="cta" onClick={onSignIn}>Sign in</button>
           </>
         )}
       </div>
+
+      {open?.kind === "folder" && roomWake ? (
+        <FolderSheet
+          projects={roomWake.projects} links={roomWake.links} loading={listing} desktop={desktop}
+          start={open.projectId ? [...roomWake.projects, ...roomWake.links].find((item) => item.projectId === open.projectId) : undefined}
+          onPick={chooseFolder} onLink={link} onClose={shut}
+        />
+      ) : null}
+      {open?.kind === "remove" ? (
+        <Confirm
+          title={`Remove the folder for ${open.link.name}?`}
+          say={`Your agents stop working on ${open.link.name} from this Mac. The folder and its branches stay as they are.`}
+          act="Remove" onConfirm={() => void remove(open.link)} onClose={shut}
+        />
+      ) : null}
+      {open?.kind === "review" && proposal ? (
+        <ChangesSheet
+          proposal={proposal} agent={agentName(proposal.agentKey)} project={proposal.projectName} busy={busy === proposal.proposalId} refused={refused}
+          onAccept={live ? () => void decide(proposal, true) : undefined}
+          onDiscard={live ? () => setOpen({ kind: "discard", proposalId: proposal.proposalId, fromReview: true }) : undefined}
+          onClose={shut}
+        />
+      ) : null}
+      {open?.kind === "discard" && proposal ? (
+        <Confirm
+          title="Discard this change?"
+          say={`The change ${proposal.requestedBy || "a teammate"} proposed to ${proposal.projectName} is deleted from this Mac. Your folder is not touched.`}
+          act="Discard" onConfirm={() => void decide(proposal, false)}
+          onClose={open.fromReview ? () => setOpen({ kind: "review", proposalId: proposal.proposalId }) : shut}
+        />
+      ) : null}
     </div>
   );
 }

@@ -209,6 +209,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       }) };
     },
     change: async (change) => {
+      if ("projects" in change) { await listProjects().catch(() => undefined); return undefined; }
       if ("agentKey" in change) {
         if (!agents.some((agent) => agent.agentKey === change.agentKey)) return "That agent is not on this Mac.";
         if ("enabled" in change) state.enabled = { ...state.enabled, [change.agentKey]: change.enabled };

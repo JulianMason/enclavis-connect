@@ -17,6 +17,7 @@
 .acct-named strong { font-size: 14px; font-weight: 500; }
 .acct-named > span { font-size: 12px; color: var(--ink3); }
 .acct-who .state { margin-left: auto; }
+.panel.acct > .body-top, .panel.acct > .acct-who, .panel.acct > .acct-note { margin-right: 4px; }
 
 /* What happened last time, or what is happening now. One line, with the same
    small mark the update notice wears, because both are news rather than
@@ -44,21 +45,51 @@
   vertical-align: 1px;
 }
 
-/* Room wake: two quiet actions share a row's action column, a folder link
-   borrows the flow field's input, and a proposal's diff opens under its line. */
-.acct-acts { display: flex; gap: 14px; }
-.acct-link { display: flex; gap: 10px; flex-wrap: wrap; }
-.acct-link select, .acct-link input {
-  height: 34px; padding: 0 12px; border-radius: 9px;
-  border: 1px solid var(--line); background: var(--chip); color: var(--ink);
-  font: inherit; font-size: 12.5px;
+/* Room wake. An agent row carries its two switches under its name, indented
+   to the name's edge so the marks keep one column down the list. */
+.acct-agents li { display: block; }
+.acct-agent-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.acct-switch {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 0 0 38px; font-size: 12.5px; color: var(--ink2);
 }
-.acct-link input { flex: 1 1 260px; min-width: 0; }
-.acct-link select:focus, .acct-link input:focus { outline: none; border-color: var(--accent); }
-.acct-diff { margin-top: 8px; }
-.acct-diff summary { font-size: 11.5px; color: var(--ink3); cursor: pointer; }
+.acct-switch-say { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acct-switch-say small { font-size: 11.5px; color: var(--ink3); }
+.acct-folders .row-end, .acct-waiting .row-end { gap: 8px; }
+.pill.acct-go { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.pill.acct-go:hover { color: var(--bg); border-color: var(--ink); opacity: 0.86; }
+.add.acct-more { margin-top: 12px; }
+
+/* Signed out: what an account adds, three lines and one button. */
+.acct-adds { list-style: none; margin: 0 0 24px; padding: 0; display: flex; flex-direction: column; gap: 14px; }
+.acct-adds li { display: flex; align-items: center; gap: 12px; font-size: 13.5px; color: var(--ink2); }
+.acct-adds .icon { flex: none; width: 17px; height: 17px; color: var(--ink3); }
+
+/* The sheets. A question is narrow; a change is as wide as the sheet allows. */
+.sheet:has(.acct-confirm) { width: min(440px, 100%); }
+.acct-sheet .scroll { flex: 0 1 auto; }
+.acct-sheet form .cta { margin-top: 0; }
+.acct-mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; letter-spacing: 0; }
+.acct-files li { padding: 0; }
+.acct-file {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  width: 100%; padding: 9px 0; text-align: left; cursor: pointer;
+}
+.acct-file:hover .acct-mono { color: var(--accent); }
+.acct-file:disabled { cursor: default; }
+.acct-diff { margin-top: 22px; }
+.acct-diff h4 { margin: 0 0 8px; font-weight: 500; color: var(--ink2); }
 .acct-diff pre {
-  margin: 8px 0 0; padding: 10px 12px; max-height: 320px; overflow: auto;
-  border: 1px solid var(--line); border-radius: 9px;
-  font-size: 11.5px; line-height: 1.5; white-space: pre;
+  margin: 0; padding: 6px 0; overflow-x: auto;
+  border: 1px solid var(--line); border-radius: 10px;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; line-height: 1.6;
 }
+.acct-line { display: block; width: max-content; min-width: 100%; padding-right: 14px; }
+.acct-sign { display: inline-block; width: 28px; text-align: center; color: var(--ink3); user-select: none; }
+.acct-line.is-add { background: color-mix(in srgb, var(--accent) 13%, transparent); }
+.acct-line.is-add .acct-sign { color: var(--accent); }
+.acct-line.is-del { background: color-mix(in srgb, var(--bad) 13%, transparent); }
+.acct-line.is-del .acct-sign { color: var(--bad); }
+.acct-line.is-hunk { padding: 6px 14px 2px 28px; color: var(--ink3); }
+.acct-line.is-hunk:first-child { padding-top: 0; }
+.acct-foot { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
