@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { HOST, hostedNow, hostWell, hostWhy, type AccountMood, type Who } from "../data/enclavis";
 import type { SectionKey, World } from "../data/types";
 import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1, EnclavisRoomWakeAgentV1 } from "../../../../packages/connect/src/contracts/types";
-import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeChange } from "./account-live";
+import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeChange, type RoomWakeCommit } from "./account-live";
 import { ChangesSheet, Confirm, FolderSheet } from "./AccountSheets";
 import { AgentRows, FolderRows, initials, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
@@ -54,9 +54,9 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   onSignOut: () => void;
   onThing: (key: SectionKey, name: string) => void;
   /** Present when the daemon is behind the page, so this screen can read and change the account itself. */
-  onRoomWake?: (change: RoomWakeChange) => void;
+  onRoomWake?: RoomWakeCommit;
 }) {
-  const { account, lost, change } = useLiveAccount(given, onRoomWake !== undefined);
+  const { account, lost, change } = useLiveAccount(given, onRoomWake);
   const [open, setOpen] = useState<Open | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);

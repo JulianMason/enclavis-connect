@@ -3,7 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
 import { Ceremony, ControlTransportFailure, createControlTransport, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
-import type { ControlStatusV1, UsageRangeV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ControlStatusV1, EnclavisAccountSnapshotV1, UsageRangeV1 } from "../../../../packages/connect/src/contracts/types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
 import { useBox } from "./box";
 import { Connect } from "./Connect";
@@ -93,11 +93,11 @@ export function App() {
       setAccountNote(error instanceof ControlTransportFailure && error.code === "enclavis_signing_out" ? "Enclavis is still signing out. Sign in again once it finishes." : `Enclavis ${actionId === "enclavis.sign_in" ? "sign in could not start" : "sign out did not finish"}. ${error instanceof Error ? error.message : ""}`.trim());
     } finally { await refresh(); }
   }, [refresh, status, transport]);
+  /* The Account screen shows its own refusals, so this only commits and then refreshes, which
+     keeps the bell and Needs attention in step with what was just decided. */
   const roomWakeAction = useCallback(async (change: Readonly<Record<string, string | boolean | null>>) => {
-    setAccountNote(null);
-    try { await transport.action({ schema: "connect.control.v1", actionId: "enclavis.room_wake", operation: "commit", input: { ...change } }); }
-    catch (error) { setAccountNote(`Room wake did not change. ${error instanceof Error ? error.message : ""}`.trim()); }
-    finally { await refresh(); }
+    try { return await transport.action<EnclavisAccountSnapshotV1>({ schema: "connect.control.v1", actionId: "enclavis.room_wake", operation: "commit", input: { ...change } }); }
+    finally { void refresh(); }
   }, [refresh, transport]);
   const usageRange = useCallback(async (from: string, to: string) => transport.action<UsageRangeV1>({ schema: "connect.control.v1", actionId: "invocations.usage", operation: "query", input: { from, to } }), [transport]);
   const exportDiagnostics = useCallback(() => {
@@ -279,7 +279,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : (change) => void roomWakeAction(change)} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} /> : null}
         {starting ? (
           <p className="lifting">

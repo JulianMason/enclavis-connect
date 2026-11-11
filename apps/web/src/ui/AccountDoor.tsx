@@ -3,6 +3,7 @@ import { signOutFlow } from "../flows/enclavis";
 import type { Flow } from "../flows/types";
 import type { SectionKey, World } from "../data/types";
 import { Account } from "./Account";
+import type { RoomWakeCommit } from "./account-live";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 
 /* The account page, wired to the window.
@@ -22,7 +23,7 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
   note?: string | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
-  onRoomWakeAction?: (change: Readonly<Record<string, string | boolean | null>>) => void;
+  onRoomWakeAction?: RoomWakeCommit;
 }) {
   return (
     <Account
