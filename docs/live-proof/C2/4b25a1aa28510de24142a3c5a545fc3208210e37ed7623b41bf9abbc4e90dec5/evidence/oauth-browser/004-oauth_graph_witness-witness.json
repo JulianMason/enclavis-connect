@@ -1,9 +1,0 @@
-{
-  "schema": "C2RawWitnessV1",
-  "leg": "oauth_graph_witness",
-  "run_id": "c2-live-r39",
-  "source": "upstream",
-  "observed_at": "2026-09-13T23:32:27.746Z",
-  "transcript_path": "raw/oauth-browser/004-oauth_graph_witness.json",
-  "transcript_sha256": "1dd6b37e49a0ad1e557e5bdcd9ee372eec00aad38264238b90c7de1ffdbca71f"
-}

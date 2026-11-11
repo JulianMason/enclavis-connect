@@ -1,9 +1,0 @@
-{
-  "schema": "C2RawWitnessV1",
-  "leg": "artifact_lifecycle",
-  "run_id": "c2-live-r39",
-  "source": "agent",
-  "observed_at": "2026-09-14T01:42:24.720Z",
-  "transcript_path": "raw/artifact-lifecycle-recovery-1/004-artifact_lifecycle.json",
-  "transcript_sha256": "c3eda5fa0a463013036b2da5b5e08f622919ae10c7393e68eb53a5179235e102"
-}

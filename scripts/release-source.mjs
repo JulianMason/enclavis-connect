@@ -13,7 +13,7 @@ const untrackedWorktreeStatus = (cwd) => execFileSync(
   { cwd, encoding: "utf8" },
 ).split("\0").filter((entry) => entry.startsWith("?? ")).map((entry) => entry.slice(3));
 
-const allowedUntrackedRoots = ["artifacts", "apps/desktop/dist", "apps/desktop/src-tauri/target", "packages/connect/dist", ".cache", "docs/live-proof"];
+const allowedUntrackedRoots = ["artifacts", "apps/desktop/dist", "apps/desktop/src-tauri/target", "packages/connect/dist", ".cache"];
 const isAllowedUntrackedPath = (cwd, path) => allowedUntrackedRoots.some((root) => {
   const relativePath = relative(resolve(cwd), resolve(cwd, path)).split("\\").join("/");
   return relativePath === root || relativePath.startsWith(`${root}/`);

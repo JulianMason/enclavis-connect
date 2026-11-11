@@ -1,8 +1,0 @@
-{
-  "browser_preserve": true,
-  "browser_remove": true,
-  "tauri_preserve": true,
-  "tauri_remove": true,
-  "state_preserved_then_removed": true,
-  "public_ui_actions_completed": true
-}

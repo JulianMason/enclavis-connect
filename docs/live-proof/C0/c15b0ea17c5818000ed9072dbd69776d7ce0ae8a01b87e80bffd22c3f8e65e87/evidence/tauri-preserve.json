@@ -1,6 +1,0 @@
-{
-  "rendered_text": "ENCLAVIS CONNECT\n\nOne local connection point.\nConnect models and tools once, then make them available to the agents you choose.\n\nconnectd is unavailable\nWaiting for the one local owner\n01\nConnections\nUnavailable while connectd is stopped\n\n02\nCatalogue\nUnavailable while connectd is stopped\n\n03\nAgents\nUnavailable while connectd is stopped\n\nStop connectd\nRemove connectd, keep data\nRemove connectd and its data\nDeveloper Preview. One local connectd owns this product projection; no fixture connections or agent configuration are shown.",
-  "indicator_state": "unavailable",
-  "indicator_color": "rgb(224, 122, 122)",
-  "screenshot_path": "evidence/tauri-preserve.png"
-}

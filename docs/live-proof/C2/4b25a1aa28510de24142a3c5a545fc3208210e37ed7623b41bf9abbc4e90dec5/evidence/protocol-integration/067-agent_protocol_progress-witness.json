@@ -1,9 +1,0 @@
-{
-  "schema": "C2RawWitnessV1",
-  "leg": "agent_protocol_progress",
-  "run_id": "c2-live-r39",
-  "source": "system",
-  "observed_at": "2026-09-13T23:31:26.143Z",
-  "transcript_path": "raw/protocol-integration/067-agent_protocol_progress.json",
-  "transcript_sha256": "80cced3f883c0690652278152e8890241b135c2602707346fba23847c3776714"
-}

@@ -1,9 +1,0 @@
-{
-  "schema": "C2RawWitnessV1",
-  "leg": "pi_opencode",
-  "run_id": "c2-live-r39",
-  "source": "desktop",
-  "observed_at": "2026-09-13T23:29:59.835Z",
-  "transcript_path": "raw/protocol-integration/010-pi_opencode.json",
-  "transcript_sha256": "3294a543b53efca13416c13bc6103e0172b419c3be9951a7e9339bc74bf35619"
-}

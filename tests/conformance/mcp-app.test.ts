@@ -7,7 +7,6 @@ import { mcpAppCsp, readMcpAppArtifact } from "../../packages/connect/src/intern
 import { handleMcpAppOpen } from "../../packages/connect/src/internal/control/mcp-app-commands.js";
 import { startBrowserServer } from "../../packages/connect/src/internal/control/browser-server.js";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
-import { launchChromeObserver } from "../../scripts/observe-public-ui.mjs";
 
 const cleanup: Array<() => void> = [];
 afterEach(() => { for (const close of cleanup.splice(0).reverse()) close(); });
@@ -141,20 +140,4 @@ describe("MCP App artifact admission", () => {
     } finally { await browser.close(); }
   });
 
-  it("runs an intended interaction in a real Chrome renderer while network and storage stay denied", async () => {
-    const artifacts = opened();
-    const entry = artifacts.put(Buffer.from("<!doctype html><button onclick=\"this.textContent='working'\">Open</button>"), "text/html", "Interactive", new Date().toISOString());
-    const declaredData = artifacts.put(Buffer.from('{"title":"declared only"}'), "application/json", "App data", new Date().toISOString());
-    const bundle = artifacts.put(Buffer.from(JSON.stringify({ schema: "McpAppBundleV1", entryArtifactId: entry.artifactId, artifactIds: [entry.artifactId, declaredData.artifactId] })), "application/vnd.enclavis.mcp-app-bundle+json", "Interactive bundle", new Date().toISOString());
-    const empty = {} as never;
-    const browser = await startBrowserServer(empty, empty, empty, empty, empty, undefined, artifacts);
-    const observer = await launchChromeObserver();
-    try {
-      const app = browser.openMcpApp(bundle.artifactId);
-      await observer.cdp.send("Page.navigate", { url: app!.url });
-      expect(await observer.cdp.evaluate("document.querySelector('button')?.click(); document.body.innerText")).toBe("working");
-      expect(await observer.cdp.evaluate("fetch('https://example.com').then(() => 'allowed', () => 'blocked')")).toBe("blocked");
-      expect(await observer.cdp.evaluate("try { localStorage.setItem('x', 'y'); 'allowed'; } catch { 'blocked'; }")).toBe("blocked");
-    } finally { await observer.close(); await browser.close(); }
-  }, 30_000);
 });

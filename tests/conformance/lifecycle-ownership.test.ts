@@ -9,8 +9,6 @@ import { invokeMacosBrowserOpen, registrationDirectoryForHome, waitForBrowserTic
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.ts";
 import { latestSchemaVersion } from "../../packages/connect/src/internal/persistence/migrations.js";
 import { isConnectOwnedDataPath } from "../../packages/connect/src/internal/lifecycle/data-directory.js";
-import { evidenceToolPaths } from "../../scripts/idle-resource-measure.mjs";
-import { readonlySqliteArguments } from "../../scripts/c0-live.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 let daemon: string;
@@ -268,7 +266,7 @@ describe("lifecycle data-directory ownership", () => {
       const writer = new DatabaseSync(database);
       // The migration chain already owns this table, so the probe writes a real
       // row. That is what preserve has to carry through untouched.
-      writer.exec("INSERT INTO model_connections VALUES ('probe', 'local', 'ollama', 'http://127.0.0.1:11434/v1', 'closed-last-writer', 1, 1, 'connected', 'none', NULL, NULL, 'probe-plan', '0000000000000000000000000000000000000000000000000000000000000000', '2026-08-19T09:00:00.000Z', '2026-08-19T09:00:00.000Z', 1);");
+      writer.exec("INSERT INTO model_connections (connection_id, authority_id, provider, endpoint, label, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, plan_id, plan_digest, created_at, updated_at, revision) VALUES ('probe', 'local', 'ollama', 'http://127.0.0.1:11434/v1', 'closed-last-writer', 1, 1, 'connected', 'none', NULL, NULL, 'probe-plan', '0000000000000000000000000000000000000000000000000000000000000000', '2026-08-19T09:00:00.000Z', '2026-08-19T09:00:00.000Z', 1);");
       writer.close();
       owner.close();
       const before = readFileSync(database);
@@ -284,7 +282,10 @@ describe("lifecycle data-directory ownership", () => {
       expect(after[19]).toBe(1);
       expect(existsSync(`${database}-wal`)).toBe(false);
       expect(existsSync(`${database}-shm`)).toBe(false);
-      const readOnly = () => execFileSync(evidenceToolPaths.sqlite3, readonlySqliteArguments(database, "PRAGMA application_id; PRAGMA user_version; PRAGMA integrity_check; SELECT label FROM model_connections;"), { encoding: "utf8" }).trim().split(/\s+/);
+      const readOnly = () => {
+        const reader = new DatabaseSync(database, { readOnly: true });
+        try { return ["application_id", "user_version", "integrity_check"].map((pragma) => String(Object.values(reader.prepare(`PRAGMA ${pragma}`).get() ?? {})[0])).concat(reader.prepare("SELECT label FROM model_connections").all().map((row) => String(row.label))); } finally { reader.close(); }
+      };
       expect(readOnly()).toEqual([String(0x45434f4e), String(latestSchemaVersion), "ok", "closed-last-writer"]);
       const first = { hash: createHash("sha256").update(readFileSync(database)).digest("hex"), mtimeMs: lstatSync(database).mtimeMs };
       expect(readOnly()).toEqual([String(0x45434f4e), String(latestSchemaVersion), "ok", "closed-last-writer"]);

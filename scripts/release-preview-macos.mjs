@@ -175,7 +175,6 @@ const distribution = production ? "Apple-signed publication" : "unsigned/ad-hoc 
 writeFileSync(join(artifacts, "preview-release-status.json"), `${JSON.stringify({ schema: "PreviewReleaseStatusV1", status: inventory.release_status, distribution, signing: inventory.signing, notarization: inventory.notarization, app_sha256: fileHash(app), dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), sdk_sha256: fileHash(sdk), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, artifact_set_sha256: inventory.artifact_set_sha256 }, null, 2)}\n`);
 writeFileSync(checksums, `${fileHash(previewDmg)}  ${previewDmg.split("/").at(-1)}\n${fileHash(npm)}  ${npm.split("/").at(-1)}\n${fileHash(sdk)}  ${sdk.split("/").at(-1)}\n`);
 writeFileSync(provenance, `${JSON.stringify({ schema: "ConnectReleaseProvenanceV1", release_line: version, source_commit: sourceCommit, distribution, signing: inventory.signing, notarization: inventory.notarization, artifacts: { dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), sdk_sha256: fileHash(sdk) }, checksums_sha256: fileHash(checksums), source_provenance_sha256: fileHash(join(root, "docs/source/provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), generated_by: "scripts/release-preview-macos.mjs" }, null, 2)}\n`);
-run("pnpm", ["run", "generate:inherited-regressions"]);
 if (production) {
   const updaterSignaturePath = `${previewDmg}.sig`;
   run("pnpm", ["--filter", "@enclavis/desktop", "exec", "tauri", "signer", "sign", previewDmg, "--private-key", process.env.ENCLAVIS_UPDATER_PRIVATE_KEY], { env: { TAURI_SIGNING_PRIVATE_KEY_PASSWORD: process.env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD ?? "" } });
@@ -190,6 +189,5 @@ if (production) {
   c5Inventory.artifact_set_sha256 = hash(JSON.stringify(c5Inventory));
   writeFileSync(join(artifacts, "c5-release-inventory.json"), `${JSON.stringify(c5Inventory, null, 2)}\n`);
   writeFileSync(join(artifacts, "c5-release-status.json"), `${JSON.stringify({ schema: "C5ReleaseStatusV1", status: c5Inventory.release_status, signing: c5Inventory.signing, notarization: c5Inventory.notarization, artifact_set_sha256: c5Inventory.artifact_set_sha256 }, null, 2)}\n`);
-  run("pnpm", ["run", "generate:inherited-regressions"]);
   console.log(JSON.stringify({ status: "c5-release-pass", release_status: c5Inventory.release_status, artifact_set_sha256: c5Inventory.artifact_set_sha256, dmg: previewDmg, npm, updater: updaterSignaturePath }, null, 2));
 } else console.log(JSON.stringify({ status: "preview-release-pass", release_status: inventory.release_status, artifact_set_sha256: inventory.artifact_set_sha256, dmg: previewDmg, npm, sdk, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256 }, null, 2));

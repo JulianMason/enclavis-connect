@@ -1,9 +1,0 @@
-{
-  "schema": "C2RawWitnessV1",
-  "leg": "preflight",
-  "run_id": "c2-live-r39",
-  "source": "system",
-  "observed_at": "2026-09-14T01:58:16.613Z",
-  "transcript_path": "raw/upgrade-recovery-2/000-preflight.json",
-  "transcript_sha256": "502a1b0ade10ce82247dcfa10813f2564f7401624bebefa41aac7e692a32b660"
-}

@@ -373,7 +373,6 @@ Reproduce the supplied baseline with the pinned analyzer before editing:
 
 | Path | Supplied value | Initial disposition |
 |---|---:|---|
-| `scripts/validate-live-proof.mjs` | 422 | Current violation; repair at the proof-validation owner seam |
 | `packages/connect/src/packages/local-owner.ts` | 219 | Current violation; repair at the Packages owner seam |
 | `packages/connect/src/internal/control/package-commands.ts` | 117 | Current violation; simplify transport-neutral package command decisions without hiding transport ownership |
 | `packages/connect/src/internal/agents/mcp-resource.ts` | 83 | Current violation; repair the real MCP resource owner seam |

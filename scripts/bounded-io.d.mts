@@ -1,7 +1,4 @@
 import type { ChildProcess, SpawnOptions } from "node:child_process";
-import type { RequestOptions } from "node:http";
-
-export type JsonValue = boolean | number | string | null | readonly JsonValue[] | { readonly [key: string]: JsonValue };
 
 export interface OwnedCommandOptions extends SpawnOptions {
   readonly label?: string;
@@ -18,30 +15,6 @@ export interface OwnedCommandOptions extends SpawnOptions {
 export interface BoundedOptions {
   readonly cleanupMs?: number;
   readonly onTimeout?: (timeout: BoundedOperationError) => void | Promise<void>;
-  readonly signal?: AbortSignal;
-}
-
-export interface OwnershipLease {
-  readonly pid: number;
-  readonly executable: string;
-  readonly startGeneration: string;
-  readonly serviceIdentity: string;
-}
-
-export interface TextRequestOptions {
-  readonly label: string;
-  readonly timeoutMs: number;
-  readonly requestOptions: RequestOptions;
-  readonly body?: string;
-  readonly maxBuffer?: number;
-  readonly signal?: AbortSignal;
-}
-
-export interface JsonRequestOptions {
-  readonly host?: string;
-  readonly port: number;
-  readonly path: string;
-  readonly timeoutMs?: number;
   readonly signal?: AbortSignal;
 }
 
@@ -90,8 +63,5 @@ export function runOwnedCommand(file: string, args?: readonly string[], options?
 export function runBounded<T>(label: string, timeoutMs: number, operation: () => Promise<T>, options?: BoundedOptions): Promise<T>;
 export function spawnOwnedChild(file: string, args?: readonly string[], options?: OwnedCommandOptions): ChildProcess;
 export function terminateOwnedChild(child: ChildProcess, options?: OwnedCommandOptions & { settlementDeadlineMs?: number; hardEscalationDeadlineMs?: number; terminalDeadlineMs?: number }): Promise<{ escalated: boolean }>;
-export function signalLeasedProcess(lease: OwnershipLease, signal: NodeJS.Signals, validate: (lease: OwnershipLease) => boolean | Promise<boolean>): Promise<void>;
-export function requestText(options: TextRequestOptions): Promise<{ status: number; body: string }>;
-export function requestJson(options: JsonRequestOptions): Promise<JsonValue>;
 export function assertOwnedDirectory(path: string, prefix: string): string;
 export function removeOwnedDirectory(path: string, prefix: string): void;

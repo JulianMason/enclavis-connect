@@ -1,57 +1,8 @@
-import { createServer, type Server } from "node:http";
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { performance } from "node:perf_hooks";
 import { join, resolve } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
-import { z } from "zod";
-import { CdpConnection, launchChromeObserver } from "../../scripts/observe-public-ui.mjs";
-import { absoluteDeadline, assertOwnedDirectory, createLifecycleScope, removeOwnedDirectory, requestJson, runBounded, runOwnedCommand, settlementHealthy, signalLeasedProcess, spawnOwnedChild, terminateOwnedChild } from "../../scripts/bounded-io.mjs";
-import { findTauriLease, matchesTauriLease, parseProcessTable } from "../../scripts/tauri-lease.mjs";
-
-class FakeWebSocket extends EventTarget {
-  static instances: FakeWebSocket[] = [];
-  readonly sent: string[] = [];
-  readyState = 1;
-  closed = false;
-
-  constructor(readonly url: string) {
-    super();
-    FakeWebSocket.instances.push(this);
-    setTimeout(() => this.dispatchEvent(new Event("open")), 0);
-  }
-
-  send(value: string) { this.sent.push(value); }
-
-  close() {
-    if (this.closed) return;
-    this.closed = true;
-    this.readyState = 3;
-    queueMicrotask(() => this.dispatchEvent(new Event("close")));
-  }
-
-  fail() { this.dispatchEvent(new Event("error")); }
-
-  receive(message: string) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(message) })); }
-}
-
-const connectFakeCdp = async (requestTimeoutMs = 100) => {
-  FakeWebSocket.instances.length = 0;
-  return new CdpConnection("ws://fake.test/devtools/page/test", { WebSocketClass: FakeWebSocket, requestTimeoutMs, connectTimeoutMs: 100 });
-};
-
-const chromeCandidates = [
-  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-  "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
-];
-const chromeAvailable = chromeCandidates.some((candidate) => existsSync(candidate));
-const addressSchema = z.object({ port: z.number() });
-
-let servers: Server[] = [];
-afterEach(async () => {
-  await Promise.all(servers.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
-  servers = [];
-});
+import { describe, expect, it } from "vitest";
+import { absoluteDeadline, assertOwnedDirectory, createLifecycleScope, removeOwnedDirectory, runBounded, runOwnedCommand, settlementHealthy, spawnOwnedChild, terminateOwnedChild } from "../../scripts/bounded-io.mjs";
 
 describe("bounded observer and owned-process I/O", () => {
   it("keeps real OS signal handlers through acquisition, work, and cleanup", async () => {
@@ -301,55 +252,6 @@ describe("bounded observer and owned-process I/O", () => {
     expect(error.cleanupError).toEqual(expect.any(Error));
   });
 
-  it("parses and validates a lease for a real running process", async () => {
-    const child = spawnOwnedChild(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", label: "Tauri lease test child" });
-    await new Promise<void>((resolve) => child.once("spawn", () => resolve()));
-    let lease;
-    try {
-      const binary = realpathSync(process.execPath);
-      const text = await runOwnedCommand("ps", ["-axo", "pid=,lstart=,comm="], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], label: "Tauri lease test process table" });
-      lease = findTauriLease(text, process.execPath, binary, child.pid);
-      expect(lease).toMatchObject({ pid: child.pid, executable: binary });
-      expect(lease?.startGeneration).toMatch(/^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/);
-      expect(matchesTauriLease(lease, lease)).toBe(true);
-      expect(parseProcessTable(text).find((entry) => entry.pid === child.pid)?.executable).toBe(binary);
-    } finally {
-      await terminateOwnedChild(child, { label: "Tauri lease test child", gracefulMs: 100, hardMs: 100 });
-    }
-    expect(matchesTauriLease(lease, undefined)).toBe(false);
-  });
-
-  it("refuses an incomplete or revalidated foreign process lease", async () => {
-    await expect(signalLeasedProcess({ pid: process.pid, reason: "foreign" }, "SIGTERM", () => true)).rejects.toThrow("complete ownership lease");
-    const lease = { pid: process.pid, executable: process.execPath, startGeneration: "old", serviceIdentity: "foreign-service" };
-    expect(matchesTauriLease(lease, { ...lease, startGeneration: "new" })).toBe(false);
-    await expect(signalLeasedProcess(lease, "SIGTERM", async (candidate) => matchesTauriLease(candidate, { ...candidate, startGeneration: "new" }))).rejects.toThrow("lease no longer matches");
-  });
-
-  it("rejects a CDP request at its deadline and names the offending method", async () => {
-    const cdp = await (await connectFakeCdp(25)).connect();
-    await expect(cdp.send("Runtime.neverResponds")).rejects.toMatchObject({ code: "ERR_BOUNDED_TIMEOUT", label: "CDP method Runtime.neverResponds" });
-    expect(FakeWebSocket.instances[0].closed).toBe(true);
-  });
-
-  it.each(["close", "error"] as const)("rejects every pending CDP call when the WebSocket %s", async (event) => {
-    const cdp = await (await connectFakeCdp(1_000)).connect();
-    const first = cdp.send("Page.first");
-    const second = cdp.send("Runtime.second");
-    if (event === "close") FakeWebSocket.instances[0].close(); else FakeWebSocket.instances[0].fail();
-    await expect(first).rejects.toThrow("WebSocket");
-    await expect(second).rejects.toThrow("WebSocket");
-  });
-
-  it("aborts a stalled HTTP JSON request and names its path", async () => {
-    const server = createServer(() => undefined);
-    servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const address = addressSchema.safeParse(server.address()).data;
-    if (address === undefined) throw new Error("test HTTP server did not bind to a TCP port");
-    await expect(requestJson({ port: address.port, path: "/json/hangs", timeoutMs: 25 })).rejects.toMatchObject({ code: "ERR_BOUNDED_TIMEOUT", label: "CDP HTTP GET /json/hangs" });
-  });
-
 
   it("shuts down an owned Chrome observer child with SIGTERM then SIGKILL", async () => {
     const child = spawnOwnedChild(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], { stdio: "ignore", label: "Chrome observer test child" });
@@ -434,35 +336,4 @@ describe("bounded observer and owned-process I/O", () => {
       removeOwnedDirectory(acceptance, "enclavis-connect-npx-browser-");
     }
   });
-
-  it.skipIf(!chromeAvailable)("navigates quickly with an overridden HOME", async () => {
-    const home = assertOwnedDirectory(mkdtempSync(join(tmpdir(), "enclavis-connect-observer-home-")), "enclavis-connect-observer-home-");
-    const server = createServer((_request, response) => { response.end("<!doctype html><title>observer</title>"); });
-    servers.push(server);
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
-    const address = addressSchema.safeParse(server.address()).data;
-    if (address === undefined) throw new Error("test HTTP server did not bind to a TCP port");
-    const url = `http://127.0.0.1:${address.port}/`;
-    const previousHome = process.env.HOME;
-    let observer: Awaited<ReturnType<typeof launchChromeObserver>> | undefined;
-    try {
-      process.env.HOME = home;
-      observer = await launchChromeObserver();
-      await observer.cdp.send("Page.navigate", { url: `${url}?warmup=1` }, 5_000);
-      const latencies: number[] = [];
-      for (let iteration = 0; iteration < 5; iteration++) {
-        const started = performance.now();
-        await observer.cdp.send("Page.navigate", { url: `${url}?navigation=${iteration}` }, 5_000);
-        latencies.push(performance.now() - started);
-      }
-      latencies.sort((left, right) => left - right);
-      const median = latencies[Math.floor(latencies.length / 2)];
-      // The one-second median budget applies after warm-up, so it measures navigation rather than Chrome startup; three slow navigations still fail it.
-      expect(median).toBeLessThan(1_000);
-    } finally {
-      if (previousHome === undefined) delete process.env.HOME; else process.env.HOME = previousHome;
-      if (observer) await observer.close().catch(() => undefined);
-      removeOwnedDirectory(home, "enclavis-connect-observer-home-");
-    }
-  }, 20_000);
 });

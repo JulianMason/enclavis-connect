@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { realpathSync, rmSync } from "node:fs";
-import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { basename, dirname, resolve } from "node:path";
 
@@ -417,30 +416,6 @@ export const spawnOwnedChild = (file, args = [], options = {}) => {
   return child;
 };
 
-const parseOwnershipLease = (candidate) => {
-  if (!isRecord(candidate)
-    || !Number.isInteger(candidate.pid)
-    || candidate.pid <= 0
-    || !isString(candidate.executable)
-    || !isString(candidate.startGeneration)
-    || !isString(candidate.serviceIdentity)) return undefined;
-  return {
-    pid: candidate.pid,
-    executable: candidate.executable,
-    startGeneration: candidate.startGeneration,
-    serviceIdentity: candidate.serviceIdentity,
-  };
-};
-
-export const signalLeasedProcess = async (lease, signal, validate) => {
-  const ownedLease = parseOwnershipLease(lease);
-  if (!ownedLease) throw new Error(`refusing to signal without a complete ownership lease: ${isRecord(lease) && isString(lease.reason) ? lease.reason : "missing lease"}`);
-  if (!(await validate(ownedLease))) throw new Error(`refusing to signal ${ownedLease.serviceIdentity}: ownership lease no longer matches`);
-  try { process.kill(ownedLease.pid, signal); } catch (error) {
-    if (error?.code !== "ESRCH") throw new Error(`${ownedLease.serviceIdentity} could not receive ${signal}`, { cause: error });
-  }
-};
-
 export const terminateOwnedChild = async (child, { label = child[ownedChild]?.label ?? "owned child", gracefulMs = 1_000, hardMs = 1_000, settlementDeadlineMs, hardEscalationDeadlineMs, terminalDeadlineMs } = {}) => {
   if (!child[ownedChild]) throw new Error(`refusing to terminate an unowned child for ${label}`);
   const gracefulDeadline = settlementDeadlineMs === undefined ? Date.now() + positiveInteger(gracefulMs, `${label} graceful allowance`) : Number(settlementDeadlineMs);
@@ -602,42 +577,6 @@ export const runOwnedCommand = (file, args = [], options = {}) => {
   });
 };
 
-const requestText = ({ label, timeoutMs, requestOptions, body, maxBuffer = 256 * 1024, signal }) => {
-  const controller = new AbortController();
-  const requestSignal = signal === undefined ? controller.signal : AbortSignal.any([controller.signal, signal]);
-  let req;
-  const operation = new Promise((resolve, reject) => {
-    // These are bounded, one-shot control requests. Reusing Node's global
-    // keep-alive agent leaves an idle Unix socket behind after a runner has
-    // finished its proof, which prevents an otherwise successful process from
-    // exiting cleanly.
-    req = request({ ...requestOptions, agent: false, signal: requestSignal }, (response) => {
-      let value = "";
-      response.setEncoding("utf8");
-      response.on("data", (chunk) => {
-        value += chunk;
-        if (value.length > maxBuffer) { req.destroy(); reject(new Error("bounded HTTP response exceeded its limit")); }
-      });
-      response.on("end", () => resolve({ status: response.statusCode ?? 0, body: value }));
-      response.on("error", reject);
-    });
-    req.on("error", reject);
-    if (body !== undefined) req.write(body);
-    req.end();
-  });
-  return runBounded(label, timeoutMs, () => operation, {
-    signal,
-    onTimeout: (timeout) => controller.abort(timeout),
-  });
-};
-
-export const requestJson = async ({ host = "127.0.0.1", port, path, timeoutMs = 2_000, signal }) => {
-  const label = `CDP HTTP GET ${path}`;
-  const response = await requestText({ label, timeoutMs, signal, requestOptions: { hostname: host, port, path, method: "GET" } });
-  if (response.status < 200 || response.status >= 300) throw new Error(`${label} returned HTTP ${response.status}`);
-  try { return JSON.parse(response.body); } catch (error) { throw new Error(`${label} returned invalid JSON`, { cause: error }); }
-};
-
 const ownedTempRoots = () => {
   const base = resolve(tmpdir());
   // macOS's per-user TMPDIR can exceed the Unix socket path ceiling after a
@@ -657,4 +596,3 @@ export const assertOwnedDirectory = (path, prefix) => {
 
 export const removeOwnedDirectory = (path, prefix) => { rmSync(assertOwnedDirectory(path, prefix), { recursive: true, force: true }); };
 
-export { requestText };

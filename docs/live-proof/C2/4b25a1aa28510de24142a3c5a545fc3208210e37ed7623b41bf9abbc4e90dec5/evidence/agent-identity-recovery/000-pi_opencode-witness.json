@@ -1,9 +1,0 @@
-{
-  "schema": "C2RawWitnessV1",
-  "leg": "pi_opencode",
-  "run_id": "c2-live-r39",
-  "source": "agent",
-  "observed_at": "2026-09-14T01:28:31.572Z",
-  "transcript_path": "raw/agent-identity-recovery/000-pi_opencode.json",
-  "transcript_sha256": "add75c2ac6fdf5b171290815d5638632d1e6eac9c3b4713eb6d4aeecc955b9f5"
-}

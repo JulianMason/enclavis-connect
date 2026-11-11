@@ -2,7 +2,6 @@ export type AuthorityIdV1 = "local" | "enclavis";
 export type ResourceKindV1 = "model" | "tool";
 export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "Packages" | "HostComposition";
 export type DeliveryTaskV1 = "C1" | "C2" | "C3" | "C4" | "C5" | "post-beta-unsupported";
-export type LiveProofGateV1 = "C0-LIVE" | "C1-LIVE" | "C2-LIVE" | "C3-LIVE" | "C4-LIVE" | "C5-LIVE";
 /** JSON-shaped data crossing a Connect contract boundary. */
 export interface ContractJsonObjectV1 { readonly [key: string]: ContractJsonV1 | undefined }
 export type ContractJsonV1 = string | number | boolean | null | readonly ContractJsonV1[] | ContractJsonObjectV1;
@@ -1075,14 +1074,6 @@ export interface BrowserOpenReceiptV1 {
   readonly session_issued: true;
   readonly raw_capability_persisted: false;
 }
-
-export interface LiveEvidenceFileV1 { readonly path: string; readonly sha256: string }
-export type LiveProofVerdictV1 = "pass" | "fail" | "blocked";
-export interface LiveProofBlockerV1 { readonly code: string; readonly detail: string; readonly observedAt: string; readonly executed: boolean }
-export interface LiveProofBaseV1 { readonly schema: "LiveProofV1"; readonly milestone: LiveProofGateV1; readonly commit_sha: string; readonly plan_sha256: string; readonly artifact_set_sha256: string; readonly expires_at: string; readonly operator: string; readonly started_at: string; readonly finished_at: string; readonly verdict: LiveProofVerdictV1; readonly evidence_files: readonly LiveEvidenceFileV1[] }
-export interface LiveProofObservedV1 extends LiveProofBaseV1 { readonly verdict: "pass" | "fail"; readonly artifacts: { readonly dmg_sha256: string; readonly npm_sha256: string; readonly daemon_sidecar_sha256: string; readonly ui_build_sha256: string }; readonly release: { readonly status: "Developer Preview — not notarized"; readonly signing: "ad-hoc"; readonly notarization: "not_run"; readonly c5_claim_eligible: false }; readonly host_adapters: { readonly browser: { readonly status: "pass"; readonly database_owner: "connectd"; readonly ui_build_sha256: string }; readonly tauri: { readonly status: "pass"; readonly database_owner: "connectd"; readonly ui_build_sha256: string } }; readonly security_negative: Readonly<Record<string, "rejected">>; readonly lifecycle: { readonly single_owner: true; readonly recovery: boolean; readonly reload_preserves_state: true; readonly cleanup_preserve: true; readonly cleanup_remove: true; readonly command_exit_no_second_owner: true } }
-export interface LiveProofBlockedV1 extends LiveProofBaseV1 { readonly verdict: "blocked"; readonly blockers: readonly LiveProofBlockerV1[]; readonly executed_attempts: readonly string[]; readonly unexecuted_requirements: readonly string[] }
-export type LiveProofV1 = LiveProofObservedV1 | LiveProofBlockedV1;
 
 export type ParityOutcomeStatusV1 = "equivalent_proven" | "equivalent_unproven" | "partial" | "genuine_gap" | "deliberate_non_goal";
 export interface ParityOutcomeSourceLeafV1 { readonly source: string; readonly locators: readonly string[]; readonly source_digest: string }

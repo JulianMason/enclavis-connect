@@ -1,6 +1,0 @@
-{
-  "rendered_text": "ENCLAVIS CONNECT\n\nOne local connection point.\nConnect models and tools once, then make them available to the agents you choose.\n\nconnectd is healthy\nunix-domain · database owner connectd\n01\nConnections\n0 models · 0 tool sources\n\n02\nCatalogue\n0 models · 0 tools\n\n03\nAgents\n0 attached agents\n\nStop connectd\nRemove connectd, keep data\nRemove connectd and its data\nDeveloper Preview. One local connectd owns this product projection; no fixture connections or agent configuration are shown.",
-  "indicator_state": "healthy",
-  "indicator_color": "rgb(136, 213, 167)",
-  "screenshot_path": "evidence/tauri-recovered.png"
-}

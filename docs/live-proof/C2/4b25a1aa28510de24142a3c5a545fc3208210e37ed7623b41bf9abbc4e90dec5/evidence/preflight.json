@@ -1,8 +1,0 @@
-{
-  "schema": "C2LegObservationV1",
-  "leg": "preflight",
-  "run_id": "c2-live-r39",
-  "clean_state": true,
-  "c1_live_accepted": true,
-  "predecessor_artifact_set_sha256": "fc7b173861a844e390a6bef23e0d4acf065d2d4e73e59a86c6f22f58d434aa1e"
-}
