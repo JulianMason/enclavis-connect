@@ -286,6 +286,9 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
   confirmationContext: "test",
   confirmedAt: new Date().toISOString(),
 });
+/** The agents under test. The built in external MCP client row (d75f7016) is always listed beside them. */
+const certifiedAgents = (snapshot: { readonly agents: readonly { readonly attachmentKind?: string }[] }) => snapshot.agents.filter((agent) => agent.attachmentKind !== "external_mcp_client");
+
 describe("the one attachment transition", () => {
   it("migrates a C1 attachment with an existing invocation without losing either durable identity", () => {
     const database = new DatabaseSync(":memory:");
@@ -325,7 +328,7 @@ describe("the one attachment transition", () => {
     expect(written).not.toContain(toolKey);
     expect(stage.owner.database.prepare("SELECT toolkit_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get("test-agent")).toEqual({ toolkit_id: toolkit.toolkitId });
     const snapshot = await connect.snapshot({});
-    expect(snapshot.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolkitId: toolkit.toolkitId, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
+    expect(certifiedAgents(snapshot)).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolkitId: toolkit.toolkitId, modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 1, lastGeneration: 1 }]);
   });
 
   it("keeps the current Toolkit in a drifted attachment snapshot", async () => {
@@ -339,7 +342,7 @@ describe("the one attachment transition", () => {
     await connect.apply(attach.planId, approval(attach));
 
     writeFileSync(stage.configPath, `${stage.ownSettings}owner_drift = true\n`, { mode: 0o600 });
-    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: false, needsRepair: true, toolkitId: toolkit.toolkitId }] });
+    expect(certifiedAgents(await connect.snapshot({}))).toMatchObject([{ agentId: "test-agent", attached: false, needsRepair: true, toolkitId: toolkit.toolkitId }]);
   });
 
   it("hydrates an attached credential before helper readiness and invalidates it when the installation moves", async () => {
@@ -488,7 +491,7 @@ describe("the one attachment transition", () => {
     await expect(stage.toolkits.apply(remove.planId, createOwnerConfirmation({ planId: remove.planId, planDigest: remove.planDigest, decision: "approve", confirmationContext: "test", confirmedAt: new Date().toISOString() }))).resolves.toMatchObject({ status: "applied", lifecycleState: "tombstoned" });
 
     await expect(connect.apply(attach.planId, approval(attach))).resolves.toMatchObject({ status: "rejected", reason: "generation_conflict" });
-    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: false }] });
+    expect(certifiedAgents(await connect.snapshot({}))).toMatchObject([{ agentId: "test-agent", attached: false }]);
   });
 
   it("attaches a real model surface before any MCP source is chosen, without inventing a tool pass", async () => {
@@ -513,7 +516,7 @@ describe("the one attachment transition", () => {
     expect(plan).toMatchObject({ attachmentMode: "mcp_only" });
     const result = await connect.apply(plan.planId, approval(plan));
     expect(result).toMatchObject({ status: "applied", verification: { modelCanary: "not_configured", mcpToolCanary: "pass", attachmentMode: "mcp_only" } });
-    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ attached: true, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only" }] });
+    expect(certifiedAgents(await connect.snapshot({}))).toMatchObject([{ attached: true, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only" }]);
     await expect(connect.isAttached("test-agent")).resolves.toBe(true);
     const socketPath = join(stage.directory, "control.sock");
     // SAFETY: inert projection/browser/connection stubs are test-only; grant and attachment decisions remain real owner paths.
@@ -532,7 +535,7 @@ describe("the one attachment transition", () => {
     expect(upgrade).toMatchObject({ expectedGeneration: 1, nextGeneration: 2, command: { kind: "attach" } });
     await expect(connect.apply(upgrade.planId, approval(upgrade))).resolves.toMatchObject({ status: "applied", currentGeneration: 2, verification: { modelCanary: "pass", mcpToolCanary: "pass" } });
     expect(readFileSync(stage.configPath, "utf8")).toContain("tool_url");
-    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: true, toolsAttached: true, generation: 2 }] });
+    expect(certifiedAgents(await connect.snapshot({}))).toMatchObject([{ agentId: "test-agent", attached: true, toolsAttached: true, generation: 2 }]);
     const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
     await expect(connect.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached", releasedGeneration: 2 });
     expect(readFileSync(stage.configPath, "utf8")).toBe(stage.ownSettings);
@@ -548,7 +551,7 @@ describe("the one attachment transition", () => {
     const upgrade = ready(await connect.prepare({ kind: "attach", agentId: "test-agent" }));
     await expect(connect.apply(upgrade.planId, approval(upgrade))).resolves.toMatchObject({ status: "rolled_back", reason: "mcp_canary_failed" });
 
-    await expect(connect.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: true, toolsAttached: false, generation: 1 }] });
+    expect(certifiedAgents(await connect.snapshot({}))).toMatchObject([{ agentId: "test-agent", attached: true, toolsAttached: false, generation: 1 }]);
     const restored = readFileSync(stage.configPath, "utf8");
     expect(restored).toContain('model = "small"');
     expect(restored).not.toContain("tool_url");
@@ -589,10 +592,12 @@ describe("the one attachment transition", () => {
       connect.snapshot({}),
       new Promise<never>((_resolve, reject) => setTimeout(() => reject(new Error("snapshot waited for agent discovery")), 500)),
     ]);
-    expect(first.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: false, attached: false, generation: 0, lastGeneration: 0, detecting: true, certified: false }]);
+    expect(certifiedAgents(first)).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: false, attached: false, generation: 0, lastGeneration: 0, detecting: true, certified: false }]);
     settle?.();
     await Promise.resolve();
-    await expect(connect.snapshot({})).resolves.toMatchObject({ status: "ready", agents: [{ installed: true }] });
+    const settled = await connect.snapshot({});
+    expect(settled.status).toBe("ready");
+    expect(certifiedAgents(settled)).toMatchObject([{ installed: true }]);
   });
 
   it("checks the attach through the stable tool and qualified operation", async () => {
@@ -891,7 +896,7 @@ describe("the one attachment transition", () => {
     expect(written).toContain(managedMarker);
     const snapshot = await connect.snapshot({});
     // One live attachment, at the new generation. Not two.
-    expect(snapshot.agents).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolkitId: "default", modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 2, lastGeneration: 2 }]);
+    expect(certifiedAgents(snapshot)).toMatchObject([{ agentId: "test-agent", displayName: "Test agent", installed: true, attached: true, toolkitId: "default", modelAttached: true, toolsAttached: true, attachmentMode: "model_and_tools", generation: 2, lastGeneration: 2 }]);
     const detach = ready(await connect.prepare({ kind: "detach", agentId: "test-agent" }));
     await expect(connect.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached" });
     // A successful repair now owns the owner's current drifted file as its
@@ -915,7 +920,7 @@ describe("the one attachment transition", () => {
     const repair = ready(await repairing.prepare({ kind: "repair", agentId: "test-agent" }));
     await expect(repairing.apply(repair.planId, approval(repair))).resolves.toMatchObject({ status: "rolled_back", reason: "mcp_canary_failed" });
     expect(readFileSync(stage.configPath, "utf8")).toBe(ownerDrift);
-    await expect(repairing.snapshot({})).resolves.toMatchObject({ agents: [{ agentId: "test-agent", attached: false, generation: 0, lastGeneration: 2 }] });
+    expect(certifiedAgents(await repairing.snapshot({}))).toMatchObject([{ agentId: "test-agent", attached: false, generation: 0, lastGeneration: 2 }]);
   });
 
   it("gives up on an agent that never comes back, and puts the file back", async () => {
