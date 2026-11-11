@@ -49,13 +49,6 @@ cpSync(join(root, "artifacts/conductor-runtime-manifest.json"), join(root, "apps
 // codesign the current sidecar as part of this build.
 const releaseBundle = join(root, "apps/desktop/src-tauri/target/release/bundle");
 rmSync(releaseBundle, { recursive: true, force: true });
-// The shipping Tauri CLI command is data from scripts/desktop-build-command.mjs.
-// Spread the imported executable, argument array and environment into the single
-// execFileSync so the guard can assert the real values the build uses.  Do not
-// add a third execFileSync call site here: the rule in
-// scripts/desktop-shipping-rules.mjs bounds this file to exactly two
-// execFileSync call sites and pins what each one passes.  One passes
-// scripts/verify-node-runtime.mjs and one spreads desktopBuildCommand.buildArgs.
-// The rule counts call sites: it does not stop every sidestep, it fails a third
-// spawn on the count alone whatever it names and however it builds its array.
+// The shipping command is data from scripts/desktop-build-command.mjs, which
+// scripts/lightweight-guard.mjs asserts.
 execFileSync(desktopBuildCommand.executable, desktopBuildCommand.buildArgs(root), { cwd: root, stdio: "inherit", env: { ...process.env, ...desktopBuildCommand.buildEnv(cargoHome) } });

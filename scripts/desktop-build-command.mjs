@@ -6,11 +6,6 @@
 // string would be brittle (a reformat breaks it) and could be undermined by
 // surrounding code anyway.  Asserting the values the build actually spreads
 // into its single execFileSync is neither.
-//
-// The Tauri CLI merges platform specific configuration automatically, so a
-// shipping build that points tauri.conf.json at the canonical file is safe only
-// if every Tauri configuration file is accounted for.  That is a separate rule
-// in scripts/desktop-shipping-rules.mjs.  This module owns the command only.
 
 import { join } from "node:path";
 
