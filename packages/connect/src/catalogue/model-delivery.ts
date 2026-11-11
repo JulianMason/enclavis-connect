@@ -204,10 +204,12 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
             return settled;
           }
         }
-        if (physical.outcome === "provider_rejected" && !currentModelAttempt(database, admission.invocationId)?.outputStarted && retryableCode(physical.noEffectEvidence, physical.status)) {
+        const failover = admission.route.policy.failover;
+        if (physical.outcome === "provider_rejected" && !currentModelAttempt(database, admission.invocationId)?.outputStarted && (retryableCode(physical.noEffectEvidence, physical.status) || failover?.statuses.includes(physical.status) === true)) {
           const retryAt = new Date().toISOString();
-          if (physical.retryAfterMs !== undefined && Number.isSafeInteger(physical.retryAfterMs) && physical.retryAfterMs > 0 && physical.retryAfterMs <= 3_600_000) {
-            try { eligibility.fence(current.connectionId, current.connectionGeneration, "cooldown", new Date(Date.parse(retryAt) + physical.retryAfterMs).toISOString(), retryAt); }
+          const restMs = physical.retryAfterMs !== undefined && Number.isSafeInteger(physical.retryAfterMs) && physical.retryAfterMs > 0 && physical.retryAfterMs <= 3_600_000 ? physical.retryAfterMs : failover?.cooldownSeconds === undefined ? undefined : failover.cooldownSeconds * 1_000;
+          if (restMs !== undefined) {
+            try { eligibility.fence(current.connectionId, current.connectionGeneration, "cooldown", new Date(Date.parse(retryAt) + restMs).toISOString(), retryAt); }
             catch { return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical), retryAt, artifacts); }
           }
           const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { providerStatus: physical.status, providerRetryAfterMs: physical.retryAfterMs, providerNoEffect: physical.noEffectEvidence, providerRequestId: physical.providerRequestId, usage: physical.usage }, isEligible);

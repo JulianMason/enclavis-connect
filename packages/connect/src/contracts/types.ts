@@ -39,10 +39,13 @@ export interface ModelRouteTargetV1 {
   readonly priority?: number;
 }
 export interface ModelRouteAffinityV1 { readonly enabled: boolean; readonly ttlSeconds: number }
+/** Upstream statuses that move a call to the route's next target before any output, and how long the failing target rests. */
+export interface ModelRouteFailoverV1 { readonly statuses: readonly number[]; readonly cooldownSeconds?: number }
 export interface ModelRoutePolicyV1 {
   readonly schema: "ModelRoutePolicyV1";
   readonly strategy: ModelRouteSchedulingStrategyV1;
   readonly affinity?: ModelRouteAffinityV1;
+  readonly failover?: ModelRouteFailoverV1;
   readonly maxPhysicalAttempts: number;
   readonly substitution: "exact_model" | "explicit";
 }

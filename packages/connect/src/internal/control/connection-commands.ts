@@ -4,6 +4,7 @@ import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
 import { AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
+import { parseModelRouteFailover } from "../persistence/model-route-store.js";
 
 /**
  * The one request-to-command boundary.
@@ -64,9 +65,12 @@ const parseRoutePolicy = (value: unknown): ModelRoutePolicyV1 | undefined => {
   const selectedSubstitution = routeSubstitution(value.substitution);
   if (strategy === undefined || selectedSubstitution === undefined) return undefined;
   const policy: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy, maxPhysicalAttempts: value.maxPhysicalAttempts, substitution: selectedSubstitution };
-  if (value.affinity === undefined) return policy;
+  const failover = value.failover === undefined ? undefined : parseModelRouteFailover(value.failover);
+  if (value.failover !== undefined && failover === undefined) return undefined;
+  const withFailover = failover === undefined ? policy : { ...policy, failover };
+  if (value.affinity === undefined) return withFailover;
   if (!record(value.affinity) || (value.affinity.enabled !== true && value.affinity.enabled !== false) || !safeInteger(value.affinity.ttlSeconds)) return undefined;
-  return { ...policy, affinity: { enabled: value.affinity.enabled, ttlSeconds: value.affinity.ttlSeconds } };
+  return { ...withFailover, affinity: { enabled: value.affinity.enabled, ttlSeconds: value.affinity.ttlSeconds } };
 };
 
 /**
