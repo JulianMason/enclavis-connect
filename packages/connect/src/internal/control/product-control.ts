@@ -24,6 +24,7 @@ import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText } from "../agents/wire-value.js";
 import { createApprovalResume } from "../../contracts/validation.js";
 import type { SurfaceCallerV1, SurfacePresentationActionV1, SurfacePresentationResultV1 } from "./surface-session-authority.js";
+import { parseOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
 import { parsePolicyExplanationQuery, type PolicyExplanationQueryV1, type PolicyExplanationV1 } from "../../catalogue/policy-explanation.js";
 import { parseCatalogueSearchQuery, type CatalogueSearchQueryV1 } from "../../catalogue/search-query.js";
 
@@ -81,6 +82,7 @@ type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type ProductStatusV1 = { readonly kind: "product_status" };
+type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
@@ -90,7 +92,7 @@ type UsageRangeActionV1 = { readonly kind: "usage_range"; readonly query: UsageR
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_sign_out" } | { readonly kind: "enclavis_room_wake"; readonly agentKey: string; readonly enabled: boolean };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -136,6 +138,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "mcp_apps.open", version: 1, effect: "presentation.intent", owner: "McpApps", legalOperations: ["present"], inputContract: "McpAppOpenV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
+  { actionId: "product.network", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "OutboundProxySettingV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/network" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/status" },
   { actionId: "workbench.open", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["commit"], inputContract: "WorkbenchOpenV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/open" },
   { actionId: "workbench.update", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["prepare", "commit"], inputContract: "WorkbenchUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/update" },
@@ -292,6 +295,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
+  if (id === "product.network" && operation === "query" && exact(item, [])) return { kind: "network_proxy_status" };
+  if (id === "product.network" && operation === "commit" && exact(item, ["setting"])) { const setting = item.setting === null ? null : parseOutboundProxySetting(item.setting); return setting === undefined ? undefined : { kind: "network_proxy_set", setting }; }
   if (id === "workbench.open" && operation === "commit" && exact(item, ["agentKind", "folderHandle"]) && boundedId(item.agentKind) && boundedId(item.folderHandle)) return { kind: "workbench_open", agentKind: item.agentKind, folderHandle: item.folderHandle };
   if (id === "presentation.share_surface" && operation === "present" && exact(item, ["surfaceSessionId", "generation", "permittedActionIds", "expiresInMs"]) && boundedId(item.surfaceSessionId) && Number.isSafeInteger(item.generation) && Array.isArray(item.permittedActionIds) && item.permittedActionIds.every((value) => boundedId(value)) && Number.isSafeInteger(item.expiresInMs)) return { kind: "presentation_share_surface", surfaceSessionId: item.surfaceSessionId, generation: Number(item.generation), permittedActionIds: item.permittedActionIds, expiresInMs: Number(item.expiresInMs) };
   if (id === "presentation.revoke_surface" && operation === "present" && exact(item, ["surfaceSessionId", "generation"]) && boundedId(item.surfaceSessionId) && Number.isSafeInteger(item.generation)) return { kind: "presentation_revoke_surface", surfaceSessionId: item.surfaceSessionId, generation: Number(item.generation) };
@@ -388,6 +393,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify(Object.fromEntries(Object.entries(typed).filter(([key]) => key !== "kind"))))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
+  if (typed.kind === "network_proxy_status" || typed.kind === "network_proxy_set") return (await execute(typed.kind === "network_proxy_status" ? "/network/query" : "/network/apply", JSON.stringify(typed.kind === "network_proxy_set" ? { setting: typed.setting } : {}))) ?? error(404, "not_found");
   if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
   if (typed.kind === "workbench_open") return (await execute("/workbench/open", JSON.stringify({ folderHandle: typed.folderHandle, agentKind: typed.agentKind }))) ?? error(404, "not_found");
   return (await execute(`${descriptor.path}/${operation === "prepare" ? "prepare" : "apply"}`, JSON.stringify(typed))) ?? error(404, "not_found");

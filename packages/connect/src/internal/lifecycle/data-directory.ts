@@ -30,6 +30,7 @@ const exactOwnedNames = new Set([
   "connectd.log",
   "connectd.error.log",
   "c0-lifecycle-handoff.json",
+  "network.json",
 ]);
 
 const relativePath = (base: string, candidate: string): string | undefined => {

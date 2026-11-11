@@ -2,6 +2,7 @@ import { request as insecureRequest } from "node:http";
 import { request as secureRequest } from "node:https";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientRequest } from "node:http";
+import { outboundAgent } from "./outbound-proxy.js";
 
 export type OutboundDispatchState = "not_sent" | "possibly_sent";
 
@@ -128,6 +129,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         path: `${target.pathname}${target.search}`,
         method,
         headers: outboundHeaders,
+        agent: outboundAgent(target.protocol),
       },
       (response) => {
         dispatch = "possibly_sent";
