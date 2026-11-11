@@ -8,6 +8,7 @@ import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../internal/protocols/agentcard.js";
+import { parseStdioSource, stdioSource } from "../internal/upstream/stdio-source.js";
 
 const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
@@ -141,7 +142,8 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     };
   }
   if (!protocolRegistry.supports(command.protocol)) return { reason: "unsupported_in_c0" };
-  const source = command.protocol === "executable" ? command.source.trim() : normalizedAddress(command.source.trim());
+  const stdio = command.protocol === "mcp" ? parseStdioSource(command.source.trim()) : undefined;
+  const source = command.protocol === "executable" ? command.source.trim() : stdio !== undefined ? stdioSource(stdio) : normalizedAddress(command.source.trim());
   if (source === undefined) return { reason: "invalid_command" };
   const label = (command.label ?? defaultSourceLabel(source)).trim();
   if (label.length === 0 || label.length > maximumLabelLength || carriesSecret(secret, [source, label, command.source])) return { reason: "invalid_command" };

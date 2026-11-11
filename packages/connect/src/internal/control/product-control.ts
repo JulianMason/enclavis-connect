@@ -86,9 +86,10 @@ type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; re
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
 type UsageRangeActionV1 = { readonly kind: "usage_range"; readonly query: UsageRangeQueryV1 };
+type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_sign_out" };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -119,6 +120,8 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "connections.configure_model_route", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["prepare", "commit"], inputContract: "ConnectionCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/connections" },
   { actionId: "agents.attach", version: 1, effect: "owner.command", owner: "AgentAccess", legalOperations: ["prepare", "commit"], inputContract: "AgentCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agents" },
   { actionId: "agents.update", version: 1, effect: "owner.command", owner: "AgentAccess", legalOperations: ["prepare", "commit"], inputContract: "AgentCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agents" },
+  { actionId: "agents.import_preview", version: 1, effect: "owner.query", owner: "AgentAccess", legalOperations: ["query"], inputContract: "AgentImportPreviewQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agent-imports" },
+  { actionId: "agents.import", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "AgentImportV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agent-imports" },
   { actionId: "toolkits.configure", version: 1, effect: "owner.command", owner: "Toolkits", legalOperations: ["prepare", "commit"], inputContract: "ToolkitCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/toolkits" },
   { actionId: "packages.install", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare", "commit"], inputContract: "PackageCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/packages" },
   { actionId: "packages.sources", version: 1, effect: "owner.query", owner: "Packages", legalOperations: ["query"], inputContract: "PackageSourceSearchV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/package-sources" },
@@ -241,6 +244,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_account_snapshot" };
   if (id === "enclavis.sign_in" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_sign_in" };
   if (id === "enclavis.sign_out" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_sign_out" };
+  if (id === "agents.import_preview" && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "agent_import_preview" };
+  if (id === "agents.import" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["itemIds"]) && Array.isArray(item.itemIds) && item.itemIds.length > 0 && item.itemIds.length <= 256 && item.itemIds.every((itemId) => isWireText(itemId) && /^[a-f0-9]{32}$/.test(itemId)) ? { kind: "agent_import", itemIds: item.itemIds as string[] } : undefined; }
   if (id === "packages.sources" && operation === "query") { const query = parsePackageSourceSearch(value); return query === undefined ? undefined : { kind: "package_source_search", query }; }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.usage && operation === "query") {
     const item = object(value);
@@ -334,6 +339,11 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (!humanCaller) return error(403, "local_user_required");
     if (continuation?.search === undefined) return error(503, "catalogue_unavailable");
     return { status: 200, body: JSON.stringify(await continuation.search(typed.query)) };
+  }
+  if (typed.kind === "agent_import_preview" || typed.kind === "agent_import") {
+    const humanCaller = caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined;
+    if (!humanCaller) return error(403, "local_user_required");
+    return (await execute(typed.kind === "agent_import" ? "/agent-imports/apply" : "/agent-imports/preview", JSON.stringify(typed.kind === "agent_import" ? { itemIds: typed.itemIds } : {}))) ?? error(404, "not_found");
   }
   if (typed.kind === "package_source_search") return (await execute("/package-sources/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "usage_range") return (await execute("/usage/query", JSON.stringify(typed.query))) ?? error(404, "not_found");

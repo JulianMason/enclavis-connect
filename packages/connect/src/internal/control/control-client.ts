@@ -47,6 +47,20 @@ export const requestStatus = (socketPath = controlSocketPath(), timeoutMs = 10_0
     req.end(envelope);
   });
 
+/** One Product Control action over the owner's socket, answered as parsed JSON. */
+export const requestControl = (actionId: string, operation: "query" | "commit", input: object, socketPath = controlSocketPath(), timeoutMs = 120_000): Promise<unknown> => new Promise((resolve, reject) => {
+  const envelope = JSON.stringify({ schema: "connect.control.v1", actionId, operation, input });
+  const req = request({ socketPath, path: "/v1/control/action", method: "POST", timeout: timeoutMs, headers: { "content-type": "application/json", "content-length": Buffer.byteLength(envelope) } }, (res) => {
+    let body = "";
+    res.setEncoding("utf8");
+    res.on("data", (chunk: string) => { body += chunk; });
+    res.on("end", () => { try { const value: unknown = JSON.parse(body); if (res.statusCode === 200) resolve(value); else reject(new Error(`connectd returned HTTP ${res.statusCode ?? 0}: ${body.slice(0, 200)}`)); } catch { reject(new Error("connectd returned invalid JSON")); } });
+  });
+  req.setTimeout(timeoutMs, () => req.destroy(new Error(`connectd timed out after ${timeoutMs}ms`)));
+  req.on("error", () => reject(new Error("connectd is not answering. Start it, then try again.")));
+  req.end(envelope);
+});
+
 export const requestBrowserTicket = (socketPath = controlSocketPath(), timeoutMs = 2_000): Promise<{ origin: string } & IssuedBrowserTicket> => new Promise((resolve, reject) => {
   let settled = false;
   const fail = (error: Error): void => { if (!settled) { settled = true; req.destroy(); reject(error); } };

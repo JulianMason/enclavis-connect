@@ -16,6 +16,8 @@ interface AgentListProps {
   onGet: (o: Option) => void;
   /** The one thing to do to a row in the state it is in. */
   onDeed: (thing: Thing) => void;
+  /** Production brings in what the owner's agents already use. */
+  onImport?: () => void;
 }
 
 /** Everything in the catalogue that is not already on the page. */
@@ -52,7 +54,7 @@ const DEED_CLASS: Record<string, string> = {
    what is set up stands at the top, everything else stands under it, and both
    halves are two columns so the answer is on the screen rather than three
    scrolls down it. */
-export function AgentList({ world, onAgent, onGet, onDeed }: AgentListProps) {
+export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentListProps) {
   const [text, setText] = useState("");
   const stock = useMemo(() => agentStock(world), [world]);
   const rows = listOf(world, "agents");
@@ -128,6 +130,7 @@ export function AgentList({ world, onAgent, onGet, onDeed }: AgentListProps) {
           placeholder="Search agents" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
+        {onImport ? <button type="button" className="add quiet" onClick={onImport}>Import from your agents</button> : null}
       </div>
       <div className="shelves agents">
         {mine.length ? (

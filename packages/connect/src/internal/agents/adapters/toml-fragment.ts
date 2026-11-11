@@ -314,6 +314,33 @@ export const tomlValueAt = (source: string, path: string): string | undefined =>
   return found;
 };
 
+/** One whole-line TOML value as data, or nothing when it is not plain strings, numbers, booleans, arrays or inline tables. */
+const tomlData = (value: string): unknown => {
+  const json = value
+    .replace(/'([^']*)'/g, (_, inner: string) => JSON.stringify(inner))
+    .replace(/([{,]\s*)(?:"([^"]+)"|([A-Za-z0-9_-]+))\s*=/g, (_, before: string, quoted?: string, bare?: string) => `${before}${JSON.stringify(quoted ?? bare)}:`)
+    .replace(/,\s*([\]}])/g, "$1");
+  try { return JSON.parse(json) as unknown; } catch { return undefined; }
+};
+
+/**
+ * Every table's settings, read the way `tomlValueAt` reads one key. A value
+ * spread over several lines, or one this cannot read as data, is left out.
+ */
+export const tomlTables = (source: string): ReadonlyMap<string, Readonly<Record<string, unknown>>> => {
+  const tables = new Map<string, Record<string, unknown>>();
+  let table = "";
+  for (const line of source.split("\n")) {
+    const header = tableOn(line);
+    if (header !== undefined) { table = header.array || header.name === undefined ? unreadableTable : header.name; continue; }
+    const name = assignmentOn(line);
+    if (name === undefined || !wholeLine(line)) continue;
+    const value = tomlData(valueOn(line));
+    if (value !== undefined) tables.set(table, { ...tables.get(table), [name]: value });
+  }
+  return tables;
+};
+
 /** Whether a TOML string value names an address at this origin, and nothing else. */
 /**
  * Whether this value is a plain string naming an address on this machine.

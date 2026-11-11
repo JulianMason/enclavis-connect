@@ -694,6 +694,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 world={world}
                 onAgent={(name) => openThing("agents", name)}
                 onGet={getAgent}
+                onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
                 onDeed={(row) => {
                   if (readOnly) { agentControl?.(row); return; }
                   const deed = agentDeed(

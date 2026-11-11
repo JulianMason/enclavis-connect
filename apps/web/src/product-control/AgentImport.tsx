@@ -1,0 +1,59 @@
+import { useEffect, useState } from "react";
+
+import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
+import type { ControlTransport } from "./types";
+
+const where = (item: AgentImportItemV1): string => {
+  if (item.kind === "skill") return "Skill";
+  if (item.kind === "plugin") return "Plugin";
+  if (item.transport === "http" && item.url) { try { return `Tool server at ${new URL(item.url).host}`; } catch { return "Tool server on the web"; } }
+  return "Tool server that runs on this Mac";
+};
+
+/** What the owner's agents already use, chosen with one confirm. Agent files stay as they are. */
+export function AgentImport({ transport, refresh, onDone }: { transport: ControlTransport; refresh: () => Promise<void>; onDone: () => void }) {
+  const [preview, setPreview] = useState<AgentImportPreviewV1 | null>(null);
+  const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
+  const [message, setMessage] = useState<string | null>(null);
+  const [busy, setBusy] = useState(true);
+
+  const load = async () => {
+    setBusy(true);
+    try {
+      const value = await transport.action<AgentImportPreviewV1>({ schema: "connect.control.v1", actionId: "agents.import_preview", operation: "query", input: {} });
+      setPreview(value);
+      setChosen(new Set(value.items.filter((item) => item.status === "new").map((item) => item.itemId)));
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not read your agents."); }
+    finally { setBusy(false); }
+  };
+  useEffect(() => { void load(); }, [transport]);
+
+  const confirm = async () => {
+    setBusy(true); setMessage(null);
+    try {
+      const result = await transport.action<AgentImportResultV1>({ schema: "connect.control.v1", actionId: "agents.import", operation: "commit", input: { itemIds: [...chosen] } });
+      await refresh();
+      if (result.failed.length === 0) { onDone(); return; }
+      setMessage(`Imported ${result.imported.length}. Not imported: ${result.failed.map((item) => `${item.label} (${item.reason.replaceAll("_", " ")})`).join(", ")}.`);
+      await load();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not import these."); setBusy(false); }
+  };
+
+  const toggle = (itemId: string, on: boolean) => setChosen((current) => { const next = new Set(current); if (on) next.add(itemId); else next.delete(itemId); return next; });
+
+  return <div className="panel" aria-label="Import from your agents">
+    <div className="body-top"><h3>Import from your agents</h3></div>
+    {message ? <p className="acct-note warn">{message}</p> : null}
+    <section className="scroll">
+      <p className="thing-line under">Connect found these in your agents’ settings. Choose what to bring in. Your agents’ own files are not changed, and any keys move into your Mac’s keychain.</p>
+      {preview === null ? <p className="thing-line under">{busy ? "Looking at your agents…" : "Nothing to show."}</p>
+        : preview.items.length === 0 ? <p className="thing-line under">Your agents have nothing Connect can import yet.</p>
+          : <ul className="rows">{preview.items.map((item) => <li key={item.itemId} className="row">
+            <label><input type="checkbox" checked={chosen.has(item.itemId)} disabled={item.status !== "new" || busy} onChange={(event) => toggle(item.itemId, event.target.checked)} /> <span>{item.label}</span></label>
+            <span className="thing-line under">{where(item)} · {item.agents.join(", ")}{item.settingNames.length ? ` · Uses ${item.settingNames.join(", ")}` : ""}{item.status === "imported" ? " · Already in Connect" : item.reason ? ` · ${item.reason}` : ""}</span>
+          </li>)}</ul>}
+      {preview?.notCovered.map((item) => <p key={item.agent} className="thing-line under">{item.agent}: {item.reason}</p>)}
+      <div className="note-acts"><button className="cta" type="button" disabled={busy || chosen.size === 0} onClick={() => void confirm()}>{chosen.size ? `Import ${chosen.size}` : "Import"}</button><button className="pill" type="button" disabled={busy} onClick={onDone}>Cancel</button></div>
+    </section>
+  </div>;
+}

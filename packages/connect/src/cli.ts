@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
-import { holdGrant, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
+import { holdGrant, requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
 import { AGENT_METADATA, agentDisplayName } from "./internal/agents/agent-adapter.js";
 
 const command = process.argv[2] ?? "open";
@@ -13,8 +13,8 @@ const command = process.argv[2] ?? "open";
  * Connect's daemon-owned launch profile selects Connect without altering the
  * owner's normal agent login.
  */
-if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|install|start|stop|uninstall --preserve|--remove]");
+if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|import [--all|<item>...]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "credential-helper") {
   const agentId = process.argv[3] === "--agent" ? process.argv[4] : undefined;
@@ -104,6 +104,18 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
       console.error(error instanceof Error ? error.message : "connectd grant failed");
       process.exitCode = 1;
     }
+  }
+} else if (command === "import") {
+  // No arguments shows what the owner's agents use. --all or named items imports them.
+  try {
+    const chosen = process.argv.slice(3);
+    const preview = await requestControl("agents.import_preview", "query", {}) as { items: Array<{ itemId: string; status: string }> };
+    const itemIds = chosen.includes("--all") ? preview.items.filter((item) => item.status === "new").map((item) => item.itemId) : chosen;
+    const result = itemIds.length === 0 ? preview : await requestControl("agents.import", "commit", { itemIds });
+    process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : "connectd import failed");
+    process.exitCode = 1;
   }
 } else if (command === "install" || command === "start") {
   try {

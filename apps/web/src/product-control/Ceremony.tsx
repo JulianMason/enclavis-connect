@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { Sheet } from "../ui/Sheet";
+import { AgentImport } from "./AgentImport";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit } from "../data/types";
 
@@ -23,6 +24,7 @@ export type ProductIntent =
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
   | { readonly kind: "workbench_update"; readonly operation?: "install" | "update" | "repair"; readonly targetVersion?: string; readonly unavailableReason?: string }
   | { readonly kind: "skill_import"; readonly unavailableReason?: string }
+  | { readonly kind: "agent_import" }
   | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
   | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
   | { readonly kind: "package_action"; readonly command: "install" | "update" | "enable" | "disable" | "recover" | "uninstall"; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string };
@@ -99,6 +101,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open agent pane";
     case "workbench_update": return intent.operation === "install" ? "Install Workbench" : intent.operation === "repair" ? "Repair Workbench" : "Update Workbench";
     case "skill_import": return "Import a Skill";
+    case "agent_import": return "Import from your agents";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
     case "package_action": return `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
@@ -235,6 +238,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     }
   };
 
+  if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   return <Sheet label={intentTitle(intent)} onClose={close}>
     <div className="panel" aria-label={intentTitle(intent)}>
       <div className="body-top"><h3>{pending ? `Review ${intentTitle(intent)}` : intentTitle(intent)}</h3></div>
