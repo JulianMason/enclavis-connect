@@ -20,8 +20,11 @@ export const createAgentSurfaceResolver = ({ database, modelOrigin, catalogue }:
 * environment when it runs, so a configuration file Connect writes grants
 * nothing to anyone who copies it.
 */
-return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | undefined> => {
+return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | undefined> => {
   const models = listCatalogueModels(database);
+  // An agent that needs a model cannot be attached before the owner adds one,
+  // whatever else is missing, so that is the one thing it is told.
+  if (models.length === 0 && requiresModel) return "model_not_configured";
   const connections = new Map(listModelConnections(database).map((connection) => [connection.connectionId, connection]));
   const route = readDefaultModelRoute(database);
   const routed = route === undefined ? undefined : models.find((candidate) => candidate.connectionId === route.connectionId && candidate.connectionGeneration === route.connectionGeneration && candidate.operationKey === route.modelKey);

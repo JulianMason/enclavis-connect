@@ -410,7 +410,7 @@ describe("an interrupted model connection write", () => {
     try {
       const owner = createLocalConnections({ database: database.database, credentials: store, probe: reachableUpstream });
       const first = readyPlan(await owner.prepare({ kind: "add_model", provider: "vllm", endpoint: "https://models.example/v1", credential: { kind: "api_key", value: "first-attempt-key" } }));
-      await expect(owner.apply(first.planId, approve(first))).rejects.toThrow(/keychain is locked/);
+      await expect(owner.apply(first.planId, approve(first))).resolves.toMatchObject({ status: "rejected", reason: "apply_failed" });
       // The unfinished write is still there, still holding the unique index on
       // this upstream, and the daemon has not restarted.
       expect(listStagedModelConnections(database.database)).toHaveLength(1);

@@ -536,7 +536,10 @@ export const createLocalAgentAccess = ({
             try { await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), secret); }
             catch {
               console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
-              return rejectedResult(planId, "apply_failed");
+              // No pass was issued, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
+              releaseAttachment(database, row.attachmentId, { model: "skipped", tool: "fail" }, at.toISOString());
+              if (live !== undefined && !reinstateSupersededAttachment(database, row, at.toISOString())) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
+              const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed;
             }
             if (live !== undefined) {
               externalHandshakeStages.delete(live.attachmentId);
@@ -687,7 +690,7 @@ export const createLocalAgentAccess = ({
               // planned ones; only its safe, read-only probe is re-read.
               const proveCurrentTool = async (): Promise<CanaryOutcomeV1> => {
                 const current = await surfaceNow(true, capabilities(adapter).model);
-                if (current === undefined || current === "model_selection_required" || current.toolKey === undefined
+                if (typeof current !== "object" || current.toolKey === undefined
                   || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
                   canaryDetail.tool = "the current tool surface was unavailable before the agent check";
                   return "fail";

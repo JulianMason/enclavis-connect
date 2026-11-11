@@ -568,14 +568,13 @@ export const createLocalConnections = ({
         return rejectedResult(planId, "apply_failed");
       }
     }
-    let verified = false;
+    let failure: ResultRejectReasonV1 | undefined = "verification_failed";
     try {
       if (locator !== undefined && change.secret !== undefined) await credentials.put(locator, change.secret);
       // The upstream is asked, with the material as it was stored, before
       // the owner is told their agents can use it.
       const credential = await readConnectionCredential(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel: undefined });
-      verified = (locator === undefined || credential.secret !== undefined) && await write.verify(credential.secret, credential.accountId);
-      if (verified) {
+      if ((locator === undefined || credential.secret !== undefined) && await write.verify(credential.secret, credential.accountId)) {
         // A pinned model is the Desktop's one-step "connect and use this
         // model" flow.  Settling it without its route leaves a verified model
         // visible to the owner but impossible for an attached agent to call.
@@ -596,28 +595,27 @@ export const createLocalConnections = ({
             }, stamp);
           }
           database.exec("COMMIT");
+          failure = undefined;
         } catch (error) {
           try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
           throw error;
         }
       }
-    } catch (error) {
-      // A cleanup that itself fails is not discarded: the staging row stays,
-      // so the next start recovers it, and the owner is told the real cause
-      // rather than the second failure.
-      try {
-        if (locator !== undefined) await credentials.remove(locator);
-        write.discard();
-      } catch { /* the staging row is the durable retry */ }
-      throw error;
+    } catch {
+      // A credential store that refuses the key, or a write that fails, is a
+      // settled refusal the owner can retry, never an internal error.
+      console.error(JSON.stringify({ event: "connection_apply_failed", kind: change.draft.kind }));
+      failure = "apply_failed";
     }
-    if (!verified) {
+    if (failure !== undefined) {
+      // A cleanup that itself fails is not discarded: the staging row stays,
+      // so the next attempt or start recovers it.
       try {
         if (locator !== undefined) await credentials.remove(locator);
         write.discard();
       } catch { /* the staging row is the durable retry */ }
       pending.delete(planId);
-      const failed = rejectedResult(planId, "verification_failed");
+      const failed = rejectedResult(planId, failure);
       refused.set(planId, failed);
       return failed;
     }
