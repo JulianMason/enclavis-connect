@@ -15,7 +15,7 @@ import { execFile, type ExecFileException } from "node:child_process";
  */
 const securityExecutable = "/usr/bin/security";
 const expectExecutable = "/usr/bin/expect";
-const serviceName = "com.enclavis.connect";
+const serviceName = process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE?.trim() || "com.enclavis.connect";
 const commandTimeoutMs = 10_000;
 // `security -w`'s interactive reader silently keeps only its first 128 bytes.
 // Leave deliberate headroom below that limit: this is an OS-command transport

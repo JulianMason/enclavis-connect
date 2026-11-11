@@ -63,7 +63,7 @@ const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
   { key: "providers", label: "Providers" },
   { key: "models", label: "Models" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -85,6 +85,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountNote?: string | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
+  onRoomWakeAction?: (agentKey: string, enabled: boolean) => void;
   onProductIntent?: (intent: ProductIntent) => void;
   desktop?: boolean;
   productionSelf?: Self;
@@ -496,6 +497,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             who={accountWho} account={accountSnapshot} note={accountNote}
             onSignInAction={onSignInAction}
             onSignOutAction={onSignOutAction}
+            onRoomWakeAction={onRoomWakeAction}
             onThing={(key, name) => go({ open: key, detail: name, spot: null })}
           />
         ) : worries ? (

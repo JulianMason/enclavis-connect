@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import type { DatabaseSync } from "node:sqlite";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
@@ -45,4 +46,48 @@ export const wakeCurrentCertifiedAgent = (input: Parameters<typeof wakeCertified
   const attachment = findLiveAttachment(input.database, input.agentId);
   if (attachment?.lifecycleState !== "attached" || attachment.generation !== input.attachmentGeneration || attachment.toolkitId !== input.toolkitId) return Promise.resolve({ status: "unsupported", reason: "attachment_policy_not_current" });
   return wakeCertifiedAgent(input);
+};
+
+// Room wake launches the owner's own detected binary under the owner's own
+// login. No grant, no Connect model route and no permission bypass flag.
+const roomWakeArguments = (agentId: string, prompt: string): readonly string[] | undefined => {
+  if (agentId === "claude-code") return ["-p", "--output-format", "text", "--", prompt];
+  if (agentId === "codex") return ["exec", "--skip-git-repo-check", "--color", "never", "--", prompt];
+  return undefined;
+};
+
+export const roomWakeCertified = (agentId: string): boolean => roomWakeArguments(agentId, "") !== undefined;
+
+export type RoomWakeRunV1 = { readonly status: "completed" } | { readonly status: "failed"; readonly code: number | null } | { readonly status: "timed_out" | "stopped" };
+
+/** Streams one native headless turn. The prompt is one argv element and no shell is involved. */
+export const runRoomWake = (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
+  const argv = roomWakeArguments(input.agentId, input.prompt);
+  if (argv === undefined) return Promise.resolve({ status: "failed", code: null });
+  return new Promise((resolve) => {
+    const child = spawn(input.executablePath, argv, { cwd: input.cwd, env: process.env, stdio: ["ignore", "pipe", "ignore"], detached: true });
+    const stdout = new StringDecoder("utf8");
+    let ending: "timed_out" | "stopped" | undefined; let finished = false;
+    const stop = (reason: "timed_out" | "stopped"): void => {
+      if (ending !== undefined || child.pid === undefined) return;
+      ending = reason;
+      try { process.kill(-child.pid, "SIGTERM"); } catch {}
+      setTimeout(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch {} }, 5_000).unref();
+    };
+    const timer = setTimeout(() => stop("timed_out"), input.timeoutMs); timer.unref();
+    const abort = (): void => stop("stopped");
+    input.signal.addEventListener("abort", abort, { once: true });
+    child.stdout.on("data", (chunk: Buffer) => { const text = stdout.write(chunk); if (text.length > 0) input.onOutput(text); });
+    const finish = (code: number | null): void => {
+      if (finished) return; finished = true;
+      clearTimeout(timer); input.signal.removeEventListener("abort", abort);
+      const rest = stdout.end(); if (rest.length > 0) input.onOutput(rest);
+      if (ending !== undefined) resolve({ status: ending });
+      else if (code === 0) resolve({ status: "completed" });
+      else resolve({ status: "failed", code });
+    };
+    child.once("close", finish);
+    child.once("error", () => finish(null));
+    if (input.signal.aborted) abort();
+  });
 };

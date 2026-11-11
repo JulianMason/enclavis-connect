@@ -114,6 +114,11 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       try { return { status: 200, body: JSON.stringify(await enclavis.beginSignIn()) }; }
       catch (error) { if (error instanceof EnclavisSigningOutError) return { status: 409, body: JSON.stringify({ error: "enclavis_signing_out" }) }; throw error; }
     }
+    if (path === "/enclavis/room-wake") {
+      if (enclavis === undefined) return unavailable("enclavis_unavailable");
+      const { agentKey, enabled } = JSON.parse(raw) as { readonly agentKey: string; readonly enabled: boolean };
+      return await enclavis.setRoomWake(agentKey, enabled) ? { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) } : { status: 404, body: JSON.stringify({ error: "room_wake_agent_not_found" }) };
+    }
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);

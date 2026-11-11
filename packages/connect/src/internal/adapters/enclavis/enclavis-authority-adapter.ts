@@ -5,6 +5,7 @@ import type { Connections } from "../../../connections/index.js";
 import type { ConnectionCommandV1, ConnectionPlanV1, ConnectionResultV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, EnclavisSignInChallengeV1, InvocationInspectRequestV1, InvocationInspectionV1, InvocationOutcomeV1, InvocationRequestV1, OwnerConfirmationV1, ResourceAddressV1, ResourceDescriptionV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../../../contracts/types.js";
 import type { EnclavisAccountSession } from "./account-session.js";
 import { createRemoteChannel, type RemoteChannel } from "./remote-channel.js";
+import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
 
 const object = (value: JsonV1): value is { readonly [key: string]: JsonV1 } => value !== null && !Array.isArray(value) && typeof value === "object";
 const failure = (message: string): InvocationOutcomeV1 => ({ schema: "InvocationResultV1", status: "failed", invocationId: createHash("sha256").update(message).digest("hex"), reason: "dispatch_failed", message });
@@ -21,12 +22,15 @@ export interface EnclavisAuthorityAdapter {
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
+  startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady">): void;
+  setRoomWake(agentKey: string, enabled: boolean): Promise<boolean>;
   close(): Promise<void>;
 }
 
 export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string): EnclavisAuthorityAdapter => {
   const channel: RemoteChannel = createRemoteChannel(account, releaseId);
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
+  let roomWake: RoomWakeOwner | undefined;
   const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
   const remote = async <Result>(kind: Parameters<RemoteChannel["request"]>[0], payload: JsonV1): Promise<Result> => {
     await synchronizeRegistrations();
@@ -58,7 +62,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   return {
     connections,
     catalogue,
-    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) } }; },
+    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
     beginSignIn: () => account.beginSignIn(),
     signOut: () => channel.signOut(),
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
@@ -75,6 +79,8 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
       await channel.stream("artifact.open", reference as unknown as JsonV1, (event) => { if (!object(event) || typeof event.contentBase64 !== "string") throw new Error("Enclavis artifact chunk is invalid"); const chunk = Buffer.from(event.contentBase64, "base64"); size += chunk.length; if (size > reference.size || size > 16 * 1024 * 1024) throw new Error("Enclavis artifact exceeded its declared bound"); chunks.push(chunk); });
       const bytes = Buffer.concat(chunks); if (bytes.length !== reference.size || createHash("sha256").update(bytes).digest("hex") !== reference.sha256) throw new Error("Enclavis artifact digest did not match its reference"); return bytes;
     },
-    close: async () => { await channel.close(); await account.close(); },
+    startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
+    setRoomWake: async (agentKey, enabled) => roomWake?.setEnabled(agentKey, enabled) ?? false,
+    close: async () => { roomWake?.close(); await channel.close(); await account.close(); },
   };
 };

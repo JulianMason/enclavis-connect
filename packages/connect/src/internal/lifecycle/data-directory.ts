@@ -52,6 +52,7 @@ export const isConnectOwnedDataPath = (candidate: string, data = dataDirectory()
   // next clean install look foreign.
   if (value === "artifacts" || value.startsWith(`artifacts${sep}`)) return true;
   if (value === "agents" || value.startsWith(`agents${sep}`)) return true;
+  if (value === "room-wake" || value.startsWith(`room-wake${sep}`)) return true;
   const socket = relativePath(data, socketPath(data));
   return socket !== undefined && value === socket;
 };

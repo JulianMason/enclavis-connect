@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import WebSocket from "ws";
-import { decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
+import { decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCapabilityV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
 
@@ -19,7 +19,10 @@ export interface RemoteChannel {
   stream(kind: "invocation.start" | "stream.replay" | "artifact.open", payload: JsonV1, onEvent: (value: JsonV1) => void, signal?: AbortSignal): Promise<RemoteStreamResultV1>;
   signOut(): Promise<void>;
   close(): Promise<void>;
+  /** Room wake hears each opted in handshake and each server pushed offer. */
+  onRoomWake(handler: RoomWakeChannelHandlerV1): void;
 }
+export interface RoomWakeChannelHandlerV1 { ready(): void; offer(payload: JsonV1): void }
 
 const maximumQueue = 256;
 const maximumPriorityQueue = 32;
@@ -76,6 +79,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   const waiters = new Map<string, Waiter>();
   const streams = new Map<string, Stream>();
   let registrations = new Map<string, RemoteAuthorityRegistrationV1>();
+  let roomWake: RoomWakeChannelHandlerV1 | undefined;
 
   const observeQueue = (): void => {
     ordinaryHighWaterMark = Math.max(ordinaryHighWaterMark, ordinary.length);
@@ -201,6 +205,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       }
       return;
     }
+    if (incoming.kind === "wake.offer") { if (state === "ready") roomWake?.offer(incoming.payload); return; }
     if (incoming.requestId !== undefined) {
       const waiter = waiters.get(incoming.requestId); if (waiter === undefined || waiter.generation !== actorGeneration) return;
       waiters.delete(incoming.requestId); clearTimeout(waiter.timer); completedRequests = increment(completedRequests);
@@ -227,12 +232,12 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       const handshakeId = randomBytes(24).toString("base64url");
       const handshake = await new Promise<JsonV1>((resolve, reject) => {
         const timer = setTimeout(() => { waiters.delete(handshakeId); reject(new Error("Enclavis handshake timed out")); }, requestTimeoutMs); timer.unref(); waiters.set(handshakeId, { generation: actorGeneration, resolve, reject, timer }); observeQueue();
-        ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: remoteAuthorityCapabilitiesV1, requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
+        ws.send(encodeRemoteAuthorityClientEnvelopeV1(frame("handshake", { schema: "RemoteAuthorityHandshakeRequestV1", releaseId, contractDigest: remoteAuthorityContractDigestV1, capabilities: [...remoteAuthorityCapabilitiesV1, roomWakeCapabilityV1], requestedHeartbeatMs: negotiatedHeartbeatMs }, handshakeId)));
       });
       const capabilities = object(handshake) && Array.isArray(handshake.capabilities) ? handshake.capabilities : undefined;
       if (!object(handshake) || handshake.schema !== "RemoteAuthorityHandshakeResultV1" || handshake.protocolVersion !== remoteAuthorityProtocolVersionV1 || handshake.principal !== accountSnapshot.principal || handshake.accountSessionGeneration !== accountSnapshot.sessionGeneration || capabilities === undefined || !remoteAuthorityCapabilitiesV1.every((capability) => capabilities.includes(capability)) || !Number.isSafeInteger(handshake.maximumInflight) || Number(handshake.maximumInflight) < 1 || !Number.isSafeInteger(handshake.heartbeatMs) || Number(handshake.heartbeatMs) < 1_000) { ws.close(1002, "incompatible handshake"); throw new Error("Enclavis remote authority handshake is incompatible"); }
       negotiatedInflight = Math.min(256, Number(handshake.maximumInflight)); negotiatedHeartbeatMs = Math.min(60_000, Number(handshake.heartbeatMs));
-      await replayRegistrations(); await replayStreams(); state = "ready"; startHeartbeat(); flush();
+      await replayRegistrations(); await replayStreams(); state = "ready"; startHeartbeat(); flush(); roomWake?.ready();
     } catch (error) {
       if (actorGeneration === generation) {
         stopClocks();
@@ -286,6 +291,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
         if (signal?.aborted === true) cancel(); else signal?.addEventListener("abort", cancel, { once: true });
       });
     },
+    onRoomWake: (handler) => { roomWake = handler; },
     signOut: async () => { await account.signOut(); state = "draining"; if (reconnectTimer) clearTimeout(reconnectTimer); reconnectTimer = undefined; rejectGeneration(generation, new Error("Enclavis account signed out")); registrations.clear(); socket?.close(1000, "signed out"); state = "idle"; },
     close: async () => { if (closed) return; closed = true; state = "draining"; stopClocks(); if (reconnectTimer) clearTimeout(reconnectTimer); rejectGeneration(generation, new Error("Enclavis remote authority channel closed")); const active = socket; socket = undefined; if (active !== undefined && active.readyState !== WebSocket.CLOSED) await new Promise<void>((resolve) => { active.once("close", resolve); active.close(1000, "shutdown"); setTimeout(() => { active.terminate(); resolve(); }, 1_000).unref(); }); state = "closed"; },
   };
