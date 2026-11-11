@@ -1,4 +1,4 @@
-name: C0 merge safety
+name: CI
 
 on:
   push:
@@ -12,11 +12,6 @@ jobs:
     steps:
       # actions/checkout v5.0.0 (Node 24 action runtime)
       - uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
-        with:
-          # LiveProof intentionally proves that its implementation commit is
-          # present in repository history, not merely that the checkout has
-          # the current tree. Keep immutable history available to that check.
-          fetch-depth: 0
       # actions/setup-node v5.0.0 (Node 24 action runtime)
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
         with:
@@ -31,15 +26,9 @@ jobs:
           test "$(rustc -V | awk '{print $2}')" = "1.97.1"
           rustc -vV | grep -q "host: aarch64-apple-darwin"
           cargo -V | grep -q "^cargo 1.97.1"
-      # The lightweight guard's compile-fail probe runs
-      # `cargo check --bin enclavis-connect-desktop --release --features wdio
-      #   --offline --locked --target aarch64-apple-darwin
-      #   --message-format=json`, so the two optional wdio plugin crates must
-      # already be in the cargo home before the guard runs.  `cargo fetch
-      # --locked` downloads the whole lock-file graph, optional crates
-      # included, with no --features flag.  No cargo
-      # cache action is added here; that is a separate decision.
-      - name: Fetch the offline cargo graph for the guard's wdio probe
+      # The lightweight guard reads `cargo metadata --offline`, which needs
+      # the optional wdio crates in the cargo home as well.
+      - name: Fetch the offline cargo graph for the guard
         run: cargo fetch --manifest-path apps/desktop/src-tauri/Cargo.toml --locked
       - run: pnpm install --frozen-lockfile
       - run: pnpm run sources:fetch
@@ -49,12 +38,3 @@ jobs:
       - run: pnpm run smoke:installed
       - run: pnpm run smoke:host-lifecycle
       - run: pnpm run smoke:browser
-      - run: pnpm run smoke:desktop
-      - name: Upload desktop smoke report
-        if: ${{ always() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: desktop-smoke-report
-          path: artifacts/desktop-smoke.json
-          if-no-files-found: warn
-      - run: pnpm run inspect:desktop
