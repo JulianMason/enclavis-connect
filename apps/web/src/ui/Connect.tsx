@@ -27,6 +27,7 @@ import type { Flow, Option, PickStep, Running, Values } from "../flows/types";
 import { SECTION_KEYS } from "../data/types";
 import type { Attend, Health, Rule, SectionKey, Spot, Stage, Thing, Turn, World } from "../data/types";
 import { AccountDoor } from "./AccountDoor";
+import type { RoomWakeCommit } from "./account-live";
 import { accountWorry, moodOf, signedOf, type AccountMood, type Who } from "../data/enclavis";
 import { AgentList } from "./AgentList";
 import { SkillList } from "./SkillList";
@@ -85,7 +86,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountNote?: string | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
-  onRoomWakeAction?: (change: Readonly<Record<string, string | boolean | null>>) => void;
+  onRoomWakeAction?: RoomWakeCommit;
   onProductIntent?: (intent: ProductIntent) => void;
   desktop?: boolean;
   productionSelf?: Self;
@@ -132,6 +133,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   useEffect(() => {
     setWorld(projectionWorld ?? worldFor(stage));
     setMood(moodOf(stage.signed, stage.account));
+  }, [stage, projectionWorld]);
+  useEffect(() => {
     setOpen(stage.shows?.key ?? stage.opens ?? null);
     setDetail(stage.shows?.name ?? null); setSpot(null); returnFocus.current = null; setFlow(null);
     setMenu(false); setZoom(null); setPast([]); setFuture([]);
@@ -139,7 +142,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       const built = lifecycleFlow("Remove Connect", { as: stage.removing });
       setFlow({ step: 0, ...built, value: {} });
     }
-  }, [stage, projectionWorld]);
+  }, [stage.key]);
   const [past, setPast] = useState<Place[]>([]);
   const [future, setFuture] = useState<Place[]>([]);
   const land = (p: Place) => { setOpen(p.open); setDetail(p.detail); setSpot(p.spot); };
