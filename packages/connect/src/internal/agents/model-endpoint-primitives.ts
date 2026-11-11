@@ -14,12 +14,13 @@ import { findLiveAttachment, liveAttachments } from "../persistence/attachment-s
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
 import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
+import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
-import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
+import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelConversionFailure, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
@@ -617,7 +618,62 @@ const bindLoopback = async (server: Server, port: number): Promise<boolean> =>
   });
 
 
+const requestHeader = (request: IncomingMessage, name: string): string | undefined => {
+  const value = request.headers[name];
+  return typeof value === "string" && affinityPattern.test(value) ? value : undefined;
+};
+
+const invocationOutcomeClass = (outcome: InvocationOutcomeV1): string => outcome.status === "completed"
+  ? "completed"
+  : outcome.status === "continuation"
+    ? `continuation_${outcome.continuationKind}`
+    : outcome.status === "effect_unknown"
+      ? `effect_unknown_${outcome.reason}`
+      : `failed_${outcome.reason}`;
+
+/**
+ * OpenCode uses generic session-affinity headers for custom providers such as
+ * Connect. Its own Zen service requires the same identity under the native
+ * x-opencode-session name, so translate it only for that exact approved
+ * upstream. Other agents receive one delivery-local fallback.
+ */
+const openCodeSessionHeaders = (connection: ModelConnectionRow, request: IncomingMessage, invocationId: string): Readonly<Record<string, string>> => {
+  let endpoint: URL;
+  try { endpoint = new URL(connection.endpoint); } catch { return {}; }
+  const provider = connection.provider.trim().toLowerCase();
+  if (!["opencode", "opencode-zen", "opencode-go"].includes(provider)
+    || endpoint.protocol !== "https:"
+    || endpoint.hostname !== "opencode.ai"
+    || !/^\/zen\/(?:go\/)?v1\/?$/.test(endpoint.pathname)) return {};
+  const session = requestHeader(request, "x-opencode-session")
+    ?? requestHeader(request, "x-session-id")
+    ?? requestHeader(request, "x-session-affinity")
+    ?? `enclavis-connect-${invocationId}`;
+  return { "x-opencode-session": session };
+};
+
+const codexFailureStatus = (failure: ModelConversionFailure | undefined): number => {
+  const code = failure?.code?.toLowerCase();
+  const type = failure?.type.toLowerCase();
+  if (code === "rate_limit_exceeded" || code === "insufficient_quota" || type === "rate_limit_error") return 429;
+  if (code === "authentication_error" || code === "invalid_api_key" || type === "authentication_error") return 401;
+  if (code === "permission_denied" || type === "permission_error") return 403;
+  if (code === "invalid_request_error" || type === "invalid_request_error") return 400;
+  if (code === "server_error" || code === "overloaded_error" || type === "server_error" || type === "overloaded_error") return 503;
+  return 502;
+};
+
+const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConversionFailure | undefined): ProviderNoEffectEvidenceV1 | undefined => {
+  const code = failure?.code;
+  if (connection.subscriptionProfile !== "codex_subscription" || connection.endpoint !== "https://chatgpt.com/backend-api/codex" || code === undefined || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
+  return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
+};
+
 export {
+  invocationOutcomeClass,
+  openCodeSessionHeaders,
+  codexFailureStatus,
+  codexFailureEvidence,
   EndpointRefusal,
   asks,
   toolNamed,
