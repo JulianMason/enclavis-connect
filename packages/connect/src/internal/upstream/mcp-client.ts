@@ -1,6 +1,7 @@
 import { carriesSecret } from "../agents/egress-guard.js";
 import { isMcpAppDocument } from "../artifacts/mcp-app.js";
 import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
+import { openStdio, parseStdioSource, type StdioSession } from "./stdio-source.js";
 
 /**
  * The one outbound reader of a tool source.
@@ -98,7 +99,11 @@ interface Conversation {
   sessionId?: string;
   negotiatedVersion: string;
   readonly endsAt: number | undefined;
+  stdio?: StdioSession;
 }
+
+/** A local stdio program never puts the key on a wire; a remote address has to earn it. */
+const mayCarry = (source: string): boolean => parseStdioSource(source) !== undefined || mayCarryCredential(source);
 
 const responseComplete = (id: number) => (body: string): boolean => /\n\r?\n/.test(body) && eventEnvelopes(body).some((envelope) => envelope.id === id);
 
@@ -107,6 +112,10 @@ const post = async (talk: Conversation, payload: Record<string, unknown>, id?: n
   if (Buffer.byteLength(body) > maximumAnswerBytes) throw new Error("the MCP request is larger than this call accepts");
   const budget = timeLeft(talk.endsAt, callTimeoutMs);
   if (budget <= 0) throw new Error("the pass that started this call has run out");
+  if (parseStdioSource(talk.source) !== undefined) {
+    talk.stdio ??= await openStdio(talk.source, talk.secret);
+    return talk.stdio.send(payload, id, budget);
+  }
   const response = await sendOutbound({
     url: talk.source,
     method: "POST",
@@ -155,6 +164,7 @@ const openConversation = async (talk: Conversation): Promise<{ readonly serverLa
 };
 
 const closeConversation = async (talk: Conversation): Promise<void> => {
+  talk.stdio?.close();
   if (talk.sessionId === undefined) return;
   const budget = timeLeft(talk.endsAt, callTimeoutMs);
   if (budget <= 0) return;
@@ -231,7 +241,7 @@ export const createHttpToolSourceProbe = (): ToolSourceProbe => ({
     // A key only travels where nothing in between can read it or answer in the
     // source's name. On this machine that is loopback; anywhere else it is
     // HTTPS, or the call does not go.
-    if (secret !== undefined && !mayCarryCredential(source)) return undefined;
+    if (secret !== undefined && !mayCarry(source)) return undefined;
     const talk: Conversation = { source, secret, negotiatedVersion: clientProtocolVersion, endsAt: undefined };
     try {
       const opened = await openConversation(talk);
@@ -319,7 +329,7 @@ const failureOf = (error: unknown): ToolCallResult => {
 
 export const createHttpToolCallChannel = (): ToolCallChannel => ({
   callTool: async (source, secret, operationKey, input, budgetMs) => {
-    if (secret !== undefined && !mayCarryCredential(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
+    if (secret !== undefined && !mayCarry(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
     const endsAt = budgetMs === undefined ? undefined : performance.now() + budgetMs;
     if (timeLeft(endsAt, toolCallTimeoutMs) <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
     const talk: Conversation = { source, secret, negotiatedVersion: clientProtocolVersion, endsAt };

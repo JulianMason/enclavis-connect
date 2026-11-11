@@ -6,6 +6,7 @@ import { uiAssets } from "../../ui-assets.js";
 import { lifecycleHandoffCommand } from "../host/lifecycle-actions.js";
 import { runOwnedCommand } from "../../../../../scripts/bounded-io.mjs";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
+import type { AgentImports } from "../agents/agent-imports.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import type { CommandResponse } from "./connection-commands.js";
 import type { Connections } from "../../connections/index.js";
@@ -119,7 +120,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>, imports?: AgentImports): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, SessionCapability>();
@@ -160,6 +161,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     lifecycle,
     enclavis,
     registrationsChanged,
+    imports,
   });
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;

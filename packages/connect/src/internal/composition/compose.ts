@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { AgentAccess } from "../../agent-access/index.js";
 import { createAgentAdapters } from "../agents/adapters/index.js";
+import { createAgentImports } from "../agents/agent-imports.js";
 import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
@@ -290,9 +291,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();
     await registrationsChanged().catch(() => undefined);
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange);
+    const imports = createAgentImports({ adapters, connections, packages });
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange, imports);
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange, imports });
     control = startedControl;
 
     return {

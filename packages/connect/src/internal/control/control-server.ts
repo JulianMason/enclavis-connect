@@ -14,6 +14,7 @@ import type { ChannelDelivery } from "../../channels/index.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
+import type { AgentImports } from "../agents/agent-imports.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
@@ -113,6 +114,7 @@ export interface ControlServerParts {
   readonly enclavis?: EnclavisAuthorityAdapter;
   readonly usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>;
   readonly registrationsChanged?: () => Promise<void>;
+  readonly imports?: AgentImports;
 }
 
 type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch?: AgentAttachmentLeafV1 } | { readonly error: string };
@@ -137,6 +139,7 @@ export const startControlServer = async ({
   enclavis,
   usage,
   registrationsChanged,
+  imports,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
   const commands = createPostAuthenticationCommandDispatcher({
@@ -154,6 +157,7 @@ export const startControlServer = async ({
     usage,
     enclavis,
     registrationsChanged,
+    imports,
   });
   /**
    * Whether a pass may be issued for the agent this request names.
