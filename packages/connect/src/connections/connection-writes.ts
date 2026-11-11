@@ -24,6 +24,7 @@ import {
 } from "../internal/persistence/tool-connection-store.js";
 import type { UpstreamProbe } from "../internal/upstream/model-probe.js";
 import type { ToolSourceDiscovery } from "../internal/upstream/mcp-client.js";
+import { stopStdioSource } from "../internal/upstream/stdio-source.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
 import { isMcpAppDocument, storeMcpAppBundle } from "../internal/artifacts/mcp-app.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
@@ -319,10 +320,13 @@ export const disconnectWrite = (draft: DisconnectDraft, options: DisconnectWrite
         appliedState: (before) => ({ ...before, models: before.models.filter((row) => row.connectionId !== draft.row.connectionId), revision: options.revision }),
       }
     : {
-        end: (at) => atomically(options.database, () => {
-          replaceCatalogueTools(options.database, draft.row.connectionId, [], at);
-          disconnectToolConnection(options.database, ended, at);
-        }),
+        end: (at) => {
+          atomically(options.database, () => {
+            replaceCatalogueTools(options.database, draft.row.connectionId, [], at);
+            disconnectToolConnection(options.database, ended, at);
+          });
+          stopStdioSource(draft.row.source);
+        },
         purged: (at) => clearToolConnectionCredential(options.database, draft.row.connectionId, at),
         appliedState: (before) => ({ ...before, toolSources: before.toolSources.filter((row) => row.connectionId !== draft.row.connectionId), revision: options.revision }),
       };

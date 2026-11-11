@@ -338,11 +338,11 @@ export const createHttpToolCallChannel = (): ToolCallChannel => ({
       // tool has run while this handshake happens, so its failure is an honest
       // refusal before effect; the actual tool call below remains uncertain if
       // its answer is lost.
-      if (await openConversation(talk) === undefined) return { outcome: "refused", message: "the tool source did not open a session" };
-    } catch (error) {
-      return { outcome: "refused", message: error instanceof Error ? `the tool source did not open a session: ${error.message}` : "the tool source did not open a session" };
-    }
-    try {
+      try {
+        if (await openConversation(talk) === undefined) return { outcome: "refused", message: "the tool source did not open a session" };
+      } catch (error) {
+        return { outcome: "refused", message: error instanceof Error ? `the tool source did not open a session: ${error.message}` : "the tool source did not open a session" };
+      }
       const remaining = timeLeft(endsAt, toolCallTimeoutMs);
       if (remaining <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
       const received = await ask(talk, 2, "tools/call", { name: operationKey, arguments: input });

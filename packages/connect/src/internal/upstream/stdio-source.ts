@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { dirname, isAbsolute } from "node:path";
@@ -50,23 +50,33 @@ export interface StdioSession {
   close(): void;
 }
 
+/** Every running child, by the source it serves, so none outlives the daemon or its connection. */
+const running = new Map<ChildProcess, string>();
+process.once("exit", () => { for (const child of running.keys()) child.kill(); });
+
+/** Stops the children still serving a source whose connection has ended. */
+export const stopStdioSource = (source: string): void => { for (const [child, held] of running) if (held === source) child.kill(); };
+
 // ponytail: one child per conversation, as HTTP opens one session per call; keep a supervised child if startup time matters.
 export const openStdio = async (source: string, secret: string | undefined): Promise<StdioSession> => {
   const parsed = parseStdioSource(source);
   if (parsed === undefined) throw new Error("the local tool source is not valid");
-  if (await fileSha256(parsed.command) !== parsed.sha256) throw new Error("the local tool program changed after it was imported");
+  const digest = await fileSha256(parsed.command).catch(() => undefined);
+  if (digest === undefined) throw new Error(`the local tool program ${parsed.command} is not on this Mac any more`);
+  if (digest !== parsed.sha256) throw new Error("the local tool program changed after it was imported");
   const child = spawn(parsed.command, [...parsed.args], {
     stdio: ["pipe", "pipe", "ignore"],
     shell: false,
     cwd: process.env.HOME ?? "/",
     env: { PATH: `${dirname(parsed.command)}:/usr/bin:/bin`, HOME: process.env.HOME ?? "/", ...environmentOf(secret) },
   });
+  running.set(child, source);
   const waiting = new Map<number, { readonly resolve: (line: string) => void; readonly reject: (error: Error) => void }>();
   let failure: Error | undefined;
   const failAll = (error: Error): void => { failure ??= error; for (const entry of waiting.values()) entry.reject(failure); waiting.clear(); };
   child.on("error", failAll);
   child.stdin.on("error", failAll);
-  child.on("exit", () => failAll(new Error("the local tool program stopped")));
+  child.on("exit", () => { running.delete(child); failAll(new Error("the local tool program stopped")); });
   let buffered = "";
   child.stdout.setEncoding("utf8");
   child.stdout.on("data", (chunk: string) => {
