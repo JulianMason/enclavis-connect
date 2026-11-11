@@ -1,6 +1,7 @@
 import { HOST, hostedNow, hostWell, hostWhy, type AccountMood, type Who } from "../data/enclavis";
 import type { SectionKey, World } from "../data/types";
-import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1, EnclavisRoomWakeAgentV1 } from "../../../../packages/connect/src/contracts/types";
+import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import { RoomWakeRows, type RoomWakeChange } from "./RoomWakeRows";
 import { ICONS } from "./icons";
 
 /* The Enclavis Account, which Connect does not need.
@@ -42,13 +43,6 @@ const accountFactText = (fact: EnclavisAccountFactV1<string> | EnclavisAccountFa
   return `Unavailable · ${fact.reason.replaceAll("_", " ")} (${fact.provenance.replaceAll("canonical_", "").replaceAll("_", " ")})`;
 };
 
-const WAKE_ENDED: Record<NonNullable<EnclavisRoomWakeAgentV1["lastWake"]>["status"], string> = { claiming: "starting", running: "running now", completed: "answered", failed: "did not finish", refused: "turned down", cancelled: "stopped from the room" };
-const roomWakeLine = (agent: EnclavisRoomWakeAgentV1): string => {
-  const now = !agent.enabled ? "Off. Rooms are told room wake is turned off" : agent.running ? "Answering a room now" : agent.online ? "On. Online in Enclavis rooms" : "On. Offline until Connect reaches Enclavis";
-  const last = agent.lastWake === undefined ? "Not asked from a room yet" : `Last asked${agent.lastWake.requestedBy ? ` by ${agent.lastWake.requestedBy}` : ""} ${new Date(agent.lastWake.startedAt).toLocaleString()}, ${WAKE_ENDED[agent.lastWake.status]}`;
-  return `${now} · ${last} · Works in ${agent.folder}`;
-};
-
 export function Account({ mood, who, account, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake }: {
   mood: AccountMood;
   who: Who | null;
@@ -61,8 +55,8 @@ export function Account({ mood, who, account, note, world, onSignIn, onCancel, o
   /** Read what signing out costs, before anything is signed out. */
   onSignOut: () => void;
   onThing: (key: SectionKey, name: string) => void;
-  /** Turn waking one agent from Enclavis rooms on or off on this Mac. */
-  onRoomWake?: (agentKey: string, enabled: boolean) => void;
+  /** Change room wake on this Mac: an agent's switches, a Project folder link or a waiting proposal. */
+  onRoomWake?: (change: RoomWakeChange) => void;
 }) {
   const inn = mood === "in" || mood === "reauth" || mood === "hosted-down";
   const waiting = mood === "pending" || mood === "no-browser";
@@ -207,15 +201,7 @@ export function Account({ mood, who, account, note, world, onSignIn, onCancel, o
                 <dd>Whatever its own Agent access says, the same control every local resource uses</dd>
                 <span></span>
               </div>
-              {account?.roomWake?.agents.map((agent) => (
-                <div key={agent.agentKey}>
-                  <dt>Wake {agent.displayName} from Enclavis rooms</dt>
-                  <dd>{roomWakeLine(agent)}</dd>
-                  {onRoomWake
-                    ? <button className="field-act" onClick={() => onRoomWake(agent.agentKey, !agent.enabled)}>{agent.enabled ? "Turn off" : "Turn on"}</button>
-                    : <span></span>}
-                </div>
-              ))}
+              {account?.roomWake ? <RoomWakeRows roomWake={account.roomWake} onChange={onRoomWake} /> : null}
             </dl>
           </>
         ) : (

@@ -1,7 +1,7 @@
 import type { JsonV1 } from "./types.js";
 import { remoteAuthorityProtocolVersionV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1, type RemoteAuthorityStreamTerminalV1 } from "./remote-authority.js";
 
-const requestKinds = new Set(["handshake", "registration.declare", "registration.undeclare", "connections.snapshot", "connections.command", "catalogue.search", "catalogue.describe", "invocation.start", "invocation.inspect", "invocation.resume", "invocation.cancel", "invocation.retry", "invocation.reconcile", "stream.replay", "artifact.open", "artifact.cancel", "ping", "agents.report", "wake.claim", "wake.output", "wake.settle"]);
+const requestKinds = new Set(["handshake", "registration.declare", "registration.undeclare", "connections.snapshot", "connections.command", "catalogue.search", "catalogue.describe", "invocation.start", "invocation.inspect", "invocation.resume", "invocation.cancel", "invocation.retry", "invocation.reconcile", "stream.replay", "artifact.open", "artifact.cancel", "ping", "agents.report", "wake.claim", "wake.output", "wake.settle", "projects.list"]);
 const serverKinds = new Set(["response", "stream.event", "stream.terminal", "pong", "auth.required", "overload", "protocol.error", "wake.offer", "wake.cancel"]);
 const record = (value: unknown): value is Record<string, unknown> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
 const exact = (value: Record<string, unknown>, keys: readonly string[]): boolean => Object.keys(value).every((key) => keys.includes(key));

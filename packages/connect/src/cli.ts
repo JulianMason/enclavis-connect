@@ -5,6 +5,7 @@ import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
 import { holdGrant, requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
 import { AGENT_METADATA, agentDisplayName } from "./internal/agents/agent-adapter.js";
+import type { EnclavisRoomWakeSnapshotV1 } from "./contracts/types.js";
 
 const command = process.argv[2] ?? "open";
 
@@ -13,8 +14,8 @@ const command = process.argv[2] ?? "open";
  * Connect's daemon-owned launch profile selects Connect without altering the
  * owner's normal agent login.
  */
-if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|import [--all|<item>...]|install|start|stop|uninstall --preserve|--remove]");
+if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import", "room-wake"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|status|token|run <agent> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "credential-helper") {
   const agentId = process.argv[3] === "--agent" ? process.argv[4] : undefined;
@@ -116,6 +117,32 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   } catch (error) {
     console.error(error instanceof Error ? error.message : "connectd import failed");
     process.exitCode = 1;
+  }
+} else if (command === "room-wake") {
+  // The Account screen's room wake controls: agent switches, Project folder links and waiting proposals.
+  const [verb = "status", first, second] = process.argv.slice(3);
+  const resolve = (path: string): string => path.startsWith("/") ? path : `${process.cwd()}/${path}`;
+  const change = verb === "on" || verb === "off" ? first && { agentKey: first, enabled: verb === "on" }
+    : verb === "proposals" && first && (second === "on" || second === "off") ? { agentKey: first, allowProposals: second === "on" }
+    : verb === "link" && first && second ? { projectId: first, folder: resolve(second) }
+    : verb === "unlink" && first ? { projectId: first, folder: null }
+    : (verb === "accept" || verb === "discard") && first ? { proposalId: first, decision: verb } : undefined;
+  if (change === undefined && verb !== "status" && verb !== "proposals") {
+    console.error("Usage: enclavis-connect room-wake [status|proposals|on <agent>|off <agent>|proposals <agent> on|off|link <projectId> <folder>|unlink <projectId>|accept <proposalId>|discard <proposalId>]");
+    process.exitCode = 2;
+  } else {
+    try {
+      const account = (change ? await requestControl("enclavis.room_wake", "commit", change) : await requestControl("enclavis.account", "query", {})) as { readonly roomWake?: EnclavisRoomWakeSnapshotV1 };
+      const wake = account.roomWake;
+      if (wake === undefined) process.stdout.write("Room wake starts once Connect is signed in to Enclavis.\n");
+      else if (verb === "proposals") process.stdout.write(wake.proposals.length === 0 ? "No proposals are waiting.\n" : wake.proposals.map((proposal) => `Proposal ${proposal.proposalId} in ${proposal.projectName} from ${proposal.requestedBy || "a teammate"} on branch ${proposal.branch}\nChanged files: ${proposal.files.join(", ")}\n\n${proposal.diff}\n`).join("\n"));
+      else process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
+    } catch (error) {
+      const text = error instanceof Error ? error.message : "connectd room wake failed";
+      const refused = /"message":"((?:[^"\\]|\\.)*)"/.exec(text);
+      console.error(refused ? JSON.parse(`"${refused[1]}"`) as string : text);
+      process.exitCode = 1;
+    }
   }
 } else if (command === "install" || command === "start") {
   try {
