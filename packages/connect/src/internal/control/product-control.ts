@@ -87,7 +87,7 @@ type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly que
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
 type UsageRangeActionV1 = { readonly kind: "usage_range"; readonly query: UsageRangeQueryV1 };
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
-type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_sign_out" };
+type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_sign_out" } | { readonly kind: "enclavis_room_wake"; readonly agentKey: string; readonly enabled: boolean };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
 type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
 
@@ -98,6 +98,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.usage, version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "UsageRangeQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/usage" },
   { actionId: "enclavis.sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-in" },
   { actionId: "enclavis.sign_out", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignOutV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-out" },
+  { actionId: "enclavis.room_wake", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisRoomWakeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/room-wake" },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueModelsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "CatalogueToolsQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.policyExplanation, version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["query"], inputContract: "PolicyExplanationQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft },
@@ -246,6 +247,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "enclavis.sign_out" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_sign_out" };
   if (id === "agents.import_preview" && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "agent_import_preview" };
   if (id === "agents.import" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["itemIds"]) && Array.isArray(item.itemIds) && item.itemIds.length > 0 && item.itemIds.length <= 256 && item.itemIds.every((itemId) => isWireText(itemId) && /^[a-f0-9]{32}$/.test(itemId)) ? { kind: "agent_import", itemIds: item.itemIds as string[] } : undefined; }
+  if (id === "enclavis.room_wake" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["agentKey", "enabled"]) && typeof item.agentKey === "string" && /^[A-Za-z0-9._:-]{1,128}$/.test(item.agentKey) && typeof item.enabled === "boolean" ? { kind: "enclavis_room_wake", agentKey: item.agentKey, enabled: item.enabled } : undefined; }
   if (id === "packages.sources" && operation === "query") { const query = parsePackageSourceSearch(value); return query === undefined ? undefined : { kind: "package_source_search", query }; }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.usage && operation === "query") {
     const item = object(value);
@@ -374,6 +376,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "enclavis_account_snapshot") return (await execute("/enclavis/account", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_sign_in") return (await execute("/enclavis/sign-in", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_sign_out") return (await execute("/enclavis/sign-out", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "enclavis_room_wake") return (await execute("/enclavis/room-wake", JSON.stringify({ agentKey: typed.agentKey, enabled: typed.enabled }))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_open") return (await execute("/apps/open", JSON.stringify(Object.fromEntries(Object.entries(typed).filter(([key]) => key !== "kind"))))) ?? error(404, "not_found");
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");

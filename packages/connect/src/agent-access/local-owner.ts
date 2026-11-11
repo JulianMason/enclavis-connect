@@ -732,6 +732,7 @@ export const createLocalAgentAccess = ({
     },
 
     channelWake: (request) => wakeCurrentCertifiedAgent({ database, attachmentLeaf, grants, ...request }),
+    roomWakeInstallation: (agentId) => { const found = discoveries.get(agentId); return found?.status === "ready" ? found.installation : undefined; },
 
     observeExternalMcpHandshake: async (attachmentId, generation, stage) => serialize(async () => {
       const row = liveAttachments(database).find((candidate) => candidate.attachmentId === attachmentId && candidate.generation === generation);
