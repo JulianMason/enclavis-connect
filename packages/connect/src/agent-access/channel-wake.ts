@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { DatabaseSync } from "node:sqlite";
 import type { GrantRegister } from "../internal/agents/grants.js";
@@ -50,38 +51,102 @@ export const wakeCurrentCertifiedAgent = (input: Parameters<typeof wakeCertified
 
 // Room wake launches the owner's own detected binary under the owner's own
 // login. No grant, no Connect model route and no permission bypass flag.
-const roomWakeArguments = (agentId: string, prompt: string): readonly string[] | undefined => {
-  if (agentId === "claude-code") return ["-p", "--output-format", "text", "--", prompt];
-  if (agentId === "codex") return ["exec", "--skip-git-repo-check", "--color", "never", "--", prompt];
+// A CLI whose help lists the JSON event stream runs in it and only assistant
+// text leaves this module; otherwise its plain text output is the answer.
+type RoomWakeFormat = "text" | "events";
+const roomWakeArguments = (agentId: string, prompt: string, format: RoomWakeFormat): readonly string[] | undefined => {
+  const events = format === "events";
+  if (agentId === "claude-code") return ["-p", "--output-format", ...(events ? ["stream-json", "--verbose", "--include-partial-messages"] : ["text"]), "--", prompt];
+  if (agentId === "codex") return ["exec", "--skip-git-repo-check", "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
   return undefined;
 };
 
-export const roomWakeCertified = (agentId: string): boolean => roomWakeArguments(agentId, "") !== undefined;
+export const roomWakeCertified = (agentId: string): boolean => roomWakeArguments(agentId, "", "text") !== undefined;
+
+const capture = (file: string, args: readonly string[]): Promise<string> => new Promise((resolve) => {
+  execFile(file, args, { env: { ...process.env, LC_ALL: "C" }, timeout: 15_000, maxBuffer: 1024 * 1024 }, (error, stdout) => resolve(error === null ? stdout : ""));
+});
+const formats = new Map<string, Promise<RoomWakeFormat>>();
+const formatFor = (agentId: string, executablePath: string): Promise<RoomWakeFormat> => {
+  const key = `${agentId}\u0000${executablePath}`;
+  let known = formats.get(key);
+  if (known === undefined) {
+    known = agentId === "claude-code"
+      ? capture(executablePath, ["--help"]).then((help) => help.includes("--include-partial-messages") && help.includes("stream-json") ? "events" : "text")
+      : agentId === "codex" ? capture(executablePath, ["exec", "--help"]).then((help) => /^\s*--json\b/m.test(help) ? "events" : "text") : Promise.resolve("text");
+    formats.set(key, known);
+  }
+  return known;
+};
+
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** Reads one JSON event line and returns only the assistant text it carries. */
+const eventText = (agentId: string, line: string, streamed: { value: boolean }): string => {
+  let event: unknown;
+  try { event = JSON.parse(line); } catch { return ""; }
+  if (!record(event)) return "";
+  if (agentId === "claude-code") {
+    const inner = event.type === "stream_event" && record(event.event) ? event.event : undefined;
+    if (inner?.type === "content_block_delta" && record(inner.delta) && inner.delta.type === "text_delta" && typeof inner.delta.text === "string") { streamed.value = true; return inner.delta.text; }
+    if (event.type === "result" && !streamed.value && typeof event.result === "string") return event.result;
+    return "";
+  }
+  const item = event.type === "item.completed" && record(event.item) ? event.item : undefined;
+  if (item?.type === "agent_message" && typeof item.text === "string") { const text = streamed.value ? `\n\n${item.text}` : item.text; streamed.value = true; return text; }
+  return "";
+};
+
+export interface RoomWakeProcessV1 { readonly pid: number; readonly started: string; readonly executablePath: string }
+const startedAt = async (pid: number): Promise<{ readonly started: string; readonly command: string } | undefined> => {
+  const line = (await capture("/bin/ps", ["-o", "lstart=,command=", "-p", String(pid)])).trim();
+  const match = /^(\w{3}\s+\w{3}\s+\d+\s+[\d:]+\s+\d{4})\s+(.*)$/.exec(line);
+  return match === null ? undefined : { started: match[1]!.replace(/\s+/g, " "), command: match[2]! };
+};
+const killGroup = (pid: number, signal: NodeJS.Signals): void => { try { process.kill(-pid, signal); } catch {} };
+
+/** Ends a wake's process group left by an earlier daemon, only when the pid still names the same process. */
+export const stopRoomWakeOrphan = async (orphan: RoomWakeProcessV1): Promise<boolean> => {
+  const now = await startedAt(orphan.pid);
+  if (now === undefined || now.started !== orphan.started || !now.command.includes(basename(orphan.executablePath))) return false;
+  killGroup(orphan.pid, "SIGKILL");
+  return true;
+};
 
 export type RoomWakeRunV1 = { readonly status: "completed" } | { readonly status: "failed"; readonly code: number | null } | { readonly status: "timed_out" | "stopped" };
 
-/** Streams one native headless turn. The prompt is one argv element and no shell is involved. */
-export const runRoomWake = (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
-  const argv = roomWakeArguments(input.agentId, input.prompt);
-  if (argv === undefined) return Promise.resolve({ status: "failed", code: null });
+/** Streams one native headless turn in its own process group. The prompt is one argv element and no shell is involved. */
+export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
+  const format = await formatFor(input.agentId, input.executablePath);
+  const argv = roomWakeArguments(input.agentId, input.prompt, format);
+  if (argv === undefined) return { status: "failed", code: null };
   return new Promise((resolve) => {
     const child = spawn(input.executablePath, argv, { cwd: input.cwd, env: process.env, stdio: ["ignore", "pipe", "ignore"], detached: true });
     const stdout = new StringDecoder("utf8");
+    const streamed = { value: false };
+    let line = "";
+    const receive = (text: string, end = false): void => {
+      if (format === "text") { if (text.length > 0) input.onOutput(text); return; }
+      const lines = (line + text).split("\n"); line = end ? "" : lines.pop() ?? "";
+      for (const entry of lines) { const answer = entry.trim().length === 0 ? "" : eventText(input.agentId, entry, streamed); if (answer.length > 0) input.onOutput(answer); }
+    };
+    if (child.pid !== undefined) { const pid = child.pid; void startedAt(pid).then((now) => { if (now !== undefined) input.onStart?.({ pid, started: now.started, executablePath: input.executablePath }); }); }
     let ending: "timed_out" | "stopped" | undefined; let finished = false;
     const stop = (reason: "timed_out" | "stopped"): void => {
       if (ending !== undefined || child.pid === undefined) return;
       ending = reason;
-      try { process.kill(-child.pid, "SIGTERM"); } catch {}
-      setTimeout(() => { try { process.kill(-child.pid!, "SIGKILL"); } catch {} }, 5_000).unref();
+      killGroup(child.pid, "SIGTERM");
+      setTimeout(() => killGroup(child.pid!, "SIGKILL"), 5_000).unref();
     };
     const timer = setTimeout(() => stop("timed_out"), input.timeoutMs); timer.unref();
     const abort = (): void => stop("stopped");
     input.signal.addEventListener("abort", abort, { once: true });
-    child.stdout.on("data", (chunk: Buffer) => { const text = stdout.write(chunk); if (text.length > 0) input.onOutput(text); });
+    child.stdout.on("data", (chunk: Buffer) => receive(stdout.write(chunk)));
     const finish = (code: number | null): void => {
       if (finished) return; finished = true;
       clearTimeout(timer); input.signal.removeEventListener("abort", abort);
-      const rest = stdout.end(); if (rest.length > 0) input.onOutput(rest);
+      receive(stdout.end(), true);
+      // Nothing the turn started outlives it.
+      if (child.pid !== undefined) killGroup(child.pid, "SIGKILL");
       if (ending !== undefined) resolve({ status: ending });
       else if (code === 0) resolve({ status: "completed" });
       else resolve({ status: "failed", code });
