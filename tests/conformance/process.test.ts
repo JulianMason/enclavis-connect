@@ -39,8 +39,9 @@ describe("production daemon process ownership", () => {
     mkdirSync(data, { recursive: true });
     const socket = join(data, "connectd.sock");
     // A daemon started by a test gets a Codex directory of the test's own, so
-    // it can never read or write the file the person running it works with.
-    const env = { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(data, "codex-home") };
+    // it can never read or write the file the person running it works with,
+    // and searches only the system folders, so it launches none of its agents.
+    const env = { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(data, "codex-home"), ENCLAVIS_CONNECT_TEST_AGENT_PATH: "/usr/bin:/bin", PATH: "/usr/bin:/bin" };
     const start = () => spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     const first = start();
     await waitFor(async () => { try { return (await createConnectClient(socket).status()).database.owner === "connectd"; } catch { return false; } });

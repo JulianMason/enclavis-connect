@@ -17,6 +17,11 @@ import { insertStagedModelConnection, listStagedModelConnections } from "../../p
 import type { ConnectionPlanV1 } from "../../packages/connect/src/contracts/types.js";
 import { createOwnerConfirmation } from "../../packages/connect/src/contracts/validation.js";
 
+// Every host composed here launches each agent binary its discovery finds.
+// Searching only the system folders keeps this machine's agents out of it.
+process.env.ENCLAVIS_CONNECT_TEST_AGENT_PATH = "/usr/bin:/bin";
+process.env.PATH = "/usr/bin:/bin";
+
 describe("sole C0 composition path", () => {
   it.each(["malformed JSON", "an invalid product projection"])("rejects a 200 control status response with %s within the timeout", async (kind) => {
     const socketPath = join(mkdtempSync(join(tmpdir(), "enclavis-control-client-test-")), "control.sock");
