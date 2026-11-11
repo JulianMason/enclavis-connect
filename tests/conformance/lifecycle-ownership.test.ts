@@ -60,7 +60,7 @@ const snapshotDirectory = (directory: string): Record<string, string> => {
 };
 
 const withDataDirectory = async (test: (data: string) => Promise<void>): Promise<void> => {
-  const root = mkdtempSync(join(tmpdir(), "enclavis-connect-lifecycle-ownership-"));
+  const root = mkdtempSync(join(tmpdir(), "ecl-own-"));
   const data = join(root, "data");
   mkdirSync(data, { recursive: true });
   let bodyError: unknown;
@@ -211,7 +211,12 @@ describe("lifecycle data-directory ownership", () => {
   it("discovers every path produced by an install through the shared policy", async () => {
     await withDataDirectory(async (data) => {
       const sidecar = join(data, "..", "packaged-sidecar");
-      writeFileSync(sidecar, "packaged sidecar\n", { mode: 0o700 });
+      // launchd runs this stand-in for the packaged sidecar, so install can wait for a real socket.
+      writeFileSync(sidecar, `#!/bin/sh\nexec "${process.execPath}" "${daemon}"\n`, { mode: 0o700 });
+      // Install copies the Conductor runtime that ships beside the sidecar.
+      const conductor = "module.exports = {};\n";
+      writeFileSync(join(data, "..", "conductor-runtime.cjs"), conductor);
+      writeFileSync(join(data, "..", "conductor-runtime-manifest.json"), JSON.stringify({ schema: "ConductorRuntimeManifestV1", fileName: "conductor-runtime.cjs", sha256: createHash("sha256").update(conductor).digest("hex") }));
       const result = await runInstall(data, "writer-inventory", sidecar, join(data, "..", "home"));
       const produced: string[] = [];
       const walk = (directory: string): void => {
@@ -252,7 +257,8 @@ describe("lifecycle data-directory ownership", () => {
       let stderr = "";
       child.stderr?.on("data", (chunk) => { stderr += chunk.toString(); });
       const code = await new Promise<number>((resolve) => child.on("close", (value) => resolve(value ?? 1)));
-      expect(code).not.toBe(0);
+      // A refused start reports once and exits 0, so launchd's crash-only KeepAlive does not respawn it.
+      expect(code).toBe(0);
       expect(stderr).toContain(refusal);
       expect(snapshotDirectory(data)).toEqual(before);
     });

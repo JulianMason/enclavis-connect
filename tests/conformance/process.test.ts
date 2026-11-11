@@ -44,9 +44,14 @@ describe("production daemon process ownership", () => {
     const start = () => spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     const first = start();
     await waitFor(async () => { try { return (await createConnectClient(socket).status()).database.owner === "connectd"; } catch { return false; } });
+    // A refused start reports once and exits 0, so launchd's crash-only KeepAlive does not respawn it.
     const second = start();
-    const secondExit = await new Promise<number>((resolve) => second.once("exit", (code) => resolve(code ?? 1)));
-    expect(secondExit).not.toBe(0);
+    let secondError = "";
+    second.stderr?.on("data", (chunk) => { secondError += chunk.toString(); });
+    const secondExit = await new Promise<number>((resolve) => second.once("close", (code) => resolve(code ?? 1)));
+    expect(secondExit).toBe(0);
+    expect(secondError).toContain("connectd did not start");
+    expect((await createConnectClient(socket).status()).database.owner).toBe("connectd");
     const lockPath = join(data, "connectd-owner.sqlite");
     expect(existsSync(lockPath)).toBe(true);
     expect(statSync(data).mode & 0o777).toBe(0o700);
@@ -75,9 +80,13 @@ describe("production daemon process ownership", () => {
       const lock = join(data, "connectd-owner.sqlite");
       if (kind === "corrupt") writeFileSync(lock, "not a sqlite database\n");
       else { writeFileSync(join(data, "other.sqlite"), "not a sqlite database\n"); symlinkSync(join(data, "other.sqlite"), lock); }
-      const child = spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") }, stdio: "ignore" });
-      const code = await new Promise<number>((resolve) => child.once("exit", (value) => resolve(value ?? 1)));
-      expect(code).not.toBe(0);
+      const child = spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") }, stdio: ["ignore", "ignore", "pipe"] });
+      let stderr = "";
+      child.stderr?.on("data", (chunk) => { stderr += chunk.toString(); });
+      const code = await new Promise<number>((resolve) => child.once("close", (value) => resolve(value ?? 1)));
+      expect(code).toBe(0);
+      expect(stderr).toContain("connectd did not start");
+      expect(existsSync(join(data, "connectd.sock"))).toBe(false);
       rmSync(data, { recursive: true, force: true });
     }
   });
