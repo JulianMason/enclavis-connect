@@ -690,7 +690,7 @@ export const createLocalAgentAccess = ({
               // planned ones; only its safe, read-only probe is re-read.
               const proveCurrentTool = async (): Promise<CanaryOutcomeV1> => {
                 const current = await surfaceNow(true, capabilities(adapter).model);
-                if (current === undefined || current === "model_selection_required" || current.toolKey === undefined
+                if (typeof current !== "object" || current.toolKey === undefined
                   || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
                   canaryDetail.tool = "the current tool surface was unavailable before the agent check";
                   return "fail";
