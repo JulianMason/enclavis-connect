@@ -447,15 +447,17 @@ describe("a connection the owner ends", () => {
     try {
       // Control: the schema this build writes passes its own check.
       expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).not.toThrow();
+      // Pooled model accounts share an upstream, so a unique endpoint index would block the second account.
       database.database.exec("DROP INDEX model_connections_endpoint");
       database.database.exec("CREATE UNIQUE INDEX model_connections_endpoint ON model_connections (endpoint)");
+      expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).toThrow(/is not non-unique/);
+      database.database.exec("DROP INDEX model_connections_endpoint");
+      database.database.exec("CREATE INDEX model_connections_endpoint ON model_connections (endpoint)");
       expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).toThrow(/applies where there is no condition/);
 
-      // A condition of the wrong shape is still a condition, and this one would
-      // hold the ended rows unique and let two live connections share an
-      // upstream. The check reads the condition, so it is refused too.
+      // A condition of the wrong shape is still a condition. The check reads the condition, so it is refused too.
       database.database.exec("DROP INDEX model_connections_endpoint");
-      database.database.exec("CREATE UNIQUE INDEX model_connections_endpoint ON model_connections (endpoint) WHERE lifecycle_state = 'disconnected'");
+      database.database.exec("CREATE INDEX model_connections_endpoint ON model_connections (endpoint) WHERE lifecycle_state = 'disconnected'");
       expect(() => verifyOwnerSchema(database.database, latestSchemaVersion)).toThrow(/applies where lifecycle_state = 'disconnected'/);
     } finally {
       database.close();
@@ -564,7 +566,7 @@ describe("an OAuth connection", () => {
     };
     const observed: string[] = [];
     try {
-      const owner = createLocalConnections({ database: database.database, credentials, oauth, oauthRedirectUri: "http://127.0.0.1:46321/oauth/callback", toolProbe: { discoverTools: async (_source, secret) => { observed.push(secret ?? ""); return { serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [{ operationKey: "read", label: "read", description: "read", inputSchema: "{}", deliveryRecipe: "{}" }] }; } } });
+      const owner = createLocalConnections({ database: database.database, credentials, oauth, oauthRedirectUri: "http://127.0.0.1:46321/oauth/callback", toolProbe: { discoverTools: async (_source, secret) => { observed.push(secret ?? ""); return { serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [{ operationKey: "read", label: "read", description: "read", inputSchema: "{\"type\":\"object\"}", deliveryRecipe: "{}" }] }; } } });
       const plan = readyPlan(await owner.prepare({ kind: "add_tool_source", protocol: "mcp", source: "https://tools.example/mcp", credential: { kind: "oauth", provider: "google", authorizationEndpoint: "https://accounts.example/authorize", tokenEndpoint: "https://accounts.example/token", clientId: "public-client", scopes: ["profile"], deliveryAudience: "https://api.example" } }));
       await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending", operationId: "oauth-1" });
       await expect(owner.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending", operationId: "oauth-1" });
@@ -575,7 +577,7 @@ describe("an OAuth connection", () => {
       // claiming the plan disappeared or beginning a second authorization.
       database.close();
       const reopened = openOwnerDatabase(join(directory, "connect.sqlite"));
-      const restarted = createLocalConnections({ database: reopened.database, credentials, oauth, oauthRedirectUri: "http://127.0.0.1:46321/oauth/callback", toolProbe: { discoverTools: async (_source, secret) => { observed.push(secret ?? ""); return { serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [{ operationKey: "read", label: "read", description: "read", inputSchema: "{}", deliveryRecipe: "{}" }] }; } } });
+      const restarted = createLocalConnections({ database: reopened.database, credentials, oauth, oauthRedirectUri: "http://127.0.0.1:46321/oauth/callback", toolProbe: { discoverTools: async (_source, secret) => { observed.push(secret ?? ""); return { serverLabel: "Tools", protocolVersion: "2025-03-26", tools: [{ operationKey: "read", label: "read", description: "read", inputSchema: "{\"type\":\"object\"}", deliveryRecipe: "{}" }] }; } } });
       await expect(restarted.apply(plan.planId, approve(plan))).resolves.toMatchObject({ status: "authorization_pending", operationId: "oauth-1" });
       expect(begins).toBe(1);
       complete = true;
@@ -722,7 +724,7 @@ describe("the injected protocol registry", () => {
       openapi: {
         discoverTools: async (source, secret) => {
           calls.push({ source, secret });
-          return { serverLabel: "Example API", protocolVersion: "openapi-3.1", tools: [{ operationKey: "pets.list", label: "List pets", description: "Lists pets", inputSchema: "{}", deliveryRecipe: "{\"schema\":\"FakeOpenApiDeliveryV1\"}" }] };
+          return { serverLabel: "Example API", protocolVersion: "openapi-3.1", tools: [{ operationKey: "pets.list", label: "List pets", description: "Lists pets", inputSchema: "{\"type\":\"object\"}", deliveryRecipe: "{\"schema\":\"FakeOpenApiDeliveryV1\"}" }] };
         },
         callTool: async (_source, _secret, operationKey, deliveryRecipe, input) => {
           deliveries.push({ operationKey, deliveryRecipe, input });

@@ -200,12 +200,17 @@ const isolatedDataDirectory = (): string => {
 describe("a model connection survives a daemon restart", () => {
   it("moves the product from empty to active and keeps the connection across a restart", async () => {
     const directory = isolatedDataDirectory();
+    // A local upstream that serves a model list, so the production probe measures a real answer.
+    const upstream = createServer((request, response) => { response.setHeader("content-type", "application/json"); response.end(request.url === "/v1/models" ? JSON.stringify({ data: [{ id: "stub-model" }] }) : "{}"); });
+    await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+    const address = upstream.address();
+    const hostPort = `127.0.0.1:${typeof address === "object" && address !== null ? address.port : 0}`;
     let host: ProductionHost = await composeProductionHost();
     try {
       await expect(host.projection.snapshot()).resolves.toMatchObject({ daemon: { mode: "empty" }, connections: { status: "empty", generation: 0 } });
 
-      const plan = readyPlan(await host.connections.prepare({ kind: "add_model", provider: "ollama", endpoint: "http://127.0.0.1:11434/v1", credential: { kind: "none" } }));
-      expect(plan.command).toEqual({ kind: "add_model", provider: "ollama", endpoint: "http://127.0.0.1:11434/v1", label: "ollama at 127.0.0.1:11434", credential: { kind: "none" } });
+      const plan = readyPlan(await host.connections.prepare({ kind: "add_model", provider: "ollama", endpoint: `http://${hostPort}/v1`, credential: { kind: "none" } }));
+      expect(plan.command).toEqual({ kind: "add_model", provider: "ollama", endpoint: `http://${hostPort}/v1`, label: `ollama at ${hostPort}`, credential: { kind: "none" } });
       expect(plan.expectedGeneration).toBe(0);
 
       const result = await host.connections.apply(plan.planId, approve(plan));
@@ -218,7 +223,7 @@ describe("a model connection survives a daemon restart", () => {
       expect(active.daemon).toMatchObject({ status: "healthy", mode: "active" });
       expect(active.connections).toMatchObject({ status: "ready", generation: 1 });
       expect(active.connections.models).toHaveLength(1);
-      expect(active.connections.models[0]).toMatchObject({ authorityId: "local", provider: "ollama", label: "ollama at 127.0.0.1:11434", enabled: true, generation: 1 });
+      expect(active.connections.models[0]).toMatchObject({ authorityId: "local", provider: "ollama", label: `ollama at ${hostPort}`, enabled: true, generation: 1 });
 
       await host.close();
       host = await composeProductionHost();
@@ -227,6 +232,7 @@ describe("a model connection survives a daemon restart", () => {
       expect(restarted.connections.models).toEqual(active.connections.models);
     } finally {
       await host.close();
+      upstream.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
