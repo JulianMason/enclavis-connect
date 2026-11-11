@@ -42,9 +42,9 @@ const accountFactText = (fact: EnclavisAccountFactV1<string> | EnclavisAccountFa
   return `Unavailable · ${fact.reason.replaceAll("_", " ")} (${fact.provenance.replaceAll("canonical_", "").replaceAll("_", " ")})`;
 };
 
-const WAKE_ENDED: Record<NonNullable<EnclavisRoomWakeAgentV1["lastWake"]>["status"], string> = { claiming: "starting", running: "running now", completed: "answered", failed: "did not finish", refused: "turned down" };
+const WAKE_ENDED: Record<NonNullable<EnclavisRoomWakeAgentV1["lastWake"]>["status"], string> = { claiming: "starting", running: "running now", completed: "answered", failed: "did not finish", refused: "turned down", cancelled: "stopped from the room" };
 const roomWakeLine = (agent: EnclavisRoomWakeAgentV1): string => {
-  const now = !agent.enabled ? "Off. Rooms see it as offline" : agent.running ? "Answering a room now" : agent.online ? "On. Online in Enclavis rooms" : "On. Offline until Connect reaches Enclavis";
+  const now = !agent.enabled ? "Off. Rooms are told room wake is turned off" : agent.running ? "Answering a room now" : agent.online ? "On. Online in Enclavis rooms" : "On. Offline until Connect reaches Enclavis";
   const last = agent.lastWake === undefined ? "Not asked from a room yet" : `Last asked${agent.lastWake.requestedBy ? ` by ${agent.lastWake.requestedBy}` : ""} ${new Date(agent.lastWake.startedAt).toLocaleString()}, ${WAKE_ENDED[agent.lastWake.status]}`;
   return `${now} · ${last} · Works in ${agent.folder}`;
 };
