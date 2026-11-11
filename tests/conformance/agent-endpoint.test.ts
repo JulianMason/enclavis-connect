@@ -253,8 +253,8 @@ describe("the endpoint an agent talks to", () => {
       body: JSON.stringify({ model: "small", stream: true, messages: [{ role: "user", content: "fail" }] }),
     });
 
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain('"type":"upstream_invalid"');
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: { message: "the model returned an error", type: "response.failed" } });
     expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
 
@@ -279,8 +279,8 @@ describe("the endpoint an agent talks to", () => {
       body: JSON.stringify({ model: "small", stream: true, messages: [{ role: "user", content: "malformed" }] }),
     });
 
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain('"type":"upstream_invalid"');
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: { message: "The model did not answer.", type: "dispatch_failed" } });
     expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
 
@@ -322,10 +322,9 @@ describe("the endpoint an agent talks to", () => {
       headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` },
       body: JSON.stringify({ model: "small", stream: true, input: "say hello" }),
     });
-    const body = await response.text();
 
-    expect(response.status).toBe(200);
-    expect(body).toContain("event: response.failed");
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: { message: "The model did not answer.", type: "dispatch_failed" } });
     expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
 
@@ -345,7 +344,8 @@ describe("the endpoint an agent talks to", () => {
       body: JSON.stringify({ model: "small", stream: true, input: "call probe" }),
     });
 
-    expect(await response.text()).toContain("event: response.failed");
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({ error: { message: "The model did not answer.", type: "dispatch_failed" } });
     expect(connect.witness.sawCall(grant.token, "model", "small")).toBe(false);
   });
 

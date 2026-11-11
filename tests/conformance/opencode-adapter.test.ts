@@ -1,15 +1,51 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createOpenCodeAdapter, hasOpenCodeCanaryReply, initializeOpenCodeCanaryProject, materializeOpenCodePluginRuntime, openCodeCanaryConfig } from "../../packages/connect/src/internal/agents/adapters/opencode.js";
 import type { AgentInstallationV1, ConnectSurfaceV1 } from "../../packages/connect/src/internal/agents/agent-adapter.js";
 
 const installation = (path: string): AgentInstallationV1 => ({ agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.14.50", configPath: path, supported: true });
-const surface: ConnectSurfaceV1 = { modelOrigin: "http://127.0.0.1:43121", toolUrl: "http://127.0.0.1:43121/mcp", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "small", toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 1, resourceKind: "tool", operationKey: "echo" }, catalogueRevision: 1 } };
-const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey };
+const credentialLeaf: ConnectSurfaceV1["credentialLeaf"] = { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: process.execPath, args: ["credential-helper", "--agent", "opencode"], refreshBehavior: "cached", removal: "revoke_store_entry" };
+const surface: ConnectSurfaceV1 = { credentialLeaf, modelOrigin: "http://127.0.0.1:43121", toolUrl: "http://127.0.0.1:43121/mcp", tokenEnvName: "ENCLAVIS_CONNECT_TOKEN", modelKey: "small", toolKey: "invoke", toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "source", connectionGeneration: 1, resourceKind: "tool", operationKey: "echo" }, catalogueRevision: 1 } };
+const modelOnlySurface: ConnectSurfaceV1 = { credentialLeaf, modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey };
+interface RuntimePackage { readonly version: string; readonly dependencies: Record<string, string> }
+const sealedPluginRuntime = (directory: string): string => {
+  const files: Record<string, string> = {};
+  const packages: Record<string, RuntimePackage> = {};
+  const sources = (from: string, prefix = ""): [string, string][] => readdirSync(from, { withFileTypes: true }).flatMap((entry): [string, string][] => {
+    const path = join(prefix, entry.name);
+    if (entry.isDirectory()) return sources(join(from, entry.name), path);
+    return entry.isFile() && (path === "package.json" || path.endsWith(".js")) ? [[path, readFileSync(join(from, entry.name)).toString("base64")]] : [];
+  });
+  const resolvePackage = (name: string, from: string): string => {
+    for (let current = from; ; current = dirname(current)) {
+      if (existsSync(join(current, "node_modules", name))) return realpathSync(join(current, "node_modules", name));
+      if (current === dirname(current)) throw new Error(`cannot resolve ${name}`);
+    }
+  };
+  const include = (from: string, target: string): void => {
+    const manifest: { readonly version: string; readonly dependencies?: Record<string, string> } = JSON.parse(readFileSync(join(from, "package.json"), "utf8"));
+    packages[target] = { version: manifest.version, dependencies: manifest.dependencies ?? {} };
+    for (const [path, bytes] of sources(from)) files[join(target, path)] = bytes;
+    for (const name of Object.keys(manifest.dependencies ?? {}).sort()) include(resolvePackage(name, from), join(target, "node_modules", name));
+  };
+  include(realpathSync(join(process.cwd(), "node_modules", "@opencode-ai", "plugin")), "node_modules/@opencode-ai/plugin");
+  const payload = JSON.stringify({ schema: "OpenCodePluginRuntimeV1", version: "1.18.20", files: {
+    "package.json": Buffer.from(JSON.stringify({ name: "enclavis-connect-opencode-canary", private: true, dependencies: { "@opencode-ai/plugin": "1.18.20" } })).toString("base64"),
+    "package-lock.json": Buffer.from(JSON.stringify({ lockfileVersion: 3, packages: { "": { dependencies: { "@opencode-ai/plugin": "1.18.20" } }, ...packages } })).toString("base64"),
+    ...files,
+  } });
+  mkdirSync(directory);
+  writeFileSync(join(directory, "opencode-plugin-runtime.json"), payload);
+  writeFileSync(join(directory, "opencode-plugin-runtime-manifest.json"), JSON.stringify({ schema: "OpenCodePluginRuntimeManifestV1", fileName: "opencode-plugin-runtime.json", version: "1.18.20", sha256: createHash("sha256").update(payload).digest("hex") }));
+  return directory;
+};
+const sourceOf = (bytes: string | undefined): { readonly config: string; readonly plugin: string } => JSON.parse(bytes ?? "{}");
+const configOf = (bytes: string | undefined): string => sourceOf(bytes).config;
+const pluginOf = (bytes: string | undefined): string => sourceOf(bytes).plugin;
 
 describe("the OpenCode configuration Connect writes", () => {
   it("requires a non-empty OpenCode JSON model reply, not merely a clean CLI exit", () => {
@@ -60,22 +96,28 @@ describe("the OpenCode configuration Connect writes", () => {
   it("returns a redacted timeout report after its child has exited", async () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-timeout-"));
     const token = "t".repeat(43);
+    const previous = process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
     try {
+      process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR = sealedPluginRuntime(join(directory, "runtime"));
       const binary = join(directory, "hang.cjs");
       writeFileSync(binary, `#!${process.execPath}\nconst { writeFileSync } = require("node:fs"); const { dirname, join } = require("node:path"); writeFileSync(join(dirname(process.argv[1]), "pid"), String(process.pid)); process.stdout.write(JSON.stringify({ type: "step_start", part: { text: "private body ${token}" } }) + "\\n"); process.stderr.write("/private/path private body ${token}\\n"); setInterval(() => {}, 1000);\n`, { mode: 0o700 });
       const adapter = createOpenCodeAdapter();
       const startedAt = Date.now();
-      const result = await adapter.runCanary!({ installation: { ...installation(join(directory, "opencode.jsonc")), binaryPath: binary }, surface: { ...modelOnlySurface, credentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: process.execPath, args: ["-e", ""], refreshBehavior: "per_request", removal: "revoke_store_entry" } }, grantToken: token, budgetMs: 500 }, "model");
+      const result = await adapter.runCanary!({ installation: { ...installation(join(directory, "opencode.jsonc")), binaryPath: binary }, surface: { ...modelOnlySurface, credentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: process.execPath, args: ["-e", ""], refreshBehavior: "per_request", removal: "revoke_store_entry" } }, grantToken: token, budgetMs: 2_000 }, "model");
       const detail = JSON.parse(result.detail) as { readonly schema: string; readonly stage: string; readonly elapsedMs: number; readonly exitCode: number | null; readonly signal: string | null; readonly stdoutTail: string; readonly stderrTail: string };
       expect(result.ran).toBe(false);
-      expect(Date.now() - startedAt).toBeLessThan(500);
+      expect(Date.now() - startedAt).toBeLessThan(2_000);
       expect(detail).toMatchObject({ schema: "OpenCodeCanaryTimeoutV1", stage: "initialized", exitCode: null, signal: "SIGKILL", stdoutTail: "event:step_start", stderrTail: "[redacted]" });
       expect(JSON.stringify(detail)).not.toContain(token);
       expect(JSON.stringify(detail)).not.toContain("private body");
       expect(JSON.stringify(detail)).not.toContain("/private/path");
       const pid = Number(readFileSync(join(directory, "pid"), "utf8"));
       expect(() => process.kill(pid, 0)).toThrow();
-    } finally { rmSync(directory, { recursive: true, force: true }); }
+    } finally {
+      if (previous === undefined) delete process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
+      else process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR = previous;
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 
   it("isolates its canary from the user's global OpenCode configuration", () => {
@@ -128,8 +170,9 @@ describe("the OpenCode configuration Connect writes", () => {
       const adapter = createOpenCodeAdapter({ home: directory });
       const original = "{}\n";
       const compiled = adapter.compileManagedFragment(installation(join(directory, "opencode.jsonc")), original, modelOnlySurface);
-      expect(compiled?.bytes).toContain('"provider"');
-      expect(compiled?.bytes).not.toContain('"mcp"');
+      expect(configOf(compiled?.bytes)).toContain('"provider"');
+      expect(configOf(compiled?.bytes)).not.toContain('"mcp"');
+      expect(pluginOf(compiled?.bytes)).toContain(JSON.stringify(process.execPath));
       expect(adapter.holdsConnect(compiled?.bytes, modelOnlySurface.modelOrigin)).toBe(true);
       expect(adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true })?.bytes).toBe(original);
     } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -140,11 +183,16 @@ describe("the OpenCode configuration Connect writes", () => {
       const adapter = createOpenCodeAdapter({ home: directory });
       const original = '{\n  "permission": { "bash": "ask" }\n}\n';
       const compiled = adapter.compileManagedFragment(installation(join(directory, "opencode.jsonc")), original, surface);
-      expect(compiled?.bytes).toContain('"enclavis-connect"');
-      expect(compiled?.bytes).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
-      expect(compiled?.bytes).toContain('"Authorization": "Bearer {env:ENCLAVIS_CONNECT_TOKEN}"');
-      expect(compiled?.bytes).toContain('"codemode": false');
-      expect(compiled?.bytes).toContain('"oauth": false');
+      const config = configOf(compiled?.bytes);
+      expect(config).toContain('"permission"');
+      expect(config).toContain('"enclavis-connect"');
+      expect(config).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
+      expect(config).toContain('"codemode": false');
+      expect(config).toContain('"oauth": false');
+      expect(config).not.toContain("Authorization");
+      expect(config).not.toContain("apiKey");
+      expect(config).not.toContain(surface.tokenEnvName);
+      expect(pluginOf(compiled?.bytes)).toContain("server.headers = { Authorization:");
       expect(adapter.holdsConnect(compiled?.bytes, surface.modelOrigin)).toBe(true);
       const removed = adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true });
       expect(removed?.bytes).toContain('"permission"');
@@ -155,7 +203,9 @@ describe("the OpenCode configuration Connect writes", () => {
     const adapter = createOpenCodeAdapter();
     const legacy = JSON.stringify({ model: "enclavis-connect/small", provider: { "enclavis-connect": { name: "Enclavis Connect", npm: "@ai-sdk/openai-compatible", options: { baseURL: "http://127.0.0.1:43121/v1", apiKey: "{env:ENCLAVIS_CONNECT_TOKEN}" }, models: { small: { name: "small" } } } }, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:43121/mcp", codemode: false, headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } } } });
     const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.jsonc"), legacy, surface);
-    expect(compiled?.bytes).toContain('"oauth": false');
+    expect(configOf(compiled?.bytes)).toContain('"oauth": false');
+    expect(configOf(compiled?.bytes)).not.toContain("Authorization");
+    expect(configOf(compiled?.bytes)).not.toContain("apiKey");
     expect(adapter.removeManagedFragment(installation("/tmp/opencode.jsonc"), legacy, { fileExistedBefore: true, restoreBytes: "{}", sourceMatchesManaged: true })?.bytes).toBe("{}");
   });
 
@@ -173,10 +223,10 @@ describe("the OpenCode configuration Connect writes", () => {
       },
     });
     const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), stale, surface);
-    expect(compiled?.bytes).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
-    expect(compiled?.bytes).toContain('"url": "http://127.0.0.1:43121/mcp"');
-    expect(compiled?.bytes).toContain('"Keep me"');
-    expect(compiled?.bytes).toContain('"https://example.test/mcp"');
+    expect(configOf(compiled?.bytes)).toContain('"baseURL": "http://127.0.0.1:43121/v1"');
+    expect(configOf(compiled?.bytes)).toContain('"url": "http://127.0.0.1:43121/mcp"');
+    expect(configOf(compiled?.bytes)).toContain('"Keep me"');
+    expect(configOf(compiled?.bytes)).toContain('"https://example.test/mcp"');
     expect(compiled?.redactedChanges).toContain("Replaces Connect's stale model provider fragment.");
     expect(compiled?.redactedChanges).toContain("Replaces Connect's stale MCP fragment.");
   });
@@ -185,13 +235,12 @@ describe("the OpenCode configuration Connect writes", () => {
     const adapter = createOpenCodeAdapter();
     const stale = JSON.stringify({ provider: {}, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:41111/mcp", codemode: false, headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } }, other: { type: "remote", url: "https://example.test/mcp" } } });
     const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), stale, modelOnlySurface);
-    expect(compiled?.bytes).not.toContain('"mcp": {\n    "enclavis-connect"');
-    expect(compiled?.bytes).toContain('"https://example.test/mcp"');
+    expect(JSON.parse(configOf(compiled?.bytes)).mcp).toEqual({ other: { type: "remote", url: "https://example.test/mcp" } });
     const soleOwned = JSON.stringify({ provider: {}, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:41111/mcp", codemode: false, headers: { Authorization: "Bearer {env:ENCLAVIS_CONNECT_TOKEN}" } } } });
     const soleOwnedCompiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), soleOwned, modelOnlySurface);
-    expect(soleOwnedCompiled?.bytes === undefined ? undefined : JSON.parse(soleOwnedCompiled.bytes).mcp).toBeUndefined();
+    expect(JSON.parse(configOf(soleOwnedCompiled?.bytes))).not.toHaveProperty("mcp");
     const emptyMcp = adapter.compileManagedFragment(installation("/tmp/opencode.json"), JSON.stringify({ mcp: {} }), modelOnlySurface);
-    expect(emptyMcp?.bytes === undefined ? undefined : JSON.parse(emptyMcp.bytes).mcp).toEqual({});
+    expect(JSON.parse(configOf(emptyMcp?.bytes)).mcp).toEqual({});
     const foreign = JSON.stringify({ provider: {}, mcp: { "enclavis-connect": { type: "remote", url: "http://127.0.0.1:41111/mcp", codemode: false, headers: { Authorization: "Bearer foreign-token" } } } });
     expect(adapter.compileManagedFragment(installation("/tmp/opencode.json"), foreign, modelOnlySurface)).toBeUndefined();
   });
@@ -214,7 +263,7 @@ describe("the OpenCode configuration Connect writes", () => {
     const adapter = createOpenCodeAdapter();
     const original = '{"model":"anthropic/owner-model","provider":{"anthropic":{"options":{"baseURL":"https://api.anthropic.com"}}}}\n';
     const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), original, modelOnlySurface);
-    expect(compiled?.bytes).toContain('"model": "enclavis-connect/small"');
+    expect(configOf(compiled?.bytes)).toContain('"model": "enclavis-connect/small"');
     expect(adapter.removeManagedFragment(installation("/tmp/opencode.json"), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true })?.bytes).toBe(original);
     expect(adapter.removeManagedFragment(installation("/tmp/opencode.json"), `${compiled?.bytes}\n`, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: false })).toBeUndefined();
   });

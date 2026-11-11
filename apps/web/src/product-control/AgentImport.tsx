@@ -45,14 +45,20 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
     <div className="body-top"><h3>Import from your agents</h3></div>
     {message ? <p className="acct-note warn">{message}</p> : null}
     <section className="scroll">
-      <p className="thing-line under">Connect found these in your agents’ settings. Choose what to bring in. Your agents’ own files are not changed, and any keys move into your Mac’s keychain.</p>
-      {preview === null ? <p className="thing-line under">{busy ? "Looking at your agents…" : "Nothing to show."}</p>
-        : preview.items.length === 0 ? <p className="thing-line under">Your agents have nothing Connect can import yet.</p>
-          : <ul className="rows">{preview.items.map((item) => <li key={item.itemId} className="row">
-            <label><input type="checkbox" checked={chosen.has(item.itemId)} disabled={item.status !== "new" || busy} onChange={(event) => toggle(item.itemId, event.target.checked)} /> <span>{item.label}</span></label>
-            <span className="thing-line under">{where(item)} · {item.agents.join(", ")}{item.settingNames.length ? ` · Uses ${item.settingNames.join(", ")}` : ""}{item.status === "imported" ? " · Already in Connect" : item.reason ? ` · ${item.reason}` : ""}</span>
-          </li>)}</ul>}
-      {preview?.notCovered.map((item) => <p key={item.agent} className="thing-line under">{item.agent}: {item.reason}</p>)}
+      <p className="imports-lead">Connect found these in your agents’ settings. Choose what to bring in. Your agents’ own files are not changed, and any keys move into your Mac’s keychain.</p>
+      {preview === null ? <p className="imports-lead">{busy ? "Looking at your agents…" : "Nothing to show."}</p>
+        : preview.items.length === 0 ? <p className="imports-lead">Your agents have nothing Connect can import yet.</p>
+          : <ul className="rows imports">{preview.items.map((item) => {
+            const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.settingNames.length ? ` · Uses ${item.settingNames.join(", ")}` : ""}`;
+            const agents = item.agents.join(", ");
+            return <li key={item.itemId} className={item.status === "new" ? undefined : "shut"}><label>
+              <input type="checkbox" checked={chosen.has(item.itemId)} disabled={item.status !== "new" || busy} onChange={(event) => toggle(item.itemId, event.target.checked)} />
+              <span className="what"><h4 title={item.label}>{item.label}</h4><span className="note" title={detail}>{detail}</span></span>
+              <span className="note used-by" title={agents}>{agents}</span>
+              <span className={item.status === "new" ? "state" : item.status === "imported" ? "state idle" : "state off"}>{item.status === "new" ? "New" : item.status === "imported" ? "In Connect" : "Not supported"}</span>
+            </label></li>;
+          })}</ul>}
+      {preview?.notCovered.map((item) => <p key={item.agent} className="imports-lead">{item.agent}: {item.reason}</p>)}
       <div className="note-acts"><button className="cta" type="button" disabled={busy || chosen.size === 0} onClick={() => void confirm()}>{chosen.size ? `Import ${chosen.size}` : "Import"}</button><button className="pill" type="button" disabled={busy} onClick={onDone}>Cancel</button></div>
     </section>
   </div>;

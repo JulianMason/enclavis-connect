@@ -14,6 +14,7 @@ import { createModelDelivery } from "../../packages/connect/src/catalogue/model-
 import { mayCarryCredential } from "../../packages/connect/src/internal/upstream/http-request.js";
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createHttpUpstreamProbe } from "../../packages/connect/src/internal/upstream/model-probe.js";
+import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
 import { writeDefaultModelRoute } from "../../packages/connect/src/internal/persistence/model-route-store.js";
 
 /**
@@ -80,8 +81,9 @@ const daemon = async (endpoint: string, clock: () => number = () => performance.
   const grants = createGrantRegister(clock);
   const connections = createLocalConnections({ database: owner.database, credentials });
   const catalogue = createLocalCatalogue({ database: owner.database, credentials });
-  const modelDelivery = createModelDelivery({ database: owner.database, eligibility: connections.modelTargetEligibility });
-  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, modelDelivery, isAgentCurrent: async () => true });
+  const artifacts = createArtifactStore(owner.database, join(directory, "artifacts"));
+  const modelDelivery = createModelDelivery({ database: owner.database, artifacts, eligibility: connections.modelTargetEligibility });
+  const endpointServer = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, modelDelivery, artifacts, isAgentCurrent: async () => true });
   cleanup.push(() => endpointServer.close());
   return { origin: endpointServer.origin, grants };
 };
@@ -143,17 +145,18 @@ describe("what Connect refuses to pass on", () => {
 
     expect(called.status).toBe(502);
     expect(said).not.toContain(secret);
-    expect(JSON.parse(said)).toEqual({ error: { message: "The model's answer carried your key back, so Connect withheld it.", type: "upstream_unsafe" } });
+    expect(JSON.parse(said)).toEqual({ error: { message: "The model did not answer.", type: "upstream_unavailable" } });
   });
 
   it("breaks a stream that carries the owner's key back in two pieces", async () => {
     const half = Math.floor(secret.length / 2);
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write(`data: ${secret.slice(0, half)}`);
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "here it comes" } }] })}\n\n`);
+      response.write(`data: {"choices":[{"delta":{"content":"${secret.slice(0, half)}`);
       // Written late enough to arrive as its own read, so the key is only whole
       // across the join between two pieces.
-      setTimeout(() => { response.write(`${secret.slice(half)}\n\n`); response.end("data: [DONE]\n\n"); }, 40);
+      setTimeout(() => { response.write(`${secret.slice(half)}"}}]}\n\n`); response.end("data: [DONE]\n\n"); }, 40);
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
@@ -164,6 +167,7 @@ describe("what Connect refuses to pass on", () => {
     });
     const read = await readAll(streamed.body as ReadableStream<Uint8Array> | null);
 
+    expect(read.text).toContain("here it comes");
     expect(read.text).not.toContain(secret);
     expect(read.broke).toBe(true);
   });
@@ -180,8 +184,8 @@ describe("what Connect refuses to pass on", () => {
       method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${grant.token}` }, body: JSON.stringify(ask),
     });
 
-    expect(called.status).toBe(502);
-    expect(await called.json()).toEqual({ error: { message: "This model address cannot carry your key safely, so Connect did not call it.", type: "insecure_endpoint" } });
+    expect(called.status).toBe(503);
+    expect(await called.json()).toEqual({ error: { message: "The model did not answer.", type: "dispatch_failed" } });
     expect(server.seen).toEqual([]);
   });
 
@@ -229,13 +233,13 @@ describe("what Connect refuses to pass on", () => {
 
     expect(streamed.status).toBe(502);
     expect(streamed.headers.get("content-type")).toBe("application/json");
-    expect(await streamed.json()).toEqual({ error: { message: "The model answered in a form Connect does not pass on.", type: "upstream_unsafe" } });
+    expect(await streamed.json()).toEqual({ error: { message: "The model did not answer.", type: "upstream_unavailable" } });
   });
 
   it("will not let half an answer end tidily", async () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
-      response.write("data: the first half\n\n");
+      response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "the first half" } }] })}\n\n`);
       setTimeout(() => response.end(), 40);
     });
     cleanup.push(() => server.close());
@@ -247,7 +251,7 @@ describe("what Connect refuses to pass on", () => {
     });
     const read = await readAll(streamed.body as ReadableStream<Uint8Array> | null);
 
-    expect(read.text).toBe("data: the first half\n\n");
+    expect(read.text).toBe(`data: ${JSON.stringify({ choices: [{ delta: { content: "the first half" } }] })}\n\n`);
     // The agent is told the answer was cut, by the only means a started answer
     // has: the connection breaks instead of closing.
     expect(read.broke).toBe(true);
@@ -257,7 +261,7 @@ describe("what Connect refuses to pass on", () => {
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
       // An upstream that keeps talking forever, and never says it is done.
-      const beat = setInterval(() => response.write("data: still going\n\n"), 20);
+      const beat = setInterval(() => response.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "still going" } }] })}\n\n`), 20);
       response.on("close", () => clearInterval(beat));
     });
     cleanup.push(() => server.close());

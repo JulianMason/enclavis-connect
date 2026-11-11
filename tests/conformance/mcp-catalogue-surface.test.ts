@@ -45,7 +45,7 @@ describe("the fixed Connect MCP catalogue surface", () => {
 
     const listed = await answerMcpMessage(owner, new Map(), "attachment-1", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
     const list = (listed.value as { result?: { tools?: Array<{ name?: string }> } }).result?.tools;
-    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "result", "execute", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
+    expect(list?.map((tool) => tool.name)).toEqual(["search", "describe", "invoke", "result", "skills", "execute", "artifact_create", "artifact_show", "artifact_update", "artifact_delete"]);
     expect(owner.search).not.toHaveBeenCalled();
     expect(owner.describe).not.toHaveBeenCalled();
 
@@ -58,12 +58,12 @@ describe("the fixed Connect MCP catalogue surface", () => {
     expect(described.structuredContent).toMatchObject({ status: "available", address });
 
     const invoked = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(4, "invoke", { clientRequestId: "agent-request-7", address, catalogueRevision: 9, input: { text: "hello" } }), undefined, undefined, undefined, completed));
-    expect(owner.invoke).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: "attachment-1", clientRequestId: expect.stringMatching(/^mcp-[a-f0-9]{64}$/), address, catalogueRevision: 9, input: { text: "hello" } }), undefined);
+    expect(owner.invoke).toHaveBeenCalledWith(expect.objectContaining({ attachmentId: "attachment-1", clientRequestId: expect.stringMatching(/^[a-f0-9]{64}$/), address, catalogueRevision: 9, input: { text: "hello" } }), undefined);
     expect(invoked.structuredContent).toMatchObject({ status: "completed", invocationId: "invoke-1", output: { content: [{ text: "ok" }] } });
     expect(completed).toHaveBeenCalledTimes(1);
 
     const executed = toolResult(await answerMcpMessage(owner, new Map(), "attachment-1", call(5, "execute", { clientRequestId: "program-7", code: "return { answer: 42 };" }), undefined, undefined, undefined, completed));
-    expect(owner.execute).toHaveBeenCalledWith({ schema: "ConductorRunRequestV1", attachmentId: "attachment-1", clientRequestId: expect.stringMatching(/^mcp-[a-f0-9]{64}$/), code: "return { answer: 42 };" }, undefined);
+    expect(owner.execute).toHaveBeenCalledWith({ schema: "ConductorRunRequestV1", attachmentId: "attachment-1", clientRequestId: expect.stringMatching(/^[a-f0-9]{64}$/), code: "return { answer: 42 };" }, undefined);
     expect(executed.structuredContent).toMatchObject({ status: "completed", invocationId: "execute-1", output: { answer: 42 } });
     expect(completed).toHaveBeenCalledTimes(2);
   });
@@ -80,13 +80,17 @@ describe("the fixed Connect MCP catalogue surface", () => {
     expect(owner.invoke).toHaveBeenCalledWith(expect.objectContaining({ address }), undefined);
   });
 
-  it("scopes a generic agent request label to its MCP call", async () => {
+  it("keeps an explicit agent request id as the retry identity and scopes an unlabelled call to its MCP envelope", async () => {
     const owner = catalogue();
     await answerMcpMessage(owner, new Map(), "attachment-1", call(7, "invoke", { clientRequestId: "meta-get-zen", address, catalogueRevision: 9, input: {} }));
     await answerMcpMessage(owner, new Map(), "attachment-1", call(8, "invoke", { clientRequestId: "meta-get-zen", address, catalogueRevision: 10, input: {} }));
+    await answerMcpMessage(owner, new Map(), "attachment-1", call(9, "invoke", { address, catalogueRevision: 9, input: {} }));
+    await answerMcpMessage(owner, new Map(), "attachment-1", call(10, "invoke", { address, catalogueRevision: 9, input: {} }));
     const requests = (owner.invoke as ReturnType<typeof vi.fn>).mock.calls.map(([request]) => (request as { clientRequestId: string }).clientRequestId);
-    expect(requests).toHaveLength(2);
-    expect(requests[0]).not.toBe(requests[1]);
+    expect(requests).toHaveLength(4);
+    expect(requests[0]).toBe(requests[1]);
+    expect(requests[2]).not.toBe(requests[3]);
+    expect(new Set(requests).size).toBe(3);
   });
 
   it("returns an authenticated local resource link for a durable artifact", async () => {

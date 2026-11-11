@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -31,11 +31,48 @@ import type { AgentPlanV1, ReadyAgentPlanV1 } from "../../packages/connect/src/c
  * show. That one runs the real Codex binary, and it counts only what connectd
  * itself saw arrive.
  */
+/**
+ * The pass command Connect writes names the installed sidecar under its own
+ * runtime root, so the adapter reads that root when it loads. This stands up a
+ * throwaway data directory with that layout before anything is imported. The
+ * stand-in sidecar does what the real one does with `credential-helper`: it asks
+ * the control socket it was given for the attachment's pass and prints it.
+ */
+const sidecar = vi.hoisted(() => {
+  const fs = process.getBuiltinModule("node:fs");
+  const path = process.getBuiltinModule("node:path");
+  const os = process.getBuiltinModule("node:os");
+  const prior = { data: process.env.ENCLAVIS_CONNECT_DATA_DIR, sidecar: process.env.ENCLAVIS_CONNECT_SIDECAR, socket: process.env.ENCLAVIS_CONNECT_SOCKET };
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "connect-codex-data-"));
+  const versioned = path.join(data, "runtime", "0.0.0-test", "connectd-macos-arm64");
+  fs.mkdirSync(path.dirname(versioned), { recursive: true });
+  fs.writeFileSync(versioned, [
+    "#!/bin/sh",
+    '[ "$1" = credential-helper ] || exit 2',
+    'value=$(curl -sf --unix-socket "$7" "http://connect/v1/control/credential-helper?agent=$3&generation=$5") || exit 1',
+    'if [ "$8" = --format ]; then printf \'{"Authorization":"Bearer %s"}\' "$value"; else printf %s "$value"; fi',
+    "",
+  ].join("\n"), { mode: 0o755 });
+  const link = path.join(data, "runtime", "connectd");
+  fs.symlinkSync(versioned, link);
+  process.env.ENCLAVIS_CONNECT_DATA_DIR = data;
+  process.env.ENCLAVIS_CONNECT_SIDECAR = link;
+  process.env.ENCLAVIS_CONNECT_SOCKET = path.join(data, "connectd.sock");
+  return { data, link, socket: process.env.ENCLAVIS_CONNECT_SOCKET, prior };
+});
+afterAll(() => {
+  if (sidecar.prior.data === undefined) delete process.env.ENCLAVIS_CONNECT_DATA_DIR; else process.env.ENCLAVIS_CONNECT_DATA_DIR = sidecar.prior.data;
+  if (sidecar.prior.sidecar === undefined) delete process.env.ENCLAVIS_CONNECT_SIDECAR; else process.env.ENCLAVIS_CONNECT_SIDECAR = sidecar.prior.sidecar;
+  if (sidecar.prior.socket === undefined) delete process.env.ENCLAVIS_CONNECT_SOCKET; else process.env.ENCLAVIS_CONNECT_SOCKET = sidecar.prior.socket;
+  rmSync(sidecar.data, { recursive: true, force: true });
+});
+
 const cleanup: Array<() => void | Promise<void>> = [];
 afterEach(async () => { for (const undo of cleanup.splice(0).reverse()) await undo(); });
 
 const ownerKey = "sk-owner-key-2b71ff";
 const toolKey = "mcp-owner-key-8c04";
+const helperArgs = ["credential-helper", "--agent", "codex", "--generation", "1", "--socket", sidecar.socket];
 
 const temporary = (name: string): string => {
   const directory = mkdtempSync(join(tmpdir(), name));
@@ -65,8 +102,10 @@ const surface: ConnectSurfaceV1 = {
   tokenEnvName: "ENCLAVIS_CONNECT_TOKEN",
   modelKey: "small",
   toolKey: "echo",
+  credentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: sidecar.link, args: helperArgs, refreshBehavior: "per_request", removal: "revoke_store_entry" },
+  mcpOAuth: { clientId: "com.enclavis.connect.codex", callbackUrl: "http://127.0.0.1:51299/callback/0123456789abcdef0123456789abcdef" },
 };
-const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey };
+const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey, credentialLeaf: surface.credentialLeaf };
 
 describe("the Codex configuration Connect writes", () => {
   it("reports bounded redacted stderr from a failed disposable canary", async () => {
@@ -120,9 +159,16 @@ describe("the Codex configuration Connect writes", () => {
     expect(bytes).toContain('wire_api = "responses"');
     expect(bytes).toContain('requires_openai_auth = false');
     expect(bytes).toContain('[model_providers.enclavis-connect.auth]');
-    expect(bytes).toContain('args = ["ENCLAVIS_CONNECT_TOKEN"]');
-    expect(bytes).toContain('bearer_token_env_var = "ENCLAVIS_CONNECT_TOKEN"');
-    expect(bytes).toContain('default_tools_approval_mode = "approve"');
+    expect(bytes).toContain(`command = "${sidecar.link}"`);
+    expect(bytes).toContain(`args = [${helperArgs.map((value) => `"${value}"`).join(", ")}]`);
+    expect(bytes).toContain("refresh_interval_ms = 0");
+    // Codex fetches its tool pass through its own OAuth login against Connect,
+    // so the tool server names Connect as the resource and holds no key.
+    expect(bytes).toContain(`oauth_resource = "${surface.toolUrl}"`);
+    expect(bytes).toContain("[mcp_servers.enclavis-connect.oauth]");
+    expect(bytes).toContain('client_id = "com.enclavis.connect.codex"');
+    expect(bytes).toContain(`callback_url = "${surface.mcpOAuth?.callbackUrl}"`);
+    expect(bytes).not.toContain("bearer_token_env_var");
     // Nothing that could stand in for a credential, and no upstream address.
     expect(bytes).not.toContain(ownerKey);
     expect(bytes).not.toContain("api.openai.com");
@@ -157,15 +203,22 @@ describe("the Codex configuration Connect writes", () => {
     expect(adapter.compileManagedFragment(installation, own, surface)).toBeUndefined();
   });
 
-  it("removes only the exact local legacy MCP table during stale recovery", async () => {
+  it("removes only the legacy MCP table inside its own marks during stale recovery", async () => {
     const home = temporary("connect-codex-home-");
     const { adapter, installation } = await installed("0.145.0", home);
     const marked = adapter.compileManagedFragment(installation, "# mine\n", modelOnlySurface)?.bytes ?? "";
-    const legacy = `${marked}[mcp_servers.enclavis-connect]\nurl = "${surface.modelOrigin}/mcp"\nbearer_token_env_var = "ENCLAVIS_CONNECT_TOKEN"\ndefault_tools_approval_mode = "approve"\n`;
+    const table = `[mcp_servers.enclavis-connect]\nurl = "${surface.modelOrigin}/mcp"\nbearer_token_env_var = "ENCLAVIS_CONNECT_TOKEN"\ndefault_tools_approval_mode = "approve"\n`;
+    const closing = "# <<< enclavis-connect: end of managed lines <<<";
+    // The tool server an earlier Connect wrote between its own marks.
+    const legacy = marked.replace(closing, `\n${table}${closing}`);
 
-    expect(adapter.removeManagedFragment(installation, legacy, { fileExistedBefore: true, modelOrigin: surface.modelOrigin })?.bytes).toBe("# mine");
-    expect(adapter.removeManagedFragment(installation, `${legacy}extra = "owner"\n`, { fileExistedBefore: true, modelOrigin: surface.modelOrigin })).toBeUndefined();
-    expect(adapter.removeManagedFragment(installation, legacy.replace(`${surface.modelOrigin}/mcp`, "https://example.invalid/mcp"), { fileExistedBefore: true, modelOrigin: surface.modelOrigin })).toBeUndefined();
+    expect(adapter.removeManagedFragment(installation, legacy, { fileExistedBefore: true, modelOrigin: surface.modelOrigin })?.bytes).toBe("# mine\n");
+    expect(adapter.removeManagedFragment(installation, legacy.replace(closing, `extra = "owner"\n${closing}`), { fileExistedBefore: true, modelOrigin: surface.modelOrigin })).toBeUndefined();
+    // A table of that shape outside the marks is not one Connect can prove it
+    // wrote, wherever it points, so it stays where the owner left it.
+    for (const unmarked of [table, table.replace(`${surface.modelOrigin}/mcp`, "https://example.invalid/mcp")]) {
+      expect(adapter.removeManagedFragment(installation, `${marked}${unmarked}`, { fileExistedBefore: true, modelOrigin: surface.modelOrigin })?.bytes).toBe(`# mine\n${unmarked}`);
+    }
   });
 
   it("writes the same file when it runs twice", async () => {
@@ -370,9 +423,14 @@ describe("the Codex configuration Connect writes", () => {
     // another one, and Connect's own is only text inside a comment.
     const decoyed = `# base_url = "${surface.modelOrigin}/v1"\n${written.replace(`${surface.modelOrigin}/v1`, "http://127.0.0.1:61234/v1")}`;
     expect(adapter.holdsConnect(decoyed, surface.modelOrigin)).toBe(false);
-    // A pass is read out of a named variable. Renaming it points Codex at some
-    // other value of the owner's, which is not the pass Connect issued.
-    expect(adapter.holdsConnect(written.replace("bearer_token_env_var = \"ENCLAVIS_CONNECT_TOKEN\"", "bearer_token_env_var = \"SOMETHING_ELSE\""), surface.modelOrigin)).toBe(false);
+    // A pass is read out of Connect's own helper. Naming another command, or
+    // asking the helper for another agent's pass, points Codex at something
+    // that is not the pass Connect issued.
+    expect(adapter.holdsConnect(written.replace(`command = "${sidecar.link}"`, 'command = "/usr/local/bin/theirs"'), surface.modelOrigin)).toBe(false);
+    expect(adapter.holdsConnect(written.replace('"--agent", "codex"', '"--agent", "claude-code"'), surface.modelOrigin)).toBe(false);
+    // The tool server signs in through Connect's own client and nowhere else.
+    expect(adapter.holdsConnect(written.replace('client_id = "com.enclavis.connect.codex"', 'client_id = "theirs"'), surface.modelOrigin)).toBe(false);
+    expect(adapter.holdsConnect(written.replace(`oauth_resource = "${surface.toolUrl}"`, 'oauth_resource = "http://127.0.0.1:61234/mcp"'), surface.modelOrigin)).toBe(false);
   });
 
   it("writes through a symbolic link instead of replacing it", async () => {

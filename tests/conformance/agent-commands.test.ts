@@ -217,7 +217,7 @@ describe("the owner socket transport of the agent command boundary", () => {
     const socketPath = await socketed(broken);
     const refused = await overSocket(socketPath, "/v1/control/action", { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "remove", agentId: "codex" } });
     expect(refused.status).toBe(400);
-    expect(JSON.parse(refused.body).error).toBe("invalid_agent_command");
+    expect(JSON.parse(refused.body).error).toBe("invalid_control_input");
     const broke = await overSocket(socketPath, "/v1/control/action", { schema: "connect.control.v1", actionId: "agents.attach", operation: "prepare", input: { kind: "attach", agentId: "codex" } });
     expect(broke.status).toBe(500);
     expect(JSON.parse(broke.body).error).toBe("internal_error");
@@ -259,11 +259,14 @@ describe("a pass belongs to one agent", () => {
     const socketPath = join(home, "connectd.sock");
     const empty = {} as never;
     const grants = createGrantRegister();
-    // Only the part of the projection a pass depends on: whether the owner has
-    // this agent attached right now. Reading it takes time, and `duringRead`
-    // is what happens in that time.
-    const projection = { snapshot: async () => { await duringRead?.(grants); return { agentAccess: { agents: [{ agentId: "test-agent", attached }] } }; } } as never;
-    const control = await startControlServer({ projection, database: empty, browser: empty, connections: empty, agents: empty, agent: { origin: "http://127.0.0.1:65535" }, grants, agentIds: ["test-agent"], socketPath });
+    // Only the part of agent access a pass depends on: whether the owner has
+    // this agent attached right now, and for a launcher its attachment leaf.
+    // Reading it takes time, and `duringRead` is what happens in that time.
+    const agents = {
+      isAttached: async () => { await duringRead?.(grants); return attached; },
+      attachmentLeaf: async () => { await duringRead?.(grants); return attached ? { agentId: "test-agent" } : undefined; },
+    } as never;
+    const control = await startControlServer({ projection: empty, database: empty, browser: empty, connections: empty, agents, agent: { origin: "http://127.0.0.1:65535" }, grants, agentIds: ["test-agent"], socketPath });
     cleanup.push(async () => { await control.close().catch(() => undefined); rmSync(home, { recursive: true, force: true }); });
     return { socketPath, grants, control };
   };

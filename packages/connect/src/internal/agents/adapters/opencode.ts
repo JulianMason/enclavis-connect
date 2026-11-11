@@ -4,7 +4,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, un
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { getAsset, isSea } from "node:sea";
-import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -19,6 +19,7 @@ const provedFrom = [1, 14, 0] as const;
 const provedBelow = [2, 0, 0] as const;
 const helperCommand = packagedHelperCommand();
 const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "cached" as const, removal: "revoke_store_entry" as const };
+const legacyApiKey = `{env:${connectTokenEnvName}}`;
 const pluginRuntimeFile = "opencode-plugin-runtime.json";
 const pluginRuntimeManifestFile = "opencode-plugin-runtime-manifest.json";
 const pluginRuntimeVersion = "1.18.20";
@@ -105,7 +106,7 @@ const pluginPathFor = (installation: AgentInstallationV1): string => join(dirnam
 const legacyPluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.mjs");
 const providerModel = (value: unknown): { readonly baseURL: string; readonly modelKey: string; readonly legacy: boolean } | undefined => {
   if (!record(value) || !exactKeys(value, ["name", "npm", "options", "models"]) || value.name !== "Enclavis Connect" || value.npm !== providerPackage || !record(value.options) || !record(value.models) || typeof value.options.baseURL !== "string") return undefined;
-  const legacy = exactKeys(value.options, ["baseURL", "apiKey"]);
+  const legacy = exactKeys(value.options, ["baseURL", "apiKey"]) && value.options.apiKey === legacyApiKey;
   if (!(legacy || exactKeys(value.options, ["baseURL"]))) return undefined;
   const names = Object.keys(value.models);
   if (names.length !== 1) return undefined;
@@ -129,7 +130,7 @@ const ownedProviderShape = (value: unknown): string | undefined => {
   const model = providerModel(value);
   return model !== undefined && addressOnThisMachine(model.baseURL) && model.baseURL.endsWith("/v1") ? model.modelKey : undefined;
 };
-const ownedMcpShape = (value: unknown): boolean => record(value) && ((exactKeys(value, ["type", "url", "codemode"]) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false) || (exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && value.oauth === false) || ((exactKeys(value, ["type", "url", "codemode", "oauth", "headers"]) || exactKeys(value, ["type", "url", "codemode", "headers"])) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false));
+const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (exactKeys(value, ["type", "url", "codemode"]) || (exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.oauth === false) || ((exactKeys(value, ["type", "url", "codemode", "headers"]) || exactKeys(value, ["type", "url", "codemode", "oauth", "headers"])) && record(value.headers) && exactKeys(value.headers, ["Authorization"]) && value.headers.Authorization === `Bearer ${legacyApiKey}`));
 
 const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   const leaf = surface.credentialLeaf;

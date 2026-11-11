@@ -1,0 +1,75 @@
+import { createHash, randomBytes } from "node:crypto";
+import type { ServerResponse } from "node:http";
+import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
+import type { ResourceSummaryV1 } from "../../contracts/types.js";
+import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import type { EndpointWitness } from "./canary-witness.js";
+import { allowedContentType } from "./egress-guard.js";
+import { isWireNumber, isWireObject, isWireText, type WireObject } from "./wire-value.js";
+import { failure, headers, maximumStreamBytes, send, type AuthenticatedPrincipal } from "./model-endpoint-primitives.js";
+
+export const createHostedModelRelay = (enclavis: EnclavisAuthorityAdapter | undefined, witness: EndpointWitness | undefined) => {
+  const hostedModels = async () => {
+    if (enclavis === undefined) return { revision: 0, items: [] as const };
+    const items: ResourceSummaryV1[] = [];
+    const cursors = new Set<string>();
+    let cursor: string | undefined;
+    let revision = 0;
+    while (items.length < 10_000) {
+      const page = await enclavis.catalogue.search({ resourceKind: "model", ...(cursor === undefined ? {} : { cursor }) });
+      if (page.status === "catalogue_changed" || revision !== 0 && page.authorityRevision !== revision) return { revision: page.authorityRevision, items: [] as readonly ResourceSummaryV1[] };
+      revision = page.authorityRevision;
+      items.push(...page.items.filter((item) => item.address.authorityId === "enclavis"));
+      if (page.nextCursor === null || cursors.has(page.nextCursor)) break;
+      cursors.add(page.nextCursor); cursor = page.nextCursor;
+    }
+    return { revision, items };
+  };
+  const hostedModelNamed = async (modelId: string) => {
+    const requested = modelId.startsWith("enclavis/") ? modelId.slice("enclavis/".length) : undefined;
+    if (requested === undefined) return undefined;
+    const page = await hostedModels();
+    const item = page.items.find((candidate) => candidate.address.operationKey === requested);
+    return item === undefined ? undefined : { item, revision: page.revision };
+  };
+
+  const relayHostedModel = async (response: ServerResponse, principal: AuthenticatedPrincipal, requestPath: string, search: string, asked: WireObject, modelId: string, token: string | undefined, idempotencyKey: string, signal: AbortSignal): Promise<void> => {
+    if (enclavis === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
+    const hosted = await hostedModelNamed(modelId);
+    if (hosted === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
+    const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
+    const body = JSON.stringify({ ...asked, model: hosted.item.address.operationKey });
+    const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
+    const inputDigest = createHash("sha256").update(body).digest("hex");
+    let started = false;
+    let streamedBytes = 0;
+    const terminal = await enclavis.streamModel({
+      schema: "RemoteAuthorityModelInvocationV1",
+      identity: { schema: "RemoteAuthorityInvocationIdentityV1", invocationId, attachmentId, clientRequestId: idempotencyKey.length > 0 ? idempotencyKey : invocationId, resourceAddress: hosted.item.address, catalogueRevision: hosted.revision, inputDigest },
+      attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
+      request: { path: requestPath, search, body },
+      stream: asked.stream === true,
+    } as unknown as JsonV1, (event) => {
+      if (!principal.isCurrent()) throw new Error("Hosted model authority ended");
+      if (!isWireObject(event) || !isWireText(event.contentBase64)) throw new Error("Hosted model stream event is invalid");
+      const bytes = Buffer.from(event.contentBase64, "base64");
+      streamedBytes += bytes.byteLength;
+      if (streamedBytes > maximumStreamBytes) throw new Error("Hosted model stream exceeded its bound");
+      if (!started) { response.writeHead(200, { ...headers, "content-type": asked.stream === true ? "text/event-stream" : "application/json" }); started = true; }
+      response.write(bytes);
+    }, signal);
+    if (!isWireObject(terminal)) throw new Error("Hosted model terminal is invalid");
+    const status = isWireNumber(terminal.status) && Number.isSafeInteger(terminal.status) && terminal.status >= 100 && terminal.status <= 599 ? terminal.status : 200;
+    const terminalBody = isWireText(terminal.bodyBase64) ? Buffer.from(terminal.bodyBase64, "base64") : Buffer.alloc(0);
+    if (terminalBody.byteLength + streamedBytes > maximumStreamBytes) throw new Error("Hosted model answer exceeded its bound");
+    if (!started) {
+      const contentType = isWireText(terminal.contentType) && allowedContentType(terminal.contentType) !== undefined ? terminal.contentType : "application/json";
+      response.writeHead(status, { ...headers, "content-type": contentType, "content-length": terminalBody.byteLength });
+    }
+    if (terminalBody.byteLength > 0) response.write(terminalBody);
+    response.end();
+    witness?.saw(token, "model", modelId);
+  };
+
+  return { hostedModels, hostedModelNamed, relayHostedModel };
+};

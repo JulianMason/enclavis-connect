@@ -14,7 +14,6 @@ import { findLiveAttachment, liveAttachments } from "../persistence/attachment-s
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
 import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import type { Catalogue } from "../../catalogue/index.js";
-import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
@@ -30,63 +29,13 @@ import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { createMcpOAuthIssuer } from "./mcp-oauth.js";
 import { canonicalJson } from "../canonical-json.js";
-import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelOutputObserverV1, type ModelPhysicalResultV1, type ModelUsageV1, type ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
+import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelOutputObserverV1, type ModelPhysicalResultV1, type ModelUsageV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt } from "../persistence/invocation-store.js";
 import { externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
 
-import { EndpointRefusal, asks, toolNamed, refuses, bodyRefuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, usageFromEventValue, mergeUsage, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, passShape, bearer, readBody, beforeDeadline, waitForRoom, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { createHostedModelRelay } from "./model-endpoint-hosted.js";
+import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, codexFailureStatus, codexFailureEvidence, asks, toolNamed, refuses, bodyRefuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, usageFromEventValue, mergeUsage, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, passShape, bearer, readBody, beforeDeadline, waitForRoom, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 export type { ModelEndpoint, ModelEndpointOptions } from "./model-endpoint-primitives.js";
-
-const requestHeader = (request: IncomingMessage, name: string): string | undefined => {
-  const value = request.headers[name];
-  return typeof value === "string" && affinityPattern.test(value) ? value : undefined;
-};
-
-const invocationOutcomeClass = (outcome: InvocationOutcomeV1): string => outcome.status === "completed"
-  ? "completed"
-  : outcome.status === "continuation"
-    ? `continuation_${outcome.continuationKind}`
-    : outcome.status === "effect_unknown"
-      ? `effect_unknown_${outcome.reason}`
-      : `failed_${outcome.reason}`;
-
-/**
- * OpenCode uses generic session-affinity headers for custom providers such as
- * Connect. Its own Zen service requires the same identity under the native
- * x-opencode-session name, so translate it only for that exact approved
- * upstream. Other agents receive one delivery-local fallback.
- */
-const openCodeSessionHeaders = (connection: ModelConnectionRow, request: IncomingMessage, invocationId: string): Readonly<Record<string, string>> => {
-  let endpoint: URL;
-  try { endpoint = new URL(connection.endpoint); } catch { return {}; }
-  const provider = connection.provider.trim().toLowerCase();
-  if (!["opencode", "opencode-zen", "opencode-go"].includes(provider)
-    || endpoint.protocol !== "https:"
-    || endpoint.hostname !== "opencode.ai"
-    || !/^\/zen\/(?:go\/)?v1\/?$/.test(endpoint.pathname)) return {};
-  const session = requestHeader(request, "x-opencode-session")
-    ?? requestHeader(request, "x-session-id")
-    ?? requestHeader(request, "x-session-affinity")
-    ?? `enclavis-connect-${invocationId}`;
-  return { "x-opencode-session": session };
-};
-
-const codexFailureStatus = (failure: ModelConversionFailure | undefined): number => {
-  const code = failure?.code?.toLowerCase();
-  const type = failure?.type.toLowerCase();
-  if (code === "rate_limit_exceeded" || code === "insufficient_quota" || type === "rate_limit_error") return 429;
-  if (code === "authentication_error" || code === "invalid_api_key" || type === "authentication_error") return 401;
-  if (code === "permission_denied" || type === "permission_error") return 403;
-  if (code === "invalid_request_error" || type === "invalid_request_error") return 400;
-  if (code === "server_error" || code === "overloaded_error" || type === "server_error" || type === "overloaded_error") return 503;
-  return 502;
-};
-
-const codexFailureEvidence = (connection: ModelConnectionRow, failure: ModelConversionFailure | undefined): ProviderNoEffectEvidenceV1 | undefined => {
-  const code = failure?.code;
-  if (connection.subscriptionProfile !== "codex_subscription" || connection.endpoint !== "https://chatgpt.com/backend-api/codex" || code === undefined || code.length === 0 || code.length > 64 || !/^[\x21-\x7e]+$/.test(code)) return undefined;
-  return { schema: "ProviderNoEffectEvidenceV1", provider: "OpenAI", dialect: "openai_responses", code, source: "structured_error_code" };
-};
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
   /**
@@ -102,67 +51,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   let carrying = 0;
   let reading = 0;
   const mcpOAuth = createMcpOAuthIssuer(database, credentials, () => origin);
-  const hostedModels = async () => {
-    if (enclavis === undefined) return { revision: 0, items: [] as const };
-    const items: import("../../contracts/types.js").ResourceSummaryV1[] = [];
-    const cursors = new Set<string>();
-    let cursor: string | undefined;
-    let revision = 0;
-    while (items.length < 10_000) {
-      const page = await enclavis.catalogue.search({ resourceKind: "model", ...(cursor === undefined ? {} : { cursor }) });
-      if (page.status === "catalogue_changed" || revision !== 0 && page.authorityRevision !== revision) return { revision: page.authorityRevision, items: [] as readonly import("../../contracts/types.js").ResourceSummaryV1[] };
-      revision = page.authorityRevision;
-      items.push(...page.items.filter((item) => item.address.authorityId === "enclavis"));
-      if (page.nextCursor === null || cursors.has(page.nextCursor)) break;
-      cursors.add(page.nextCursor); cursor = page.nextCursor;
-    }
-    return { revision, items };
-  };
-  const hostedModelNamed = async (modelId: string) => {
-    const requested = modelId.startsWith("enclavis/") ? modelId.slice("enclavis/".length) : undefined;
-    if (requested === undefined) return undefined;
-    const page = await hostedModels();
-    const item = page.items.find((candidate) => candidate.address.operationKey === requested);
-    return item === undefined ? undefined : { item, revision: page.revision };
-  };
-
-  const relayHostedModel = async (response: ServerResponse, principal: AuthenticatedPrincipal, requestPath: string, search: string, asked: WireObject, modelId: string, token: string | undefined, idempotencyKey: string, signal: AbortSignal): Promise<void> => {
-    if (enclavis === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
-    const hosted = await hostedModelNamed(modelId);
-    if (hosted === undefined) { send(response, 404, failure("No hosted model of that name.", "unknown_model")); return; }
-    const attachmentId = principal.kind === "attachment" ? principal.attachmentId : `grant:${principal.agentId ?? "local"}`;
-    const body = JSON.stringify({ ...asked, model: hosted.item.address.operationKey });
-    const invocationId = createHash("sha256").update(idempotencyKey.length > 0 ? `${attachmentId}:${idempotencyKey}` : `${attachmentId}:${Date.now()}:${randomBytes(16).toString("hex")}`).digest("hex");
-    const inputDigest = createHash("sha256").update(body).digest("hex");
-    let started = false;
-    let streamedBytes = 0;
-    const terminal = await enclavis.streamModel({
-      schema: "RemoteAuthorityModelInvocationV1",
-      identity: { schema: "RemoteAuthorityInvocationIdentityV1", invocationId, attachmentId, clientRequestId: idempotencyKey.length > 0 ? idempotencyKey : invocationId, resourceAddress: hosted.item.address, catalogueRevision: hosted.revision, inputDigest },
-      attachmentGeneration: principal.kind === "attachment" ? principal.generation : 0,
-      request: { path: requestPath, search, body },
-      stream: asked.stream === true,
-    } as unknown as import("@enclavis/connect-sdk/contracts").JsonV1, (event) => {
-      if (!principal.isCurrent()) throw new Error("Hosted model authority ended");
-      if (!isWireObject(event) || !isWireText(event.contentBase64)) throw new Error("Hosted model stream event is invalid");
-      const bytes = Buffer.from(event.contentBase64, "base64");
-      streamedBytes += bytes.byteLength;
-      if (streamedBytes > maximumStreamBytes) throw new Error("Hosted model stream exceeded its bound");
-      if (!started) { response.writeHead(200, { ...headers, "content-type": asked.stream === true ? "text/event-stream" : "application/json" }); started = true; }
-      response.write(bytes);
-    }, signal);
-    if (!isWireObject(terminal)) throw new Error("Hosted model terminal is invalid");
-    const status = isWireNumber(terminal.status) && Number.isSafeInteger(terminal.status) && terminal.status >= 100 && terminal.status <= 599 ? terminal.status : 200;
-    const terminalBody = isWireText(terminal.bodyBase64) ? Buffer.from(terminal.bodyBase64, "base64") : Buffer.alloc(0);
-    if (terminalBody.byteLength + streamedBytes > maximumStreamBytes) throw new Error("Hosted model answer exceeded its bound");
-    if (!started) {
-      const contentType = isWireText(terminal.contentType) && allowedContentType(terminal.contentType) !== undefined ? terminal.contentType : "application/json";
-      response.writeHead(status, { ...headers, "content-type": contentType, "content-length": terminalBody.byteLength });
-    }
-    if (terminalBody.byteLength > 0) response.write(terminalBody);
-    response.end();
-    witness?.saw(token, "model", modelId);
-  };
+  const { hostedModels, hostedModelNamed, relayHostedModel } = createHostedModelRelay(enclavis, witness);
 
   /** The settled connection that serves this model, and the model's own name. */
   const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse = false, assertDispatchable?: () => void): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {

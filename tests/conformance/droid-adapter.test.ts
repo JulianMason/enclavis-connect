@@ -58,8 +58,32 @@ describe("Droid adapter", () => {
     }
   });
 
-  it("uses an isolated project MCP overlay and Droid's canonical tool identity for a tool canary", async () => {
-    const f = fixture(); const binary = join(f.root, "droid"); writeFileSync(binary, "#!/bin/sh\nset -eu\ntest -f \"$PWD/.factory/mcp.json\"\ngrep -F enclavis-connect \"$PWD/.factory/mcp.json\" >/dev/null\ngrep -F '${ENCLAVIS_CONNECT_TOKEN}' \"$PWD/.factory/mcp.json\" >/dev/null\ntest -n \"$ENCLAVIS_CONNECT_TOKEN\"\nprintf '%s\\n' \"$*\" | grep -F 'named mcp__enclavis-connect__invoke' >/dev/null\nprintf '%s\\n' \"$*\" | grep -Fv 'named enclavis-connect__invoke' >/dev/null\n"); chmodSync(binary, 0o755);
+  it("drives a tool canary over Droid's stream-jsonrpc host protocol with Droid's canonical tool identity", async () => {
+    const f = fixture(); const script = join(f.root, "droid.mjs"); const binary = join(f.root, "droid");
+    writeFileSync(script, [
+      'import { createInterface } from "node:readline";',
+      'const send = (message) => process.stdout.write(`${JSON.stringify(message)}\\n`);',
+      'if (!process.argv.includes("stream-jsonrpc") || !process.env.ENCLAVIS_CONNECT_TOKEN) process.exit(3);',
+      'let expected;',
+      'createInterface({ input: process.stdin }).on("line", (line) => {',
+      '  const message = JSON.parse(line);',
+      '  if (message.method === "droid.initialize_session") {',
+      '    const server = message.params.mcpServers[0];',
+      '    if (server?.name !== "enclavis-connect" || server.headers[0]?.value !== `Bearer ${process.env.ENCLAVIS_CONNECT_TOKEN}`) { send({ id: "initialize", error: { message: "no Connect server" } }); return; }',
+      '    send({ type: "response", id: "initialize", result: {} });',
+      '  } else if (message.method === "droid.add_user_message") {',
+      '    const named = /named (\\S+) with exactly this JSON: (\\{.*\\})\\. Do not/.exec(message.params.text);',
+      '    if (named?.[1] !== "mcp__enclavis-connect__invoke") process.exit(4);',
+      '    expected = JSON.parse(named[2]);',
+      '    send({ type: "response", id: "message", result: {} });',
+      '    send({ type: "request", id: "permission-1", method: "droid.request_permission", params: { toolUses: [{ toolUse: { name: named[1], input: expected }, details: { type: "mcp_tool", serverName: "enclavis-connect" } }], options: [{ value: "proceed_once" }, { value: "cancel" }] } });',
+      '  } else if (message.id === "permission-1") {',
+      '    if (message.result.selectedOption !== "proceed_once") process.exit(5);',
+      '    send({ type: "notification", method: "droid.session_notification", params: { notification: { type: "agent_turn_completed" } } });',
+      '  }',
+      '});',
+    ].join("\n"));
+    writeFileSync(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`); chmodSync(binary, 0o755);
     const adapter = createDroidAdapter({ settingsPath: f.settings, mcpPath: f.mcp });
     const report = await adapter.runCanary?.({ installation: { ...f.installation, binaryPath: binary }, surface: { ...surface, toolInvocation: { address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "test", connectionGeneration: 1, resourceKind: "tool", operationKey: "read" }, catalogueRevision: 1, input: {} } }, grantToken: "test-pass", budgetMs: 5_000 }, "tool");
     expect(report).toMatchObject({ ran: true });
