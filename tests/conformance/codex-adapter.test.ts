@@ -2,9 +2,10 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createServer, type Server } from "node:http";
 import { chmodSync, existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { join } from "node:path";
 import { openOwnerDatabase } from "../../packages/connect/src/internal/persistence/owner-database.js";
 import { insertStagedModelConnection, replaceCatalogueModels, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
+import { writeDefaultModelRoute } from "../../packages/connect/src/internal/persistence/model-route-store.js";
 import { insertStagedToolConnection, replaceCatalogueTools, settleStagedToolConnection } from "../../packages/connect/src/internal/persistence/tool-connection-store.js";
 import { credentialLocator, type CredentialStore } from "../../packages/connect/src/internal/credentials/os-credential-store.js";
 import { createGrantRegister } from "../../packages/connect/src/internal/agents/grants.js";
@@ -14,6 +15,7 @@ import { createLocalConnections } from "../../packages/connect/src/connections/l
 import { createModelDelivery } from "../../packages/connect/src/catalogue/model-delivery.js";
 import { createHttpToolCallChannel } from "../../packages/connect/src/internal/upstream/mcp-client.js";
 import { createLocalCatalogue } from "../../packages/connect/src/catalogue/local-owner.js";
+import { createArtifactStore } from "../../packages/connect/src/internal/artifacts/local-owner.js";
 import { createLocalAgentAccess } from "../../packages/connect/src/agent-access/local-owner.js";
 import { createLocalToolkits } from "../../packages/connect/src/toolkits/local-owner.js";
 import { createCodexAdapter } from "../../packages/connect/src/internal/agents/adapters/codex.js";
@@ -497,10 +499,58 @@ describe("the Codex configuration Connect writes", () => {
   });
 });
 
-/** The real Codex binary, when this machine has one. */
-const realCodex = (process.env.PATH ?? "").split(delimiter).map((folder) => join(folder, "codex")).find((candidate) => {
-  try { return statSync(candidate).isFile(); } catch { return false; }
-});
+/**
+ * A stand-in Codex that drives Connect the way Codex 0.145 does.
+ *
+ * The real binary's `mcp login` opens the owner's browser and stores the OAuth
+ * token in the login keychain, so a test cannot run it. This one reads the file
+ * Connect wrote, completes the same OAuth exchange over HTTP, fetches its model
+ * pass through the auth command, sends one streamed `/responses` call, and for
+ * the tool check only initializes and lists tools without ever calling one.
+ */
+const codexDriver = (): string => {
+  const folder = temporary("connect-codex-bin-");
+  const script = join(folder, "codex.mjs");
+  writeFileSync(script, [
+    'import { execFileSync } from "node:child_process";',
+    'import { createHash, randomBytes } from "node:crypto";',
+    'import { readFileSync, writeFileSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'const args = process.argv.slice(2);',
+    'if (args[0] === "--version") { console.log("codex-cli 0.145.0"); process.exit(0); }',
+    'const home = process.env.CODEX_HOME;',
+    'const config = readFileSync(join(home, "config.toml"), "utf8");',
+    'const value = (key) => JSON.parse(new RegExp(`^${key} = (.*)$`, "m").exec(config)[1]);',
+    'const tokenFile = join(home, "mcp-token");',
+    'if (args[0] === "mcp" && args[1] === "login") {',
+    '  const verifier = randomBytes(32).toString("base64url");',
+    '  const authorize = new URL(value("url").replace(/\\/mcp.*$/, "/oauth/authorize"));',
+    '  for (const [name, setting] of Object.entries({ response_type: "code", client_id: value("client_id"), redirect_uri: value("callback_url"), resource: value("oauth_resource"), code_challenge_method: "S256", code_challenge: createHash("sha256").update(verifier).digest("base64url") })) authorize.searchParams.set(name, setting);',
+    '  const redirected = await fetch(authorize, { redirect: "manual" });',
+    '  const code = new URL(redirected.headers.get("location") ?? "http://invalid").searchParams.get("code");',
+    '  if (code === null) process.exit(3);',
+    '  const issued = await fetch(new URL("/oauth/token", authorize), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: value("client_id"), redirect_uri: value("callback_url"), code_verifier: verifier }) });',
+    '  if (!issued.ok) process.exit(4);',
+    '  writeFileSync(tokenFile, (await issued.json()).access_token);',
+    '  process.exit(0);',
+    '}',
+    'if (args[0] !== "exec") process.exit(2);',
+    'if (args.at(-1).startsWith("Reply with the single word ok")) {',
+    '  const pass = execFileSync(value("command"), value("args"), { encoding: "utf8" });',
+    '  const answered = await fetch(`${value("base_url")}/responses`, { method: "POST", headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" }, body: JSON.stringify({ model: value("model"), stream: true, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "Reply with the single word ok." }] }] }) });',
+    '  await answered.text();',
+    '  process.exit(answered.ok ? 0 : 5);',
+    '}',
+    'const mcp = (id, method, params) => fetch(value("url"), { method: "POST", headers: { authorization: `Bearer ${readFileSync(tokenFile, "utf8")}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) }).then((response) => response.text());',
+    'await mcp(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex", version: "0.145.0" } });',
+    'await mcp(2, "tools/list", {});',
+    'process.exit(0);',
+  ].join("\n"));
+  const binary = join(folder, "codex");
+  writeFileSync(binary, `#!/bin/sh\nexec ${process.execPath} ${script} "$@"\n`);
+  chmodSync(binary, 0o755);
+  return folder;
+};
 
 /**
  * An upstream that speaks the dialect Codex speaks.
@@ -565,7 +615,7 @@ const approval = (plan: ReadyAgentPlanV1) => createOwnerConfirmation({
   confirmedAt: new Date().toISOString(),
 });
 
-describe.skipIf(realCodex === undefined)("the real Codex binary", () => {
+describe("Codex attachment canaries", () => {
   it("does not attach merely because Codex listed the MCP tool", async () => {
     const addresses = await responsesUpstream();
     const directory = temporary("connect-codex-owner-");
@@ -581,6 +631,7 @@ describe.skipIf(realCodex === undefined)("the real Codex binary", () => {
     }, at);
     replaceCatalogueModels(owner.database, "models-1", [{ connectionId: "models-1", connectionGeneration: 1, operationKey: "small", label: "small", description: "served by Test models" }], at);
     settleStagedModelConnection(owner.database, "models-1", at);
+    writeDefaultModelRoute(owner.database, { connectionId: "models-1", connectionGeneration: 1, modelKey: "small", revision: 1, planId: "route-plan", planDigest: "c".repeat(64) }, at);
     insertStagedToolConnection(owner.database, {
       connectionId: "tools-1", protocol: "mcp", source: addresses.tools, label: "Test tool source", enabled: true, generation: 1,
       lifecycleState: "staging", credentialKind: "api_key", credentialLocator: toolLocator.account,
@@ -590,25 +641,36 @@ describe.skipIf(realCodex === undefined)("the real Codex binary", () => {
       { connectionId: "tools-1", connectionGeneration: 1, operationKey: "echo", label: "Echo", description: "Says back what it was given", inputSchema: JSON.stringify({ type: "object" }) },
     ], at);
     settleStagedToolConnection(owner.database, "tools-1", at);
+    const held = new Map<string, string>([[modelLocator.account, ownerKey], [toolLocator.account, toolKey]]);
     const credentials: CredentialStore = {
-      put: async () => undefined,
-      read: async (asked) => (asked.account === modelLocator.account ? ownerKey : asked.account === toolLocator.account ? toolKey : undefined),
-      present: async (asked) => asked.account === modelLocator.account || asked.account === toolLocator.account,
-      remove: async () => undefined,
+      put: async (asked, secret) => { held.set(asked.account, secret); },
+      read: async (asked) => held.get(asked.account),
+      present: async (asked) => held.has(asked.account),
+      remove: async (asked) => { held.delete(asked.account); },
     };
     const grants = createGrantRegister();
     const witness = createCanaryWitness();
     const catalogue = createLocalCatalogue({ database: owner.database, credentials, tools: createHttpToolCallChannel() });
     const connections = createLocalConnections({ database: owner.database, credentials });
-    const modelDelivery = createModelDelivery({ database: owner.database, eligibility: connections.modelTargetEligibility });
-    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, modelDelivery, witness, isAgentCurrent: async () => true });
+    const artifacts = createArtifactStore(owner.database, join(directory, "artifacts"));
+    const modelDelivery = createModelDelivery({ database: owner.database, artifacts, eligibility: connections.modelTargetEligibility });
+    const endpoint = await startModelEndpoint({ database: owner.database, credentials, grants, catalogue, modelDelivery, artifacts, witness, isAgentCurrent: async () => true });
     cleanup.push(() => endpoint.close());
 
     const home = temporary("connect-codex-home-");
     const own = '# the owner wrote this\nmodel_reasoning_effort = "low"\n';
     writeFileSync(join(home, "config.toml"), own, { mode: 0o600 });
-    const adapter = createCodexAdapter({ searchPath: dirname(realCodex ?? ""), home });
-    const connect = createLocalAgentAccess({ database: owner.database, adapters: [adapter], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: 90_000, toolkits: createLocalToolkits({ database: owner.database }) });
+    const adapter = createCodexAdapter({ searchPath: codexDriver(), home });
+    const connect = createLocalAgentAccess({ database: owner.database, adapters: [adapter], grants, witness, modelOrigin: () => endpoint.origin, canaryBudgetMs: 90_000, toolkits: createLocalToolkits({ database: owner.database }), credentials });
+    // The control socket the pass command asks, answering only from the attachment on record.
+    const control = createServer((request, response) => {
+      const asked = new URL(request.url ?? "/", "http://connect.invalid").searchParams;
+      void connect.readAttachmentCredential(asked.get("agent") ?? "", Number(asked.get("generation"))).then((secret) => {
+        if (secret === undefined) response.writeHead(404).end(); else response.writeHead(200, { "content-type": "text/plain" }).end(secret);
+      });
+    });
+    await new Promise<void>((resolve) => control.listen(sidecar.socket, resolve));
+    cleanup.push(() => new Promise<void>((resolve) => { control.closeAllConnections(); control.close(() => resolve()); }));
 
     const plan = ready(await connect.prepare({ kind: "attach", agentId: "codex" }));
     const result = await connect.apply(plan.planId, approval(plan));

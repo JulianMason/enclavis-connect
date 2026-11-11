@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { getAsset, isSea } from "node:sea";
@@ -318,7 +319,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
             : { ran: false, detail: failureDetail("the agent exited without a model reply", stderr, request.grantToken) });
         });
       });
-    } finally { rmSync(directory, { recursive: true, force: true }); }
+    } finally { void rm(directory, { recursive: true, force: true }).catch(() => undefined); }
   };
   return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

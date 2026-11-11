@@ -1,0 +1,175 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { AgentQueryV1, AgentSkillProjectionV1, AgentSummaryV1 } from "../contracts/types.js";
+import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
+import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { externalMcpAgentId, externalMcpDisplayName } from "../internal/agents/external-mcp-client.js";
+import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
+import { findLiveAttachment, lastAttachmentGeneration, liveAttachments } from "../internal/persistence/attachment-store.js";
+import { listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
+import { findAgentAcquisition, findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease } from "./acquisition-registry.js";
+import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
+
+interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
+type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
+interface AgentSummariesOptions extends Pick<AgentDiscoveryOwner, "discoveries" | "discover" | "attachmentCredentials" | "capabilities"> {
+  readonly database: DatabaseSync;
+  readonly adapters: readonly AgentAdapter[];
+  readonly modelOrigin: () => string;
+  readonly credentials?: CredentialStore;
+}
+
+export const createAgentSummaries = ({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, capabilities }: AgentSummariesOptions) => {
+  const summaries = async (query: AgentQueryV1): Promise<AgentSummaryProjectionV1> => {
+    const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
+    const skillProjections = new Map<string, AgentSkillProjectionV1[]>();
+    for (const installation of listPackageInstallations(database)) {
+      if (installation.lifecycleState === "uninstalled") continue;
+      const receipts = new Map(listPackageProjectionReceipts(database, installation.installationId).map((receipt) => [`${receipt.attachmentId}:${receipt.contributionId}`, receipt]));
+      for (const intent of listPackageProjectionIntents(database, installation.installationId)) {
+        const receipt = receipts.get(`${intent.targetId}:${intent.contributionId}`);
+        for (const consumer of intent.consumerAttachmentGenerations) {
+          const attachment = live.get(consumer.attachmentId);
+          if (attachment?.lifecycleState !== "attached" || attachment.generation !== consumer.generation) continue;
+          const managedCopyState: AgentSkillProjectionV1["managedCopyState"] = intent.inspectionState === "conflict"
+            ? "edited"
+            : receipt === undefined || receipt.status === "staged"
+              ? "pending"
+              : receipt.status === "applied" && intent.desiredState === "present"
+                ? "present"
+                : receipt.status === "removed" && intent.desiredState === "absent"
+                  ? "withdrawn"
+                  : receipt.status === "recovery_required"
+                    ? "recovery_required"
+                    : "failed";
+          const projection: AgentSkillProjectionV1 = {
+            packageId: intent.packageId,
+            packageRevision: intent.packageRevision,
+            contributionId: intent.contributionId,
+            targetId: intent.targetId,
+            attachmentGeneration: consumer.generation,
+            targetEligibility: "certified",
+            managedCopyState,
+            desiredState: intent.desiredState,
+            ...(receipt === undefined || receipt.status === "staged" ? {} : { outcome: receipt.status }),
+            ...(intent.inspectionState === "conflict"
+              ? { reason: "projection_conflict" as const }
+              : managedCopyState === "recovery_required"
+                ? { reason: "recovery_required" as const }
+                : managedCopyState === "failed"
+                  ? { reason: "projection_write_failed" as const }
+                  : {}),
+            projectScope: { status: "unavailable", reason: "project_scope_not_projected", provenance: "herdr" },
+          };
+          const current = skillProjections.get(consumer.attachmentId) ?? [];
+          current.push(projection);
+          skillProjections.set(consumer.attachmentId, current);
+        }
+      }
+    }
+    const agents: AgentSummaryV1[] = [];
+    let degraded = false;
+    let stale = false;
+    for (const adapter of adapters) {
+      const acquired = currentAgentInstallation(database, adapter.agentId);
+      let discovery = discoveries.get(adapter.agentId);
+      // A successful acquisition can replace startup's settled "not found"
+      // answer. Refresh that stale answer from the adapter so the public
+      // snapshot converges on the acquired binary's exact version and support
+      // range without treating the durable receipt itself as certification.
+      if (acquired?.lifecycleState === "installed" && discovery?.status === "ready" && discovery.installation === undefined) {
+        void discover(adapter);
+        discovery = discoveries.get(adapter.agentId);
+      }
+      // A slow probe is deliberately not an outage. Its answer is not used to
+      // approve an edit, and the next status read will render its settled
+      // result. A failed probe is different: the owner needs that surfaced.
+      if (discovery === undefined) { void discover(adapter); }
+      // Discovery is advisory until the owner asks to attach. A slow `--version`
+      // must not turn the whole daemon degraded merely because a newly added
+      // agent takes longer to start than the existing adapters.
+      const detecting = discovery === undefined || discovery.status === "pending";
+      if (discovery?.status === "failed") degraded = true;
+      const installation = discovery?.status === "ready" ? discovery.installation : undefined;
+      // A version Connect cannot safely edit stays visible, because the owner
+      // needs to know the agent is there. It is simply never attached.
+      if (installation?.supported === false && query.includeUnsupported === false) continue;
+      const row = live.get(adapter.agentId);
+      let attached = row?.lifecycleState === "attached";
+      let needsRepair = false;
+      const cached = attachmentCredentials.get(adapter.agentId);
+      if (attached && adapter.attachmentCredentialLeaf !== undefined && (cached === undefined || cached.attachmentId !== row?.attachmentId || cached.generation !== row?.generation || cached.verifierDigest !== row?.verifierDigest || cached.managedDigest !== row?.managedDigest)) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
+      if (attached && installation !== undefined) {
+        try {
+          if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin(), row?.generation)) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
+        } catch { attached = false; needsRepair = true; }
+      }
+      const adapterCapabilities = capabilities(adapter);
+      let summary: AgentSummaryV1 = {
+        agentId: adapter.agentId,
+        displayName: adapter.displayName,
+        ...(row?.attachmentId === undefined ? {} : { attachmentId: row.attachmentId }),
+        attachmentKind: "certified_agent",
+        binaryVersion: installation?.binaryVersion,
+        supported: installation?.supported,
+        certified: installation?.supported === true,
+        // An existing attachment remains actionable while a new process probe
+        // is in flight. Never turn a known connected agent into a false
+        // "missing" state during daemon startup.
+        installed: installation !== undefined || row?.lifecycleState === "attached" || acquired?.lifecycleState === "installed",
+        attached,
+        modelCapable: adapterCapabilities.model,
+        toolsCapable: adapterCapabilities.tools,
+        generation: row?.generation ?? 0,
+        lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
+      };
+      if ((attached || needsRepair) && row?.toolkitId !== undefined) summary = { ...summary, toolkitId: row.toolkitId };
+      if (needsRepair) summary = { ...summary, needsRepair: true };
+      const targetAcquisition = findConnectManagedAgentAcquisition(adapter.agentId); const sourceAcquisition = acquired?.lifecycleState === "installed" && acquired.receipt !== undefined ? findConnectManagedAgentAcquisitionRelease(adapter.agentId, acquired.receipt) : undefined; const targetVersion = targetAcquisition === undefined ? undefined : targetAcquisition.distribution === "npm" ? targetAcquisition.packageVersion : targetAcquisition.archiveVersion; const sourceVersion = sourceAcquisition === undefined ? undefined : sourceAcquisition.distribution === "npm" ? sourceAcquisition.packageVersion : sourceAcquisition.archiveVersion; const availableAcquisition = findAgentAcquisition(adapter.agentId);
+      if (summary.installed && targetVersion !== undefined && sourceVersion !== undefined && sourceVersion !== targetVersion) summary = { ...summary, updateAvailable: true, update: { management: "connect_managed", targetVersion } }; else if (summary.installed && availableAcquisition !== undefined && "acquisition" in availableAcquisition) summary = { ...summary, updateAvailable: true, update: { management: "vendor_managed", journeyUrl: availableAcquisition.vendorJourneyUrl } };
+      if (!summary.installed && availableAcquisition?.platform === process.platform && availableAcquisition.architecture === process.arch) {
+        summary = "installer" in availableAcquisition
+          ? { ...summary, acquisitionAvailable: true, acquisition: { kind: "connect_managed_install", officialUrl: availableAcquisition.officialUrl } }
+          : { ...summary, acquisition: { kind: "vendor_managed_acquisition", officialUrl: availableAcquisition.officialUrl, journeyUrl: availableAcquisition.vendorJourneyUrl, journey: availableAcquisition.journey, detection: availableAcquisition.detection } };
+      }
+      if (detecting) summary = { ...summary, detecting: true };
+      if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools" };
+      const projectedSkills = skillProjections.get(adapter.agentId);
+      if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
+      agents.push(summary);
+    }
+    const external = findLiveAttachment(database, externalMcpAgentId);
+    let externalAttached = external?.lifecycleState === "attached";
+    let externalNeedsRepair = false;
+    if (externalAttached) {
+      const secret = credentials === undefined || external?.verifierDigest === undefined
+        ? undefined
+        : await readAttachmentCredential(credentials, external.attachmentId, external.generation, external.verifierDigest).catch(() => undefined);
+      if (secret === undefined) { externalAttached = false; externalNeedsRepair = true; }
+    }
+    const externalSummary: AgentSummaryV1 = {
+      agentId: externalMcpAgentId,
+      displayName: externalMcpDisplayName,
+      ...(external?.attachmentId === undefined ? {} : { attachmentId: external.attachmentId }),
+      attachmentKind: "external_mcp_client",
+      binaryVersion: "MCP Streamable HTTP",
+      supported: true,
+      certified: true,
+      installed: true,
+      attached: externalAttached,
+      modelCapable: false,
+      toolsCapable: true,
+      generation: external?.generation ?? 0,
+      lastGeneration: lastAttachmentGeneration(database, externalMcpAgentId),
+      modelAttached: false,
+      toolsAttached: externalAttached,
+      attachmentMode: "mcp_only",
+      ...(external?.toolkitId === undefined ? {} : { toolkitId: external.toolkitId }),
+      ...(external?.lifecycleState === "staging" ? { configurationPending: true as const, needsRepair: true } : {}),
+      ...(externalNeedsRepair ? { needsRepair: true } : {}),
+    };
+    agents.push(externalSummary);
+    return { agents, degraded, stale };
+  };
+  return summaries;
+};

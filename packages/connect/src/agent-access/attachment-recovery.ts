@@ -1,0 +1,148 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
+import type { GrantRegister } from "../internal/agents/grants.js";
+import { isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { detachedAttachments, findLiveAttachment, releaseAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
+import type { createAgentAcquisitionManager } from "./acquisition-installer.js";
+import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
+import { sourceDigest } from "./agent-access-primitives.js";
+
+interface AttachmentRecoveryOptions {
+  readonly database: DatabaseSync;
+  readonly adapters: readonly AgentAdapter[];
+  readonly grants: GrantRegister;
+  readonly now: () => Date;
+  readonly modelOrigin: () => string;
+  readonly acquisition: ReturnType<typeof createAgentAcquisitionManager>;
+  readonly byId: ReadonlyMap<string, AgentAdapter>;
+  readonly installationFor: ReturnType<typeof createAgentDiscoveryOwner>["installationFor"];
+}
+
+export const createAttachmentRecovery = ({ database, adapters, grants, now, modelOrigin, acquisition, byId, installationFor }: AttachmentRecoveryOptions) => {
+  /**
+   * Puts an agent's file back exactly as Connect found it.
+   *
+   * An agent whose configuration lives in more than one place is written to in
+   * more than one step, so a daemon that stopped part way through leaves a file
+   * holding neither what Connect found nor what Connect meant to write. What
+   * landed is still Connect's to take back, so the adapter is asked to take its
+   * own fragment out of whatever is there now.
+   *
+   * The only bytes this writes are either the bytes Connect found or the
+   * adapter's verified fragment-only removal. The latter is needed when the
+   * agent has added harmless metadata after Connect wrote its fragment: the
+   * owner change is preserved and the marked Connect block still comes out.
+   * A file with no mark of Connect's remains untouched.
+   */
+  const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<"restored" | "changed"> => {
+    const current = await adapter.readSource(installation);
+    if (sourceDigest(current) === row.restoreDigest) return "restored";
+    let bytesToRestore = row.restoreBytes;
+    if (sourceDigest(current) !== row.managedDigest) {
+      if (!adapter.holdsOwnFragment(current)) return "changed";
+      // Whether the owner had this file before Connect wrote in it is recorded
+      // in the attachment, and nowhere else. The adapter cannot see the past,
+      // so this tells it, exactly as a detach does.
+      const removal = adapter.removeManagedFragment(installation, current, {
+        fileExistedBefore: row.sourceDigest !== sourceDigest(undefined),
+        restoreBytes: row.restoreBytes, generation: row.generation,
+        sourceMatchesManaged: sourceDigest(current) === row.managedDigest,
+      });
+      if (removal === undefined) return "changed";
+      // The adapter only returns this value after validating the exact
+      // Connect-owned fragment. If unrelated owner bytes were added, keeping
+      // them is safer than forcing the old whole-file pre-image and makes
+      // recovery converge instead of leaving a stale managed mark.
+      bytesToRestore = sourceDigest(removal.bytes) === row.restoreDigest ? row.restoreBytes : removal.bytes;
+    }
+    // The bytes just read are handed back to the adapter, so a file saved in
+    // the moment between reading and writing is not overwritten.
+    try { await adapter.applyManagedFragment(installation, bytesToRestore, current); } catch { return "changed"; }
+    // A file that still does not read back as Connect found it was written in
+    // by somebody else in the moment since. It is theirs now, and the record
+    // stays open: a file Connect cannot return to the owner or its verified
+    // fragment-only removal is not a file Connect decides about.
+    return sourceDigest(await adapter.readSource(installation)) === sourceDigest(bytesToRestore) ? "restored" : "changed";
+  };
+  /**
+   * Finishes what a stopped daemon left half done.
+   *
+   * A staged row means connectd died between writing an agent's file and
+   * proving the agent could use it. Nothing here guesses that it worked. The
+   * generation is revoked and the managed fragment is taken back out, whether
+   * all of it landed or only part of it, so the owner is never shown a half
+   * verified attachment, never left with an agent pointing at a daemon that
+   * does not know it, and no second generation is issued behind their back.
+   */
+  const recoverStaged = async (): Promise<void> => {
+    await acquisition.recover();
+    for (const row of stagedAttachments(database)) {
+      try {
+        // A vendor journey has not touched configuration yet. It is a durable
+        // continuation, not a broken managed fragment to roll back.
+        if (row.binaryPath.startsWith("vendor-acquisition:")) continue;
+        // A configurable MCP client intentionally remains staged until the
+        // client itself authenticates and completes initialize + tools/list.
+        // It has no native file to roll back on daemon restart.
+        if (isExternalMcpAttachment(row)) continue;
+        const adapter = byId.get(row.agentId);
+        if (adapter === undefined) continue;
+        // The file to put back is the one the row names, not the one an agent
+        // reads today. An agent that moved its configuration since must not
+        // have the old bytes written into its new home, and the old file must
+        // not be left holding Connect's fragment.
+        const staged: AgentInstallationV1 = {
+          agentId: row.agentId,
+          displayName: adapter.displayName,
+          binaryPath: row.binaryPath,
+          binaryVersion: row.binaryVersion,
+          configPath: row.configPath,
+          supported: true,
+        };
+        // Only a file actually put back ends the record. Anything else stays
+        // staged, so the owner still sees the change and can detach it.
+        if (await restore(adapter, staged, row) === "restored") {
+          rejectPendingForAttachmentRelease(database, row.attachmentId, now().toISOString());
+          releaseAttachment(database, row.attachmentId, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString());
+          grants.revokeFor(row.agentId);
+        }
+      } catch { /* left staged, so the next call tries again */ }
+    }
+  };
+  /**
+   * Reconcile the one legacy case where an old daemon released a row after
+   * writing its fragment. It is invoked only for the requested agent, so an
+   * ordinary owner action never waits on unrelated CLIs.
+   */
+  const reconcileDetached = async (agentId?: string): Promise<void> => {
+    // A failed pre-recovery implementation could release its row after the
+    // file write, leaving a valid marked fragment with only detached history.
+    // Reconcile that narrow case once: a current, version-certified install;
+    // the same path recorded by the row; and both adapter ownership checks.
+    // Detached rows are otherwise historical and must never be replayed.
+    for (const adapter of adapters) {
+      if (agentId !== undefined && adapter.agentId !== agentId) continue;
+      if (findLiveAttachment(database, adapter.agentId) !== undefined) continue;
+      try {
+        const discovered = await installationFor(adapter, false);
+        if ("reason" in discovered) continue;
+        const row = detachedAttachments(database, adapter.agentId).find((candidate) => candidate.binaryPath === discovered.binaryPath && candidate.binaryVersion === discovered.binaryVersion && candidate.configPath === discovered.configPath);
+        if (row === undefined) continue;
+        const source = await adapter.readSource(discovered);
+        if (!adapter.holdsOwnFragment(source) || !adapter.holdsConnect(source, modelOrigin())) continue;
+        const removal = adapter.removeManagedFragment(discovered, source, {
+          fileExistedBefore: row.sourceDigest !== sourceDigest(undefined),
+          restoreBytes: row.restoreBytes, generation: row.generation,
+          sourceMatchesManaged: sourceDigest(source) === row.managedDigest,
+          modelOrigin: modelOrigin(),
+        });
+        if (removal === undefined) continue;
+        await adapter.applyManagedFragment(discovered, removal.bytes, source);
+        const after = await adapter.readSource(discovered);
+        if (sourceDigest(after) !== sourceDigest(removal.bytes)) continue;
+      } catch { /* leave the marked file and history for an explicit repair */ }
+    }
+  };
+  return { restore, recoverStaged, reconcileDetached };
+};
