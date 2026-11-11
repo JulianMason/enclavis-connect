@@ -79,7 +79,7 @@ export const createIncrementalModelEventParser = (onEvent: (event: IncrementalMo
 };
 
 const dialectFor = (path: string): ModelDialectV1 | undefined =>
-  path === "/v1/chat/completions" ? "openai_chat"
+  path === "/v1/chat/completions" || path === "/v1/completions" || path === "/v1/images/generations" ? "openai_chat"
     : path === "/v1/responses" || path === "/v1/responses/compact" ? "openai_responses"
       : path === "/v1/messages" || path === "/v1/messages/count_tokens" ? "anthropic_messages" : undefined;
 

@@ -138,3 +138,17 @@ export const geminiTokenCount = (body: string): number | undefined => {
     return response !== undefined && isWireNumber(response.totalTokens) && Number.isSafeInteger(response.totalTokens) && response.totalTokens >= 0 ? response.totalTokens : undefined;
   } catch { return undefined; }
 };
+
+/** A native Gemini API call, as Gemini CLI and the Google SDKs write it. */
+export interface GeminiNativeCallV1 { readonly model: string; readonly method: "generateContent" | "streamGenerateContent" | "countTokens" }
+export const geminiNativeCall = (path: string): GeminiNativeCallV1 | undefined => {
+  const match = /^\/v1beta\/models\/([^/:]{1,256}):(generateContent|streamGenerateContent|countTokens)$/.exec(path);
+  if (match === null) return undefined;
+  try { return { model: decodeURIComponent(match[1]!), method: match[2] as GeminiNativeCallV1["method"] }; } catch { return undefined; }
+};
+
+/** The native call as it goes to the Gemini upstream, without the fields Connect added to route it. */
+export const geminiNativeUpstream = (call: GeminiNativeCallV1, upstreamModelId: string, asked: WireObject): { readonly path: string; readonly search: string; readonly body: string } => {
+  const { model: _model, stream: _stream, ...body } = asked;
+  return { path: `/models/${encodeURIComponent(upstreamModelId)}:${call.method}`, search: call.method === "streamGenerateContent" ? "?alt=sse" : "", body: JSON.stringify(body) };
+};
