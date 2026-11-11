@@ -561,16 +561,12 @@ export const SECTIONS: World = {
   /* A skill is a written way of working: the steps, the words and the checks
      for one job. It reaches for models and connections the agent already has,
      so a skill can add nothing an agent was not already allowed to do. That is
-     the whole reason a skill is safe to import from a stranger. */
-  /* A skill is a written way of working: the steps, the words and the checks
-     for one job. It reaches for models and connections the agent already has,
-     so a skill can add nothing an agent was not already allowed to do. That is
      the whole reason a skill is safe to import from a stranger.
 
      The rows are filled in below rather than written here, because whether a
      skill is waiting depends on which connections turned out to have a key. */
   skills: {
-    add: "Add a skill", act: "Enable Skills", none: "No skills enabled", one: "skill",
+    add: "Add a skill", act: "Enable skills", none: "No skills enabled", one: "skill",
     marks: [],
   },
 
@@ -579,7 +575,7 @@ export const SECTIONS: World = {
      only thing in Connect that can ask for authority you have not already
      given, so every package says what it asked for on its own line. */
   packages: {
-    add: "Install a package", act: "Install Packages", none: "No packages installed", one: "package",
+    add: "Install a package", act: "Install packages", none: "No packages installed", one: "package",
     /* Filled in below, from the same facts and the same builder an install
        uses. Written out here, a seeded row and an installed row said different
        things about the same package. */

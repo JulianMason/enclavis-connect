@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
+import { plain } from "./plain";
 import type { ControlTransport } from "./types";
 
 const where = (item: AgentImportItemV1): string => {
@@ -34,7 +35,9 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
       const result = await transport.action<AgentImportResultV1>({ schema: "connect.control.v1", actionId: "agents.import", operation: "commit", input: { itemIds: [...chosen] } });
       await refresh();
       if (result.failed.length === 0) { onDone(); return; }
-      setMessage(`Imported ${result.imported.length}. Not imported: ${result.failed.map((item) => `${item.label} (${item.reason.replaceAll("_", " ")})`).join(", ")}.`);
+      const skill = (label: string) => preview?.items.find((item) => item.label === label)?.kind === "skill";
+      const why = (label: string, reason: string) => reason === "conflict" && skill(label) ? "Attach an agent that can use skills, then import it again." : plain(reason);
+      setMessage([`Imported ${result.imported.length}.`, ...result.failed.map((item) => `${item.label} was not imported. ${why(item.label, item.reason)}`)].join(" "));
       await load();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not import these."); setBusy(false); }
   };

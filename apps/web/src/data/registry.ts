@@ -74,8 +74,12 @@ const KNOWN = new Map<string, Service>(CATALOGUE.map((s) => [s.name, s]));
    sense. */
 const HANGS = /\s+(?:and|or|to|the|a|an|of|in|on|for|with|from|by|as|at|that|which|you|your|so|but|it|its|is|are|be|can|will|then|into|across|about|over|under|via|per|if|when|while|there|their|this|these|those|has|have|had|was|were|s)$/i;
 
-export const oneLine = (hint?: string): string | undefined => {
-  const raw = (hint || "").trim();
+const ACRONYMS = /\b(mcp|api|ai|crm|sql|url|ui|sdk|cli|llm|aws|gcp|seo|pdf|csv|json|http)(s?)\b/g;
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+export const oneLine = (hint?: string, name?: string): string | undefined => {
+  let raw = (hint || "").trim().replace(ACRONYMS, (_, word: string, plural: string) => word.toUpperCase() + plural).replace(/\b(\w+) s\b/g, "$1's");
+  if (name) raw = raw.replace(new RegExp(`\\b${escaped(name)}\\b`, "gi"), name);
   if (!raw) return undefined;
   /* A full stop with words after it means the line held more than one
      sentence and the last one was cut. Keep the whole ones. */
@@ -93,7 +97,7 @@ const placeRow = ([name, dom, counts, mark, hint, aisle]: ServiceRow): Row => {
   const shelf = AISLES[aisle] ?? "Everything else";
   return {
     name, mark: mark || undefined, logo, dom, counts, known, hint, aisle: shelf,
-    said: oneLine(hint),
+    said: oneLine(hint, name),
     letters: mark || logo ? undefined : initial(name),
     also: `${dom} ${hint} ${(known && known.also) || ""}`,
     note: shelf,
@@ -113,7 +117,7 @@ const OFF_LIST: Row[] = CATALOGUE.filter((s) => !REGISTRY.some((r) => r.name ===
     const counts = countsFor(s.kind);
     const row = {
       ...s, dom: hostOf(s.address), counts, known: s,
-      said: oneLine(s.also),
+      said: oneLine(s.also, s.name),
       aisle: s.aisle || AISLES[AISLES.length - 1],
     };
     row.note = row.aisle;

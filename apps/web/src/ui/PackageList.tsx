@@ -4,6 +4,7 @@ import { packDeed } from "../flows/package-manage";
 import { PACKS, packFacts } from "../data/packages";
 import type { Thing, World } from "../data/types";
 import { listOf } from "../data/world";
+import { plain } from "../product-control/plain";
 import { Face } from "./Cluster";
 import type { PackageSourceInputV1 } from "../../../../packages/connect/src/contracts/types";
 
@@ -64,7 +65,7 @@ export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalog
   const fine = mine.filter((r) => !r.warn && !waitWord(r));
   const more = catalogue === undefined
     ? PACKS.filter((p) => !held.has(p.name) && met(p.name, p.said)).map((item) => ({ id: item.name, name: item.name, description: item.said, status: "ready" as const, sub: `From ${item.who} · version ${item.version} · not on this Mac`, letters: item.letters, install: undefined }))
-    : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, letters: undefined, sub: item.status === "ready" ? "Owner-pinned · ready to review" : item.status === "setup_required" ? "Owner-pinned · setup required" : `Unavailable · ${item.reason?.replaceAll("_", " ") ?? "unsupported"}` }));
+    : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, letters: undefined, sub: item.status === "ready" ? "Ready to install" : item.status === "setup_required" ? "Needs setup first" : plain(item.reason ?? "unsupported_in_c0") }));
 
   const shelf = (title: string, list: Thing[]) => (list.length ? (
     <section className="shelf" key={title}>
@@ -147,7 +148,7 @@ export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalog
           </section>
         ) : null}
         {catalogueFailure ? <p className="a-none">{catalogueFailure}</p> : null}
-        {!mine.length && !more.length && !catalogueFailure ? <p className="a-none">Nothing by that name.</p> : null}
+        {!mine.length && !more.length && !catalogueFailure ? <p className="a-none">{hunt ? "Nothing by that name." : "No packages to show yet. Packages that Connect can install show here."}</p> : null}
       </div>
     </>
   );

@@ -17,20 +17,20 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
   const connectionControl = readOnly && onProductIntent ? (kind: "reauthorize" | "disconnect", thing: Thing) => { if (thing.control) onProductIntent({ kind, ...thing.control, label: thing.name }); } : undefined;
   const agentIntent = (thing: Thing, requested?: "attach" | "detach" | "update"): ProductIntent => {
     const control = thing.agentControl;
-    if (!control) return { kind: "agent_action", command: "attach", agentId: "", label: thing.name, unavailableReason: "Connect did not report an owner identity for this agent." };
-    if (!control.supported) return { kind: "agent_action", command: "attach", agentId: control.agentId, label: thing.name, unavailableReason: "This detected agent is not supported by the current Connect owner." };
+    if (!control) return { kind: "agent_action", command: "attach", agentId: "", label: thing.name, unavailableReason: "Connect cannot manage this agent yet." };
+    if (!control.supported) return { kind: "agent_action", command: "attach", agentId: control.agentId, label: thing.name, unavailableReason: `This version of ${thing.name} does not work with Connect yet.` };
     const requestedCommand = requested ?? (control.updateAvailable ? "update" : control.attached ? "detach" : "attach");
     const command = requestedCommand === "attach" && !control.attached && control.modelCapable && (world.models.rows ?? []).some((model) => model.modelControl?.selected === true) && (!control.toolsCapable || world.connections.marks.length === 0)
       ? "attach_model"
       : requestedCommand;
-    return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: "Connect can only attach an agent after its owner reports it installed." } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name };
+    return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: `Install ${thing.name} on this Mac first. Then Connect can attach it.` } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name };
   };
   const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update") => onProductIntent(agentIntent(thing, command)) : undefined;
   const accessIntent = readOnly && onProductIntent ? (access: AccessControl) => onProductIntent({ kind: "access_change", access }) : undefined;
   const openWorkbench = (selected?: Thing) => {
     if (!onProductIntent) return;
     const candidates = (selected ? [selected] : world.agents.marks).flatMap((thing) => thing.agentControl?.attached && thing.agentControl.workbenchEligible ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
-    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: "Opening a Workbench needs Connect Desktop." } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "No attached agent is currently compatible with the local Workbench." });
+    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: "Opening a Workbench needs Connect Desktop." } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "Attach an agent that works with the Workbench first." });
   };
   return { productionAdd, modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench };
 }
