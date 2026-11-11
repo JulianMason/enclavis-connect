@@ -831,7 +831,12 @@ export const createHerdrHost = (options: { readonly attachmentLeaf?: (agentId: s
     snapshot: async () => {
       if (snapshotCache !== undefined && Date.now() - snapshotCache.at < UPDATE_INSPECTION_TTL_MS) return snapshotCache.value;
       const manifest = await stableManifest();
-      const inspection = await inspectBinary();
+      const found = await inspectBinary();
+      // A Workbench Connect cannot use, with no managed copy beside it, is fixed
+      // by installing the verified release, so it is reported as not installed.
+      const unusable = "reason" in found && found.reason !== "herdr_not_installed" && found.reason !== "herdr_update_available";
+      const candidate = unusable && manifest !== undefined ? await inspectUpdateCandidate(manifest) : undefined;
+      const inspection: Inspection = candidate !== undefined && "operation" in candidate && candidate.operation === "install" ? { reason: "herdr_not_installed" } : found;
       const leaf = "reason" in inspection ? undefined : await options.attachmentLeaf?.("opencode");
       const leafCurrent = leaf !== undefined && await isAttachmentLeaf(leaf, "opencode");
       const server = "reason" in inspection ? undefined : await serverState(inspection.path, inspection.version, 1_000);
