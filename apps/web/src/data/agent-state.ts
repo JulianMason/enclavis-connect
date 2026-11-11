@@ -48,7 +48,7 @@ export type AgentPane = "certified" | "unavailable";
 
 export const AGENT_STATES = [
   "Ready",
-  "Detached",
+  "Not attached",
   "Update available",
   "Needs attention",
   "Unsupported version",
@@ -67,7 +67,7 @@ export const agentState = (t: Pick<Thing, "install" | "attach" | "fresh" | "drif
   if (on === "Missing") return "Missing";
   if (on === "Damaged") return "Damaged";
   if (on === "Unsupported") return "Unsupported version";
-  if ((t.attach ?? "Attached") === "Detached") return "Detached";
+  if ((t.attach ?? "Attached") === "Detached") return "Not attached";
   if (t.drift) return "Needs attention";
   if (t.fresh) return "Update available";
   return "Ready";
@@ -82,7 +82,7 @@ export const agentWord = (state: string): string => {
     case "Unsupported version": return "Update";
     case "Update available": return "Update";
     case "Needs attention": return "Repair";
-    case "Detached": return "Attach";
+    case "Not attached": return "Attach";
     default: return "Open";
   }
 };

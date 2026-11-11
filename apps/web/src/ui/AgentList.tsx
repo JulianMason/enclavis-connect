@@ -114,7 +114,9 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
        yet, so both the row and the button start the same install. */
     const own = "fields" in item;
     const go = own ? () => onAgent(item.name) : () => onGet(item as Option);
-    return card(item, saidOf(item.name, String((item as Option).said ?? "")), go, (
+    const said = saidOf(item.name, String((item as Option).said ?? ""));
+    if (factsFor(item.name)?.how === "") return card(item, said, go, null);
+    return card(item, said, go, (
       <button
         type="button" className="get"
         onClick={() => { if (own) onDeed(item as Thing); else onGet(item as Option); }}
@@ -130,7 +132,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
           placeholder="Search agents" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
-        {onImport ? <button type="button" className="add quiet" onClick={onImport}>Import from your agents</button> : null}
+        {onImport ? <button type="button" className="add" onClick={onImport}>Import from your agents</button> : null}
       </div>
       <div className="shelves agents">
         {mine.length ? (
@@ -144,7 +146,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
         {more.length ? (
           <section className="shelf">
             <div className="shelf-top">
-              <h4>Available to install<span className="count num">{more.length}</span></h4>
+              <h4>More agents<span className="count num">{more.length}</span></h4>
             </div>
             <ul className="rows wide open">{more.map(spare)}</ul>
           </section>

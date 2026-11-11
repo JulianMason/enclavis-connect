@@ -392,7 +392,7 @@ export const agentDeed = (
        fixed by fetching it again rather than by rewriting a config. */
     case "Missing": return { word: "Install it again", flow: install(thing) };
     case "Damaged": return { word: "Install it again", flow: install(thing) };
-    case "Detached": return { word: "Attach it", flow: attach(thing) };
+    case "Not attached": return { word: "Attach it", flow: attach(thing) };
     case "Update available": return { word: "Update it", flow: updateFlow(thing, mood) };
     case "Unsupported version": return { word: "Update it", flow: updateFlow(thing, mood) };
     case "Needs attention": return { word: "Repair it", flow: repairFlow(thing, mood) };

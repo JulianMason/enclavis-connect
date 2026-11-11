@@ -35,7 +35,7 @@ export const REACH: SectionKey[] = ["connections", "skills", "packages"];
 export const homeCount = (world: World, key: SectionKey): number =>
   key === "connections"
     ? REACH.reduce((n, k) => n + countOf(world, k), 0)
-    : countOf(world, key);
+    : key === "agents" ? marksOf(world, key).length : countOf(world, key);
 
 /** A name is enough to find a thing, whether the click came from a mark on
  *  the canvas or a row in the list. */
