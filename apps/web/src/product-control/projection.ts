@@ -312,6 +312,8 @@ const attention = (status: ControlStatusV1): Attend[] => {
   if (product.catalogue.status === "degraded") add("catalogue", "The catalogue is not current", product.catalogue.degradation.replaceAll("_", " "), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", product.agentAccess.degradation.replaceAll("_", " "), "Degraded", "agents");
   if (product.enclavisAccount.state === "reauth_required") add("enclavis-reauth", "Your Enclavis account needs signing in again", "Hosted resources remain unavailable until the account is reauthenticated.", "Waiting", "account");
+  const proposals = product.enclavisAccount.roomWake?.proposals.length ?? 0;
+  if (proposals > 0) add("room-wake-proposals", proposals === 1 ? "A teammate proposed a change" : `Teammates proposed ${proposals} changes`, "Open your Enclavis Account to look at the changes and decide.", "Waiting", "account");
   if (product.enclavisAccount.state === "unavailable") add("enclavis-unavailable", "Your Enclavis account is unavailable", product.enclavisAccount.reason ?? "The hosted account is not answering.", "Degraded", "account");
   if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available" || product.workbench.reason === "herdr_integration_unavailable")) {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : product.workbench.reason === "herdr_integration_unavailable" ? "repair" as const : "update" as const;
