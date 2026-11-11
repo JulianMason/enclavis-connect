@@ -1,5 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { execFile, type ExecFileException } from "node:child_process";
+import { homedir, userInfo } from "node:os";
+import { join, resolve } from "node:path";
 
 /**
  * The one local credential namespace.
@@ -15,7 +17,11 @@ import { execFile, type ExecFileException } from "node:child_process";
  */
 const securityExecutable = "/usr/bin/security";
 const expectExecutable = "/usr/bin/expect";
-const serviceName = process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE?.trim() || "com.enclavis.connect";
+// Only the owner's real data directory uses the installed app's service. Any other data directory
+// (a test or scratch daemon) gets its own service unless one is named, so it never writes there.
+const dataDirectory = resolve(process.env.ENCLAVIS_CONNECT_DATA_DIR ?? join(homedir(), "Library", "Application Support", "Enclavis Connect"));
+const serviceName = process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE?.trim()
+  || (dataDirectory === resolve(userInfo().homedir, "Library", "Application Support", "Enclavis Connect") ? "com.enclavis.connect" : `com.enclavis.connect.data-${createHash("sha256").update(dataDirectory).digest("hex").slice(0, 16)}`);
 const commandTimeoutMs = 10_000;
 // `security -w`'s interactive reader silently keeps only its first 128 bytes.
 // Leave deliberate headroom below that limit: this is an OS-command transport
