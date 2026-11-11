@@ -126,9 +126,12 @@ export function Spine({
     };
   };
 
+  /* Each item wrapper is an inline block with a transform, so it is the box its
+     node is placed in. On a line of text those boxes sat on the baseline, 15px
+     under the canvas top. A flex row puts every one of them at the corner. */
   return (
     <Liquid
-      style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none" }}
+      style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none", display: "flex" }}
       blur={13} contrast={19} fill="var(--liquid)" shadow={shadow} filterPadding={56}
     >
       <Liquid.Item morph={morph}>

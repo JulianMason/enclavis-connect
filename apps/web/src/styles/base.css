@@ -106,5 +106,5 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 /* The two that draw their own. A field says where focus is with its border,
    and a heading that takes focus for a screen reader is not a target anybody
    clicked. */
-.field input:focus-visible, .hunt input:focus-visible,
+.field input:focus-visible, .field select:focus-visible, .hunt input:focus-visible,
 .palette input:focus-visible, .body-top h3[tabindex]:focus-visible { outline: none; }

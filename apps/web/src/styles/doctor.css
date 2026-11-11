@@ -55,6 +55,7 @@
 
 /* Version and build, on one quiet line under the parts. */
 .doc-line { display: flex; align-items: baseline; gap: 14px; margin: 0 0 18px; }
+.own-note { margin: 18px 0 0; max-width: 64ch; font-size: 12px; line-height: 1.5; color: var(--ink3); }
 
 /* The support identifier is meant to be copied into a message, so it is
    copyable rather than something to transcribe by eye. */

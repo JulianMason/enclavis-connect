@@ -17,9 +17,15 @@ export interface Box {
   h: number;
 }
 
-/** Under this nothing shrinks. Five circles with their marks and their action
- *  labels have a size below which they stop being readable. */
-export const MIN = { w: 980, h: 780 };
+/** Under this nothing shrinks. Three circles with their marks and their action
+ *  labels have a size below which they stop being readable. It sits under the
+ *  desktop window, 980 by 760 less the bar, so the corner controls are never
+ *  scrolled out of a window somebody did not resize. */
+export const MIN = { w: 800, h: 600 };
+
+/** The size at which the inventory is drawn at its natural size. Bigger
+ *  windows grow it; smaller ones only take away air. */
+const BASE = { w: 980, h: 780 };
 
 /** Where the inventory stops growing. A big display should make the circles
  *  bigger, not push them apart: past about half again over the minimum the five
@@ -39,7 +45,7 @@ export const PAGE_WIDE = 1460;
  *  both hold it back, so a short wide window does not push the bottom row off
  *  the floor. */
 export const growth = (box: Box): number =>
-  Math.min(GROW_MAX, Math.max(1, Math.min(box.w / MIN.w, box.h / MIN.h)));
+  Math.min(GROW_MAX, Math.max(1, Math.min(box.w / BASE.w, box.h / BASE.h)));
 
 /** The centre line. The mark, the wordmark and the two sentences all hang off
  *  it, and it is the only horizontal anchor Home has. */

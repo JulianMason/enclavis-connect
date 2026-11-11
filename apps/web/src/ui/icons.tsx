@@ -68,9 +68,15 @@ const PublishedMark = ({ file }: { file: string }) => {
    published, in its own colours, then the flat mark Connect carries, then two
    letters of its name, then the icon of its section. Written once, worn by
    every list in the app, so nothing is ever blank. */
+/* A url inside a custom property resolves against the stylesheet that reads
+   it, not the page, so the address is rooted here. */
+export const Logo = ({ file }: { file: string }) => (
+  <span className="logo" style={{ "--src": `url(/vendor/logos/${file})` } as React.CSSProperties} />
+);
+
 export const markIn = (item: Marked): ReactNode => {
   if (item.mark) return <PublishedMark file={item.mark} />;
-  if (item.logo) return <span className="logo" style={{ "--src": `url(./vendor/logos/${item.logo})` } as React.CSSProperties} />;
+  if (item.logo) return <Logo file={item.logo} />;
   if (item.letters) return <span className="letters">{item.letters}</span>;
   return ICONS[item.icon || "connections"];
 };
