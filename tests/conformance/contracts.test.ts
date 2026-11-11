@@ -36,16 +36,16 @@ describe("C0 public contracts", () => {
   });
 
   it("lets ChannelDelivery state determine whether the product is empty or degraded", () => {
-    const readyChannel = { deliveryId: "delivery-1", provider: "telegram", connectionId: "connection-1", connectionGeneration: 1, accountId: "account-1", conversationId: "conversation-1", senderId: "sender-1", agentId: "pi", attachmentGeneration: 1, toolkitId: "default", status: "ready" } as const;
-    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { status: "healthy", mode: "active", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "ready", deliveries: [readyChannel] } })).toBe(true);
-    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { status: "healthy", mode: "empty", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "ready", deliveries: [readyChannel] } })).toBe(false);
-    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "degraded", deliveries: [{ ...readyChannel, status: "degraded" }] } })).toBe(true);
+    const readyChannel = { deliveryId: "delivery-1", provider: "telegram", connectionId: "connection-1", connectionGeneration: 1, accountId: "account-1", conversationId: "conversation-1", senderId: "sender-1", agentId: "pi", attachmentGeneration: 1, toolkitId: "default", status: "ready", routing: { senderConversationPairing: "supported", allFanout: { status: "supported", limit: 10 }, quietHours: { status: "disabled" }, rateLimit: "20_per_minute" } } as const;
+    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { ...emptyProductProjection().daemon, status: "healthy", mode: "active", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "ready", deliveries: [readyChannel] } })).toBe(true);
+    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { ...emptyProductProjection().daemon, status: "healthy", mode: "empty", socketTransport: "unix-domain" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "ready", deliveries: [readyChannel] } })).toBe(false);
+    expect(validateProductProjection({ ...emptyProductProjection(), daemon: { ...emptyProductProjection().daemon, status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection" }, channels: { schema: "ChannelDeliverySnapshotV1", status: "degraded", deliveries: [{ ...readyChannel, status: "degraded" }] } })).toBe(true);
   });
 
   it("calls a machine with an agent installed empty, and one with an agent attached active", () => {
     const withAgent = (attached: boolean, mode: "empty" | "active") => ({
       ...emptyProductProjection(),
-      daemon: { status: "healthy", mode, socketTransport: "unix-domain" },
+      daemon: { ...emptyProductProjection().daemon, status: "healthy", mode, socketTransport: "unix-domain" },
       agentAccess: { schema: "AgentSnapshotV1", status: "ready", agents: [{ agentId: "codex", displayName: "Codex", installed: true, attached, generation: attached ? 1 : 0 }] },
     });
     // An agent Connect found is not an agent the owner connected.

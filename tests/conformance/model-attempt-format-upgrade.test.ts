@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest";
 import { insertModelRouteGeneration } from "../../packages/connect/src/internal/persistence/model-route-store.js";
 import { insertStagedModelConnection, settleStagedModelConnection } from "../../packages/connect/src/internal/persistence/model-connection-store.js";
 import { admitModelInvocation, beginInvocation, currentModelAttempt, markModelOutputStarted, replayInvocation, settleModelInvocation, type ModelAttemptFactV1, type ProviderNoEffectFactV1 } from "../../packages/connect/src/internal/persistence/invocation-store.js";
-import { MIGRATION_CHAIN, migrateOwnerDatabase, verifyOwnerSchema } from "../../packages/connect/src/internal/persistence/migrations.js";
+import { latestSchemaVersion, MIGRATION_CHAIN, migrateOwnerDatabase, verifyOwnerSchema } from "../../packages/connect/src/internal/persistence/migrations.js";
 
 const at = "2026-09-04T21:00:00.000Z";
 const id = (value: string): string => createHash("sha256").update(value).digest("hex");
@@ -102,8 +102,8 @@ describe("model attempt format upgrade", () => {
       insertPredecessor(database, "accepted", "accepted");
 
       const before = database.prepare("SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, route_id, route_generation, selected_connection_id, selected_connection_generation, selected_upstream_model_id, model_attempts_json, request_inline, policy_context, lifecycle_state, result_inline, result_sha256, result_media_type, result_size, reconciliation_id, effect_reason, created_at, updated_at FROM invocations ORDER BY invocation_id").all();
-      expect(migrateOwnerDatabase(database, 53)).toBe(54);
-      expect(() => verifyOwnerSchema(database, 54)).not.toThrow();
+      expect(migrateOwnerDatabase(database, 53)).toBe(latestSchemaVersion);
+      expect(() => verifyOwnerSchema(database, latestSchemaVersion)).not.toThrow();
       const after = database.prepare("SELECT invocation_id, attachment_id, client_request_id, resource_address, catalogue_revision, input_digest, route_id, route_generation, selected_connection_id, selected_connection_generation, selected_upstream_model_id, model_attempts_json, request_inline, policy_context, lifecycle_state, result_inline, result_sha256, result_media_type, result_size, reconciliation_id, effect_reason, created_at, updated_at FROM invocations ORDER BY invocation_id").all();
       expect(after).toEqual(before);
       expect(database.prepare("SELECT DISTINCT model_attempt_format FROM invocations").all()).toEqual([{ model_attempt_format: "legacy" }]);
@@ -135,7 +135,7 @@ describe("model attempt format upgrade", () => {
   it("rejects malformed lease histories instead of skipping or downgrading them", () => {
     const database = createSchema53();
     try {
-      expect(migrateOwnerDatabase(database, 53)).toBe(54);
+      expect(migrateOwnerDatabase(database, 53)).toBe(latestSchemaVersion);
       const settled = (invocationId: string, overrides: AttemptOverrides = {}): AttemptFixture => leaseAttempt(invocationId, 0, { status: "settled", settledAt: at, terminalClass: "effect_unknown", outputStarted: true, outputStartedAt: at, ...overrides });
       const cases = [
         { key: "non-final-admitted", lifecycle: "dispatching" as const, attempts: (invocationId: string) => [leaseAttempt(invocationId), leaseAttempt(invocationId, 1)] },
@@ -163,14 +163,14 @@ describe("model attempt format upgrade", () => {
     const database = createSchema53(path);
     try {
       database.exec("PRAGMA application_id = 0x45434f4e");
-      expect(migrateOwnerDatabase(database, 53)).toBe(54);
+      expect(migrateOwnerDatabase(database, 53)).toBe(latestSchemaVersion);
     } finally {
       database.close();
     }
     try {
       const reopened = new DatabaseSync(path);
       try {
-        expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: 54 });
+        expect(reopened.prepare("PRAGMA user_version").get()).toEqual({ user_version: latestSchemaVersion });
       } finally {
         reopened.close();
       }
@@ -182,7 +182,7 @@ describe("model attempt format upgrade", () => {
   it("keeps the admitted output boundary readable through settlement", () => {
     const database = createSchema53();
     try {
-      expect(migrateOwnerDatabase(database, 53)).toBe(54);
+      expect(migrateOwnerDatabase(database, 53)).toBe(latestSchemaVersion);
       const invocationId = insertLeaseInvocation(database, "output-boundary", [leaseAttempt(id("lease-output-boundary"))]);
       const attemptId = id(`${invocationId}:0`);
       expect(markModelOutputStarted(database, invocationId, attemptId, at)).toBe(true);

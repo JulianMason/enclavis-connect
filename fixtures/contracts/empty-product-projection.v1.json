@@ -3,7 +3,51 @@
   "daemon": {
     "status": "healthy",
     "mode": "empty",
-    "socketTransport": "unix-domain"
+    "socketTransport": "unix-domain",
+    "diagnostics": {
+      "startedAt": "1970-01-01T00:00:00.000Z",
+      "processId": 0,
+      "version": "unknown",
+      "runtimeIdentity": {
+        "status": "unavailable",
+        "reason": "unconfigured"
+      },
+      "database": {
+        "status": "ready",
+        "schemaVersion": 0,
+        "path": "unavailable"
+      },
+      "credentialStore": {
+        "mode": "os-credential-store",
+        "status": "unavailable"
+      },
+      "inventory": {
+        "attachedAgents": 0,
+        "models": 0,
+        "connections": 0,
+        "healthyConnections": 0
+      },
+      "lastMeaningfulError": {
+        "status": "unavailable",
+        "reason": "not_recorded"
+      },
+      "supportId": "CNCT-UNAVAILABLE",
+      "applicationUpdate": {
+        "status": "unavailable",
+        "reason": "packaged_updater_not_available"
+      },
+      "lifecycle": {
+        "stop": "available",
+        "start": "unavailable",
+        "restart": "unavailable",
+        "remove": "available"
+      },
+      "diagnosticsExport": {
+        "status": "available",
+        "format": "application/json",
+        "redacted": true
+      }
+    }
   },
   "connections": {
     "schema": "ConnectionSnapshotV1",
@@ -12,6 +56,20 @@
     "models": [],
     "toolSources": [],
     "generation": 0
+  },
+  "enclavisConnections": {
+    "schema": "ConnectionSnapshotV1",
+    "authorityId": "enclavis",
+    "status": "empty",
+    "models": [],
+    "toolSources": [],
+    "generation": 0
+  },
+  "enclavisAccount": {
+    "schema": "EnclavisAccountSnapshotV1",
+    "state": "signed_out",
+    "sessionGeneration": 0,
+    "accessTokenRefreshes": 0
   },
   "catalogue": {
     "schema": "CatalogueSnapshotV1",
@@ -35,6 +93,11 @@
     "schema": "WorkbenchSnapshotV1",
     "status": "unavailable",
     "reason": "herdr_protocol_unsupported",
+    "provenance": {
+      "source": "herdr",
+      "expectedRevision": "065ef9d6a531c49fb8bee7e818ef837065b21ee9",
+      "update": "unavailable"
+    },
     "desktopOnly": true
   },
   "toolkits": {
@@ -45,5 +108,96 @@
     "schema": "ChannelDeliverySnapshotV1",
     "status": "empty",
     "deliveries": []
+  },
+  "usage": {
+    "schema": "UsageSnapshotV1",
+    "status": "empty",
+    "windows": {
+      "today": {
+        "from": "1970-01-01T00:00:00.000Z",
+        "to": "1970-01-01T00:00:00.000Z",
+        "calls": [],
+        "totals": {
+          "key": "total",
+          "label": "Total",
+          "calls": 0,
+          "succeeded": 0,
+          "failed": 0,
+          "effectUnknown": 0,
+          "inputTokens": {
+            "provenance": "unavailable"
+          },
+          "outputTokens": {
+            "provenance": "unavailable"
+          },
+          "totalTokens": {
+            "provenance": "unavailable"
+          },
+          "costUsd": {
+            "provenance": "unavailable"
+          }
+        },
+        "byAgent": [],
+        "byModel": [],
+        "byConnection": []
+      },
+      "days7": {
+        "from": "1970-01-01T00:00:00.000Z",
+        "to": "1970-01-01T00:00:00.000Z",
+        "calls": [],
+        "totals": {
+          "key": "total",
+          "label": "Total",
+          "calls": 0,
+          "succeeded": 0,
+          "failed": 0,
+          "effectUnknown": 0,
+          "inputTokens": {
+            "provenance": "unavailable"
+          },
+          "outputTokens": {
+            "provenance": "unavailable"
+          },
+          "totalTokens": {
+            "provenance": "unavailable"
+          },
+          "costUsd": {
+            "provenance": "unavailable"
+          }
+        },
+        "byAgent": [],
+        "byModel": [],
+        "byConnection": []
+      },
+      "days30": {
+        "from": "1970-01-01T00:00:00.000Z",
+        "to": "1970-01-01T00:00:00.000Z",
+        "calls": [],
+        "totals": {
+          "key": "total",
+          "label": "Total",
+          "calls": 0,
+          "succeeded": 0,
+          "failed": 0,
+          "effectUnknown": 0,
+          "inputTokens": {
+            "provenance": "unavailable"
+          },
+          "outputTokens": {
+            "provenance": "unavailable"
+          },
+          "totalTokens": {
+            "provenance": "unavailable"
+          },
+          "costUsd": {
+            "provenance": "unavailable"
+          }
+        },
+        "byAgent": [],
+        "byModel": [],
+        "byConnection": []
+      }
+    },
+    "providerLimits": []
   }
 }
