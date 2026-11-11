@@ -35,7 +35,7 @@ describe("Grok Build adapter", () => {
     expect(result?.bytes).toContain('model = "grok-build-0.1"');
     expect(result?.bytes).toContain('base_url = "http://127.0.0.1:43123/v1"');
     expect(result?.bytes).toContain('env_key = "ENCLAVIS_CONNECT_TOKEN"');
-    expect(result?.bytes).toContain('api_backend = "responses"');
+    expect(result?.bytes).toContain('api_backend = "chat_completions"');
     expect(result?.bytes).toContain("[mcp_servers.enclavis-connect]");
     expect(result?.bytes).toContain('Bearer ${ENCLAVIS_CONNECT_TOKEN}');
     expect(result?.bytes).not.toContain("xai-");
