@@ -3,7 +3,7 @@
   "version": "0.1.0-c4.0",
   "private": true,
   "scripts": {
-    "build": "node ../../scripts/build-desktop.mjs"
+    "build": "pnpm --filter @enclavis/web build && node ../../scripts/build-desktop.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.8.4",

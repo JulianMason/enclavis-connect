@@ -247,6 +247,40 @@ export interface PackageUnsupportedDeclarationV1 {
   readonly kind: "hook" | "daemon" | "ui" | "extension" | "unknown_file" | "install_script";
   readonly id: string;
 }
+/** Public, redacted package source identity. The owner may retain absolute
+ * source roots internally, but the ProductControl projection carries only the
+ * locator and attribution a user needs to inspect a revision. */
+export interface PackageSourceSummaryV1 {
+  readonly kind: PackageSourceV1["kind"];
+  readonly locator: string;
+  readonly publisher?: string;
+  readonly scope?: "local" | "published" | "generated" | "external";
+}
+export interface PackageContributionSummaryV1 {
+  readonly kind: PackageContributionKindV1;
+  readonly contributionId: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly files: readonly PackageFileV1[];
+  readonly agentId?: string;
+  readonly agentVersion?: string;
+  readonly protocol?: ToolProtocolV1;
+  readonly source?: string;
+}
+export interface PackageRequirementSummaryV1 {
+  readonly label: string;
+  readonly protocol: ToolProtocolV1;
+  readonly source: string;
+  /** Package-owned state never contains credentials or an account mirror. */
+  readonly selectedConnectionId?: string;
+  readonly selectionState: "selected" | "waiting";
+}
+export interface PackageLifecycleSummaryV1 {
+  readonly generation: number;
+  readonly currentRevision?: number;
+  readonly recovery: "none" | "required";
+  readonly update: "none" | "available" | "in_progress";
+}
 export interface PackageSummaryV1 {
   readonly packageId: string;
   readonly revision: number;
@@ -255,6 +289,14 @@ export interface PackageSummaryV1 {
   readonly desiredState: PackageDesiredStateV1;
   readonly lifecycleState: "staged" | "applying" | "enabled" | "disabled" | "updating" | "recovery_required" | "failed" | "uninstalled";
   readonly recipeRefs?: readonly PackageRecipeRefV1[];
+  readonly source?: PackageSourceSummaryV1;
+  readonly publisher?: string;
+  readonly license?: string;
+  readonly sourceDigest?: string;
+  readonly unsupported?: readonly PackageUnsupportedDeclarationV1[];
+  readonly contributions?: readonly PackageContributionSummaryV1[];
+  readonly requiredConnections?: readonly PackageRequirementSummaryV1[];
+  readonly lifecycle?: PackageLifecycleSummaryV1;
 }
 export interface PackageSnapshotV1 {
   readonly schema: "PackageSnapshotV1";
@@ -318,6 +360,70 @@ export interface SearchQueryV1 {
   readonly attachmentId?: string;
 }
 
+export type ConnectionFactProvenanceV1 = "canonical_connection_row" | "canonical_catalogue" | "canonical_probe";
+export type ConnectionUnavailableReasonV1 = "not_stored" | "not_verified" | "malformed";
+export type ConnectionFactV1<Value> =
+  | { readonly status: "available"; readonly value: Value; readonly provenance: ConnectionFactProvenanceV1 }
+  | { readonly status: "unavailable"; readonly reason: ConnectionUnavailableReasonV1; readonly provenance: ConnectionFactProvenanceV1 };
+
+export interface ConnectionIdentityProjectionV1 {
+  /** Provider identity is absent until a certified provider profile is durable. */
+  readonly account: ConnectionFactV1<string>;
+  readonly workspace: ConnectionFactV1<string>;
+  readonly profile: ConnectionFactV1<string>;
+  readonly lastChecked: ConnectionFactV1<string>;
+  readonly scopes: ConnectionFactV1<readonly string[]>;
+}
+
+export type ConnectionHealthV1 = "ready" | "disabled" | "verification_required" | "staging" | "disconnected";
+export type ConnectionLifecycleStateV1 = "staging" | "connected" | "disabled" | "verification_required" | "disconnected";
+export type ConnectionCredentialMethodV1 = "api_key" | "oauth" | "agentcard_user_token" | "none";
+
+export interface ConnectionModelDetailV1 {
+  readonly operationKey: string;
+  readonly label: string;
+  readonly description: string;
+  readonly provenance: "canonical_catalogue";
+}
+
+export interface ConnectionToolOperationDetailV1 {
+  readonly operationKey: string;
+  readonly label: string;
+  readonly description: string;
+  readonly provenance: "canonical_catalogue";
+  /** The canonical source floor for this operation; absent means the authority did not certify it. */
+  readonly sourceMinimum?: ToolkitPolicyActionV1;
+}
+
+export type ModelEligibilityProjectionV1 =
+  | { readonly status: "eligible" }
+  | { readonly status: "limited"; readonly reason: "quota_exhausted" | "cooldown" | "provider_unavailable"; readonly until: string }
+  | { readonly status: "unavailable"; readonly reason: "malformed" };
+
+export interface ConnectionModelDetailProjectionV1 {
+  readonly endpoint: string;
+  readonly credentialMethod: ConnectionCredentialMethodV1;
+  readonly lifecycleState: ConnectionLifecycleStateV1;
+  readonly health: ConnectionHealthV1;
+  readonly revision: number;
+  readonly eligibility: ModelEligibilityProjectionV1;
+  readonly identity: ConnectionIdentityProjectionV1;
+  readonly modelCount: number;
+  readonly models: readonly ConnectionModelDetailV1[];
+  readonly subscriptionProfile?: OAuthSubscriptionProfile;
+}
+
+export interface ToolSourceDetailProjectionV1 {
+  readonly source: string;
+  readonly credentialMethod: ConnectionCredentialMethodV1;
+  readonly lifecycleState: ConnectionLifecycleStateV1;
+  readonly health: ConnectionHealthV1;
+  readonly revision: number;
+  readonly identity: ConnectionIdentityProjectionV1;
+  readonly operationCount: number;
+  readonly operations: readonly ConnectionToolOperationDetailV1[];
+}
+
 export interface ConnectionModelSummaryV1 {
   readonly connectionId: string;
   readonly authorityId: AuthorityIdV1;
@@ -329,6 +435,8 @@ export interface ConnectionModelSummaryV1 {
   readonly generation: number;
   /** Whether this connection can renew its provider authorization in place. */
   readonly reauthorizable: boolean;
+  /** Secret-safe detail sourced from this connection row and its catalogue. */
+  readonly detail?: ConnectionModelDetailProjectionV1;
 }
 
 export interface ToolSourceSummaryV1 {
@@ -340,6 +448,8 @@ export interface ToolSourceSummaryV1 {
   readonly generation: number;
   /** Safe hosted-provider state; token material never appears in this snapshot. */
   readonly hostedProvider?: { readonly kind: "agentcard"; readonly contractDigest: string; readonly purchaseStatus: "setup_required" };
+  /** Secret-safe detail sourced from this connection row and its catalogue. */
+  readonly detail?: ToolSourceDetailProjectionV1;
 }
 
 /** A stable Toolkit selector; transient catalogue and connection generations never enter it. */
@@ -515,6 +625,8 @@ export type CatalogueSnapshotV1 = EmptyCatalogueSnapshotV1 | AvailableCatalogueS
 export interface AgentSummaryV1 {
   readonly agentId: string;
   readonly displayName: string;
+  /** Stable identity used by invocation-ledger usage rows while attached. */
+  readonly attachmentId?: string;
   /** Certified native agents and the one governed configurable MCP client are a closed union. */
   readonly attachmentKind?: "certified_agent" | "external_mcp_client";
   /** Version and adapter certification observed by the daemon's public discovery owner. */
@@ -539,6 +651,9 @@ export interface AgentSummaryV1 {
     readonly detection?: string;
   };
   readonly attached: boolean;
+  /** Certified surfaces this adapter can project into the native agent. */
+  readonly modelCapable?: boolean;
+  readonly toolsCapable?: boolean;
   /** The one-time external credential was issued and activation awaits initialize + tools/list. */
   readonly configurationPending?: true;
   /** The durable row exists, but its current configuration no longer reaches Connect. */
@@ -549,10 +664,34 @@ export interface AgentSummaryV1 {
   readonly toolkitId?: string;
   /** False means this is an MCP-only attachment and no model route was claimed. */
   readonly modelAttached?: boolean;
-  readonly attachmentMode?: "model_and_tools" | "mcp_only";
+  readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only";
+  /** AgentAccess-owned native Skill projections. Package bytes and manifest
+   *  truth remain with Packages; these rows contain only target receipts. */
+  readonly skillProjections?: readonly AgentSkillProjectionV1[];
   readonly generation: number;
   /** Last allocated generation, retained after a rollback or detach. */
   readonly lastGeneration: number;
+}
+export type AgentSkillProjectionStateV1 = "pending" | "present" | "withdrawn" | "edited" | "failed" | "recovery_required";
+export interface AgentSkillProjectionV1 {
+  readonly packageId: string;
+  readonly packageRevision: number;
+  readonly contributionId: string;
+  readonly targetId: string;
+  readonly attachmentGeneration: number;
+  /** Presence here proves the target came from AgentAccess certification. */
+  readonly targetEligibility: "certified";
+  readonly managedCopyState: AgentSkillProjectionStateV1;
+  readonly desiredState: "present" | "absent";
+  readonly outcome?: "applied" | "removed" | "rolled_back" | "recovery_required";
+  readonly reason?: "projection_conflict" | "projection_write_failed" | "recovery_required";
+  /** Workbench project-local discovery is a separate host capability and is
+   *  deliberately typed unavailable until a folder-open observation exists. */
+  readonly projectScope: {
+    readonly status: "unavailable";
+    readonly reason: "project_scope_not_projected";
+    readonly provenance: "herdr";
+  };
 }
 export interface EmptyAgentSnapshotV1 {
   readonly schema: "AgentSnapshotV1";
@@ -640,7 +779,7 @@ export interface ReadyAgentPlanV1 {
   readonly nextGeneration: number;
   readonly expectedSourceDigest: string;
   readonly changeSummary: PlanChangeSummaryV1;
-  readonly attachmentMode?: "model_and_tools" | "mcp_only";
+  readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only";
   /** Present only for an approved official acquisition; attaching remains a separate approval. */
   readonly acquisition?: AgentAcquisitionPlanV1;
 }
@@ -657,7 +796,7 @@ export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendin
 
 /** What this generation actually proved.  A model-first attachment does not
  * pretend a tool canary ran: its tool surface is explicitly not configured. */
-export interface AgentVerificationV1 { readonly modelCanary: "pass" | "not_configured"; readonly mcpToolCanary: "pass" | "not_configured"; readonly attachmentMode?: "model_and_tools" | "mcp_only" }
+export interface AgentVerificationV1 { readonly modelCanary: "pass" | "not_configured"; readonly mcpToolCanary: "pass" | "not_configured"; readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only" }
 export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1 }
 export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string; readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }> }
 export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }
@@ -756,10 +895,33 @@ export type InvocationResultV1 = InvocationCompletedV1 | InvocationFailedV1 | In
 export interface InvocationContinuationV1 { readonly schema: "InvocationContinuationV1"; readonly status: "continuation"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly continuationKind: "approval" | "authorization"; readonly decisionDigest: string; readonly prompt: string }
 export type InvocationOutcomeV1 = InvocationResultV1 | InvocationContinuationV1;
 
+export interface ProductDaemonDiagnosticsV1 {
+  /** The running daemon's own clock; no client clock is used for this fact. */
+  readonly startedAt: string;
+  readonly processId: number;
+  readonly version: string;
+  readonly runtimeIdentity: RuntimeIdentityBindingV1;
+  readonly database: { readonly status: "ready"; readonly schemaVersion: number; readonly path: string };
+  readonly credentialStore: { readonly mode: "os-credential-store"; readonly status: "ready" | "unavailable" };
+  readonly inventory: { readonly attachedAgents: number; readonly models: number; readonly connections: number; readonly healthyConnections: number };
+  /** Error text is deliberately unavailable until a redacting error owner exists. */
+  readonly lastMeaningfulError: { readonly status: "unavailable"; readonly reason: "not_recorded" };
+  /** Stable only for this owned database identity; it carries no account or path text. */
+  readonly supportId: string;
+  readonly applicationUpdate: { readonly status: "unavailable"; readonly reason: "packaged_updater_not_available" };
+  readonly lifecycle: { readonly stop: "available"; readonly start: "unavailable"; readonly restart: "unavailable"; readonly remove: "available" };
+  readonly diagnosticsExport: { readonly status: "available"; readonly format: "application/json"; readonly redacted: true };
+}
 export type ProductDaemonV1 =
-  | { readonly status: "healthy"; readonly mode: "empty" | "active"; readonly socketTransport: "unix-domain" }
-  | { readonly status: "degraded"; readonly mode: "degraded"; readonly socketTransport: "unix-domain"; readonly reason: "owner_unavailable" | "stale_projection" | "recovery" };
+  | { readonly status: "healthy"; readonly mode: "empty" | "active"; readonly socketTransport: "unix-domain"; readonly diagnostics: ProductDaemonDiagnosticsV1 }
+  | { readonly status: "degraded"; readonly mode: "degraded"; readonly socketTransport: "unix-domain"; readonly reason: "owner_unavailable" | "stale_projection" | "recovery"; readonly diagnostics: ProductDaemonDiagnosticsV1 };
 /** Workbench reports only the certified Connect × Herdr compatibility boundary. */
+export interface HerdrProvenanceV1 {
+  readonly source: "herdr";
+  /** Certified source revision for the vendor release selected by the live manifest. */
+  readonly expectedRevision: "065ef9d6a531c49fb8bee7e818ef837065b21ee9";
+  readonly update: "vendor_managed" | "direct_handoff" | "unavailable";
+}
 export interface WorkbenchUnavailableSnapshotV1 {
   readonly schema: "WorkbenchSnapshotV1";
   readonly status: "unavailable";
@@ -767,12 +929,14 @@ export interface WorkbenchUnavailableSnapshotV1 {
   readonly observedVersion?: string;
   readonly targetVersion?: string;
   readonly updateAvailable?: true;
+  readonly provenance: HerdrProvenanceV1;
   readonly desktopOnly: true;
 }
 export interface WorkbenchUncheckedSnapshotV1 {
   readonly schema: "WorkbenchSnapshotV1";
   readonly status: "unchecked";
   readonly reason: "open_to_check";
+  readonly provenance: HerdrProvenanceV1;
   readonly desktopOnly: true;
 }
 export interface WorkbenchReadySnapshotV1 {
@@ -783,21 +947,26 @@ export interface WorkbenchReadySnapshotV1 {
   readonly observedVersion?: string;
   readonly targetVersion?: string;
   readonly updateAvailable?: true;
+  readonly provenance: HerdrProvenanceV1;
 }
 export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUncheckedSnapshotV1 | WorkbenchReadySnapshotV1;
 export type WorkbenchUpdatePlanV1 = {
   readonly schema: "WorkbenchUpdatePlanV1";
   readonly status: "ready";
+  readonly operation: "install" | "update" | "repair";
   readonly planId: string;
   readonly planDigest: string;
   readonly expiresAt: string;
-  readonly observedPath: string;
-  readonly observedVersion: string;
-  readonly observedDigest: string;
+  readonly targetPath: string;
+  readonly observedPath?: string;
+  readonly observedVersion?: string;
+  readonly observedDigest?: string;
   readonly targetVersion: string;
   readonly targetDigest: string;
   readonly targetUrl: string;
-  readonly strategy: "direct_handoff" | "homebrew";
+  readonly strategy: "direct_install" | "direct_handoff" | "homebrew" | "integration_repair";
+  readonly provenance: HerdrProvenanceV1;
+  readonly integration?: { readonly agentId: "opencode"; readonly attachmentGeneration: number; readonly configPathDigest: string };
   readonly command?: readonly string[];
 } | { readonly schema: "WorkbenchUpdatePlanV1"; readonly status: "unavailable"; readonly reason: string };
 export type WorkbenchUpdateResultV1 =
@@ -839,9 +1008,52 @@ export interface EnclavisRemoteChannelStreamEvidenceV1 { readonly replayCycles: 
 export interface EnclavisRemoteChannelQueueEvidenceV1 { readonly ordinaryDepth: number; readonly priorityDepth: number; readonly inflight: number; readonly ordinaryHighWaterMark: number; readonly priorityHighWaterMark: number; readonly inflightHighWaterMark: number; readonly completedRequests: number }
 /** Per-daemon transport evidence. poolId is random, opaque, and does not identify an account, attachment, or stream. */
 export interface EnclavisRemoteChannelEvidenceV1 { readonly poolId: string; readonly state: string; readonly socketGeneration: number; readonly registrations: number; readonly reconnects: number; readonly registrationReplayCycles: number; readonly acknowledgedRegistrations: number; readonly queue: EnclavisRemoteChannelQueueEvidenceV1; readonly stream: EnclavisRemoteChannelStreamEvidenceV1; readonly roundTripMs?: number }
-export interface EnclavisAccountSnapshotV1 { readonly schema: "EnclavisAccountSnapshotV1"; readonly state: EnclavisAccountStateV1; readonly deployment?: string; readonly signInOrigin?: string; readonly principal?: string; readonly displayName?: string; readonly sessionGeneration: number; readonly accessTokenRefreshes: number; readonly channel?: EnclavisRemoteChannelEvidenceV1; readonly reason?: string }
+export type EnclavisAccountFactProvenanceV1 = "canonical_account_grant" | "canonical_account_response";
+export type EnclavisAccountFactV1<Value> =
+  | { readonly status: "available"; readonly value: Value; readonly provenance: EnclavisAccountFactProvenanceV1 }
+  | { readonly status: "unavailable"; readonly reason: "not_stored" | "not_verified" | "malformed"; readonly provenance: EnclavisAccountFactProvenanceV1 };
+/** Profile facts are deliberately typed as unavailable when the native grant does not carry them. */
+export interface EnclavisAccountProfileV1 {
+  readonly displayName: EnclavisAccountFactV1<string>;
+  readonly email: EnclavisAccountFactV1<string>;
+  readonly avatarUrl: EnclavisAccountFactV1<string>;
+  readonly workspaceIds: EnclavisAccountFactV1<readonly string[]>;
+}
+/** Exact, secret-safe resources currently owned by the Enclavis connection projection. */
+export interface EnclavisHostedModelImpactV1 { readonly connectionId: string; readonly label: string; readonly modelKey?: string; readonly enabled: boolean; readonly generation: number }
+export interface EnclavisHostedToolImpactV1 { readonly connectionId: string; readonly label: string; readonly protocol: ToolProtocolV1; readonly enabled: boolean; readonly generation: number }
+export interface EnclavisHostedConnectionImpactV1 { readonly connectionId: string; readonly label: string }
+export interface EnclavisHostedImpactV1 {
+  readonly connectionIds: readonly string[];
+  readonly connections: readonly EnclavisHostedConnectionImpactV1[];
+  readonly models: readonly EnclavisHostedModelImpactV1[];
+  readonly toolSources: readonly EnclavisHostedToolImpactV1[];
+}
+export interface EnclavisAccountSnapshotV1 { readonly schema: "EnclavisAccountSnapshotV1"; readonly state: EnclavisAccountStateV1; readonly deployment?: string; readonly signInOrigin?: string; readonly principal?: string; readonly displayName?: string; readonly profile?: EnclavisAccountProfileV1; readonly hostedImpact?: EnclavisHostedImpactV1; readonly sessionGeneration: number; readonly accessTokenRefreshes: number; readonly channel?: EnclavisRemoteChannelEvidenceV1; readonly reason?: string }
 export interface EnclavisSignInChallengeV1 { readonly schema: "EnclavisSignInChallengeV1"; readonly authorizationUrl: string; readonly expiresAt: string }
-export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly enclavisConnections: ConnectionSnapshotV1; readonly enclavisAccount: EnclavisAccountSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1; readonly toolkits: ToolkitSnapshotV1; readonly channels: ChannelDeliverySnapshotV1 }
+export type UsageFactProvenanceV1 = "provider_reported" | "measured" | "estimate" | "unavailable";
+export interface UsageAmountV1 { readonly value?: number; readonly provenance: UsageFactProvenanceV1 }
+/** A redacted physical model attempt. Input, request and provider correlation ids stay in the invocation ledger. */
+export interface UsageCallV1 {
+  readonly invocationId: string;
+  readonly attempt: number;
+  readonly occurredAt: string;
+  readonly agent: { readonly attachmentId: string; readonly label: string };
+  readonly model: { readonly routeId?: string; readonly routeGeneration?: number; readonly upstreamModelId: string };
+  readonly connection: { readonly connectionId: string; readonly generation: number; readonly label: string };
+  readonly lifecycle: "in_flight" | "succeeded" | "failed" | "effect_unknown";
+  readonly terminalClass?: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown";
+  readonly tokens: { readonly input: UsageAmountV1; readonly output: UsageAmountV1; readonly total: UsageAmountV1; readonly cacheRead: UsageAmountV1; readonly cacheWrite: UsageAmountV1 };
+  readonly costUsd: UsageAmountV1;
+  readonly latencyMs: UsageAmountV1;
+  readonly timeToFirstTokenMs: UsageAmountV1;
+}
+export interface UsageBreakdownV1 { readonly key: string; readonly label: string; readonly calls: number; readonly succeeded: number; readonly failed: number; readonly effectUnknown: number; readonly inputTokens: UsageAmountV1; readonly outputTokens: UsageAmountV1; readonly totalTokens: UsageAmountV1; readonly costUsd: UsageAmountV1 }
+export interface UsageWindowV1 { readonly from: string; readonly to: string; readonly calls: readonly UsageCallV1[]; readonly totals: UsageBreakdownV1; readonly byAgent: readonly UsageBreakdownV1[]; readonly byModel: readonly UsageBreakdownV1[]; readonly byConnection: readonly UsageBreakdownV1[] }
+export interface UsageRangeQueryV1 { readonly from: string; readonly to: string }
+export interface UsageRangeV1 { readonly schema: "UsageRangeV1"; readonly window: UsageWindowV1 }
+export interface UsageSnapshotV1 { readonly schema: "UsageSnapshotV1"; readonly status: "ready" | "empty" | "degraded"; readonly availableFrom?: string; readonly windows: { readonly today: UsageWindowV1; readonly days7: UsageWindowV1; readonly days30: UsageWindowV1 }; readonly providerLimits: readonly { readonly provider: string; readonly remaining: UsageAmountV1; readonly resetAt: UsageAmountV1 }[]; readonly degradation?: "malformed_invocation_ledger" }
+export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly enclavisConnections: ConnectionSnapshotV1; readonly enclavisAccount: EnclavisAccountSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1; readonly toolkits: ToolkitSnapshotV1; readonly channels: ChannelDeliverySnapshotV1; readonly usage: UsageSnapshotV1 }
 export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocationApprovalV1"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly decisionDigest: string; readonly prompt: string }
 export interface InvocationInspectionV1 { readonly schema: "InvocationInspectionV1"; readonly status: "ready"; readonly continuations: readonly PendingInvocationApprovalV1[] }
 export interface InvocationContinuationUnsupportedV1 { readonly schema: "InvocationContinuationResultV1"; readonly status: "unsupported"; readonly operation: "cancel" | "retry"; readonly reason: "owner_not_supported" }

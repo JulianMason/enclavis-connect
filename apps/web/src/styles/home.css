@@ -1,0 +1,216 @@
+/* ---------------- Home: the five nodes and what hangs off them ---------------- */
+
+/* Home is one layer over the canvas. It fades as a whole when the window folds
+   into the spine, so nothing on it has to know about the spine. */
+.home {
+  position: absolute; inset: 0; z-index: 2;
+  opacity: 0; pointer-events: none;
+  transition: opacity 0.32s var(--ease);
+}
+.home.in { opacity: 1; pointer-events: none; }
+/* The layer passes the pointer through; each control takes its own clicks
+   back, the same bargain the liquid sheet makes. */
+.home.in button, .home.in .cluster, .home.in .attend { pointer-events: auto; }
+
+/* ---------------- what Home says ---------------- */
+
+.say { position: absolute; left: 0; right: 0; text-align: center; }
+.say-1 { margin: 0; font-size: 14.5px; color: var(--ink); letter-spacing: -0.005em; }
+.say-2 { margin: 6px 0 0; font-size: 11.5px; color: var(--ink3); }
+
+/* The one dominant action, wherever it stands. Home grows it for starting a
+   stopped Connect, or for opening the agent pane once one is ready, and an
+   agent's own page grows the same shape for the one thing that agent wants.
+   Everything else on those screens is a quiet invitation. */
+.say-do {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 8px 18px; border-radius: 999px;
+  background: var(--ink); color: var(--bg);
+  font-size: 12.5px; letter-spacing: 0.01em;
+}
+.say-do .icon { width: 15px; height: 15px; }
+.say-do:hover { opacity: 0.86; }
+/* At the foot of the floor it wants air over it, so it never reads as the
+   last line of the paragraph above it. */
+.say-do.low { margin-top: 12px; }
+
+/* ---------------- the action under each node ---------------- */
+
+/* Empty, this is the point of the node and wears the section's own words.
+   Full, it shrinks to a plus and lets the marks above it speak. */
+.node-act {
+  position: absolute; z-index: 2; transform: translateX(-50%);
+  display: flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 5px 11px; border-radius: 999px; white-space: nowrap;
+  font-size: 11.5px; color: var(--ink2);
+  transition: opacity 0.3s var(--ease), color 0.2s linear, background 0.2s linear;
+}
+.node-act .icon { width: 13px; height: 13px; }
+.node-act.quiet { color: var(--ink3); font-size: 11px; }
+.node-act:hover, .node-act.lit, .node-act:focus-visible {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.node-act:disabled { color: var(--ink3); background: none; }
+
+/* ---------------- the floor: attention, one suggestion, one update ---------------- */
+
+.floor {
+  position: absolute; left: 0; right: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  padding: 0 96px;
+}
+
+/* One suggestion, and never a percentage. Connect is never finished, so a
+   number about how finished it is would be a number about nothing. */
+.nudge {
+  margin: 0; display: flex; align-items: center; gap: 10px;
+  font-size: 11.5px; color: var(--ink3);
+}
+.nudge button {
+  font-size: 11.5px; color: var(--ink);
+  padding: 4px 11px; border-radius: 999px;
+  border: 1px solid var(--line);
+}
+.nudge button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+
+.fresh {
+  margin: 0; display: flex; align-items: center; gap: 9px;
+  font-size: 11.5px; color: var(--ink3);
+}
+.fresh .icon { width: 14px; height: 14px; }
+.fresh button { font-size: 11.5px; color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+
+/* ---------------- the things that need you ---------------- */
+
+/* This band is absent when there is nothing in it. A section that says
+   "nothing needs you" every day teaches people to stop reading it. */
+.attend { width: 100%; max-width: 620px; display: flex; flex-direction: column; align-items: center; }
+.attend > ul { width: 100%; }
+.attend h2 {
+  margin: 0 0 7px; font-size: 10.5px; letter-spacing: 0.11em;
+  text-transform: uppercase; color: var(--ink3); text-align: center;
+}
+.attend ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+
+/* A thing that needs you is a row like every other row in this app: a mark, a
+   name, a line about it, and the one thing you would do. On Home it stands on
+   paper, the way every floating list here does; on its own page it stands in a
+   column under a hairline, the way every list here does. What it is not is a
+   tinted block with a coloured bar down its edge, which is the shape the whole
+   web uses for an error and nothing else in this window uses at all. */
+.at {
+  display: flex; flex-direction: column;
+  padding: 10px 13px; border-radius: 12px;
+  border: 1px solid var(--line); background: var(--bg);
+}
+.at-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.at .row-face { align-items: center; }
+.at .ava.solo { width: 26px; height: 26px; cursor: default; }
+.at .ava:hover { translate: 0 0; }
+.at .ava .logo, .at .ava .icon { width: 15px; height: 15px; }
+.at .ava .mark { width: 17px; height: 17px; }
+.at-say { min-width: 0; }
+.at-say h3 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; color: var(--ink); }
+.at-say p { margin: 2px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--ink3); }
+/* The quiet pill the catalogue uses, brightened by the row it sits on rather
+   than by the row's own hover, because this row leads nowhere by itself. */
+.at:hover .get, .at .get:focus-visible { opacity: 1; color: var(--ink); border-color: var(--ink3); }
+/* The one place on Home where a port or a path may appear, and only after it
+   has been asked for. */
+.at-tech {
+  margin-top: 7px !important;
+  font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--ink3);
+}
+.at-acts { display: flex; align-items: center; gap: 4px; flex: none; }
+/* A row with nothing technical to show still keeps the seat, so six rows have
+   one right edge instead of two. */
+.at-seat { width: 26px; flex: none; }
+.at-more { transition: transform 0.22s var(--ease), color 0.2s linear; }
+.at-more .icon { width: 14px; height: 14px; }
+.at-more.on { transform: rotate(180deg); color: var(--ink); }
+.attend.still .at-more { transition: color 0.2s linear; }
+
+/* Severity is carried on the mark, the way the canvas carries it: "the one
+   mark that wants a human keeps its colour". Nothing here shouts, and nothing
+   here wears a stripe: a person whose keychain is locked is already having a
+   bad morning. */
+.at-degraded .ava { color: var(--warn); }
+.at-blocked .ava { color: var(--bad, var(--warn)); }
+
+/* ---------------- the scenario switcher ---------------- */
+
+/* Development only, and reachable by a chord alone. Nothing about it is in the
+   address bar, so no scenario can ride into a real window on a pasted link. */
+.scrim {
+  position: fixed; inset: 0; z-index: 40;
+  display: grid; place-items: start center; padding-top: 14vh;
+  background: color-mix(in srgb, var(--bg) 62%, transparent);
+  backdrop-filter: blur(6px);
+}
+.palette {
+  width: 420px; max-height: 66vh; overflow: auto;
+  border-radius: 14px; border: 1px solid var(--line);
+  background: var(--bg); box-shadow: var(--win-shadow);
+  padding: 10px;
+}
+.palette input {
+  width: 100%; padding: 9px 11px; border-radius: 9px;
+  border: 1px solid var(--line); background: transparent;
+  font-size: 13px; color: var(--ink);
+}
+.palette input:focus { outline: none; border-color: var(--ink3); }
+.palette ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.palette li button {
+  width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 12px;
+  padding: 7px 11px; border-radius: 8px;
+  font-size: 12.5px; color: var(--ink); text-align: left;
+}
+.palette li button:hover { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.palette li button.on { color: var(--accent); }
+.pal-key { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink3); }
+.pal-foot { margin: 10px 4px 2px; font-size: 11px; color: var(--ink3); }
+
+/* Reduced motion is no morph, not a faster one. Everything that travels here
+   simply arrives. */
+@media (prefers-reduced-motion: reduce) {
+  .home, .node-act, .at-more { transition-duration: 0.01ms !important; }
+}
+
+/* The rest of them. Home carries two, because a home screen that opens onto a
+   list of six problems is a queue, not a home. */
+.at-rest {
+  margin-top: 7px; font-size: 11.5px; color: var(--ink3);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.at-rest:hover { color: var(--ink); }
+
+/* On its own page the band is a document, not a strip on a canvas, so the
+   paper falls away and the rows stand in one column under a hairline, which is
+   what every other list in this app does with its rows. */
+.panel .attend { max-width: none; }
+.panel .attend h2 { display: none; }
+.panel .attend ul { gap: 0; }
+.panel .at {
+  border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
+  padding: 12px 0; background: none;
+}
+.panel .attend li:last-child .at, .panel .at:last-child { border-bottom: 0; }
+
+/* ---------------- the sets with no circle ---------------- */
+
+/* Skills and packages have no node, because five circles stopped reading as
+   one set. They still need a way in from Home: living behind a tab on the
+   Connections page made them somewhere to look rather than something to do.
+   Quiet, and in a row, so they sit under the three without competing. */
+.more-acts { display: flex; gap: 8px; }
+.more-acts button {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 12px; border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 11.5px; color: var(--ink2);
+  transition: background 0.2s linear, color 0.2s linear;
+}
+.more-acts button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.more-acts .icon { width: 13px; height: 13px; }

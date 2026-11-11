@@ -4,14 +4,14 @@
   "version": "0.1.0-c4.0",
   "identifier": "com.enclavis.connect",
   "build": {
-    "frontendDist": "../dist",
-    "devUrl": "http://localhost:1420",
+    "frontendDist": "../../web/dist",
+    "devUrl": "http://127.0.0.1:5173",
     "removeUnusedCommands": true
   },
   "app": {
     "windows": [{ "title": "Enclavis Connect", "width": 980, "height": 760, "resizable": true, "visible": false }],
     "withGlobalTauri": true,
-    "security": { "csp": "default-src 'self'; style-src 'self'; script-src 'self'; frame-src http://127.0.0.1:*" }
+    "security": { "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src http://127.0.0.1:*" }
   },
   "bundle": {
     "active": true,

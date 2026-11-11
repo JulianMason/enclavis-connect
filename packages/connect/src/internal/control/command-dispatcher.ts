@@ -14,7 +14,7 @@ import { handleToolkitApply, handleToolkitPrepare } from "./toolkit-commands.js"
 import type { HerdrHost } from "../host/herdr-host.js";
 import { isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
-import type { ControlStatusV1 } from "../../contracts/types.js";
+import type { ControlStatusV1, UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
 import { dispatchProductControl } from "./product-control.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
@@ -56,6 +56,7 @@ type DispatcherParts = {
   readonly herdr?: HerdrHost;
   readonly productState?: ProductState;
   readonly status?: () => Promise<ControlStatusV1>;
+  readonly usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>;
   readonly lifecycle?: (raw: string) => Promise<CommandResponse>;
   readonly presentation?: SurfaceSessionAuthority;
   readonly enclavis?: EnclavisAuthorityAdapter;
@@ -86,7 +87,7 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, lifecycle, presentation, enclavis, registrationsChanged }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, usage, lifecycle, presentation, enclavis, registrationsChanged }: DispatcherParts) => {
   const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply"].includes(path)) return undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
@@ -117,6 +118,12 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
     if (path === "/status") return status === undefined ? unavailable("projection_unavailable") : status().then((value) => ({ status: 200, body: JSON.stringify(value) }));
+    if (path === "/usage/query") {
+      if (usage === undefined) return unavailable("usage_unavailable");
+      let query: UsageRangeQueryV1;
+      try { query = JSON.parse(raw) as UsageRangeQueryV1; } catch { return { status: 400, body: JSON.stringify({ error: "invalid_usage_range" }) }; }
+      return { status: 200, body: JSON.stringify(await usage(query)) };
+    }
     if (path === "/lifecycle") return lifecycle === undefined ? unavailable("lifecycle_unavailable") : lifecycle(raw);
     return undefined;
   };
@@ -126,7 +133,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
         if (owner === "ProductState" && productState) { const snapshot = await productState.get(); return { diagnostics: [], prerequisites: [{ owner, status: "ready" as const, generation: snapshot.generation }] }; }
         if (owner === "Connections") {
           const snapshot = await connections.snapshot({});

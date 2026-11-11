@@ -363,6 +363,30 @@ const start = async (): Promise<void> => {
   await waitForSocket();
 };
 
+const restartRegistered = async (): Promise<void> => {
+  const registration = launchAgentPath();
+  // Validate every deterministic input before interrupting the healthy owner.
+  // Restart reuses the already registered job; Start remains responsible for
+  // rebuilding a missing registration.
+  void launchAgentPlist();
+  if (!existsSync(registration) || !lstatSync(registration).isFile() || lstatSync(registration).isSymbolicLink()) throw new Error("Connect restart requires its owned LaunchAgent registration");
+  await runOwnedCommand("plutil", ["-lint", registration], { timeoutMs: 5_000, label: "daemon lifecycle registered plist validation", stdio: "ignore" });
+  if (!(await loaded())) throw new Error("Connect restart requires a loaded LaunchAgent registration");
+  const before = await requestStatus(socketPath());
+  const prior = before.product.daemon.diagnostics;
+
+  // Keep the fixed registration loaded. A graceful successful daemon exit is
+  // not relaunched by its crash-only KeepAlive policy, so the socket and owner
+  // lease can settle before kickstarting the same label.
+  await launchctl(["kill", "SIGTERM", `${launchDomain()}/${launchAgentLabel}`]);
+  await waitForSettlement(15_000, false, true);
+  await launchctl(["kickstart", "-k", `${launchDomain()}/${launchAgentLabel}`]);
+  await waitForSocket(30_000);
+  const after = await requestStatus(socketPath());
+  const current = after.product.daemon.diagnostics;
+  if (current.processId === prior.processId || current.startedAt === prior.startedAt) throw new Error("Connect restart did not establish a new daemon identity");
+};
+
 export const invokeMacosBrowserOpen = async (url: string, opener = "/usr/bin/open"): Promise<void> => {
   try { await runOwnedCommand(opener, [url], { timeoutMs: 15_000, label: "daemon lifecycle open browser", stdio: "ignore" }); }
   catch { throw new Error("Connect browser open failed: /usr/bin/open did not hand off the capability URL"); }
@@ -573,6 +597,10 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   else if (command === "perform-scheduled") await performScheduledLifecycleAction(args[2] ?? "");
   else if (command === "install") { ensureOwnedDataDirectory(); await withLifecycleLock(install); }
   else if (command === "start") { ensureOwnedDataDirectory(); await withLifecycleLock(start); }
+  else if (command === "restart") {
+    ensureOwnedDataDirectory();
+    await withLifecycleLock(restartRegistered);
+  }
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
   else if (command === "uninstall") {
@@ -587,6 +615,6 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
     const ownedEntries = entries.filter((entry) => isConnectOwnedDataEntry(entry, data));
     const foreignEntries = entries.filter((entry) => !isConnectOwnedDataEntry(entry, data));
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: data, connect_database_identity: existsSync(database) && isConnectDatabase(database), remaining_entries: { owned_count: ownedEntries.length, foreign_count: foreignEntries.length, classification: foreignEntries.length > 0 ? ownedEntries.length > 0 ? "mixed" : "foreign" : ownedEntries.length > 0 ? "owned" : "empty" } })}\n`);
-  } else throw new Error("usage: connectd lifecycle open | install | start | stop | uninstall --preserve|--remove | status");
+  } else throw new Error("usage: connectd lifecycle open | install | start | restart | stop | uninstall --preserve|--remove | status");
   return true;
 };

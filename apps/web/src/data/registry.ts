@@ -1,0 +1,134 @@
+import { AISLES, SERVICES } from "../../vendor/integrations.js";
+import { CATALOGUE, type Service } from "./catalogue";
+import { hostOf } from "./say-more";
+import { SPEAKS } from "./doors";
+import { shapeOf } from "./acts";
+import type { Area } from "./types";
+import type { ServiceRow } from "../../vendor/integrations.js";
+
+/** One pickable row of the registry: what it is called, where it answers, how
+ *  many specs of each kind it holds, and which shelf it stands on. */
+export interface Row {
+  name: string;
+  dom: string;
+  counts: number[];
+  mark?: string | undefined;
+  logo?: string | undefined;
+  letters?: string | undefined;
+  known?: Service | undefined;
+  hint?: string;
+  /** The one line a row says about itself, tidied for reading. */
+  said?: string;
+  aisle?: string;
+  also?: string;
+  note?: string;
+  acts?: Area[];
+  address?: string | null;
+  kind?: string;
+  sign?: boolean;
+  own?: boolean;
+  open?: boolean;
+  icon?: string;
+}
+
+/* A row in the catalogue no longer promises a door. Which door a service
+   opens is a thing Connect finds out by asking it, and a list of thousands
+   that has asked none of them can only guess. So the row says what the thing
+   is for, and the next screen says how you get in, once Connect knows. */
+
+/* Most of the registry has no mark anyone drew. Two letters of its own name
+   sit better in the row than three thousand copies of the same plug. */
+export const initial = (name: string): string => {
+  const words: string[] = String(name).replace(/[^A-Za-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
+  const [first = "?", second] = words;
+  const two = second ? first.slice(0, 1) + second.slice(0, 1) : first.slice(0, 2);
+  return two.toUpperCase();
+};
+
+/* Guessing the shape of all 2,813 at once would cost the window its first
+   paint for a list nobody has opened yet, so a row is only ever guessed at
+   the moment it is picked, and then kept. */
+const GUESSED = new Map<string, Area[]>();
+export const actsFor = (w: Row): Area[] => {
+  if (w.acts) return w.acts;
+  if (w.known) return w.known.acts;
+  if (!GUESSED.has(w.name)) GUESSED.set(w.name, shapeOf(`${w.name} ${w.hint || ""}`.toLowerCase()));
+  return GUESSED.get(w.name)!;
+};
+
+/* The services Connect already knows something about stand in front of their
+   own registry rows: same place, but with the areas it holds and the address it
+   answers on written down rather than guessed. */
+const KNOWN = new Map<string, Service>(CATALOGUE.map((s) => [s.name, s]));
+
+/* A service wears its own mark first, in its own colours, because that is what
+   the eye finds in a list of thousands. Where the registry published none,
+   Connect falls back to the flat mark it already carries, and then to two
+   letters, so no row is ever blank. */
+/* The registry writes its own line about every service, in lower case, and it
+   was cut to a length rather than to a sentence, so a good many of them end
+   mid clause on "and" or "to". Printed raw, that reads as a bug. So the tail
+   is cut back to the last whole sentence, or failing that to the last word
+   that can end one, and the first letter is raised. Nothing is rewritten:
+   what is left is the registry's own words, stopped somewhere they make
+   sense. */
+const HANGS = /\s+(?:and|or|to|the|a|an|of|in|on|for|with|from|by|as|at|that|which|you|your|so|but|it|its|is|are|be|can|will|then|into|across|about|over|under|via|per|if|when|while|there|their|this|these|those|has|have|had|was|were|s)$/i;
+
+export const oneLine = (hint?: string): string | undefined => {
+  const raw = (hint || "").trim();
+  if (!raw) return undefined;
+  /* A full stop with words after it means the line held more than one
+     sentence and the last one was cut. Keep the whole ones. */
+  const stop = raw.lastIndexOf(".");
+  let said = stop > 20 ? raw.slice(0, stop) : raw.replace(/[.,;:]+$/, "");
+  while (HANGS.test(said)) said = said.replace(HANGS, "");
+  said = said.replace(/[.,;:]+$/, "").trim();
+  if (said.length < 12) return undefined;
+  return said[0]!.toUpperCase() + said.slice(1) + ".";
+};
+
+const placeRow = ([name, dom, counts, mark, hint, aisle]: ServiceRow): Row => {
+  const known = KNOWN.get(name);
+  const logo = known ? known.logo ?? undefined : undefined;
+  const shelf = AISLES[aisle] ?? "Everything else";
+  return {
+    name, mark: mark || undefined, logo, dom, counts, known, hint, aisle: shelf,
+    said: oneLine(hint),
+    letters: mark || logo ? undefined : initial(name),
+    also: `${dom} ${hint} ${(known && known.also) || ""}`,
+    note: shelf,
+  };
+};
+
+/* The whole registry, plus the handful Connect knows by name that the registry
+   files under a parent: Confluence is Atlassian to a spec and its own thing to
+   a person looking for it. */
+export const REGISTRY: Row[] = SERVICES.map(placeRow);
+const countsFor = (kind: string): number[] => {
+  const said = SPEAKS.map((s) => (kind.startsWith(s.kind) ? 1 : 0));
+  return said.some(Boolean) ? said : [1, 0, 0, 0];
+};
+const OFF_LIST: Row[] = CATALOGUE.filter((s) => !REGISTRY.some((r) => r.name === s.name))
+  .map((s) => {
+    const counts = countsFor(s.kind);
+    const row = {
+      ...s, dom: hostOf(s.address), counts, known: s,
+      said: oneLine(s.also),
+      aisle: s.aisle || AISLES[AISLES.length - 1],
+    };
+    row.note = row.aisle;
+    return row;
+  });
+export const EVERYTHING: Row[] = [...REGISTRY, ...OFF_LIST];
+
+/* Seventeen shelves and the leftovers, each carrying its own count, so the
+   size of the thing is on the screen before you have typed a word. Counted
+   over the list actually offered, never over the registry, so the number on a
+   shelf is the number of rows behind it. A shelf nobody stands on is not
+   offered at all. */
+export const standsIn = (list: Row[]): Array<{ name: string; held: number }> => AISLES
+  .map((name) => ({ name, held: list.filter((s) => s.aisle === name).length }))
+  .filter((a) => a.held);
+
+/* Thousands is a number nobody pictures, so the count is written the way it
+   would be said out loud. */

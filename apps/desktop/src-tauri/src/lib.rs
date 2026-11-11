@@ -41,8 +41,6 @@ static C0_LAST_REPORTED_GENERATION: OnceLock<Mutex<u64>> = OnceLock::new();
 static C0_FRAME_TRANSACTION: OnceLock<tauri::async_runtime::Mutex<()>> = OnceLock::new();
 static C0_UI_BUILD_SHA256: OnceLock<String> = OnceLock::new();
 static C0_LAST_LIFECYCLE_RESULT: OnceLock<Mutex<Option<LifecycleSidecarResult>>> = OnceLock::new();
-#[cfg(test)]
-const UI_ASSET_NAMES: [&str; 10] = ["index.html", "app.js", "agentcard-panel.js", "channel-panel.js", "desktop-connection-panel.js", "desktop-source-pickers.js", "render.js", "styles.css", "refresh-controller.js", "workbench-panel.js"];
 // Produced from the exact shared UI bytes by build.rs. Referencing it below
 // makes a frontend-only change rebuild the Tauri context that embeds assets.
 const UI_BUILD_FINGERPRINT: &str = env!("ENCLAVIS_UI_BUILD_FINGERPRINT");
@@ -443,6 +441,115 @@ fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Valu
     control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
 }
 
+// Private Desktop continuation for a loose local Skill. Finder supplies the
+// filesystem path to this native process; JavaScript receives only the
+// redacted Packages owner plan and later commits that same bound plan.
+fn skill_import_review(plan: serde_json::Value, label: &str) -> Result<serde_json::Value, String> {
+    if plan.get("status").and_then(serde_json::Value::as_str) != Some("ready") {
+        return Ok(plan);
+    }
+    let manifest = plan.get("manifest").and_then(serde_json::Value::as_object)
+        .ok_or_else(|| "The Skill owner returned an invalid review plan.".to_string())?;
+    let contributions = manifest.get("contributions").and_then(serde_json::Value::as_array)
+        .map(|entries| entries.iter().map(|entry| serde_json::json!({
+            "kind": entry.get("kind"),
+            "contributionId": entry.get("contributionId"),
+            "name": entry.get("name"),
+            "description": entry.get("description"),
+            "fileCount": entry.get("files").and_then(serde_json::Value::as_array).map(Vec::len).unwrap_or(0)
+        })).collect::<Vec<_>>()).unwrap_or_default();
+    let projection_targets = plan.get("projectionTargets").and_then(serde_json::Value::as_array)
+        .map(|targets| targets.iter().map(|target| serde_json::json!({
+            "contributionId": target.get("contributionId"),
+            "attachmentId": target.get("attachmentId"),
+            "attachmentGeneration": target.get("attachmentGeneration"),
+            "consumerAttachmentGenerations": target.get("consumerAttachmentGenerations")
+        })).collect::<Vec<_>>()).unwrap_or_default();
+    Ok(serde_json::json!({
+        "schema": plan.get("schema"),
+        "status": "ready",
+        "planId": plan.get("planId"),
+        "planDigest": plan.get("planDigest"),
+        "expiresAt": plan.get("expiresAt"),
+        "label": label,
+        "package": {
+            "packageId": manifest.get("packageId"),
+            "revision": manifest.get("revision"),
+            "label": manifest.get("label"),
+            "license": manifest.get("license"),
+            "rootSha256": manifest.get("rootSha256"),
+            "source": { "kind": "local_directory", "provenance": "Selected in Finder" },
+            "contributions": contributions
+        },
+        "projectionTargets": projection_targets
+    }))
+}
+
+#[tauri::command]
+fn connect_skill_import() -> Result<serde_json::Value, String> {
+    #[cfg(target_os = "macos")]
+    let folder = {
+        let marker = MainThreadMarker::new().ok_or_else(|| "The Skill folder picker requires the macOS main thread.".to_string())?;
+        let panel = NSOpenPanel::openPanel(marker);
+        panel.setCanChooseFiles(false); panel.setCanChooseDirectories(true); panel.setAllowsMultipleSelection(false);
+        if panel.runModal() != 1 { return Err("skill_folder_selection_cancelled".to_string()); }
+        let urls = panel.URLs();
+        let url = urls.firstObject().ok_or_else(|| "No Skill folder was selected.".to_string())?;
+        let selected = PathBuf::from(url.path().ok_or_else(|| "The selected Skill folder is invalid.".to_string())?.to_string());
+        selected.canonicalize().map_err(|_| "Connect could not read the selected Skill folder.".to_string())?
+    };
+    #[cfg(not(target_os = "macos"))]
+    let folder: PathBuf = return Err("unsupported_host".to_string());
+    if !folder.is_dir() { return Err("Choose a folder that contains SKILL.md.".to_string()); }
+    let skill = folder.join("SKILL.md");
+    if !skill.is_file() { return Err("That folder has no SKILL.md in it.".to_string()); }
+    let label = folder.file_name().and_then(|value| value.to_str()).filter(|value| !value.is_empty()).ok_or_else(|| "The selected Skill folder has no usable name.".to_string())?;
+    let root_path = folder.to_string_lossy();
+    let body = serde_json::json!({
+        "schema": "connect.control.v1",
+        "actionId": "packages.install",
+        "operation": "prepare",
+        "input": {
+            "kind": "install",
+            "source": { "kind": "local_directory", "rootPath": root_path, "locator": format!("file://{}", root_path) },
+            "label": label,
+            "license": "unknown",
+            "desiredState": "enabled"
+        }
+    }).to_string();
+    let plan = control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
+        .map_err(|error| if error == "internal_error" { "The selected folder is not a valid Skill. Check SKILL.md and choose it again.".to_string() } else { error })?;
+    skill_import_review(plan, label)
+}
+
+#[tauri::command(rename_all = "camelCase")]
+fn connect_usage_export(name: String, body: String, media_type: String) -> Result<String, String> {
+    let valid_suffix = (media_type == "text/csv" && name.ends_with(".csv"))
+        || (media_type == "application/json" && name.ends_with(".json"));
+    let valid_name = name.starts_with("connect-usage-") && name.len() <= 128
+        && name.chars().all(|value| value.is_ascii_alphanumeric() || matches!(value, '-' | '_' | '.'));
+    if !valid_suffix || !valid_name || body.len() > 8 * 1024 * 1024 {
+        return Err("Connect refused an invalid usage export.".to_string());
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| "Connect could not locate Downloads.".to_string())?;
+    let downloads = home.join("Downloads");
+    if !downloads.is_dir() { return Err("Connect could not locate Downloads.".to_string()); }
+    let dot = name.rfind('.').ok_or_else(|| "Connect refused an invalid usage export.".to_string())?;
+    let (stem, extension) = name.split_at(dot);
+    for attempt in 0..10_000_u32 {
+        let candidate = downloads.join(if attempt == 0 { name.clone() } else { format!("{stem}-{attempt}{extension}") });
+        match OpenOptions::new().write(true).create_new(true).open(candidate) {
+            Ok(mut file) => {
+                file.write_all(body.as_bytes()).and_then(|_| file.sync_all()).map_err(|_| "Connect could not write that usage export.".to_string())?;
+                return Ok("saved".to_string());
+            }
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => continue,
+            Err(_) => return Err("Connect could not write that usage export.".to_string()),
+        }
+    }
+    Err("Connect could not choose a unique export name.".to_string())
+}
+
 /// How long the window waits on one command. It is what the daemon holds itself
 /// to, not a guess: the daemon gives each of the two agent checks three minutes
 /// of its own, and it gives up on a change that has waited more than half a
@@ -466,8 +573,24 @@ fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_
     }
     if object.get("actionId").and_then(serde_json::Value::as_str) == Some("product.lifecycle") {
         let action = object.get("input").and_then(|input| input.get("action")).and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect lifecycle action".to_string())?;
-        connect_lifecycle(app, action.to_string())?;
-        return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": "settling" }));
+        if connect_lifecycle(app, action.to_string()).is_err() {
+            let status_body = serde_json::json!({ "schema": "connect.control.v1", "actionId": "product.status", "operation": "query", "input": {} }).to_string();
+            let running = control_post_request("/v1/control/action", &status_body)
+                .and_then(|request| control_request_within(&request, Duration::from_secs(2)))
+                .is_ok();
+            let terminal = if running { "ready" } else { "stopped" };
+            let reason = if action == "restart" { "restart_failed" } else if action == "start" { "start_failed" } else { "stop_failed" };
+            return Ok(serde_json::json!({
+                "schema": "LifecycleAcceptedV1",
+                "action": action,
+                "terminal": terminal,
+                "status": "failed",
+                "reason": reason,
+                "recovery": if running { "retry" } else { "start" }
+            }));
+        }
+        let terminal = if action == "stop" { "stopped" } else if action == "start" || action == "restart" { "ready" } else { "settling" };
+        return Ok(serde_json::json!({ "schema": "LifecycleAcceptedV1", "action": action, "terminal": terminal }));
     }
     let body = serde_json::to_string(&envelope).map_err(|_| "invalid Product Control envelope".to_string())?;
     control_request_within(&control_post_request("/v1/control/action", &body)?, COMMAND_TIMEOUT)
@@ -595,20 +718,15 @@ pub fn run() {
             window.set_focus().map_err(std::io::Error::other)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, authorization::connect_open_authorization, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, connect_skill_import, connect_usage_export, authorization::connect_open_authorization, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::accept_reported_generation;
     use super::RenderedFrameStatus;
-    use super::{app_context, UI_ASSET_NAMES};
-    use tauri::utils::assets::AssetKey;
-    use tauri::utils::config::DisabledCspModificationKind;
 
     #[test]
     fn a_refused_command_is_an_error_and_not_an_answer() {
@@ -659,10 +777,10 @@ mod tests {
 
     #[test]
     fn webview_lifecycle_actions_are_exactly_the_generated_contract() {
-        for (action, expected) in [("stop", vec!["stop"]), ("uninstall-preserve", vec!["uninstall", "--preserve"]), ("uninstall-remove", vec!["uninstall", "--remove"])] {
+        for (action, expected) in [("stop", vec!["stop"]), ("start", vec!["start"]), ("restart", vec!["restart"]), ("uninstall-preserve", vec!["uninstall", "--preserve"]), ("uninstall-remove", vec!["uninstall", "--remove"])] {
             assert_eq!(super::lifecycle_args(action).map(|args| args.to_vec()), Some(expected));
         }
-        for action in ["install", "start", "unknown"] {
+        for action in ["install", "unknown"] {
             assert!(super::lifecycle_args(action).is_none(), "webview action {action} must be rejected");
         }
     }
@@ -714,32 +832,4 @@ mod tests {
         assert!(result.is_ok(), "sidecar should observe a PGID equal to its PID: {result:?}");
     }
 
-    #[test]
-    #[ignore]
-    fn production_context_embeds_exact_ui_source_bytes() {
-        assert!(!tauri::is_dev());
-        let context = app_context();
-        assert!(context.config().app.security.csp.is_some());
-        assert_eq!(context.config().app.security.dangerous_disable_asset_csp_modification, DisabledCspModificationKind::Flag(false));
-        let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../src");
-        for name in UI_ASSET_NAMES {
-            let source = std::fs::read(source_root.join(name)).expect("UI source asset must be readable");
-            let embedded = context.assets().get(&AssetKey::from(name)).expect("UI asset must be embedded");
-            let embedded = embedded.as_ref();
-            // Tauri's CSP pass relocates terminal index.html whitespace; all product bytes still compare exactly.
-            let canonical = |bytes: &[u8]| -> Vec<u8> {
-                if name != "index.html" { return bytes.to_vec(); }
-                let close = b"</body></html>";
-                let Some(position) = bytes.windows(close.len()).rposition(|window| window == close) else { return bytes.to_vec(); };
-                let mut output = bytes[..position].to_vec();
-                while output.last().is_some_and(u8::is_ascii_whitespace) { output.pop(); }
-                output.extend_from_slice(close);
-                output
-            };
-            let source = canonical(&source);
-            let embedded = canonical(embedded);
-            let first_difference = source.iter().zip(embedded.iter()).position(|(left, right)| left != right).or_else(|| (source.len() != embedded.len()).then_some(source.len().min(embedded.len())));
-            assert!(first_difference.is_none(), "{name} differs after Tauri's documented index trailer normalization: source length {}, embedded length {}, first differing offset {:?}", source.len(), embedded.len(), first_difference);
-        }
-    }
 }

@@ -1,0 +1,445 @@
+/* ---------------- the spine body ---------------- */
+
+.body {
+  position: absolute;
+  display: flex; flex-direction: column; min-height: 0;
+  transition: opacity 0.3s var(--ease), translate 0.42s var(--ease);
+}
+.body.out { opacity: 0; translate: 0 10px; pointer-events: none; }
+.body.in { opacity: 1; translate: 0 0; }
+
+/* The way back stands in the gutter between the spine and the page, level
+   with the title. It is off the page, so no page has to make room for it. */
+.back {
+  position: absolute; left: -40px; top: 4px;
+  width: 28px; height: 28px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center;
+  background: none; color: var(--ink3); cursor: pointer;
+  animation: rise 0.34s var(--ease) both;
+  transition: color 0.18s var(--ease), background 0.18s var(--ease);
+}
+.back:hover { color: var(--ink); background: var(--chip); }
+.back .icon { width: 18px; height: 18px; }
+/* The way forward waits under the way back, in the same gutter, so the two
+   steps of one path stay together. */
+/* Back is behind you and forward is ahead of you, so they stand on the sides
+   of the page those words mean. Both are off the page, in the gutter kept for
+   them, so no page has to make room. */
+.back.on { left: auto; right: -40px; }
+
+/* A list and a settings page are the same panel. The key changes when you
+   go into a thing, so React builds a new one and it rises into place. */
+.panel { display: flex; flex-direction: column; flex: 1; min-height: 0; animation: rise 0.34s var(--ease) both; }
+@keyframes rise { from { opacity: 0; translate: 0 8px; } to { opacity: 1; translate: 0 0; } }
+
+/* One line: the name of the section and how many things are in it. */
+.body-top { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
+.body-top h3 { margin: 0; font-size: 26px; font-weight: 300; letter-spacing: -0.032em; }
+/* The count is a footnote to the title, not a second title. */
+.body-top .count { margin-left: 0.62em; font-size: 0.46em; letter-spacing: 0; color: var(--ink3); }
+.add { flex: none; height: 34px; padding: 0 15px; border-radius: 17px; border: 1px solid var(--line); font-size: 12.5px; white-space: nowrap; }
+.add:hover { border-color: var(--ink3); }
+/* The way back carries no border, so it never competes with Add. */
+.add.quiet { border-color: transparent; color: var(--ink3); padding-right: 0; }
+.add.quiet:hover { border-color: transparent; color: var(--ink); }
+
+.rows { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 0; overflow: auto; }
+.rows li {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 11px 0; border-bottom: 1px solid var(--line);
+}
+.rows li:last-child { border-bottom: 0; }
+.rows h4 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; }
+/* A row that leads somewhere says so by moving, not by growing a chevron.
+   The name moves, never the whole row, so the word on the right holds its
+   place and is never pushed off the edge. */
+.rows li.go { cursor: pointer; }
+.rows li.go .go-btn {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  flex: 1; background: none; border: 0; padding: 0; appearance: none; -webkit-appearance: none;
+  cursor: pointer; text-align: left; color: inherit; font: inherit;
+}
+/* A row that cannot be ticked. It is still readable and still says why in its
+   note, because hiding it would leave a question with a silent gap in it, and
+   it does not move or light up under the pointer, because nothing happens. */
+.rows li.go.shut { cursor: default; opacity: 0.5; }
+.rows li.go.shut:hover .row-face { translate: 0 0; }
+.rows li.go.shut:hover h4 { color: var(--ink); }
+.rows li.go:hover .row-face { translate: 3px 0; }
+.rows li.go:hover h4 { color: var(--accent); }
+
+/* An app you registered yourself is a row that has to carry its own facts,
+   so it opens downward instead of sideways. The name and the reason keep the
+   line every other row uses; the facts hang under them in the same three
+   columns the settings of a thing use, so nothing here reads as new. */
+
+/* A row says three things: whose it is, what it is called, how it is doing.
+   Nothing else has earned a line. */
+/* The name in a row is a button of its own, because the deed beside it is a
+   button too and one cannot live inside the other. */
+button.row-face {
+  appearance: none; background: none; border: 0; padding: 0; margin: 0;
+  font: inherit; color: inherit; text-align: left; cursor: pointer;
+}
+.row-face { display: flex; align-items: center; gap: 12px; min-width: 0; transition: translate 0.2s var(--ease); }
+.ava .icon { width: 17px; height: 17px; }
+.rows .ava.solo { width: 26px; height: 26px; }
+.rows .ava .logo, .rows .ava .icon { width: 15px; height: 15px; }
+.rows .ava .mark { width: 17px; height: 17px; }
+/* The note on an option is the reason to choose it, so it reads on the right
+   in the same place a status would. */
+.rows .note { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+/* A row that is ticked keeps its one fact beside the tick, at the far end,
+   so the eye reads name, fact, tick across every row alike. */
+.rows .row-end { display: flex; align-items: center; gap: 14px; }
+
+/* Most of the world drew no mark. Two letters of the name, quiet enough to
+   read as a placeholder and steady enough to recognise the second time. */
+.letters {
+  font-size: 10.5px; font-weight: 500; letter-spacing: 0.02em;
+  color: var(--ink3); user-select: none;
+}
+.rows li.go:hover .letters { color: var(--ink2); }
+
+/* A choice you can hold more than one of gets a mark, never a box. */
+.tick {
+  width: 15px; height: 15px; flex: none; border-radius: 50%;
+  border: 1px solid var(--line);
+  transition: background 0.18s linear, border-color 0.18s linear;
+}
+.rows li.go:hover .tick { border-color: var(--ink3); }
+.tick.on {
+  background: var(--accent); border-color: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--bg);
+}
+
+/* A list of thousands is walked by typing or by shelf, so the two stand on one
+   line and the list keeps the height they would otherwise have taken. */
+.hunt { display: flex; align-items: center; gap: 8px; flex: none; margin-bottom: 8px; }
+.hunt input {
+  width: 100%; max-width: 430px; height: 38px; padding: 0 14px;
+  border-radius: 11px; border: 1px solid var(--line);
+  background: var(--chip); color: var(--ink);
+  font: inherit; font-size: 13.5px; letter-spacing: -0.005em;
+  transition: border-color 0.2s var(--ease);
+}
+.hunt input:focus { outline: none; border-color: var(--ink3); }
+.hunt input::-webkit-search-cancel-button { -webkit-appearance: none; }
+
+/* The two ways a package arrives from outside. They sit under the search box
+   rather than behind an Add button, because somebody who was sent a link did
+   not come here to browse a catalogue. */
+.hunt-ways { display: flex; gap: 8px; flex: none; margin: 0 0 10px; }
+
+/* Two thousand names are only a phone book until they are sorted into shelves.
+   Eighteen shelves laid out flat cost three rows of the window and left four
+   rows of list, so they stand folded in one control beside the search, each
+   still carrying its own count. Payments and email are not one question with
+   one answer, so the shelves inside it are ticks and you may hold as many as
+   you like. */
+.picker { position: relative; display: inline-flex; flex: none; }
+.picker::after {
+  content: ""; position: absolute; right: 13px; top: 50%;
+  width: 6px; height: 6px; margin-top: -5px;
+  border-right: 1.5px solid var(--ink3); border-bottom: 1.5px solid var(--ink3);
+  rotate: 45deg; pointer-events: none;
+  transition: rotate 0.18s var(--ease), margin-top 0.18s var(--ease);
+}
+.picker:has(.pick-list)::after { rotate: -135deg; margin-top: -1px; }
+.shelf-pick {
+  display: inline-flex; align-items: center;
+  height: 38px; max-width: 220px; padding: 0 34px 0 13px;
+  border-radius: 11px; border: 1px solid var(--line);
+  background: var(--chip); color: var(--ink2);
+  font: inherit; font-size: 12.5px; letter-spacing: -0.005em;
+  appearance: none; -webkit-appearance: none; cursor: pointer;
+  transition: border-color 0.2s var(--ease), color 0.2s var(--ease);
+}
+.shelf-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shelf-pick:hover { color: var(--ink); }
+.shelf-pick:focus-visible { outline: none; border-color: var(--ink3); }
+.shelf-pick.on { color: var(--ink); border-color: var(--ink3); }
+
+.pick-list {
+  position: absolute; top: 43px; right: 0; z-index: 40;
+  width: 272px; max-height: 306px; overflow-y: auto; padding: 6px;
+  display: flex; flex-direction: column;
+  border-radius: 14px; border: 1px solid var(--line); background: var(--bg);
+  box-shadow: 0 20px 46px rgba(0, 0, 0, 0.16);
+  animation: rise 0.18s var(--ease) both;
+}
+.pick-row {
+  display: flex; align-items: center; gap: 10px; width: 100%;
+  padding: 8px 10px; border: 0; border-radius: 9px; background: none;
+  color: var(--ink2); font: inherit; font-size: 12.5px; letter-spacing: -0.005em;
+  text-align: left; cursor: pointer;
+  transition: background 0.16s var(--ease), color 0.16s var(--ease);
+}
+.pick-row > span:nth-child(2) {
+  flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.pick-row em {
+  font-style: normal; font-size: 11.5px; color: var(--ink3);
+  font-variant-numeric: tabular-nums;
+}
+.pick-row:hover { background: var(--chip); color: var(--ink); }
+.pick-row:hover .tick { border-color: var(--ink3); }
+.pick-row.on { color: var(--ink); }
+/* A round mark is one answer of many; a square one is as many as you like. The
+   shape says which before the first click does. */
+.pick-row .tick { position: relative; border-radius: 5px; }
+.pick-row.on .tick { background: var(--accent); border-color: var(--accent); }
+.pick-row.on .tick::after {
+  content: ""; position: absolute; left: 4.5px; top: 1.4px;
+  width: 3.5px; height: 8px;
+  border: 1.6px solid var(--bg); border-top: 0; border-left: 0;
+  rotate: 45deg;
+}
+
+/* A name and a word about it need half this width, and a catalogue of
+   thousands needs every row it can show at once. So the long lists run in two
+   columns, read the way a page is read: across, then down. */
+/* A catalogue is read across, not down. Columns are asked for by width rather
+   than counted, so the same rule gives three on a full window and two on the
+   smallest one, and no row is ever squeezed to fit a number. Cards carry no
+   rules between them: a grid divided both ways is a table, and none of this is
+   a table. */
+.rows.wide {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(336px, 1fr));
+  column-gap: 26px; align-content: start;
+}
+.rows.wide li { border-bottom: 0; padding: 9px 10px; border-radius: 12px; align-items: flex-start; }
+.rows.wide li.go:hover { background: var(--chip); }
+.rows.wide li.go:hover .row-face { translate: 0 0; }
+.rows.wide .row-face { align-items: flex-start; flex: 1; }
+.rows.wide .ava.solo { margin-top: 1px; }
+
+/* The name, and under it the one line the service says about itself. One line,
+   held to one line: a card that grows to fit its longest sentence makes every
+   card beside it grow with it. */
+.row-say { min-width: 0; }
+.row-say h4 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-say p {
+  margin: 2px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--ink3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+/* A third line, for the rows that carry a fact the sentence above cannot: who
+   wrote a skill, and which agents can use it. It is quieter still than the
+   line above it, because it is the answer to a second question. */
+.row-sub { color: var(--ink3); opacity: 0.72; }
+
+/* The one thing you would do to a row, on the row. It is quiet until the row
+   is under the pointer, because a grid of eighteen bright buttons is a grid
+   with nothing to look at. */
+.get {
+  flex: none; margin-top: 1px; padding: 4px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: transparent;
+  font: inherit; font-size: 11.5px; color: var(--ink2); cursor: pointer;
+  opacity: 0.55; transition: opacity 0.16s var(--ease), color 0.16s var(--ease), border-color 0.16s var(--ease);
+}
+.rows li.go:hover .get, .get:focus-visible { opacity: 1; color: var(--ink); border-color: var(--ink3); }
+
+/* Two of the three words on an agent row are not "add this". A repair is a
+   fault and wears the fault colour; an update is not a fault, so colouring it
+   the same would teach people to read past the colour on the day it matters.
+   Both stay lit rather than waiting for the pointer, because a row that wants
+   something should say so before you go looking. */
+.get.bad { opacity: 1; color: var(--bad); border-color: color-mix(in srgb, var(--bad) 42%, transparent); }
+.rows li.go:hover .get.bad, .get.bad:focus-visible { color: var(--bad); border-color: var(--bad); background: color-mix(in srgb, var(--bad) 8%, transparent); }
+.get.now { opacity: 1; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 42%, transparent); }
+.rows li.go:hover .get.now, .get.now:focus-visible { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
+
+/* A card in the grid keeps its state and its button together at the top of
+   the row, level with the name they are about. */
+.rows.wide .row-end { align-items: flex-start; gap: 12px; margin-top: 2px; }
+
+/* Two columns, not as many as fit. An agent card carries a state and a button
+   on its right as well as a name and a sentence on its left, so the column
+   that holds three of them holds three truncated ones. */
+.shelves.agents .rows.wide { grid-template-columns: repeat(auto-fill, minmax(430px, 1fr)); }
+
+/* Managing something you already hold. The same seat as the add button, so a
+   row never moves its right edge when it changes from one to the other. */
+.deeds { position: relative; flex: none; }
+.dot {
+  width: 26px; height: 24px; padding: 0; border: 0; border-radius: 8px;
+  display: grid; place-items: center;
+  background: none; color: var(--ink3); cursor: pointer;
+  opacity: 0.5; transition: opacity 0.16s var(--ease), background 0.16s var(--ease), color 0.16s var(--ease);
+}
+.rows li.go:hover .dot, .dot[aria-expanded="true"], .dot:focus-visible { opacity: 1; color: var(--ink); }
+.dot:hover, .dot[aria-expanded="true"] { background: var(--chip); }
+.dot .icon { width: 17px; height: 17px; }
+.deed-list {
+  /* Hung on the window, not on the dots: a row of pills you push sideways
+     cuts off anything drawn inside it, and this has to open anywhere. */
+  position: fixed; z-index: 70; min-width: 150px;
+  padding: 5px; border-radius: 11px; border: 1px solid var(--line);
+  background: var(--bg); box-shadow: var(--win-shadow);
+  display: flex; flex-direction: column; gap: 1px;
+  animation: rise 0.2s var(--ease) both;
+}
+.deed-list button {
+  width: 100%; padding: 7px 10px; border: 0; border-radius: 7px;
+  background: none; font: inherit; font-size: 12.5px; color: var(--ink);
+  text-align: left; cursor: pointer;
+}
+.deed-list button:hover { background: var(--chip); }
+.deed-list button.bad { color: var(--bad, var(--warn)); }
+
+/* Browsing by shelf. The whole run of shelves is the one thing that scrolls;
+   a shelf inside it does not, because six rows that scroll are six rows you
+   have to work at to read. */
+.shelves { flex: 1; min-height: 0; overflow: auto; }
+.rows.open { flex: none; overflow: visible; }
+.shelf { margin-bottom: 18px; }
+.shelf:last-child { margin-bottom: 2px; }
+
+.shelf-top > h4 { margin: 0; font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink3); font-weight: 500; }
+.shelf-top > h4 .count { margin-left: 8px; letter-spacing: 0; }
+
+/* The shelf name and the way past it on one line, so the size of the shelf
+   and the word that opens it are read together. */
+.shelf-top {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+  padding-bottom: 2px;
+}
+.shelf-name {
+  appearance: none; border: 0; background: none; padding: 0 0 2px; margin: 0;
+  font: inherit; color: inherit; cursor: pointer; text-align: left;
+}
+.shelf-name:hover h4 { color: var(--accent); }
+.shelf-top h4 {
+  margin: 0; font-size: 12px; font-weight: 500; color: var(--ink2);
+  letter-spacing: 0.04em; text-transform: uppercase;
+  transition: color 0.16s var(--ease);
+}
+.shelf-top .count { margin-left: 0.6em; letter-spacing: 0; opacity: 0.6; }
+
+/* The row under the count belongs to no shelf and answers no search, so it is
+   its own list and it never scrolls away. */
+/* The rest of a shelf stands where you run out of the shelf, on the left,
+   under the first thing you read rather than above it. */
+.see-all {
+  margin-top: 6px; padding: 5px 10px; border: 0; border-radius: 8px;
+  background: none; font: inherit; font-size: 12px; color: var(--ink3);
+  cursor: pointer; transition: color 0.16s var(--ease), background 0.16s var(--ease);
+}
+.see-all:hover { color: var(--ink); background: var(--chip); }
+
+/* One line of the apps you already have, pushed past sideways. The bar it
+   scrolls on is left off: the row is short enough to reach the end of, and a
+   scrollbar under nine apps is furniture. */
+.strip {
+  display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 6px;
+  scrollbar-width: none;
+}
+.strip::-webkit-scrollbar { display: none; }
+/* A pill is two things, so it is two buttons under one edge: the name opens
+   the connection, the dots manage it. They share the border rather than each
+   drawing their own, because two outlines touching read as two pills. */
+.strip-app {
+  flex: none; position: relative;
+  display: flex; align-items: center;
+  padding-right: 4px; border-radius: 999px;
+  border: 1px solid var(--line); background: transparent;
+  transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
+}
+.strip-app:hover { background: var(--chip); border-color: var(--ink3); }
+.strip-open {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 4px 7px 8px; border: 0; border-radius: 999px; background: none;
+  font: inherit; font-size: 12.5px; color: var(--ink); cursor: pointer;
+  white-space: nowrap;
+}
+/* The dots are quiet until the pointer is on the pill, so a row of connections
+   reads as a row of connections rather than a row of menus. */
+.strip-app .dot { width: 22px; height: 22px; opacity: 0; }
+.strip-app:hover .dot, .strip-app .dot[aria-expanded="true"],
+.strip-app .dot:focus-visible { opacity: 0.55; }
+.strip-app .dot:hover, .strip-app .dot[aria-expanded="true"] { opacity: 1; }
+.strip-app .ava.solo { width: 22px; height: 22px; }
+.strip-app .ava .logo, .strip-app .ava .icon { width: 13px; height: 13px; }
+.strip-app .ava .mark { width: 15px; height: 15px; }
+
+.rows.last { flex: none; margin-top: 2px; border-top: 1px solid var(--line); }
+
+/* A hundred rows at a time. The bar says where in the whole thing you are
+   standing, because a page number on its own says nothing about the size of
+   what it is a page of. */
+.pager {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  flex: none; margin-top: 8px; padding-top: 9px; border-top: 1px solid var(--line);
+}
+.pager p { margin: 0; font-size: 11.5px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.pager div { display: flex; gap: 6px; }
+.step {
+  width: 32px; height: 26px; padding: 0; border-radius: 8px;
+  border: 1px solid var(--line); background: none; color: var(--ink2);
+  display: grid; place-items: center; cursor: pointer;
+  transition: border-color 0.18s var(--ease), color 0.18s var(--ease), opacity 0.18s var(--ease);
+}
+.step .icon { width: 15px; height: 15px; }
+.step:hover:not(:disabled) { border-color: var(--ink3); color: var(--ink); }
+.step:disabled { opacity: 0.32; cursor: default; }
+
+/* ==================== a page of groups ====================
+   Connections is one page over three sets: the apps and data an agent reaches,
+   the skills it carries, the packages it runs. They are read together because
+   they answer one question, and each keeps its own count and its own way of
+   adding, because connecting Slack is nothing like turning a skill on.
+
+   The page scrolls, not the lists inside it. Three scrollers on one screen is
+   three places to lose your place. */
+/* The four tabs of the Connections page. One line, counts inline, and the way
+   of adding for the tab you are on sitting at the end of the same line. */
+.tabs { display: flex; align-items: center; gap: 4px; margin: 2px 0 14px; }
+.tab {
+  appearance: none; border: 0; background: none; cursor: pointer;
+  padding: 6px 11px; border-radius: 999px;
+  font: inherit; font-size: 13px; color: var(--ink3);
+  transition: color 140ms ease, background 140ms ease;
+}
+.tab:hover { color: var(--ink); }
+.tab.on { color: var(--ink); background: var(--chip); }
+.tab .count { margin-left: 0.55em; letter-spacing: 0; opacity: 0.6; }
+.tabs .add { margin-left: auto; }
+
+.group-none { margin: 8px 0 0; font-size: 13px; color: var(--ink3); }
+
+/* A connection row is two lines: the service, and the account it is to. One
+   line carrying "Gmail · jay@enclavis.ai" was legible with one Gmail and not
+   with two. */
+.row-said { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.row-said h4 { margin: 0; }
+.row-under { font-size: 11.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* The identity a few connections share, over the connections. It is a heading
+   and not a row: nothing opens, because an identity is not a thing that can be
+   revoked. The indent under it is the only thing the grouping does. */
+.rows.links .link-group { display: block; padding: 0; border: 0; background: none; cursor: default; }
+.rows.links .link-group:hover { background: none; }
+.link-head {
+  margin: 0; padding: 14px 0 6px;
+  font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
+}
+.rows.links .rows.kids { padding-left: 16px; border-left: 1px solid var(--line); margin-left: 3px; }
+
+/* The heading carries a menu, so it is a line with two ends rather than a
+   label. The dots sit quiet until the heading is under the pointer: what they
+   open acts on the connections below, and nothing there should look like a
+   thing to press first. */
+.link-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.link-top .deeds { opacity: 0; transition: opacity 120ms ease; }
+.link-group:hover .link-top .deeds,
+.link-top .deeds:focus-within { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .link-top .deeds { transition: none; } }
+
+/* Two of one provider's services returning two names for one address. It is a
+   remark, not a fault, so it reads as one and takes no colour from the states
+   above it. */
+.link-odd {
+  margin: 0 0 6px; padding: 0 0 2px;
+  font-size: 12px; line-height: 1.5; color: var(--ink3);
+}

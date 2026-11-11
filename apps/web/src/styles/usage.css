@@ -1,0 +1,258 @@
+/* ---------------- usage: right now, then where it went ---------------- */
+
+/* The page is longer than the window, so it scrolls inside the panel and
+   the title line above it never moves. */
+/* Where it runs past the window it dissolves at the top edge, instead of being
+   cut through the middle of a letter. The fade lives in the gap under the
+   title, so nothing moves and the first line is never dimmed at rest. */
+.scroll {
+  flex: 1; min-height: 0; overflow: auto; padding-right: 4px;
+  margin-top: -12px; padding-top: 12px;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+}
+.scroll .rows, .scroll .fields { flex: none; overflow: visible; }
+
+/* A quiet label is enough to part one kind of number from another. */
+.a-head {
+  margin: 30px 0 14px; font-size: 11px; letter-spacing: 0.11em;
+  text-transform: uppercase; color: var(--ink3);
+}
+.scroll > .a-head:first-child { margin-top: 0; }
+.a-head.row { display: flex; align-items: center; justify-content: space-between; }
+/* A lens says what it is and how far back, on one line under its own title. */
+.a-head.under { margin: -8px 0 18px; padding-left: 42px; }
+.a-sub { margin: 24px 0 6px; font-size: 11.5px; color: var(--ink3); }
+
+/* Two or three ways to read one list. The way you are reading is the label of
+   the chart; the others stand beside it, quiet, waiting to be asked. */
+.a-tabs { display: flex; gap: 18px; margin: 24px 0 6px; }
+.a-tabs button {
+  padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: 11.5px; color: var(--ink3); transition: color 0.18s var(--ease);
+}
+.a-tabs button:hover { color: var(--ink2); }
+.a-tabs button[aria-pressed="true"] { color: var(--ink); }
+
+/* When a chart is measured in something other than work, it says so once.
+   What the chart leaves in or out is said at the other end of the same line. */
+.a-note { margin: -2px 0 10px; font-size: 11.5px; color: var(--ink3); }
+.a-note.row { display: flex; align-items: baseline; justify-content: space-between; gap: 18px; }
+.a-note button {
+  flex: none; padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: 11.5px; color: var(--ink3); transition: color 0.18s var(--ease);
+}
+.a-note button:hover { color: var(--ink); }
+.seg.small button { font-size: 11.5px; padding: 4px 10px; }
+
+/* Four readings across, each one a number with its own footnote. */
+.reads { display: grid; grid-template-columns: repeat(4, 1fr); gap: 18px; margin-bottom: 4px; }
+.read { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.read .k { font-size: 11.5px; color: var(--ink3); }
+.read .v { font-size: 25px; font-weight: 300; letter-spacing: -0.032em; }
+/* A name where a number usually stands: smaller, and allowed to run long. */
+.read .v.as-name {
+  font-size: 17px; letter-spacing: -0.012em;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.read .s { font-size: 11.5px; color: var(--ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* A limit is a line that fills. The bar is the only place on the page where
+   colour means hurry. */
+.meters { list-style: none; margin: 20px 0 0; padding: 0; }
+.meters li { padding: 13px 0; border-bottom: 1px solid var(--line); }
+.meters li:last-child { border-bottom: 0; }
+.m-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 9px; }
+.m-name { display: flex; align-items: center; gap: 9px; font-size: 12.5px; }
+.m-name .logo { width: 13px; height: 13px; color: var(--ink2); }
+.m-sub { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+
+.gauge { display: block; height: 3px; border-radius: 2px; background: color-mix(in srgb, var(--ink) 9%, transparent); overflow: hidden; }
+.gauge > span { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.4s var(--ease); }
+.gauge > span.hot { background: var(--warn); }
+/* A ceiling nobody has stated cannot be drawn against. The track stays, so
+   the row keeps its shape, and nothing is poured into it. */
+.gauge.none { background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--ink) 12%, transparent) 0 3px, transparent 3px 7px); }
+
+/* Where a figure came from, worn beside the thing it measures. It is set
+   quietly: it qualifies the number, it is not a second number. */
+.said {
+  font-style: normal; font-size: 10px; letter-spacing: 0.04em;
+  padding: 2px 6px; border-radius: 999px; white-space: nowrap;
+  color: var(--ink2); background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.said.provider { color: var(--accent); background: color-mix(in srgb, var(--accent) 11%, transparent); }
+.said.estimate { color: var(--ink3); border: 1px dashed color-mix(in srgb, var(--ink) 18%, transparent); background: none; padding: 1px 5px; }
+.meters li.unsure .m-name { color: var(--ink2); }
+
+/* A reading that leads somewhere says so under the hand, and nowhere else. */
+.read.go { cursor: pointer; }
+.read.go:hover .v, .read.go:focus-visible .v { color: var(--accent); }
+.read.go:hover .s, .read.go:focus-visible .s { color: var(--ink2); }
+
+/* One failed or slow call to a row. The middle column carries the model, the
+   door and the plan, because those three are the whole of what can be said
+   about a call without saying what was in it. */
+.rows.fails .note { font-size: 11.5px; color: var(--ink3); }
+.rows.fails .state { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.rows.fails .state .s { font-size: 11px; color: var(--ink3); }
+
+/* What is running this second. The beat is the only thing on the page that
+   moves on its own. */
+.rows.live { margin-top: 8px; }
+.rows.live .state { gap: 9px; color: var(--ink2); }
+.rows.live .state::before { display: none; }
+.rows.live .beat { width: 6px; height: 6px; }
+
+/* A sorted list with a bar behind it is the whole chart. */
+.bars li { display: grid; grid-template-columns: 186px 1fr 128px; gap: 18px; align-items: center; }
+.bars .val { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 12.5px; }
+.bars .val .s { font-size: 11px; color: var(--ink3); }
+/* Where two connections own a tool of the same name, the door goes underneath. */
+.named { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.named .s { font-size: 11px; color: var(--ink3); }
+.bars li.go:hover .gauge > span { background: var(--ink); }
+
+/* A thing that has done nothing still says so, in the same quiet voice. */
+.a-none { margin: 0; font-size: 12.5px; color: var(--ink3); }
+
+/* The rest of the list is one word away, and it opens where it stands. */
+.a-more {
+  display: block; flex: none; margin-top: 12px; padding: 0; border: 0; background: none; cursor: pointer;
+  font-size: 12.5px; color: var(--ink3); text-align: left;
+  transition: color 0.18s var(--ease);
+}
+.a-more:hover { color: var(--ink); }
+
+/* Every day is a column of goo. Next to each other they fuse at the base,
+   so a month reads as a landscape before it reads as a chart. */
+.ridge { margin: 6px 0 22px; }
+.ridge-plot { position: relative; padding-top: 26px; }
+.ridge-tip {
+  position: absolute; z-index: 3; bottom: 0; margin: 0; padding: 0 2px;
+  white-space: nowrap; font-size: 11.5px; color: var(--ink3);
+  pointer-events: none;
+}
+.ridge-tip b { font-weight: 450; color: var(--ink); }
+.ridge-axis {
+  display: flex; justify-content: space-between; margin-top: 9px;
+  font-size: 11px; color: var(--ink3);
+}
+.col {
+  position: relative; flex: 1 1 0; min-width: 0;
+  border-radius: 7px; cursor: pointer;
+  border: 0; background: none; padding: 0; appearance: none; -webkit-appearance: none;
+  transition: height 0.32s var(--ease);
+}
+.col.on::after {
+  content: ""; position: absolute; left: 50%; top: -10px;
+  width: 5px; height: 5px; margin-left: -2.5px;
+  border-radius: 50%; background: var(--accent);
+}
+
+/* One line for one call: when, what, how much, how fast, how it ended. */
+.calls { list-style: none; margin: 6px 0 0; padding: 0; }
+.calls li {
+  display: grid; grid-template-columns: 46px 1fr 164px 128px 62px;
+  gap: 14px; align-items: center;
+  padding: 9px 0; border-bottom: 1px solid var(--line);
+  font-size: 12px;
+}
+.calls li:last-child { border-bottom: 0; }
+.calls .t { color: var(--ink3); }
+.calls .w { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calls .tk { color: var(--ink3); text-align: right; }
+.calls .state { justify-self: end; }
+.calls .state::before { display: none; }
+.calls .state.warn { color: var(--warn); }
+
+/* ---------------- canvas captions ---------------- */
+
+.hint {
+  position: absolute; left: 0; right: 0; text-align: center;
+  font-size: 11.5px; color: var(--ink3);
+  transition: opacity 0.3s var(--ease);
+}
+.fade-out { opacity: 0; pointer-events: none; }
+
+.boom {
+  margin: 40px; padding: 20px; border-radius: 10px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn); font: 12px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+}
+
+/* ---------------- a window you draw yourself ---------------- */
+
+/* The three named windows and the calendar stand on one line, because they
+   answer one question and a control that answers it should look like one
+   control. */
+.windows { position: relative; display: flex; align-items: center; gap: 8px; }
+/* Named, not just drawn. The words make the target big enough to hit and stop
+   the control being the thing a narrow window clips away first. */
+.windows .field-act.days {
+  display: inline-flex; align-items: center; gap: 6px;
+  flex: none; white-space: nowrap; padding: 5px 9px;
+  border-radius: 8px; opacity: 0.72;
+}
+.windows .field-act.days > span { font-size: 12.5px; }
+.windows .field-act.days:hover, .windows .field-act.days.on { opacity: 1; }
+
+.cal-drop {
+  position: absolute; top: 30px; right: 0; z-index: 8;
+  padding: 12px 13px 10px;
+  border-radius: 14px; border: 1px solid var(--line);
+  background: var(--bg); box-shadow: var(--win-shadow);
+  animation: rise 0.2s var(--ease) both;
+}
+
+.cal { width: 232px; }
+.cal-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.cal-top b { font-size: 12.5px; font-weight: 500; }
+.cal-step {
+  display: flex; padding: 3px; border: 0; border-radius: 7px;
+  background: none; color: var(--ink3); cursor: pointer;
+  transition: color 0.16s var(--ease), background 0.16s var(--ease);
+}
+.cal-step .icon { width: 15px; height: 15px; }
+.cal-step:hover:not(:disabled) { color: var(--ink); background: var(--chip); }
+.cal-step:disabled { opacity: 0.25; cursor: default; }
+/* Later is earlier turned round, so it is one drawing and not two. */
+.cal-step.on .icon { rotate: 180deg; }
+
+.cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.cal-week span {
+  padding: 2px 0; text-align: center;
+  font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
+}
+.cal-grid button {
+  height: 28px; border: 0; border-radius: 8px; background: none;
+  font: inherit; font-size: 12px; color: var(--ink2); cursor: pointer;
+  font-variant-numeric: tabular-nums;
+  transition: background 0.14s var(--ease), color 0.14s var(--ease);
+}
+.cal-grid button:hover:not(:disabled) { background: var(--chip); color: var(--ink); }
+.cal-grid button.on { background: var(--accent); color: var(--bg); }
+/* A day with nothing behind it is shown, not hidden, so the edge of what is
+   known is part of the picture rather than a place the calendar stops. */
+.cal-grid button:disabled { opacity: 0.22; cursor: default; }
+.cal-say { margin: 9px 0 0; font-size: 11px; color: var(--ink3); text-align: center; }
+/* Near the foot of a page it unfolds upward, so a calendar is never half a
+   calendar. */
+.cal-drop.up { top: auto; bottom: 30px; }
+
+/* ---------------- reduced motion ---------------- */
+
+/* Reduced motion is no morph, not a faster one. A bar that grows to its
+   figure, a column that rises to its height and a drop that lifts in all
+   simply arrive instead. The reading never changes, only the travel.
+   The scenario switcher sets the class, the machine sets the media query, and
+   both have to reach the same rules or one of them is a promise on paper. */
+.stage.still .gauge > span,
+.stage.still .col { transition-duration: 0.01ms !important; }
+.stage.still .cal-drop,
+.stage.still .rows.live li { animation: none !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  .gauge > span, .col, .hint { transition-duration: 0.01ms !important; }
+  .cal-drop, .rows.live li { animation: none !important; }
+}

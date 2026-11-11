@@ -22,6 +22,7 @@ import { createSurfaceSessionAuthority, type SurfaceSessionAuthority } from "./s
 import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runtime-identity.js";
 import { controlSocketPath } from "./control-client.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
+import type { UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -83,16 +84,23 @@ export interface BrowserServer {
 
 const headers = (contentType: string) => ({
   "content-type": contentType,
-  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",
 });
 const isText = <Value>(value: Value): value is Value & string => Object.prototype.toString.call(value) === "[object String]";
 
-const send = (response: ServerResponse, status: number, body: string, contentType = "application/json"): void => {
+const send = (response: ServerResponse, status: number, body: string | Buffer, contentType = "application/json"): void => {
   response.writeHead(status, { ...headers(contentType), "content-length": Buffer.byteLength(body) });
   response.end(body);
+};
+
+const sendAsset = (response: ServerResponse, asset: { body: string; contentType: string } | undefined): void => {
+  if (asset === undefined) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
+  const bytes = Buffer.from(asset.body, "base64");
+  response.writeHead(200, { ...headers(asset.contentType), "content-length": bytes.byteLength });
+  response.end(bytes);
 };
 
 const body = (request: IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
@@ -111,7 +119,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, SessionCapability>();
@@ -148,6 +156,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     productState,
     presentation,
     status,
+    usage,
     lifecycle,
     enclavis,
     registrationsChanged,
@@ -161,11 +170,14 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (request, response) => {
     void (async () => {
       if (request.headers.host !== new URL(origin).host) { send(response, 400, JSON.stringify({ error: "invalid_host" })); return; }
-      const path = new URL(request.url ?? "/", origin).pathname;
-      if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets["index.html"]!, "text/html; charset=utf-8"); return; }
+      let path: string;
+      try { path = decodeURIComponent(new URL(request.url ?? "/", origin).pathname); } catch { send(response, 400, JSON.stringify({ error: "invalid_path" })); return; }
+      if (path.includes("\0") || path.includes("\\") || path.split("/").includes("..")) { send(response, 400, JSON.stringify({ error: "invalid_path" })); return; }
+      if (path === "/" || path === "/index.html") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } sendAsset(response, uiAssets["index.html"]); return; }
       if (path === "/v1/runtime-identity") { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } const binding = runtimeIdentity.status(); if (binding.status === "verified") send(response, 200, JSON.stringify(binding.identity)); else send(response, 503, JSON.stringify(binding)); return; }
       const assetName = path.slice(1);
-      if (Object.hasOwn(uiAssets, assetName)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } send(response, 200, uiAssets[assetName]!, assetName.endsWith(".css") ? "text/css; charset=utf-8" : "text/javascript; charset=utf-8"); return; }
+      if (assetName.endsWith(".map")) { send(response, 404, JSON.stringify({ error: "not_found" })); return; }
+      if (Object.hasOwn(uiAssets, assetName)) { if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; } sendAsset(response, uiAssets[assetName]); return; }
       const app = /^\/v1\/apps\/([A-Za-z0-9_-]{43})$/.exec(path);
       if (app !== null) {
         if (request.method !== "GET") { send(response, 405, JSON.stringify({ error: "method_not_allowed" })); return; }

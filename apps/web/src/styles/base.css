@@ -1,0 +1,110 @@
+/* Enclavis Connect · one liquid canvas that opens into a liquid spine.
+
+   Rule learned the hard way: liquid-gooey writes `position: relative` on its
+   root and `display: contents` on every observed item as INLINE styles.
+   Inline beats a class, so all liquid layout is passed through the `style`
+   prop in app.js. The classes below carry paint, type and transitions only.
+
+   Second rule, measured on 15 August: never let two engines drive one shape.
+   The library springs every morph item. If a CSS transition drives the same
+   box on a different curve, the blob rings for half a second after the crisp
+   layer has stopped. Every morph item here uses `bounce: 0`, and every shape
+   transition uses the same duration and the same curve as its opacity. */
+
+@font-face {
+  font-family: "Ethnocentric";
+  src: url("/vendor/fonts/Ethnocentric-Regular.otf") format("opentype");
+  font-display: swap;
+}
+
+:root {
+  --bg: #f2f2ef;
+  --page: #e8e8e4;
+  --liquid: #ffffff;
+  --chip: #e3e3de;
+  --ink: #101110;
+  /* Two quiet levels, both measured rather than eyeballed. They used to be
+     #767b76 and #9aa09a, which read as 3.5:1 and 2.2:1 against the chip these
+     sit on: a count, a tab and a "See all" nobody with ordinary eyes in
+     ordinary light could be relied on to read. Both now clear 4.5:1 on the
+     darkest light surface, and the two levels stay two. */
+  --ink2: #4b504b;
+  --ink3: #5e635e;
+  --line: rgba(16, 17, 16, 0.1);
+  --accent: #14713f;
+  --warn: #a8471f;
+  --bad: #8c2f2f;
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  --bg: #0a0b0a;
+  --page: #060706;
+  --liquid: #171917;
+  --chip: #1f221f;
+  --ink: #eaeee9;
+  --ink2: #a0a6a0;
+  --ink3: #888e88;
+  --line: rgba(234, 238, 233, 0.12);
+  --accent: #74d9a0;
+  --warn: #e08b62;
+  --bad: #d9736f;
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] {
+    --bg: #0a0b0a;
+    --page: #060706;
+    --liquid: #171917;
+    --chip: #1f221f;
+    --ink: #eaeee9;
+    --ink2: #a0a6a0;
+    --ink3: #888e88;
+    --line: rgba(234, 238, 233, 0.12);
+    --accent: #74d9a0;
+    --warn: #e08b62;
+  --bad: #d9736f;
+    color-scheme: dark;
+  }
+}
+
+* { box-sizing: border-box; }
+
+/* A swipe sideways is the app's word for back, so the browser never takes it
+   and walks off the page. */
+html, body, #root { height: 100%; overscroll-behavior-x: none; }
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--page);
+  color: var(--ink);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
+
+/* One curve and one duration for every shape move on the canvas. */
+:root {
+  --ease: cubic-bezier(0.32, 0.9, 0.3, 1);
+  --move: 0.46s;
+}
+
+/* ---------------- where the keyboard is ---------------- */
+
+/* One visible focus ring, in the product's own accent, for everything that
+   takes focus. Without it the browser drew its own blue box, which is the one
+   piece of chrome in the window that belongs to no theme and follows no
+   token. It is offset rather than inset so a round button keeps its shape. */
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: inherit;
+}
+/* The two that draw their own. A field says where focus is with its border,
+   and a heading that takes focus for a screen reader is not a target anybody
+   clicked. */
+.field input:focus-visible, .hunt input:focus-visible,
+.palette input:focus-visible, .body-top h3[tabindex]:focus-visible { outline: none; }

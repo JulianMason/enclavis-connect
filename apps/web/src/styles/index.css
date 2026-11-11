@@ -1,0 +1,15 @@
+/* The stylesheet, split where its author already split it. The order is
+   the original order, because later rules answer earlier ones. */
+
+@import "./base.css";
+@import "./chrome.css";
+@import "./canvas.css";
+@import "./home.css";
+@import "./spine.css";
+@import "./shelf.css";
+@import "./thing.css";
+@import "./flow.css";
+@import "./sheet.css";
+@import "./usage.css";
+@import "./doctor.css";
+@import "./account.css";

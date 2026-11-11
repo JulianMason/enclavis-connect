@@ -3,7 +3,7 @@ import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSyn
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { digestUiFiles, uiFiles } from "./ui-build-digest.mjs";
+import { digestWebUiFiles, webUiFiles, webUiSize } from "./web-build-digest.mjs";
 import { assertCleanTrackedTree } from "./release-source.mjs";
 import { currentResourceProfilePath } from "./resource-profile.mjs";
 
@@ -116,6 +116,7 @@ assertCleanTrackedTree(root, "after desktop compilation");
 assertReleaseSourceContract();
 assertCleanTrackedTree(root, "after release compilation");
 if (!existsSync(appSidecar) || !existsSync(dmg)) throw new Error("Tauri preview build did not produce both the app sidecar and DMG");
+const webFiles = webUiFiles(join(root, "apps/web/dist"));
 assertPrivatePathsAbsent();
 if (production) {
   run("codesign", ["--deep", "--force", "--options", "runtime", "--timestamp", "--entitlements", join(root, "apps/desktop/src-tauri/entitlements.plist"), "--sign", process.env.ENCLAVIS_DEVELOPER_IDENTITY, app]);
@@ -157,15 +158,15 @@ const inventory = {
   daemon_sidecar_sha256: fileHash(appSidecar),
   conductor_runtime_sha256: fileHash(canonicalConductorRuntime),
   conductor_manifest_sha256: fileHash(canonicalConductorManifest),
-   ui_build_sha256: digestUiFiles(uiFiles.map((name) => ({ name, content: readFileSync(join(root, "apps/desktop/src", name), "utf8") }))),
+   ui_build_sha256: digestWebUiFiles(webFiles),
   sizes: {
     app_bytes: fileSize(app),
      dmg_bytes: fileSize(previewDmg),
      npm_bytes: fileSize(npm),
     tauri_executable_bytes: fileSize(join(app, "Contents/MacOS/enclavis-connect-desktop")),
     daemon_sidecar_bytes: fileSize(appSidecar),
-    shared_ui_bytes: uiFiles.reduce((sum, name) => sum + readFileSync(join(root, "apps/desktop/src", name)).byteLength, 0),
-    ui_file_bytes: Object.fromEntries(uiFiles.map((name) => [name, readFileSync(join(root, "apps/desktop/src", name)).byteLength])),
+    shared_ui_bytes: webUiSize(webFiles),
+    ui_file_bytes: Object.fromEntries(webFiles.map(({ name, path }) => [name, readFileSync(path).byteLength])),
   },
 };
 inventory.artifact_set_sha256 = digestInventory(inventory);

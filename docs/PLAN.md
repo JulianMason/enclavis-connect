@@ -890,6 +890,81 @@ failed live journey is rerun before progression.
 | P9.6 | P9.5 | Prove C4 against the deployed release-compatible Enclavis environment through public browser sign-in and packaged Computer Use plus ProductControl/UAL, including recovery, isolation, token expiry, sign-out and no local remote-domain mirror |
 | P9.7 | P9.6 | Integrate accepted C3/C3H/C4 work to main, publish exact non-C5 status and clean only this delivery lane and its temporary runtime state |
 
+### Shared Connect UI and Journeys 1–12 cutover — 2026-09-21
+
+The user authorized replacing the current minimal Desktop/browser presentation with the recovered
+Connect UI and proving all twelve supplied user journeys end to end. The frozen journey source is
+`docs/design/connect-mock-journeys-1-12.md`. Its recovered implementation source is the preserved
+`feat/connect-web` commit `42d27c0bac5a263134972467b4c723a003647f76`; it is design and presentation
+source material, not runtime authority. Current `main` at
+`966c1e6ce56e70f36ddd42ce32e3699c534dbdd9` is the product/runtime baseline.
+
+The production UI stores no copied Connections, Catalogue, AgentAccess, Packages, Toolkits,
+ChannelDelivery, Enclavis, Workbench, invocation, usage or lifecycle truth. Every visible value and
+mutation comes from `connect.control.v1`, an explicit Desktop host capability, or a derived read
+model over the existing canonical owner. The recovered `src/data` and scenario flows may guide
+wording and visual states, but simulated records, timers and success transitions are excluded from
+the production entrypoint. A flow completes only after the canonical owner settles and a fresh
+query returns the resulting generation.
+
+Desktop and browser use one React/Vite build. Production assets are compiled and embedded into the
+existing authenticated same-origin browser server and the Tauri bundle. Development uses port
+5173 through an explicit loopback-only development bridge while retaining ticket exchange,
+session binding, request bounds and origin checks; production never accepts a development origin
+or remote asset server. Browser host limitations remain truthful. Only Desktop may acquire a
+native folder capability, start or restart the daemon, reveal files, launch Herdr or perform other
+native host actions.
+
+Journey ownership remains within the existing deep modules:
+
+- Skills are Package contributions and AgentAccess projections. There is no Skills database,
+  credential store, runtime or second lifecycle.
+- The user-facing **Agent access** view is a projection and command facade over the existing
+  Toolkits/Catalogue policy truth. It never exposes Toolkit terminology, stores a parallel matrix
+  or copies credentials into an agent.
+- Usage is derived from canonical invocation/attempt/settlement records plus explicitly sourced
+  provider-limit observations. Provider-reported, Connect-measured and estimated values remain
+  distinguishable; an unavailable limit never becomes an invented number.
+- Connect lifecycle and diagnostics deepen the existing Desktop host composition and Product
+  Control diagnostic projection. Stopping the daemon cannot make the stopped daemon responsible
+  for starting itself. Update and rollback continue through the existing reviewed update owners.
+- Workbench remains the existing Tauri capability and Herdr composition path. Browser requests
+  return `unsupported_host` and never carry raw filesystem paths.
+
+The recovered `Connect.tsx` is 998 lines and cannot enter production unchanged. The cutover splits
+it along existing shell, navigation, flow and owner-projection seams so every production source
+file satisfies the configured structural guard. The current plain-JavaScript Desktop UI is deleted
+from production after the React build supplies the same host actions; no compatibility UI or second
+asset pipeline survives.
+
+Implementation uses one sequential writer lane. Codex CLI and Claude Code CLI remain protected:
+they may be passively displayed but are never launched, attached, updated, reconfigured or used for
+live proof. No unit-test suite or routine slice-review loop is admitted. Build, typecheck,
+architecture and package inspection are diagnostics. After implementation, one packaged Computer
+Use run plus equivalent ProductControl/UAL assertions exercises Journeys 1–12. A reproduced live
+failure triggers one fresh Sol xhigh read-only investigation, the smallest owner repair and an
+immediate rerun of that exact journey.
+
+| ID | Dependency | Work |
+| --- | --- | --- |
+| P10.0 | None | Freeze the recovered UI source and tracked Journeys 1–12 acceptance spec against current `main`; define the shared UI host/control contract, production simulation-deletion boundary, protected-client exclusions and exact browser/Desktop equivalence assertions |
+| P10.1 | P10.0 | Shared UI build and host cutover: admit the React/Vite source, split the oversized root component, compile one production asset tree into browser and Tauri, add the loopback-only port-5173 development bridge, and delete the displaced plain-JavaScript production UI/build path |
+| P10.2 | P10.1 | Product-projection/UI adapter cutover for Journeys 1–3, 5, 10 and 12: replace simulated Home, model, labelled-account, Connection, agent, approval, Enclavis-account and Workbench state with generation-bound `connect.control.v1` queries/actions and explicit native-host capability results; change no deep-owner lifecycle |
+| P10.3a | P10.2 | Connections detail projection: expose exact account/workspace identity, certified setup/authorization fields, health and model/tool detail required by Journeys 2 and 5 through the existing Connections snapshot/query owner; introduce no account registry or copied UI truth |
+| P10.3b | P10.3a | Enclavis authority detail projection: expose available account profile metadata and exact active hosted-resource impact for reauthentication/sign-out in Journey 10 through the existing Enclavis authority adapter; retain local operation and store no remote-domain mirror |
+| P10.4 | P10.3b | Agent access facade for Journey 7: project and update per-agent/per-Connection access and action policy through existing Toolkits/Catalogue generations while presenting plain Agent access language; preserve mixed selections, approval identity and immediate revocation without a second policy store |
+| P10.5a | P10.4 | Packages-owned Skills and Package detail for Journeys 4 and 6 plus project-local Skill discovery in Journey 12: expose canonical revision, contribution, source, desired-state and recovery detail through the existing Package lifecycle without a second Skills store or importer |
+| P10.5b | P10.5a | AgentAccess-owned Skill projection detail: expose certified eligible targets, managed-copy state, update/withdrawal outcomes and project scope for the Package revisions selected in P10.5a without copying Package truth or introducing an MCP/UAL Skills fallback |
+| P10.6 | P10.5b | Invocation-owned Usage completion for Journey 8: derive one canonical usage projection from invocation settlement and provider-limit observations, support shared time windows, attribution, latency/failure drill-down and redacted CSV/JSON export through the existing control/host boundary |
+| P10.7 | P10.6 | Host-composition lifecycle and diagnostics for Journey 9: expose truthful host/daemon health, stop/start/restart, reviewed application update/rollback, recovery diagnostics and redacted export while preserving setup/removal semantics and browser host limitations |
+| P10.8 | P10.7 | Assemble one exact ad-hoc website/npm/Tauri candidate and run Journeys 1–12 through packaged Computer Use plus equivalent ProductControl/UAL, including required alternative/failure states, accessibility/reduced-motion review, restart recovery and teardown; repair only witnessed failures at their owning seam and make no C5 claim |
+
+P10 acceptance requires every visible row to be attributable to a current owner projection and
+every action to return an owner-settled result. The live record includes a journey-by-journey matrix
+with the exact UI action, ProductControl/UAL twin, resulting generation, negative branch and final
+cleanup. Journey 11 is a cross-product consistency/accessibility verdict, not another product
+feature. A green frontend build, scenario screen or simulated export is never journey acceptance.
+
 P7.0 closes an observed internal live-admission gap: the current host status omits exact build identity and its browser listener always selects a dynamic port. The package must bind its source commit to shipped bytes; a proof launch must verify the running executable against its immutable launch manifest and report the actual PID. The same read-only identity is available through ProductControl and a narrow diagnostic GET on the declared loopback origin. This diagnostic GET is an explicit read-only host exemption, never a second product API or authority. Normal launches retain dynamic-port behavior; a configured proof port fails on collision rather than moving silently. No absolute build path is embedded into distributed binaries, no secret is included in identity, and missing or mismatched binding returns an explicit unavailable/failure outcome. Prove matching Desktop/UAL diagnostics plus stale executable, changed binding and occupied-port denial before treating P7.0 as complete. The already reviewed P7.1 source patch may be retained while this prerequisite is delivered; it grants no prior live acceptance.
 
 C4 remains optional hosted Enclavis scope and cannot block a local-only public release. AgentCard remains approved optional financial capability; unavailable sandbox/account proof blocks that financial claim and is recorded explicitly without suspending unrelated local work. No external blocker or protected-agent restriction is converted into equivalent_proven, and combined local parity cannot be claimed while a required outcome remains open.

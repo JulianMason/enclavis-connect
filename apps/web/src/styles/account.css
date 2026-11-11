@@ -1,0 +1,45 @@
+/* ==================== the Enclavis Account ====================
+   The account is a secondary fact about the window, and this page is written
+   to read like one. It is quiet, it is short, and the loudest thing on it is
+   a single button. Nothing here is allowed to look like a gate. */
+
+.acct-who { display: flex; align-items: center; gap: 14px; margin: -6px 0 20px; }
+
+/* The picture, or the two letters standing in for one. A missing avatar is
+   not a state, so the fallback is silent about being a fallback. */
+.acct-face {
+  flex: none; width: 38px; height: 38px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--line); color: var(--ink3);
+  font-size: 13px; letter-spacing: 0.03em;
+}
+.acct-named { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.acct-named strong { font-size: 14px; font-weight: 500; }
+.acct-named > span { font-size: 12px; color: var(--ink3); }
+.acct-who .state { margin-left: auto; }
+
+/* What happened last time, or what is happening now. One line, with the same
+   small mark the update notice wears, because both are news rather than
+   faults. */
+.acct-note {
+  display: flex; align-items: flex-start; gap: 9px;
+  margin: 0 0 20px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 10px;
+  font-size: 12.5px; line-height: 1.55; color: var(--ink3);
+}
+.acct-note .icon { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+.acct-note strong { font-weight: 500; color: var(--ink); }
+.acct-note.warn { color: var(--warn); }
+.acct-note.warn strong { color: var(--warn); }
+
+.acct-say { margin: 0 0 18px; font-size: 12.5px; line-height: 1.6; color: var(--ink3); max-width: 60ch; }
+
+/* Who stands behind a thing, where that is not you. Small enough to sit
+   inside a row's own name without competing with it. */
+.by {
+  margin-left: 8px; padding: 1px 6px; border-radius: 5px;
+  border: 1px solid var(--line);
+  font-size: 9.5px; font-weight: 400; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--ink3);
+  vertical-align: 1px;
+}

@@ -26,6 +26,8 @@ import {
   findModelConnectionByPlan,
   listStagedModelConnections,
   listUnpurgedModelConnections,
+  listCatalogueModelsForConnection,
+  modelDetail,
   modelSummary,
   selectModelConnection,
   readModelTargetEligibility,
@@ -38,6 +40,8 @@ import {
   findToolConnectionByPlan,
   listStagedToolConnections,
   listUnpurgedToolConnections,
+  listCatalogueToolsForConnection,
+  toolSourceDetail,
   toolSourceSummary,
 } from "../internal/persistence/tool-connection-store.js";
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
@@ -171,8 +175,10 @@ const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_com
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason });
 
 const snapshotWithPending = (snapshot: ConnectionSnapshotV1, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[]): ConnectionSnapshotV1 => pendingAuthorizations.length === 0 ? snapshot : { ...snapshot, pendingAuthorizations };
-const snapshotOf = (state: AuthorityState, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[] = []): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? snapshotWithPending(EMPTY_CONNECTIONS, pendingAuthorizations) : (() => {
-  const common = { schema: "ConnectionSnapshotV1" as const, authorityId: "local" as const, models: state.models.map(modelSummary), toolSources: state.toolSources.map(toolSourceSummary), generation: authorityRevision(state) };
+const snapshotOf = (database: DatabaseSync, state: AuthorityState, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[] = []): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? snapshotWithPending(EMPTY_CONNECTIONS, pendingAuthorizations) : (() => {
+  const models = state.models.map((row) => modelSummary(row, modelDetail(row, listCatalogueModelsForConnection(database, row.connectionId, row.generation))));
+  const toolSources = state.toolSources.map((row) => toolSourceSummary(row, toolSourceDetail(row, listCatalogueToolsForConnection(database, row.connectionId, row.generation))));
+  const common = { schema: "ConnectionSnapshotV1" as const, authorityId: "local" as const, models, toolSources, generation: authorityRevision(state) };
   const snapshot = state.toolSources.some((source) => source.lifecycleState === "verification_required") ? { ...common, status: "degraded" as const, degradation: "source_unavailable" as const } : { ...common, status: "ready" as const };
   return snapshotWithPending(snapshot, pendingAuthorizations);
 })();
@@ -730,7 +736,7 @@ export const createLocalConnections = ({
         if (operation.status !== "authorization_pending" && operation.status !== "succeeded") continue;
         pendingAuthorizations.push({ schema: "PendingConnectionAuthorizationV1", connectionId: row.connectionId, provider: row.provider, label: row.label, planId: row.planId, planDigest: row.planDigest, state: operation.status === "succeeded" ? "authorized" : "authorization_pending" });
       }
-      return snapshotOf(currentState(), pendingAuthorizations);
+      return snapshotOf(database, currentState(), pendingAuthorizations);
     },
 
     prepare: async (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => {

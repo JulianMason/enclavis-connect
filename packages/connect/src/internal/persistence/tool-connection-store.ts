@@ -1,8 +1,10 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
-import type { ResourceSummaryV1, ToolProtocolV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
+import type { ConnectionFactV1, ConnectionIdentityProjectionV1, ConnectionHealthV1, ResourceSummaryV1, ToolProtocolV1, ToolSourceDetailProjectionV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
 import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
 import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
+import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import { policyForToolRecipe } from "../catalogue/tool-policy.js";
 
 /**
  * The typed reader and writer for `tool_connections` and `tool_catalogue`.
@@ -345,7 +347,37 @@ export const clearToolConnectionCredential = (db: DatabaseSync, connectionId: st
 export const listUnpurgedToolConnections = (db: DatabaseSync): readonly ToolConnectionRow[] =>
   db.prepare(`SELECT ${selectColumns(db)} FROM tool_connections WHERE lifecycle_state = 'disconnected' AND credential_locator IS NOT NULL ORDER BY created_at, connection_id`).all().map(toRow);
 
-export const toolSourceSummary = (row: ToolConnectionRow): ToolSourceSummaryV1 => ({
+const health = (row: Pick<ToolConnectionRow, "enabled" | "lifecycleState">): ConnectionHealthV1 => row.lifecycleState === "connected" ? row.enabled ? "ready" : "disabled" : row.lifecycleState;
+const unavailable = <Value>(provenance: ConnectionFactV1<Value>["provenance"]): ConnectionFactV1<Value> => ({ status: "unavailable", reason: "not_stored", provenance });
+const identityProjection = (): ConnectionIdentityProjectionV1 => ({
+  account: unavailable("canonical_connection_row"),
+  workspace: unavailable("canonical_connection_row"),
+  profile: unavailable("canonical_connection_row"),
+  lastChecked: unavailable("canonical_connection_row"),
+  scopes: unavailable("canonical_connection_row"),
+});
+
+export const listCatalogueToolsForConnection = (db: DatabaseSync, connectionId: string, generation: number): readonly CatalogueToolRow[] =>
+  db.prepare(
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
+    + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
+    + " AND tool_connections.generation = tool_catalogue.connection_generation"
+    + ` WHERE tool_connections.${live} AND tool_connections.connection_id = ? AND tool_connections.generation = ?`
+    + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
+  ).all(connectionId, generation).map(catalogueRow);
+
+export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly CatalogueToolRow[]): ToolSourceDetailProjectionV1 => ({
+  source: row.source,
+  credentialMethod: row.source === AGENTCARD_MCP_ENDPOINT ? "agentcard_user_token" : isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
+  lifecycleState: row.lifecycleState,
+  health: health(row),
+  revision: row.revision,
+  identity: identityProjection(),
+  operationCount: catalogue.length,
+  operations: catalogue.map((tool) => ({ operationKey: tool.operationKey, label: tool.label, description: tool.description, provenance: "canonical_catalogue" as const, sourceMinimum: policyForToolRecipe(tool.deliveryRecipe) })),
+});
+
+export const toolSourceSummary = (row: ToolConnectionRow, detail?: ToolSourceDetailProjectionV1): ToolSourceSummaryV1 => ({
   connectionId: row.connectionId,
   authorityId: "local",
   protocol: row.protocol,
@@ -353,6 +385,7 @@ export const toolSourceSummary = (row: ToolConnectionRow): ToolSourceSummaryV1 =
   enabled: row.enabled,
   generation: row.generation,
   ...(row.source === AGENTCARD_MCP_ENDPOINT ? { hostedProvider: { kind: "agentcard" as const, contractDigest: AGENTCARD_CONTRACT_DIGEST, purchaseStatus: "setup_required" as const } } : {}),
+  ...(detail === undefined ? {} : { detail }),
 });
 
 export const catalogueToolSummary = (row: CatalogueToolRow): ResourceSummaryV1 => ({

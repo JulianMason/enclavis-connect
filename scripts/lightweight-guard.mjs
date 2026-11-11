@@ -1,7 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { uiFiles } from "./ui-build-digest.mjs";
 import { runCompileFailProbe } from "./compile-fail-probe.mjs";
 import { checkWdioSourceRules } from "./wdio-source-rules.mjs";
 import { checkDesktopShippingRules } from "./desktop-shipping-rules.mjs";
@@ -649,35 +648,39 @@ if (probeFailure) fail(probeFailure);
 const wdioSourceFailures = checkWdioSourceRules(root, read);
 for (const wdioFailure of wdioSourceFailures) fail(wdioFailure);
 
-const refresh = read("apps/desktop/src/refresh-controller.js");
-const app = read("apps/desktop/src/app.js");
-if (!/isActive:\s*\(\)\s*=>\s*document\.visibilityState\s*===\s*["']visible["']\s*&&\s*document\.hasFocus\(\)/.test(app) || !/if\s*\(\s*!active\(\)\s*\|\|\s*inFlight\s*\)\s*return\s+false/.test(refresh)) fail("shared UI must gate refresh on visible active state and in-flight state");
-if (!/DEFAULT_VISIBLE_INTERVAL_MS = 15_000/.test(refresh) || !/DEFAULT_MAX_BACKOFF_MS = 60_000/.test(refresh)) fail("shared UI refresh cadence must be bounded at 15s/60s");
-for (const path of ["apps/desktop/src/app.js", "apps/desktop/src/render.js", "apps/desktop/src/refresh-controller.js"]) {
-  const content = read(path);
-  if (/setInterval\s*\(/.test(content)) fail(`${path}: unconditional interval polling is forbidden`);
-  if (/setTimeout\s*\([^,]+,\s*(?:[0-9]{1,3}|[1-9][0-9]{0,2})\s*\)/.test(content)) fail(`${path}: sub-second polling is forbidden`);
-}
-
-const source = Object.fromEntries(uiFiles.map((name) => [name, read(`apps/desktop/src/${name}`)]));
-// The window's markup is embedded byte for byte, and the embedder rewrites a
-// value-less attribute into its long form on the way in.  `hidden` becomes
-// `hidden=""`, so a source that writes the short form no longer matches the
-// bytes that ship, and the release build only says so after ten minutes of
-// compiling.  Write the long form here and the two stay identical.
-const shortAttributes = ["hidden", "required", "disabled", "checked", "selected", "readonly", "multiple", "open", "defer", "async", "autofocus", "novalidate", "inert", "loop", "muted", "controls", "autoplay", "reversed", "download", "formnovalidate", "allowfullscreen", "playsinline", "itemscope"];
-for (const name of shortAttributes) {
-  const short = new RegExp(`<[a-zA-Z][^>]*\\s${name}\\s*(?:>|/>|\\s)`);
-  if (short.test(source["index.html"])) fail(`apps/desktop/src/index.html: attribute '${name}' is written without a value; write '${name}=""' so the embedded window matches its source byte for byte`);
-}
-for (const destination of ["packages/connect/dist/ui", "apps/desktop/dist"]) {
-  if (!existsSync(join(root, destination))) continue;
-  for (const name of uiFiles) {
-    const path = join(root, destination, name);
-    if (!existsSync(path) || readFileSync(path, "utf8") !== source[name]) fail(`${destination}/${name} differs from the shared UI source`);
+const tauriConfig = JSON.parse(read("apps/desktop/src-tauri/tauri.conf.json"));
+if (tauriConfig.build?.frontendDist !== "../../web/dist") fail("Tauri frontendDist must consume apps/web/dist");
+if (tauriConfig.build?.devUrl !== "http://127.0.0.1:5173") fail("Tauri devUrl must use the shared Vite server on port 5173");
+const treeFiles = (directory, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+  const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+  const path = join(directory, entry.name);
+  return entry.isDirectory() ? treeFiles(path, name) : entry.isFile() && !name.endsWith(".map") ? [name] : [];
+});
+const mapFiles = (directory, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+  const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+  const path = join(directory, entry.name);
+  return entry.isDirectory() ? mapFiles(path, name) : entry.isFile() && name.endsWith(".map") ? [name] : [];
+});
+const builtUi = join(root, "apps/web/dist");
+const packagedUi = join(root, "packages/connect/dist/ui");
+if (existsSync(join(root, "apps/desktop/src"))) fail("apps/desktop/src is retired; production UI must remain in apps/web");
+if (existsSync(join(root, "scripts/ui-build-digest.mjs"))) fail("scripts/ui-build-digest.mjs is retired; use scripts/web-build-digest.mjs");
+if (existsSync(builtUi) && existsSync(packagedUi)) {
+  const expected = treeFiles(builtUi).sort();
+  const actual = treeFiles(packagedUi).sort();
+  for (const name of expected) {
+    const sourcePath = join(builtUi, name);
+    const packagedPath = join(packagedUi, name);
+    if (!existsSync(packagedPath) || !readFileSync(packagedPath).equals(readFileSync(sourcePath))) fail(`packages/connect/dist/ui/${name} differs from apps/web/dist`);
   }
-  const extra = readdirSync(join(root, destination)).filter((name) => !uiFiles.includes(name));
-  if (extra.length) fail(`${destination} contains duplicate or unapproved UI assets: ${extra.join(", ")}`);
+  const extra = actual.filter((name) => !expected.includes(name));
+  if (extra.length) fail(`packages/connect/dist/ui contains duplicate or unapproved UI assets: ${extra.join(", ")}`);
+} else if (existsSync(packagedUi)) {
+  fail("apps/web/dist must exist before packaged UI assets are accepted");
+}
+if (existsSync(builtUi)) {
+  const maps = mapFiles(builtUi);
+  if (maps.length) fail(`apps/web/dist must not contain source maps: ${maps.join(", ")}`);
 }
 
 if (failures.length) { console.error(failures.join("\n")); process.exit(1); }

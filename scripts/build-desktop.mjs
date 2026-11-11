@@ -2,12 +2,9 @@ import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
-import { uiFiles } from "./ui-build-digest.mjs";
 import { desktopBuildCommand } from "./desktop-build-command.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
-const source = join(root, "apps/desktop/src");
-const output = join(root, "apps/desktop/dist");
 const cargoHome = resolve(process.env.CARGO_HOME ?? join(homedir(), ".cargo"));
 const inheritedCargoProfileVars = Object.keys(process.env).filter((name) => name.startsWith("CARGO_PROFILE_"));
 const inheritedTargetRustflagsVars = Object.keys(process.env).filter((name) => /^CARGO_TARGET_.*_RUSTFLAGS$/.test(name));
@@ -37,9 +34,7 @@ if (Object.hasOwn(process.env, "RUSTFLAGS") || Object.hasOwn(process.env, "CARGO
   throw new Error(`Desktop packaging refuses inherited RUSTFLAGS, CARGO_ENCODED_RUSTFLAGS, CARGO_BUILD_RUSTFLAGS, CARGO_TARGET_*_RUSTFLAGS, CARGO_PROFILE_*, or compiler-selection (RUSTC, CARGO_BUILD_RUSTC, RUSTC_WRAPPER, CARGO_BUILD_RUSTC_WRAPPER, RUSTC_WORKSPACE_WRAPPER, CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER) variables (refused: ${refused.join(", ")}); profile/flag overrides belong in the manifest, not the ambient environment, and a compiler wrapper is opaque to a text rule (this also refuses sccache, which is legitimate, but a release build is the wrong place to accept an opaque compiler)`);
 }
 if (!existsSync(join(root, "THIRD_PARTY_NOTICES")) || !existsSync(join(root, "docs/source/tauri-rust-license-inventory.json"))) throw new Error("Desktop packaging requires generated runtime and Tauri/Rust licence notices");
-rmSync(output, { recursive: true, force: true });
-mkdirSync(output, { recursive: true });
-for (const name of uiFiles) cpSync(join(source, name), join(output, name));
+if (!existsSync(join(root, "apps/web/dist/index.html"))) throw new Error("shared web UI is not built; run pnpm run build:web before packaging Desktop");
 cpSync(join(root, "THIRD_PARTY_NOTICES"), join(root, "apps/desktop/src-tauri/THIRD_PARTY_NOTICES"));
 cpSync(join(root, "LICENSE"), join(root, "apps/desktop/src-tauri/LICENSE"));
 const seaNode = execFileSync(process.execPath, [join(root, "scripts/verify-node-runtime.mjs"), "--path"], { cwd: root, encoding: "utf8" }).trim();

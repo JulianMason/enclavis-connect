@@ -402,10 +402,10 @@ export function checkDesktopShippingRules(root, read, rootPackage) {
       }
     }
 
-    // Rule 4: pin the import specifier list to exactly the six the file imports
+    // Rule 4: pin the import specifier list to exactly the five the file imports
     // today.  A new import is a new place for a side effect to spawn.
     {
-      const allowedSpecifiers = ["node:fs", "node:child_process", "node:path", "node:os", "./ui-build-digest.mjs", "./desktop-build-command.mjs"];
+      const allowedSpecifiers = ["node:fs", "node:child_process", "node:path", "node:os", "./desktop-build-command.mjs"];
       const importLines = [];
       for (const [index, line] of lines.entries()) {
         if (!/^\s*import\b/.test(line) || /^\s*import\s*\(/.test(line)) continue;
@@ -418,15 +418,12 @@ export function checkDesktopShippingRules(root, read, rootPackage) {
       const expected = [...allowedSpecifiers].sort();
       const actual = [...specifiers].sort();
       if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-        fail(`scripts/build-desktop.mjs: the import specifier list must be exactly ${JSON.stringify(allowedSpecifiers)} (found ${JSON.stringify(specifiers)}); a new import is a new place for a side effect to spawn, so keep the list at these six`);
+        fail(`scripts/build-desktop.mjs: the import specifier list must be exactly ${JSON.stringify(allowedSpecifiers)} (found ${JSON.stringify(specifiers)}); a new import is a new place for a side effect to spawn, so keep the list at these five`);
       }
     }
 
-    // Rule 5: close the bound one level down.  ui-build-digest.mjs and
-    // desktop-build-command.mjs must contain no spawn identifier at all,
-    // including execFileSync.  ui-build-digest.mjs has its import list pinned to
-    // node:crypto here; desktop-build-command.mjs has its import list pinned by
-    // the data module rule above, so reuse that and do not duplicate it.
+    // Rule 5: close the bound one level down.  desktop-build-command.mjs must
+    // contain no spawn identifier at all, including execFileSync.
     {
       const spawnIdentifiers = ["execFileSync", "spawnSync", "execSync", "execFile", "spawn", "exec", "fork"];
       const checkNoSpawn = (rel, src) => {
@@ -440,30 +437,22 @@ export function checkDesktopShippingRules(root, read, rootPackage) {
           }
         }
       };
-      checkNoSpawn("scripts/ui-build-digest.mjs", read("scripts/ui-build-digest.mjs"));
       checkNoSpawn("scripts/desktop-build-command.mjs", read("scripts/desktop-build-command.mjs"));
 
-      const uiStripped = stripComments(read("scripts/ui-build-digest.mjs"));
-      const uiImports = [];
-      for (const [index, line] of uiStripped.split("\n").entries()) {
+      const webDigestRel = "scripts/web-build-digest.mjs";
+      const webDigestSource = read(webDigestRel);
+      checkNoSpawn(webDigestRel, webDigestSource);
+      const webDigestImports = [];
+      for (const [index, line] of stripComments(webDigestSource).split("\n").entries()) {
         if (!/^\s*import\b/.test(line) || /^\s*import\s*\(/.test(line)) continue;
         const fromMatch = line.match(/from\s*["']([^"']*)["']/);
         const directMatch = !fromMatch ? line.match(/import\s*["']([^"']*)["']/) : null;
         const specifier = fromMatch ? fromMatch[1] : (directMatch ? directMatch[1] : null);
-        const bindingsMatch = line.match(/\{([^}]*)\}/);
-        const bindings = bindingsMatch ? bindingsMatch[1].split(",").map((s) => s.trim()).filter(Boolean) : [];
-        uiImports.push({ line: index + 1, specifier, bindings, text: line.trim() });
+        webDigestImports.push(specifier);
       }
-      if (uiImports.length !== 1) {
-        fail(`scripts/ui-build-digest.mjs: the import list must be exactly one entry (found ${uiImports.length}); the data module may import only node:crypto (for createHash), so remove extra imports or add the missing import`);
-      } else {
-        const imp = uiImports[0];
-        if (imp.specifier !== "node:crypto") {
-          fail(`scripts/ui-build-digest.mjs:${imp.line}: the import specifier must be "node:crypto" (found ${JSON.stringify(imp.specifier)}); any other module is a channel for a spawn or a varying value, so import only node:crypto`);
-        }
-        if (imp.bindings.length !== 1 || imp.bindings[0] !== "createHash") {
-          fail(`scripts/ui-build-digest.mjs:${imp.line}: the import from node:crypto must name only "createHash" (found ${JSON.stringify(imp.bindings)}); any other binding is a channel for a varying value, so import only createHash`);
-        }
+      const expectedWebDigestImports = ["node:crypto", "node:fs", "node:path"];
+      if (JSON.stringify(webDigestImports.slice().sort()) !== JSON.stringify(expectedWebDigestImports.slice().sort())) {
+        fail(`${webDigestRel}: imports must be exactly ${JSON.stringify(expectedWebDigestImports)} (found ${JSON.stringify(webDigestImports)}); the digest helper may only use crypto and filesystem path primitives`);
       }
     }
   }

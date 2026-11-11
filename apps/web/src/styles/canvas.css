@@ -1,0 +1,267 @@
+/* ---------------- structure nodes: core, sections, lifecycle ---------------- */
+
+/* Every node is an absolutely positioned child of the liquid root. The
+   wrapper span is display:contents, so the child itself is what the engine
+   measures and what the blob follows. */
+/* The liquid root covers the whole canvas, so it lets the pointer through
+   and each node takes its own clicks back. Without this the sheet of goo
+   would swallow every click meant for the page under it. */
+.node {
+  position: absolute;
+  display: grid; place-content: center;
+  pointer-events: auto;
+  overflow: hidden;
+  border: 0; background: none; padding: 0; appearance: none; -webkit-appearance: none;
+  transition:
+    left var(--move) var(--ease),
+    top var(--move) var(--ease),
+    width var(--move) var(--ease),
+    height var(--move) var(--ease),
+    border-radius var(--move) var(--ease),
+    opacity var(--move) var(--ease);
+}
+
+.core { place-content: center; }
+
+.sat { cursor: pointer; color: var(--ink2); }
+.sat:hover, .sat.on { color: var(--ink); }
+.sat.on { color: var(--accent); }
+/* On the canvas a node is a small stack: the icon, the count, the name. In the
+   spine the stack collapses to the icon alone, and the goo carries the change
+   because every box in it moves on one curve. */
+.sat-face { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.sat.small .sat-face { flex-direction: row; }
+.sat-face .icon { width: 26px; height: 26px; transition: width var(--move) var(--ease), height var(--move) var(--ease); }
+.sat-face .n {
+  font-size: 24px; font-weight: 300; letter-spacing: -0.03em; color: var(--ink);
+  transition: font-size var(--move) var(--ease), opacity 0.2s linear;
+}
+.sat.small .sat-face { gap: 0; }
+.sat.small .sat-face .icon { width: 20px; height: 20px; }
+.sat.small .sat-face .n { font-size: 0; opacity: 0; }
+
+/* The name is in the circle and stays there. A set you cannot name is a set
+   you cannot choose, and hiding five names behind a hover would mean learning
+   the app by sweeping the pointer over it. In the spine the name falls away,
+   because the page beside it is already titled. */
+.sat-word {
+  font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink3);
+  transition: font-size var(--move) var(--ease), opacity 0.2s linear;
+}
+.sat.small .sat-word { font-size: 0; opacity: 0; }
+
+/* Counts from the last time Connect was running. They are shown greyed rather
+   than hidden, because what you had is still worth seeing while it is off. */
+.sat.stale { color: var(--ink3); }
+.sat.stale .sat-face .n { color: var(--ink3); }
+
+/* The droplet trails the active rail button on the library's own spring. */
+.drop {
+  position: absolute; width: 10px; height: 10px; border-radius: 50%;
+  transition: top 0.3s var(--ease), opacity 0.3s linear;
+}
+
+.trig { color: var(--ink3); font-size: 15px; }
+.trig:hover { color: var(--ink); }
+.trig.usage .icon { width: 18px; height: 18px; }
+.trig.usage.on { color: var(--accent); }
+/* A menu row is a labelled line, not a pill with a word in it. Every row is
+   the same width, so the goo holds the seven of them as one body rather than a
+   chain of different-sized beads. */
+.act { font-size: 12.5px; white-space: nowrap; color: var(--ink); }
+.act-face { display: flex; align-items: center; gap: 10px; padding: 0 13px; width: 100%; }
+.act-face .icon { width: 15px; height: 15px; flex: none; color: var(--ink3); }
+.act:hover .act-face .icon { color: var(--ink); }
+/* Removing Connect is not painted red on the way in. The confirmation is where
+   the weight of it belongs; here it is simply set apart. */
+.act.danger .act-face { color: var(--bad); }
+.act.danger:hover .act-face .icon { color: var(--bad); }
+/* A row that cannot be used stays in its place, stays reachable and says why
+   in the line above the column. It is not `disabled`: a disabled control takes
+   no focus, so its explanation is unreachable by keyboard and unread by a
+   screen reader. */
+/* Unavailable outranks dangerous. A row that cannot be pressed has nothing to
+   warn about, and Remove Connect was keeping its red while saying it belonged
+   somewhere else: the one colour on the menu that means act carefully, worn by
+   the one row that cannot be acted on at all. */
+.act.out { color: var(--ink3); cursor: not-allowed; }
+.act.out .act-face,
+.act.out.danger .act-face { color: var(--ink3); }
+.act.out .act-face .icon,
+.act.out:hover .act-face .icon,
+.act.out.danger:hover .act-face .icon { color: var(--ink3); }
+/* The one line the unavailable rows point at. */
+.act-why {
+  font-size: 11.5px; line-height: 28px; color: var(--ink3);
+  padding: 0 13px; white-space: nowrap; text-align: left;
+}
+
+/* One lens off the usage button. It is a smaller sat: same icon, no count. */
+.lens { cursor: pointer; color: var(--ink2); }
+.lens:hover { color: var(--accent); }
+.lens .icon { width: 17px; height: 17px; }
+
+/* ---------------- the wordmark ---------------- */
+
+/* Both lines size themselves from the parent in em, so one font-size
+   carries the whole lockup from canvas to header. */
+.wordmark {
+  position: absolute; z-index: 3;
+  display: flex; flex-direction: column; align-items: center; gap: 0.34em;
+  text-transform: uppercase; white-space: nowrap;
+  pointer-events: none;
+  transition:
+    left var(--move) var(--ease),
+    top var(--move) var(--ease),
+    font-size var(--move) var(--ease),
+    transform var(--move) var(--ease),
+    opacity 0.4s var(--ease) 0.12s;
+}
+/* Ethnocentric ships one cut, so the second line lightens with size and
+   ink rather than a weight the family does not have. */
+.wordmark {
+  font-family: "Ethnocentric", -apple-system, ui-sans-serif, system-ui, sans-serif;
+}
+.wm-name { font-size: 1em; letter-spacing: 0.16em; color: var(--ink); }
+/* Tracking adds a trailing space, which drags a centred line left by half
+   of it. The indent puts the glyphs back on the centre line. */
+.wm-sub {
+  font-size: 0.44em; letter-spacing: 0.44em; text-indent: 0.44em;
+  color: var(--ink3);
+}
+/* As a window header the lockup is flush left, so the trailing space of the
+   tracking is simply left in place instead of being nudged back. */
+.wordmark.left { align-items: flex-start; }
+.wordmark.left .wm-sub { text-indent: 0; }
+
+/* ---------------- the logo clusters ---------------- */
+
+/* One cluster per circle, hung from its own centre line so it opens evenly
+   to both sides. Width is left to the content: the discs animate their own
+   boxes and the row follows them frame by frame. */
+.cluster {
+  position: absolute; z-index: 2;
+  display: flex; align-items: center;
+  transform: translateX(-50%);
+  transition: opacity 0.32s var(--ease);
+}
+
+/* No disc, no ring. The goo pill IS the surface, so the marks sit straight
+   on it at full ink and nothing outlines anything. Each box is 34px, which
+   is what the engine measures to build the pill. */
+.ava {
+  display: grid; place-items: center; flex: none;
+  width: 34px; height: 34px; border-radius: 50%;
+  overflow: hidden;
+  border: 0; background: none; padding: 0; appearance: none; -webkit-appearance: none;
+  cursor: pointer;
+  color: var(--ink);
+  transition:
+    width 0.34s var(--ease),
+    margin-left 0.34s var(--ease),
+    translate 0.24s var(--ease),
+    color 0.24s linear;
+}
+/* A folded mark keeps its place in the row at no width. A zero-width box
+   paints no goo and clips its own logo, so the pill closes over it cleanly.
+   Opacity would not work here: the engine cannot see it, and the blob would
+   stay behind with nothing in it. */
+.ava.off { width: 0; }
+/* A morph item is measured from its box, so the goo lifts with it. */
+.ava:hover { translate: 0 -4px; }
+
+/* The one mark that wants a human keeps its colour. */
+.ava.warn { color: var(--warn); }
+
+.ava-text { font-size: 11px; color: var(--ink3); letter-spacing: -0.01em; white-space: nowrap; }
+
+/* The mark is a mask, so every logo paints in the current ink and both
+   themes get the same weight without a second file. */
+.logo {
+  width: 17px; height: 17px; background: currentColor;
+  -webkit-mask: var(--src) center / contain no-repeat;
+  mask: var(--src) center / contain no-repeat;
+}
+
+/* A service that drew its own mark wears it as it is. It is a picture and not
+   a mask, so it keeps the colours the brand is recognised by, which is the
+   whole reason to carry two thousand of them. Rows below the fold fetch theirs
+   only when they are reached. */
+.mark { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+
+/* With no morph there is no goo, and with no goo the white body of every node
+   goes with it. Reduced motion is meant to remove the movement, not the shape,
+   so each node paints its own body instead. */
+.stage.still .node {
+  /* Everything arrives at once. The menu still emerges from the same control,
+     in the same order, at the same places: what goes is the travel between
+     where a node was and where it is now, not the shape it lands in. */
+  transition-duration: 0.01ms !important;
+  background: var(--liquid);
+  box-shadow: 0 1px 2px rgba(16, 17, 16, 0.06), 0 6px 18px rgba(16, 17, 16, 0.05);
+  /* The goo eats a few pixels off every edge it draws. Painted bodies are
+     brought back to the same size so the two builds sit on one layout. */
+  transform: scale(0.92);
+}
+
+/* A set waiting behind More is inside it, at its exact size and place, so the
+   goo draws one body and not two stacked ones. Only the crisp face has to go:
+   a count and a name on top of More's own would be two labels on one circle. */
+.sat.away { pointer-events: none; }
+.sat.away .sat-face { opacity: 0; }
+
+/* More is one of the five, so it wears the same face. Opened it keeps the
+   circle and loses the words, which is what .sat.small already does. */
+.sat.more { color: var(--ink3); }
+.sat.more:hover { color: var(--ink); }
+
+/* ==================== marks on the face ====================
+   The second face puts the set inside its own circle: up to three marks in
+   one row across the middle, which is the widest line a circle has. A row
+   reads left to right like everything else on the screen, where a square of
+   four asks to be read in two directions. */
+.sat-face.marks { gap: 0; }
+.sat-grid {
+  display: flex; align-items: center; justify-content: center;
+  gap: 8px;
+}
+/* A mark on the face is drawn at 17px, the size it is everywhere else in
+   Connect. The box is the mark and nothing more, so the gap between two of
+   them is the gap you can see. */
+.sat-grid .ava { width: 17px; height: 17px; overflow: visible; cursor: inherit; }
+
+/* On the face the logo is the brand's own file, not a mask, so it keeps the
+   colours it is recognised by. A brand that draws itself in black ships a
+   white version for the dark theme, and the theme picks between them here so
+   Auto follows the system with no re-render. */
+.sat-grid .real { width: 17px; height: 17px; object-fit: contain; }
+.sat-grid .real.night { display: none; }
+:root[data-theme="dark"] .sat-grid .real.day { display: none; }
+:root[data-theme="dark"] .sat-grid .real.night { display: block; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] .sat-grid .real.day { display: none; }
+  :root[data-theme="auto"] .sat-grid .real.night { display: block; }
+}
+.sat-grid .ava:hover { translate: 0 0; }
+/* The name a circle can no longer carry, on the line the marks used to use. */
+.node-word {
+  position: absolute; transform: translateX(-50%);
+  font-size: 12px; letter-spacing: -0.01em; color: var(--ink3);
+  white-space: nowrap; pointer-events: none;
+  transition: opacity 0.32s var(--ease);
+}
+
+/* Colour on a face means one thing: connected and approved. A mark that was
+   found but never attached, or that is still waiting on an answer, keeps its
+   shape and loses its colour, so a glance at a circle is a glance at what is
+   actually working. */
+.sat-grid .ava.off-colour { opacity: 0.45; }
+.sat-grid .ava.off-colour .real { filter: grayscale(1); }
+
+/* The machine setting is answered separately from the scenario class. A rule
+   that answers only one of them is a promise on paper: the scenario proves it
+   in a screenshot while the person who set the preference still sees the
+   travel. */
+@media (prefers-reduced-motion: reduce) {
+  .node { transition-duration: 0.01ms !important; }
+}

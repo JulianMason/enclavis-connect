@@ -1,12 +1,23 @@
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { extname, join } from "node:path";
 import { build } from "esbuild";
-import { uiFiles } from "./ui-build-digest.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const outdir = process.env.ENCLAVIS_CONNECT_DAEMON_OUTDIR ?? join(root, "apps/daemon/dist");
+const webDist = join(root, "apps/web/dist");
 rmSync(outdir, { recursive: true, force: true });
 mkdirSync(outdir, { recursive: true });
+const contentTypes = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8", ".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg", ".ico": "image/x-icon", ".webp": "image/webp", ".gif": "image/gif", ".woff": "font/woff",
+  ".woff2": "font/woff2", ".otf": "font/otf", ".txt": "text/plain; charset=utf-8",
+};
+const webFiles = (directory, prefix = "") => readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+  const relative = prefix ? `${prefix}/${entry.name}` : entry.name;
+  const path = join(directory, entry.name);
+  return entry.isDirectory() ? webFiles(path, relative) : entry.isFile() ? [[relative, path]] : [];
+});
 // main.js is the bootstrap every launch and the SEA package enter: it installs the bounded fatal handler before it imports daemon.js.
 await build({
   entryPoints: [join(root, "apps/daemon/src/bootstrap.ts")],
@@ -29,8 +40,11 @@ await build({
     name: "embed-shared-ui",
     setup(build) {
       build.onLoad({ filter: /ui-assets\.generated\.ts$/ }, () => {
-        const source = join(root, "apps/desktop/src");
-        const assets = Object.fromEntries(uiFiles.map((name) => [name, readFileSync(join(source, name), "utf8")]));
+        if (!readdirSync(webDist, { withFileTypes: true }).length) throw new Error("apps/web/dist is empty; build the shared web UI before embedding it");
+        const assets = Object.fromEntries(webFiles(webDist).filter(([name]) => !name.endsWith(".map")).map(([name, path]) => [name, {
+          body: readFileSync(path).toString("base64"),
+          contentType: contentTypes[extname(name).toLowerCase()] ?? "application/octet-stream",
+        }]));
         return { contents: `export const uiAssets = Object.freeze(${JSON.stringify(assets)});`, loader: "js" };
       });
     },

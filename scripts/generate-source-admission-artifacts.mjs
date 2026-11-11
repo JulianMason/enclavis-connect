@@ -209,13 +209,7 @@ writeAtomically(join(root, "fixtures/composio/PackageSourceCandidateManifestV1.j
 writeAtomically(join(root, "docs/source/composio-package-source-candidate-manifest.json"), composioJson);
 writeAtomically(join(root, "fixtures/source-admission/ParityOutcomeLedgerV1.json"), ledgerJson);
 writeAtomically(join(root, "docs/source/parity-outcome-ledger.json"), ledgerJson);
-const pickerPath = join(root, "apps/desktop/src/desktop-source-pickers.js");
-const pickers = readFileSync(pickerPath, "utf8");
-const pickerStart = pickers.indexOf("const presetDirectoryJson = ");
-const pickerMarker = "const loadPresetDirectory = () => JSON.parse(presetDirectoryJson);";
-const pickerEnd = pickers.indexOf(pickerMarker, pickerStart);
-if (pickerStart < 0 || pickerEnd < 0) throw new Error("Desktop preset directory seam is missing from desktop-source-pickers.js");
-const embeddedDirectory = JSON.stringify(JSON.stringify(candidateManifest));
-const updatedPickers = pickers.slice(0, pickerStart) + "const presetDirectoryJson = " + embeddedDirectory + ";\n" + pickerMarker + pickers.slice(pickerEnd + pickerMarker.length);
-writeAtomically(pickerPath, updatedPickers);
+// ProductControl reads this canonical manifest through
+// packages/connect/src/packages/source-candidate-directory.ts. The retired
+// desktop renderer no longer receives a copied preset directory.
 console.log(`generated ${candidateRecords.length + composioRecords.length} source candidates and ${ledger.outcomes.length} parity outcomes from ${sources.length} pinned sources`);

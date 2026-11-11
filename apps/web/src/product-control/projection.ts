@@ -1,0 +1,428 @@
+import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
+
+import { SECTIONS } from "../data/sections";
+import type { AccountMood } from "../data/enclavis";
+import type { Self } from "../data/connect";
+import { copyLine, writtenLine } from "../data/skill-state";
+import type { Copy } from "../data/skill-state";
+import type { AccessControl, AccessTarget, Attend, Field, Limit, Stage, Thing, World } from "../data/types";
+
+export interface ProductControlProjection {
+  readonly stage: Stage;
+  readonly world: World;
+  readonly account: EnclavisAccountSnapshotV1;
+  readonly self: Self;
+}
+
+const fields = (...items: Field[]): Field[] => items;
+
+const stateFor = (status: "empty" | "ready" | "degraded"): string =>
+  status === "ready" ? "Ready" : status === "degraded" ? "Needs attention" : "Not configured";
+
+const provenanceLabel = (provenance: string): string => provenance.replaceAll("canonical_", "").replaceAll("_", " ");
+const factText = <Value,>(fact: { readonly status: "available"; readonly value: Value; readonly provenance: string } | { readonly status: "unavailable"; readonly reason: string; readonly provenance: string } | undefined): string => {
+  if (fact === undefined) return "Unavailable · not projected (canonical owner)";
+  if (fact.status === "available") return Array.isArray(fact.value) ? fact.value.join(", ") || "None" : String(fact.value);
+  return `Unavailable · ${fact.reason.replaceAll("_", " ")} (${provenanceLabel(fact.provenance)})`;
+};
+const credentialText = (method: string | undefined): string => method === undefined ? "Unavailable · not projected (canonical owner)" : method === "api_key" ? "API key" : method === "agentcard_user_token" ? "AgentCard user token" : method === "oauth" ? "OAuth" : "None";
+const healthText = (health: string | undefined): string => health === undefined ? "Unavailable · not projected (canonical owner)" : health === "verification_required" ? "Needs attention" : health.replaceAll("_", " ");
+const selfFromStatus = (status: ControlStatusV1): Self => {
+  const diagnostics = status.product.daemon.diagnostics;
+  const healthy = status.product.daemon.status === "healthy";
+  const identity = diagnostics.runtimeIdentity.status === "verified" ? diagnostics.runtimeIdentity.identity : undefined;
+  const records = diagnostics.database.status === "ready" ? "Ready" : "Unavailable";
+  const credentials = diagnostics.credentialStore.status === "ready" ? "Ready" : "Unavailable";
+  const connectionNote = `${diagnostics.inventory.healthyConnections} of ${diagnostics.inventory.connections} healthy`;
+  return {
+    health: healthy ? "Ready" : "Needs attention",
+    because: healthy ? null : status.product.daemon.reason.replaceAll("_", " "),
+    version: diagnostics.version,
+    build: identity?.commit.slice(0, 12) ?? "unavailable",
+    parts: [
+      { name: "Local service", state: healthy ? "Working" : "Unavailable", note: healthy ? `Running as pid ${diagnostics.processId}` : "Needs attention" },
+      { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? `Schema ${diagnostics.database.schemaVersion}` : "Unavailable" },
+      { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "OS credential store" : "Unavailable" },
+      { name: "Models", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.models} configured` },
+      { name: "Connections", state: diagnostics.inventory.healthyConnections === diagnostics.inventory.connections ? "Working" : "Degraded", note: connectionNote },
+      { name: "Agents", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.attachedAgents} attached` },
+    ],
+    rows: [
+      ["Local service", `connectd · pid ${diagnostics.processId}`],
+      ["Started", diagnostics.startedAt],
+      ["Version", diagnostics.version],
+      ["Records", diagnostics.database.path],
+      ["Credential store", `${diagnostics.credentialStore.mode} · ${diagnostics.credentialStore.status}`],
+      ["Runtime identity", identity === undefined ? "Unavailable · binding not verified" : `${identity.commit} · ${identity.process_identity.value}`],
+      ["Workbench", status.product.workbench.status === "ready" ? `Herdr ${status.product.workbench.observedVersion ?? "unknown"}` : `Unavailable · ${status.product.workbench.reason.replaceAll("_", " ")}`],
+      ["Herdr provenance", status.product.workbench.provenance.expectedRevision],
+    ],
+    lastError: null,
+    support: diagnostics.supportId,
+  };
+};
+const modelState = (model: ControlStatusV1["product"]["connections"]["models"][number]): string => {
+  const health = model.detail?.health;
+  if (health === "verification_required") return "Needs attention";
+  if (model.detail?.eligibility.status !== undefined && model.detail.eligibility.status !== "eligible") return "Needs attention";
+  if (health === "disabled" || !model.enabled) return "Disabled";
+  if (health === "staging") return "Connecting";
+  if (health === "disconnected") return "Disconnected";
+  return "Ready";
+};
+const toolState = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): string => {
+  const health = source.detail?.health;
+  if (health === "verification_required") return "Needs attention";
+  if (health === "disabled" || !source.enabled) return "Disabled";
+  if (health === "staging") return "Connecting";
+  if (health === "disconnected") return "Disconnected";
+  return "Ready";
+};
+
+const selectorMatches = (rule: AccessControl["toolkit"]["rules"][number], authorityId: "local" | "enclavis", connectionId: string, operationKey: string): boolean => {
+  const selector = rule.selector;
+  if (selector.authorityId !== undefined && selector.authorityId !== authorityId) return false;
+  if (selector.connectionId !== undefined && selector.connectionId !== connectionId) return false;
+  if (selector.resourceKind !== undefined && selector.resourceKind !== "tool") return false;
+  if (selector.operationKey === undefined) return true;
+  return selector.operationKey.kind === "exact" ? selector.operationKey.value === operationKey : operationKey.startsWith(selector.operationKey.value);
+};
+const actionFor = (toolkit: AccessControl["toolkit"], authorityId: "local" | "enclavis", connectionId: string, operationKey: string): "allow" | "require_approval" | "block" => {
+  const rules = toolkit.rules.filter((rule) => selectorMatches(rule, authorityId, connectionId, operationKey));
+  const selected = rules.sort((left, right) => left.position - right.position || left.ruleId.localeCompare(right.ruleId)).at(-1);
+  return selected?.action ?? toolkit.defaultAction;
+};
+const effectiveAction = (toolkitAction: "allow" | "require_approval" | "block", sourceMinimum: "allow" | "require_approval" | undefined): "allow" | "require_approval" | "block" => sourceMinimum === "require_approval" && toolkitAction === "allow" ? "require_approval" : toolkitAction;
+const limitForActions = (actions: readonly { readonly policy: "allow" | "require_approval" | "block" }[]): Limit => {
+  if (actions.some((action) => action.policy === "allow")) return "write";
+  if (actions.some((action) => action.policy === "require_approval")) return "ask";
+  return "read";
+};
+const toolkitFor = (toolkits: ControlStatusV1["product"]["toolkits"]["toolkits"], toolkitId: string | undefined) => toolkitId === undefined
+  ? toolkits.find((toolkit) => toolkit.toolkitId === "default")
+  : toolkits.find((toolkit) => toolkit.toolkitId === toolkitId);
+const accessToolkit = (toolkit: NonNullable<ReturnType<typeof toolkitFor>>): AccessControl["toolkit"] => ({
+  toolkitId: toolkit.toolkitId,
+  generation: toolkit.generation,
+  slug: toolkit.slug,
+  label: toolkit.label,
+  defaultAction: toolkit.defaultAction,
+  capabilities: toolkit.capabilities,
+  rules: toolkit.rules,
+});
+const targetFor = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], toolkit: AccessControl["toolkit"] | undefined, agentId?: string): AccessTarget => {
+  const operations = source.detail?.operations ?? [];
+  const actions = operations.map((operation) => ({
+    operationKey: operation.operationKey,
+    label: operation.label,
+    description: operation.description,
+    ...(operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? { sourceFloor: operation.sourceMinimum } : {}),
+    policy: toolkit === undefined ? "block" as const : effectiveAction(actionFor(toolkit, source.authorityId, source.connectionId, operation.operationKey), operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? operation.sourceMinimum : undefined),
+  }));
+  const disabledReason = !source.enabled ? "This connection is disabled." : source.detail === undefined ? "Actions are unavailable until Connect refreshes this connection." : operations.length === 0 ? "This connection has no available actions." : toolkit === undefined ? "This agent has no active access policy." : undefined;
+  return {
+    connectionId: source.connectionId,
+    ...(agentId === undefined ? {} : { agentId }),
+    authorityId: source.authorityId,
+    label: source.label,
+    selected: actions.some((action) => action.policy !== "block"),
+    limit: limitForActions(actions),
+    ...(actions.length > 1 && new Set(actions.map((action) => action.policy)).size > 1 ? { mixed: true } : {}),
+    actions,
+    ...(disabledReason === undefined ? {} : { disabledReason }),
+    ...(toolkit === undefined ? {} : { toolkit }),
+  };
+};
+const accessForAgent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], sources: readonly ControlStatusV1["product"]["connections"]["toolSources"][number][], toolkits: ControlStatusV1["product"]["toolkits"]["toolkits"]): AccessControl | undefined => {
+  if (!item.attached) return undefined;
+  const toolkit = toolkitFor(toolkits, item.toolkitId);
+  if (toolkit === undefined) return undefined;
+  return { kind: "agent", ownerId: item.agentId, ownerLabel: item.displayName, toolkit: accessToolkit(toolkit), targets: sources.map((source) => targetFor(source, accessToolkit(toolkit))) };
+};
+
+const accountMood = (state: ControlStatusV1["product"]["enclavisAccount"]["state"]): AccountMood => {
+  switch (state) {
+    case "authorizing": return "pending";
+    case "ready": return "in";
+    case "reauth_required": return "reauth";
+    case "unavailable": return "hosted-down";
+    default: return "out";
+  }
+};
+
+const catalogueModel = (model: ResourceSummaryV1, connection: ControlStatusV1["product"]["connections"]["models"][number] | undefined): Thing => ({
+  id: `${model.address.authorityId}:${model.address.connectionId}:${model.address.connectionGeneration}:${model.address.operationKey}`,
+  name: model.label,
+  state: connection === undefined ? "Unavailable" : modelState(connection),
+  meta: connection?.provider ?? model.sourceLabel ?? "Catalogue",
+  from: connection?.provider ?? model.sourceLabel,
+  authority: model.address.authorityId === "enclavis" ? "Enclavis" : undefined,
+  offer: connection?.modelKey === model.address.operationKey ? "all" : null,
+  modelControl: {
+    authorityId: model.address.authorityId,
+    connectionId: model.address.connectionId,
+    connectionGeneration: model.address.connectionGeneration,
+    operationKey: model.address.operationKey,
+    selected: connection?.modelKey === model.address.operationKey,
+  },
+  usageControl: { kind: "model", connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey },
+  fields: fields(
+    ["Provider", connection?.provider ?? model.sourceLabel ?? "Unavailable"],
+    ["Connection", connection?.label ?? model.address.connectionId],
+    ["Description", model.description],
+    ["Status", connection === undefined ? "Connection unavailable" : modelState(connection)],
+    ["Starting model", connection?.modelKey === model.address.operationKey ? "Yes" : "No"],
+    ["Generation", String(model.address.connectionGeneration)],
+    ["Model ID", model.address.operationKey],
+  ),
+});
+
+const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl): Thing => ({
+  name: source.label,
+  state: toolState(source),
+  meta: source.protocol,
+  authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
+  control: { authorityId: source.authorityId, connectionId: source.connectionId },
+  usageControl: { kind: "connection", connectionId: source.connectionId },
+  what: source.label,
+  accessControl: access && access.kind === "connection" ? access : undefined,
+  ...(source.detail?.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval") ? { acts: [{ name: source.label, acts: source.detail.operations.map((operation) => ({ name: operation.label, rule: operation.sourceMinimum === "allow" ? "Runs" as const : "Asks you first" as const })) }] } : {}),
+  fields: fields(
+    ["Protocol", source.protocol],
+    ["Source", source.detail?.source ?? "Unavailable · not projected (canonical owner)"],
+    ["Credential", credentialText(source.detail?.credentialMethod)],
+    ["Status", toolState(source)],
+    ["Health", healthText(source.detail?.health)],
+    ["Lifecycle", healthText(source.detail?.lifecycleState)],
+    ["Generation", String(source.generation)],
+    ["Revision", source.detail === undefined ? "Unavailable · not projected (canonical owner)" : String(source.detail.revision)],
+    ["Account", factText(source.detail?.identity.account)],
+    ["Workspace", factText(source.detail?.identity.workspace)],
+    ["Profile", factText(source.detail?.identity.profile)],
+    ["Last checked", factText(source.detail?.identity.lastChecked)],
+    ["Scopes", factText(source.detail?.identity.scopes)],
+    ["Operations", source.detail === undefined ? "Unavailable · not projected (canonical owner)" : source.detail.operations.length === 0 ? "None discovered" : source.detail.operations.map((item) => item.label === item.operationKey ? item.operationKey : `${item.label} (${item.operationKey})`).join(", ")],
+    ...(source.detail?.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval") ? [["Actions", `${source.detail.operations.length} · source floors shown`, "Manage"] as Field] : []),
+    ...(access ? [["Agent access", access.targets.length === 0 ? "No attached agent" : access.targets.every((target) => target.selected) ? "Every attached agent" : `${access.targets.filter((target) => target.selected).length} attached agent(s)`, "Change"] as Field] : []),
+    ...(source.hostedProvider ? [["Provider", source.hostedProvider.kind] as Field, ["Setup", source.hostedProvider.purchaseStatus] as Field] : []),
+  ),
+});
+
+const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean, access?: AccessControl): Thing => {
+  const install = item.installed ? item.supported === false ? "Unsupported" : "Installed" : "Not installed";
+  const attached = item.attached ? "Attached" : "Detached";
+  const status = item.detecting ? "Checking" : item.needsRepair ? "Needs attention" : item.configurationPending ? "Configuration pending" : item.updateAvailable ? "Update available" : item.attached ? "Ready" : "Detached";
+  return {
+    name: item.displayName,
+    state: status,
+    meta: item.binaryVersion ?? item.agentId,
+    install,
+    attach: attached,
+    pane: item.certified ? "certified" : "unavailable",
+    fresh: item.updateAvailable,
+    drift: item.needsRepair,
+    idle: !item.attached,
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, supported: item.supported !== false, workbenchEligible },
+    ...(item.attachmentId === undefined ? {} : { usageControl: { kind: "agent" as const, attachmentId: item.attachmentId } }),
+    accessControl: access && access.kind === "agent" ? access : undefined,
+    fields: fields(
+      ["Installed", item.installed ? "Yes" : "No"],
+      ["Attached", item.attached ? "Yes" : "No"],
+      ...(item.binaryVersion ? [["Version", item.binaryVersion] as Field] : []),
+      ...(item.toolkitId ? [["Toolkit", item.toolkitId] as Field] : []),
+      ...(item.attachmentMode ? [["Attachment", item.attachmentMode] as Field] : []),
+      ...(access ? [["Tool access", access.targets.filter((target) => target.selected).length === 0 ? "No connection yet" : access.targets.filter((target) => target.selected).length === access.targets.length ? "Every connection" : `${access.targets.filter((target) => target.selected).length} connection(s)`, "Change"] as Field] : []),
+    ),
+  };
+};
+
+const packageRow = (item: ControlStatusV1["product"]["packages"]["packages"][number]): Thing => ({
+  name: item.label,
+  state: item.lifecycleState === "enabled" ? "Ready" : item.lifecycleState.replaceAll("_", " "),
+  meta: `Revision ${item.revision}`,
+  on: item.desiredState === "enabled",
+  idle: item.desiredState === "disabled",
+  warn: item.lifecycleState === "recovery_required" || item.lifecycleState === "failed" || item.lifecycleState === "updating",
+  packageControl: { packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label },
+  fields: fields(
+    ["Package id", item.packageId],
+    ["Revision", String(item.revision)],
+    ...(item.publisher ? [["Publisher", item.publisher] as Field] : []),
+    ...(item.source ? [["Source", item.source.locator] as Field] : []),
+    ...(item.license ? [["Licence", item.license] as Field] : []),
+    ...(item.sourceDigest ? [["Source digest", item.sourceDigest] as Field] : []),
+    ...(item.contributions ? [["Contributions", item.contributions.map((entry) => entry.label).join(", ")] as Field] : []),
+    ...(item.requiredConnections ? [["Required connections", item.requiredConnections.map((entry) => `${entry.label} · ${entry.selectionState === "selected" ? entry.selectedConnectionId ?? "selected" : "waiting"}`).join(", ")] as Field] : []),
+    ...(item.unsupported ? [["Unsupported", item.unsupported.map((entry) => `${entry.kind}: ${entry.id}`).join(", ")] as Field] : []),
+    ["Desired state", item.desiredState],
+    ["Lifecycle", item.lifecycleState.replaceAll("_", " ")],
+    ...(item.lifecycle ? [["Generation", String(item.lifecycle.generation)] as Field, ["Recovery", item.lifecycle.recovery] as Field, ["Update", item.lifecycle.update] as Field] : []),
+  ),
+});
+
+const copyState = (state: NonNullable<ControlStatusV1["product"]["agentAccess"]["agents"][number]["skillProjections"]>[number]["managedCopyState"]): Copy["state"] =>
+  state === "present" ? "written" : state === "withdrawn" ? "withdrawn" : state === "edited" ? "edited" : state === "pending" ? "pending" : "failed";
+
+const packageSkillRows = (
+  item: ControlStatusV1["product"]["packages"]["packages"][number],
+  agents: readonly ControlStatusV1["product"]["agentAccess"]["agents"][number][],
+): Thing[] => (item.contributions ?? []).filter((entry) => entry.kind === "skill").map((entry) => {
+  const waiting = (item.requiredConnections ?? []).some((requirement) => requirement.selectionState === "waiting");
+  const projections = agents.flatMap((agent) => (agent.skillProjections ?? [])
+    .filter((projection) => projection.packageId === item.packageId && projection.packageRevision === item.revision && projection.contributionId === entry.contributionId)
+    .map((projection) => ({ agent: agent.displayName, projection })));
+  const copies = projections.map(({ agent, projection }): Copy => ({ agent, state: copyState(projection.managedCopyState) }));
+  const copiesNeedAttention = copies.some((copy) => copy.state === "edited" || copy.state === "failed");
+  const state = item.desiredState === "disabled" ? "Off" : waiting ? "Waiting on a connection" : copiesNeedAttention || item.lifecycleState === "recovery_required" || item.lifecycleState === "failed" ? "Needs attention" : "Enabled";
+  return {
+    name: entry.label,
+    state,
+    meta: `${item.publisher ?? "Package"} · revision ${item.revision}`,
+    idle: state === "Off",
+    warn: state === "Waiting on a connection" || state === "Needs attention",
+    on: item.desiredState === "enabled",
+    who: item.publisher ?? "From package",
+    needs: (item.requiredConnections ?? []).map((requirement) => requirement.label),
+    copies,
+    packageControl: { packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label },
+    fields: fields(
+      ["What it does", entry.description ?? entry.label],
+      ["Package", item.label],
+      ["Revision", String(item.revision)],
+      ...(item.source ? [["Source", item.source.locator] as Field] : []),
+      ...(item.license ? [["Licence", item.license] as Field] : []),
+      ["Required connections", (item.requiredConnections ?? []).map((requirement) => requirement.label).join(", ") || "None"],
+      ["Files", `${entry.files.length} managed file(s)`],
+      ["Target compatibility", projections.length === 0 ? "No certified native Skills target" : "Certified native Skills"],
+      ["Native copies", projections.length === 0 ? "No projection receipt" : writtenLine(copies)],
+      ...copies.map((copy) => ["Agent", `${copy.agent} · ${copyLine(copy)}`] as Field),
+      ["Project scope", projections.length === 0 ? "Unavailable · no compatible native projection" : "Unavailable · project scope not projected (Herdr)"],
+    ),
+  };
+});
+
+const attention = (status: ControlStatusV1): Attend[] => {
+  const product = status.product;
+  const items: Attend[] = [];
+  const add = (id: string, title: string, body: string, level: Attend["level"], open?: string): void => {
+    items.push({ id, title, body, level, act: open ? "Open" : "Refresh", ...(open ? { to: { open } } : {}) });
+  };
+  if (product.daemon.status === "degraded") add("daemon", "Connect needs attention", product.daemon.reason.replaceAll("_", " "), "Blocked", "diagnostics");
+  if (product.connections.status === "degraded") add("connections", "Some connections need attention", product.connections.degradation.replaceAll("_", " "), "Degraded", "connections");
+  if (product.catalogue.status === "degraded") add("catalogue", "The catalogue is not current", product.catalogue.degradation.replaceAll("_", " "), "Degraded", "models");
+  if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", product.agentAccess.degradation.replaceAll("_", " "), "Degraded", "agents");
+  if (product.enclavisAccount.state === "reauth_required") add("enclavis-reauth", "Your Enclavis account needs signing in again", "Hosted resources remain unavailable until the account is reauthenticated.", "Waiting", "account");
+  if (product.enclavisAccount.state === "unavailable") add("enclavis-unavailable", "Your Enclavis account is unavailable", product.enclavisAccount.reason ?? "The hosted account is not answering.", "Degraded", "account");
+  if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available" || product.workbench.reason === "herdr_integration_unavailable")) {
+    const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : product.workbench.reason === "herdr_integration_unavailable" ? "repair" as const : "update" as const;
+    items.push({
+      id: "workbench-update",
+      title: operation === "install" ? "Install the local Workbench" : operation === "repair" ? "Repair the Workbench integration" : "A Workbench update is available",
+      body: operation === "repair" ? "The attached OpenCode profile needs Herdr’s current integration." : product.workbench.targetVersion ? `Herdr ${product.workbench.targetVersion} is ready for review.` : "Herdr is ready for review.",
+      level: "Waiting",
+      act: "Review",
+      to: { open: "agents" },
+      controlAction: "workbench_update",
+      controlOperation: operation,
+      ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
+    });
+  } else if (product.workbench.status === "unavailable") add("workbench", "The local Workbench is unavailable", product.workbench.reason.replaceAll("_", " "), "Degraded", "diagnostics");
+  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is available", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is available.` : "An update is available.", level: "Waiting", act: "Review", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
+  for (const authorization of [...(product.connections.pendingAuthorizations ?? []), ...(product.enclavisConnections.pendingAuthorizations ?? [])]) {
+    add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for authorization`, authorization.state === "authorized" ? "Authorization completed and is waiting to be applied." : "Finish authorization in your browser, then return to Connect.", "Waiting", "connections");
+  }
+  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: "An agent is waiting for approval", body: approval.prompt, level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: approval.prompt } });
+  return items;
+};
+
+/**
+ * Maps only facts carried by ControlStatusV1 into the old canvas shape. It
+ * deliberately leaves prototype-only identity, access and history fields out.
+ */
+export const projectControlStatus = (status: ControlStatusV1): ProductControlProjection => {
+  const product = status.product;
+  const world: World = {
+    models: { ...SECTIONS.models, marks: [], rows: [] },
+    connections: { ...SECTIONS.connections, marks: [] },
+    agents: { ...SECTIONS.agents, marks: [] },
+    skills: { ...SECTIONS.skills, marks: [] },
+    packages: { ...SECTIONS.packages, marks: [] },
+    asks: [],
+  };
+  const models = [...product.connections.models, ...product.enclavisConnections.models];
+  const tools = [...product.connections.toolSources, ...product.enclavisConnections.toolSources];
+  const connectionStatus = new Map([["local", product.connections.status], ["enclavis", product.enclavisConnections.status]] as const);
+  const providers = new Map<string, { thing: Thing; connectionIds: Set<string>; modelCount: number }>();
+  for (const model of models) {
+    const providerKey = `${model.authorityId}:${model.provider}`;
+    const current = providers.get(providerKey);
+    const entry = current ?? {
+      thing: {
+        name: model.provider,
+        state: stateFor(connectionStatus.get(model.authorityId) ?? "empty"),
+        meta: model.authorityId === "enclavis" ? "Enclavis" : "Local Connect",
+        authority: model.authorityId === "enclavis" ? "Enclavis" : undefined,
+        fields: fields(["Models", "Reading catalogue"]),
+      },
+      connectionIds: new Set<string>(),
+      modelCount: 0,
+    };
+    entry.connectionIds.add(model.connectionId);
+    providers.set(providerKey, entry);
+  }
+  for (const model of product.catalogue.models) {
+    const connection = models.find((candidate) => candidate.authorityId === model.address.authorityId && candidate.connectionId === model.address.connectionId && candidate.generation === model.address.connectionGeneration);
+    world.models.rows!.push(catalogueModel(model, connection));
+    if (connection !== undefined) {
+      const provider = providers.get(`${connection.authorityId}:${connection.provider}`);
+      if (provider !== undefined) provider.modelCount += 1;
+    }
+  }
+  world.models.marks = [...providers.values()].map(({ thing, connectionIds, modelCount }) => ({
+    ...thing,
+    usageControl: { kind: "provider" as const, connectionIds: [...connectionIds] },
+    fields: fields(["Models", `${modelCount} discovered`], ["Connections", String(connectionIds.size)]),
+  }));
+  const attachedAgents = product.agentAccess.agents.filter((item) => item.attached);
+  const accessByAgent = new Map(attachedAgents.flatMap((item) => { const access = accessForAgent(item, tools, product.toolkits.toolkits); return access === undefined ? [] : [[item.agentId, access] as const]; }));
+  const accessByConnection = new Map(tools.map((source) => {
+    const first = attachedAgents.map((item) => accessByAgent.get(item.agentId)).find((access) => access !== undefined);
+    const targets: AccessTarget[] = [];
+    for (const item of attachedAgents) {
+      const access = accessByAgent.get(item.agentId);
+      const target = access?.targets.find((candidate) => candidate.connectionId === source.connectionId && candidate.authorityId === source.authorityId);
+      if (target !== undefined && access !== undefined) targets.push({
+        ...target,
+        agentId: item.agentId,
+        label: item.displayName,
+        toolkit: access.toolkit,
+        ...(first !== undefined && (access.toolkit.toolkitId !== first.toolkit.toolkitId || access.toolkit.generation !== first.toolkit.generation)
+          ? { disabledReason: "This agent has a separate access policy. Change it from the agent page." }
+          : {}),
+      });
+    }
+    return [`${source.authorityId}:${source.connectionId}`, first === undefined ? undefined : { kind: "connection" as const, ownerId: source.connectionId, ownerLabel: source.label, toolkit: first.toolkit, targets } satisfies AccessControl] as const;
+  }));
+  world.connections.marks = tools.map((source) => toolSource(source, accessByConnection.get(`${source.authorityId}:${source.connectionId}`)));
+  const workbenchAgents = product.workbench.status === "ready" ? new Set(product.workbench.compatibleAgentIds) : new Set<string>();
+  world.agents.marks = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId)));
+  world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
+  world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));
+
+  const attend = attention(status);
+  const health = product.daemon.status === "healthy" ? "Ready" : "Needs attention";
+  const stage: Stage = {
+    key: "production",
+    title: "Current Connect state",
+    health,
+    ...(product.daemon.status === "degraded" ? { because: product.daemon.reason.replaceAll("_", " ") } : {}),
+    wait: 0,
+    attend,
+    signed: product.enclavisAccount.state === "ready" || product.enclavisAccount.state === "reauth_required" || product.enclavisAccount.state === "unavailable" ? "in" : product.enclavisAccount.state === "authorizing" ? "pending" : "out",
+    account: accountMood(product.enclavisAccount.state),
+    ...(product.enclavisAccount.displayName ? { who: product.enclavisAccount.displayName } : {}),
+    limited: true,
+    still: true,
+  };
+  return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status) };
+};

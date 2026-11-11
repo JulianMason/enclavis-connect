@@ -20,6 +20,14 @@ export const resolvePackageSourceCandidate = (capabilityId: string): PackageSour
 export const searchPackageSourceCandidates = (query: PackageSourceSearchV1): PackageSourceSearchResultV1 => {
   const needle = query.query.toLowerCase();
   const matches = directories.flatMap((directory) => directory.records.map((record) => ({ directory, record }))).filter(({ record: item }) => needle.length === 0 || `${item.name} ${item.summary} ${item.category} ${item.preset_id}`.toLowerCase().includes(needle));
-  const results = matches.slice(query.offset, query.offset + query.limit).map(({ directory, record: item }) => ({ candidateId: item.capability_id, name: item.name, description: item.summary, status: item.status, ...(item.reason === undefined ? {} : { reason: item.reason }), sourceLocator: item.source_locator, sourceDigest: item.source_digest, attribution: { repository: item.attribution.repository, commit: item.attribution.commit, licensePath: item.attribution.license_path, licenseDigest: directory.source_license_digest, evidenceRef: item.attribution.evidence_ref } }));
+  const results = matches.slice(query.offset, query.offset + query.limit).map(({ directory, record: item }) => ({
+    id: item.capability_id,
+    name: item.name,
+    description: item.summary,
+    status: item.status,
+    ...(item.reason === undefined ? {} : { reason: item.reason }),
+    ...(item.status === "unsupported" || item.source === undefined ? {} : { install: { source: { kind: "generated_descriptor" as const, capabilityId: item.capability_id }, label: item.name, license: "MIT" } }),
+    attribution: { repository: item.attribution.repository, commit: item.attribution.commit, licensePath: item.attribution.license_path, licenseDigest: directory.source_license_digest, evidenceRef: item.attribution.evidence_ref, sourceLocator: item.source_locator, sourceDigest: item.source_digest },
+  }));
   return { schema: "PackageSourceSearchResultV1", source: "executor", results, total: matches.length, sourceRevision: directories.map((directory) => `${directory.source_commit}:${directory.directory_digest}`).join("+") };
 };

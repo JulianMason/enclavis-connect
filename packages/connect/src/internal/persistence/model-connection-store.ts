@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { ConnectionModelSummaryV1, ModelWireProfile, OAuthSubscriptionProfile, ResourceSummaryV1 } from "../../contracts/types.js";
+import type { ConnectionFactV1, ConnectionIdentityProjectionV1, ConnectionModelDetailProjectionV1, ConnectionModelSummaryV1, ConnectionHealthV1, ModelEligibilityProjectionV1, ModelWireProfile, OAuthSubscriptionProfile, ResourceSummaryV1 } from "../../contracts/types.js";
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
@@ -251,7 +251,45 @@ export const clearModelConnectionCredential = (db: DatabaseSync, connectionId: s
 export const listUnpurgedModelConnections = (db: DatabaseSync): readonly ModelConnectionRow[] =>
   (db.prepare(`SELECT ${selectColumns} FROM model_connections WHERE lifecycle_state = 'disconnected' AND credential_locator IS NOT NULL ORDER BY created_at, connection_id`).all() as unknown as RawRow[]).map(toRow);
 
-export const modelSummary = (row: ModelConnectionRow): ConnectionModelSummaryV1 => ({
+const health = (row: Pick<ModelConnectionRow, "enabled" | "lifecycleState">): ConnectionHealthV1 => row.lifecycleState === "connected" ? row.enabled ? "ready" : "disabled" : row.lifecycleState;
+const unavailable = <Value>(provenance: ConnectionFactV1<Value>["provenance"]): ConnectionFactV1<Value> => ({ status: "unavailable", reason: "not_stored", provenance });
+const identityProjection = (): ConnectionIdentityProjectionV1 => ({
+  account: unavailable("canonical_connection_row"),
+  workspace: unavailable("canonical_connection_row"),
+  profile: unavailable("canonical_connection_row"),
+  lastChecked: unavailable("canonical_connection_row"),
+  scopes: unavailable("canonical_connection_row"),
+});
+const eligibility = (row: ModelConnectionRow): ModelEligibilityProjectionV1 => {
+  if (row.eligibilityReason === undefined && row.eligibilityUntil === undefined) return { status: "eligible" };
+  if (row.eligibilityReason !== undefined && row.eligibilityUntil !== undefined) return { status: "limited", reason: row.eligibilityReason, until: row.eligibilityUntil };
+  return { status: "unavailable", reason: "malformed" };
+};
+
+export const listCatalogueModelsForConnection = (db: DatabaseSync, connectionId: string, generation: number): readonly CatalogueModelRow[] =>
+  (db.prepare(
+    "SELECT model_catalogue.connection_id, model_catalogue.connection_generation, model_catalogue.operation_key, model_catalogue.label, model_catalogue.description"
+    + " FROM model_catalogue JOIN model_connections ON model_connections.connection_id = model_catalogue.connection_id"
+    + " AND model_connections.generation = model_catalogue.connection_generation"
+    + ` WHERE model_connections.${live} AND model_connections.connection_id = ? AND model_connections.generation = ?`
+    + " ORDER BY model_catalogue.connection_id, model_catalogue.operation_key",
+  ).all(connectionId, generation) as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string }>)
+    .map((raw) => ({ connectionId: raw.connection_id, connectionGeneration: Number(raw.connection_generation), operationKey: raw.operation_key, label: raw.label, description: raw.description }));
+
+export const modelDetail = (row: ModelConnectionRow, catalogue: readonly CatalogueModelRow[]): ConnectionModelDetailProjectionV1 => ({
+  endpoint: row.endpoint,
+  credentialMethod: isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
+  lifecycleState: row.lifecycleState,
+  health: health(row),
+  revision: row.revision,
+  eligibility: eligibility(row),
+  identity: identityProjection(),
+  modelCount: catalogue.length,
+  models: catalogue.map((model) => ({ operationKey: model.operationKey, label: model.label, description: model.description, provenance: "canonical_catalogue" as const })),
+  ...(row.subscriptionProfile === "generic_oauth" ? {} : { subscriptionProfile: row.subscriptionProfile }),
+});
+
+export const modelSummary = (row: ModelConnectionRow, detail?: ConnectionModelDetailProjectionV1): ConnectionModelSummaryV1 => ({
   connectionId: row.connectionId,
   authorityId: "local",
   provider: row.provider,
@@ -260,6 +298,7 @@ export const modelSummary = (row: ModelConnectionRow): ConnectionModelSummaryV1 
   enabled: row.enabled,
   generation: row.generation,
   reauthorizable: isOAuthAccountLabel(row.accountLabel),
+  ...(detail === undefined ? {} : { detail }),
 });
 
 /** One model a connected upstream said it serves, at one generation of that connection. */

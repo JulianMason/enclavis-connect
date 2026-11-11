@@ -9,6 +9,7 @@ import type {
   AgentPlanV1,
   AgentQueryV1,
   AgentResultV1,
+  AgentSkillProjectionV1,
   ReadyAgentPlanV1,
   AgentSnapshotV1,
   AgentSummaryV1,
@@ -51,6 +52,7 @@ import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
 import { wakeCurrentCertifiedAgent } from "./channel-wake.js";
 import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
 /**
  * The one attachment transition.
  * Every supported agent goes through exactly this path: find the binary and the
@@ -313,6 +315,51 @@ export const createLocalAgentAccess = ({
   interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
   const summaries = async (query: AgentQueryV1): Promise<AgentSummaryProjectionV1> => {
     const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
+    const skillProjections = new Map<string, AgentSkillProjectionV1[]>();
+    for (const installation of listPackageInstallations(database)) {
+      if (installation.lifecycleState === "uninstalled") continue;
+      const receipts = new Map(listPackageProjectionReceipts(database, installation.installationId).map((receipt) => [`${receipt.attachmentId}:${receipt.contributionId}`, receipt]));
+      for (const intent of listPackageProjectionIntents(database, installation.installationId)) {
+        const receipt = receipts.get(`${intent.targetId}:${intent.contributionId}`);
+        for (const consumer of intent.consumerAttachmentGenerations) {
+          const attachment = live.get(consumer.attachmentId);
+          if (attachment?.lifecycleState !== "attached" || attachment.generation !== consumer.generation) continue;
+          const managedCopyState: AgentSkillProjectionV1["managedCopyState"] = intent.inspectionState === "conflict"
+            ? "edited"
+            : receipt === undefined || receipt.status === "staged"
+              ? "pending"
+              : receipt.status === "applied" && intent.desiredState === "present"
+                ? "present"
+                : receipt.status === "removed" && intent.desiredState === "absent"
+                  ? "withdrawn"
+                  : receipt.status === "recovery_required"
+                    ? "recovery_required"
+                    : "failed";
+          const projection: AgentSkillProjectionV1 = {
+            packageId: intent.packageId,
+            packageRevision: intent.packageRevision,
+            contributionId: intent.contributionId,
+            targetId: intent.targetId,
+            attachmentGeneration: consumer.generation,
+            targetEligibility: "certified",
+            managedCopyState,
+            desiredState: intent.desiredState,
+            ...(receipt === undefined || receipt.status === "staged" ? {} : { outcome: receipt.status }),
+            ...(intent.inspectionState === "conflict"
+              ? { reason: "projection_conflict" as const }
+              : managedCopyState === "recovery_required"
+                ? { reason: "recovery_required" as const }
+                : managedCopyState === "failed"
+                  ? { reason: "projection_write_failed" as const }
+                  : {}),
+            projectScope: { status: "unavailable", reason: "project_scope_not_projected", provenance: "herdr" },
+          };
+          const current = skillProjections.get(consumer.attachmentId) ?? [];
+          current.push(projection);
+          skillProjections.set(consumer.attachmentId, current);
+        }
+      }
+    }
     const agents: AgentSummaryV1[] = [];
     let degraded = false;
     let stale = false;
@@ -350,9 +397,11 @@ export const createLocalAgentAccess = ({
           if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin(), row?.generation)) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
         } catch { attached = false; needsRepair = true; }
       }
+      const adapterCapabilities = capabilities(adapter);
       let summary: AgentSummaryV1 = {
         agentId: adapter.agentId,
         displayName: adapter.displayName,
+        ...(row?.attachmentId === undefined ? {} : { attachmentId: row.attachmentId }),
         attachmentKind: "certified_agent",
         binaryVersion: installation?.binaryVersion,
         supported: installation?.supported,
@@ -362,6 +411,8 @@ export const createLocalAgentAccess = ({
         // "missing" state during daemon startup.
         installed: installation !== undefined || row?.lifecycleState === "attached" || acquired?.lifecycleState === "installed",
         attached,
+        modelCapable: adapterCapabilities.model,
+        toolsCapable: adapterCapabilities.tools,
         generation: row?.generation ?? 0,
         lastGeneration: lastAttachmentGeneration(database, adapter.agentId),
       };
@@ -375,7 +426,9 @@ export const createLocalAgentAccess = ({
           : { ...summary, acquisition: { kind: "vendor_managed_acquisition", officialUrl: availableAcquisition.officialUrl, journeyUrl: availableAcquisition.vendorJourneyUrl, journey: availableAcquisition.journey, detection: availableAcquisition.detection } };
       }
       if (detecting) summary = { ...summary, detecting: true };
-      if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" };
+      if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools" };
+      const projectedSkills = skillProjections.get(adapter.agentId);
+      if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
       agents.push(summary);
     }
     const external = findLiveAttachment(database, externalMcpAgentId);
@@ -390,12 +443,15 @@ export const createLocalAgentAccess = ({
     const externalSummary: AgentSummaryV1 = {
       agentId: externalMcpAgentId,
       displayName: externalMcpDisplayName,
+      ...(external?.attachmentId === undefined ? {} : { attachmentId: external.attachmentId }),
       attachmentKind: "external_mcp_client",
       binaryVersion: "MCP Streamable HTTP",
       supported: true,
       certified: true,
       installed: true,
       attached: externalAttached,
+      modelCapable: false,
+      toolsCapable: true,
       generation: external?.generation ?? 0,
       lastGeneration: lastAttachmentGeneration(database, externalMcpAgentId),
       modelAttached: false,
@@ -440,7 +496,7 @@ export const createLocalAgentAccess = ({
       return (row.modelCanary === "pending" || row.modelCanary === "skipped") && row.toolCanary === "pending" ? undefined : rejectedResult(planId, "apply_failed");
     }
     if (row.lifecycleState === "attached") {
-      return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: row.modelCanary === "skipped" ? "not_configured" : "pass", mcpToolCanary: row.toolCanary === "skipped" ? "not_configured" : "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : "model_and_tools" } };
+      return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: row.modelCanary === "skipped" ? "not_configured" : "pass", mcpToolCanary: row.toolCanary === "skipped" ? "not_configured" : "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : row.toolCanary === "skipped" ? "model_only" : "model_and_tools" } };
     }
     // A released row whose canaries both passed was a real attachment that has
     // since been detached or repaired. It was never rolled back, so the plan
@@ -813,9 +869,11 @@ export const createLocalAgentAccess = ({
         expectedSourceDigest: outcome.expectedSourceDigest,
         changeSummary,
       };
-      return command.kind === "attach" && (command.agentId === externalMcpAgentId || byId.get(command.agentId)?.capabilities?.model === false)
-        ? { ...readyPlan, attachmentMode: "mcp_only" as const }
-        : readyPlan;
+      return command.kind === "attach_model"
+        ? { ...readyPlan, attachmentMode: "model_only" as const }
+        : command.kind === "attach" && (command.agentId === externalMcpAgentId || byId.get(command.agentId)?.capabilities?.model === false)
+          ? { ...readyPlan, attachmentMode: "mcp_only" as const }
+          : readyPlan;
     }) as AgentAccess["prepare"],
 
     // SAFETY: implementation overloads are runtime-dispatched by the private
@@ -1133,7 +1191,7 @@ export const createLocalAgentAccess = ({
               settleStagedAttachment(database, row.attachmentId, model, tool, {
                 ...restore,
               }, at.toISOString());
-              return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: model === "skipped" ? "not_configured" : "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass", attachmentMode: model === "skipped" ? "mcp_only" : "model_and_tools" } };
+              return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: model === "skipped" ? "not_configured" : "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass", attachmentMode: model === "skipped" ? "mcp_only" : tool === "skipped" ? "model_only" : "model_and_tools" } };
             }
           }
 

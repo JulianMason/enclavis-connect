@@ -142,7 +142,26 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   const address = server.address();
   if (address === null || typeof address === "string") { await closeServer(server); throw new Error("Enclavis callback did not bind loopback"); }
   origin = `http://127.0.0.1:${address.port}`;
-  const snapshot = (): EnclavisAccountSnapshotV1 => ({ schema: "EnclavisAccountSnapshotV1", state, deployment, signInOrigin, ...(stored?.principal === undefined ? {} : { principal: stored.principal }), displayName, sessionGeneration: stored?.sessionGeneration ?? 0, accessTokenRefreshes, ...(reason === undefined ? {} : { reason }) });
+  const unstored = { status: "unavailable", reason: "not_stored", provenance: "canonical_account_grant" } as const;
+  const snapshot = (): EnclavisAccountSnapshotV1 => ({
+    schema: "EnclavisAccountSnapshotV1",
+    state,
+    deployment,
+    signInOrigin,
+    ...(stored?.principal === undefined ? {} : {
+      principal: stored.principal,
+      profile: {
+        displayName: displayName === undefined ? unstored : { status: "available", value: displayName, provenance: "canonical_account_response" },
+        email: unstored,
+        avatarUrl: unstored,
+        workspaceIds: unstored,
+      },
+    }),
+    displayName,
+    sessionGeneration: stored?.sessionGeneration ?? 0,
+    accessTokenRefreshes,
+    ...(reason === undefined ? {} : { reason }),
+  });
   const refresh = async (): Promise<string | undefined> => {
     if (stored === undefined) return undefined;
     let current = stored;

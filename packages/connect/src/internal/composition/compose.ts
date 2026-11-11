@@ -15,6 +15,7 @@ import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { connectDataRuntimeRoot, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
+import { inspectCredentialStore } from "../credentials/store-status.js";
 import { createOnePasswordCredentialProvider } from "../credentials/onepassword-provider.js";
 import { createOAuthOperations } from "../credentials/oauth-operations.js";
 import { createHttpOAuthExchange } from "../credentials/oauth-http-exchange.js";
@@ -62,6 +63,7 @@ import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import { liveAttachments } from "../persistence/attachment-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
+import { projectInvocationUsage, projectInvocationUsageRange } from "../projection/usage-projection.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -127,6 +129,7 @@ export const listEnabledExecutableIntegrationCandidates = (database: DatabaseSyn
 
 export const composeProductionHost = async (): Promise<ProductionHost> => {
   const runtimeIdentity = createRuntimeIdentity(controlSocketPath());
+  const daemonStartedAt = new Date().toISOString();
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
@@ -238,8 +241,18 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
-    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_invalid" }) });
-    const projection = createProductProjection(productControlQuery);
+    const usageContext = async () => ({ agents: await agentAccess.snapshot({}), connections: [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })] });
+    const usageSnapshot = async () => { const context = await usageContext(); return projectInvocationUsage(database.database, context.agents, context.connections); };
+    const usageRange = async (query: import("../../contracts/types.js").UsageRangeQueryV1) => { const context = await usageContext(); return projectInvocationUsageRange(database.database, context.agents, context.connections, new Date(query.from), new Date(query.to)); };
+    const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_invalid" }), usage: usageSnapshot });
+    const projection = createProductProjection(productControlQuery, {
+      startedAt: daemonStartedAt,
+      processId: process.pid,
+      version: process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? connectProductControlCompatibilityV1.releaseId,
+      runtimeIdentity: runtimeIdentity.status,
+      database: { path: database.path, schemaVersion: database.schemaVersion },
+      credentialStore: () => ({ available: inspectCredentialStore().available }),
+    });
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;
       const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.lifecycleState === "attached").flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, installationIdentity: database.installationIdentity, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
@@ -277,9 +290,9 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();
     await registrationsChanged().catch(() => undefined);
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged);
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange);
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange });
     control = startedControl;
 
     return {

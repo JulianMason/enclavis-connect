@@ -1,0 +1,121 @@
+/* ---------------- page chrome, not part of the product ---------------- */
+
+.shell { height: 100%; display: flex; flex-direction: column; }
+
+.bar {
+  flex: 0 0 auto;
+  display: flex; align-items: center; gap: 14px;
+  padding: 10px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.bar .brand { font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+.bar .grow { flex: 1; }
+.bar .note { font-size: 11.5px; color: var(--ink3); }
+
+.ghost {
+  font-size: 12px; color: var(--ink2);
+  padding: 6px 12px; border-radius: 8px; border: 1px solid var(--line);
+}
+.ghost:hover { color: var(--ink); }
+
+.seg { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.seg button { font-size: 12px; padding: 5px 11px; border-radius: 7px; color: var(--ink2); }
+.seg button[aria-pressed="true"] { background: var(--liquid); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+
+.stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; }
+
+/* The canvas is the whole window, and its size is set from the measured window
+   rather than from a constant. Under the minimum it stops shrinking and the
+   page scrolls, because five circles with their marks and their action labels
+   have a size below which they stop being readable. */
+.canvas { position: relative; }
+
+/* ---------------- shared atoms ---------------- */
+
+.num { font-variant-numeric: tabular-nums; }
+.icon { display: block; }
+.icon * { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* A liquid child never paints its own surface. The blob is the surface. */
+.on-liquid { background: transparent; }
+
+/* ---------------- the Enclavis mark ---------------- */
+
+.mark { position: relative; flex: none; color: var(--ink); }
+.mark-drops { position: absolute; inset: 0; }
+.mark-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.mark .pupil { fill: var(--accent); }
+.mark.live .pupil { animation: pulse 2.6s ease-in-out infinite; }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
+
+/* ---------------- how Connect says how it is doing ---------------- */
+
+/* One word, in the words a person would use. Nothing here names a daemon, a
+   port or a process: somebody who cannot start their agents is not helped by
+   a PID. That detail lives on the diagnostics page, where it is gone looking
+   for rather than handed out. */
+.well {
+  display: inline-flex; align-items: center; gap: 7px;
+  font-size: 11.5px; color: var(--ink3);
+}
+.well i {
+  width: 6px; height: 6px; border-radius: 50%; flex: none;
+  background: var(--accent);
+}
+.well.ready i { animation: pulse 2.6s ease-in-out infinite; }
+.well.starting i, .well.recovering i { background: var(--ink3); animation: pulse 1.2s ease-in-out infinite; }
+.well.stopped i { background: var(--ink3); }
+.well.needs-attention i { background: var(--warn); }
+.well.offline i { background: var(--ink3); animation: none; }
+
+/* The launch line. It stays away for the first second, because a message that
+   arrives and leaves before it can be read is noise. */
+.lifting {
+  position: absolute; left: 0; right: 0; bottom: 46px; margin: 0;
+  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  font-size: 12px; color: var(--ink3);
+  animation: liftIn 0.4s var(--ease) both;
+}
+.lifting.under { bottom: 22px; }
+.lifting-why { font-size: 11.5px; max-width: 420px; text-align: center; }
+.lifting-bar {
+  width: 190px; height: 3px; border-radius: 2px;
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  overflow: hidden;
+}
+.lifting-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); transition: width 0.5s var(--ease); }
+@keyframes liftIn { from { opacity: 0; } to { opacity: 1; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .well i, .lifting { animation: none; }
+}
+
+/* ---------------- what wants you, counted ---------------- */
+
+/* The corner of the product, not of the browser. It holds one number and no
+   words: the page it opens says what happened, and a badge that tries to say
+   it as well is a sentence squeezed into a circle. */
+.crown {
+  position: absolute; z-index: 6; top: 26px; right: 30px;
+  transition: opacity 0.32s var(--ease);
+}
+.bell {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 30px; padding: 0 11px 0 9px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--bg);
+  color: var(--ink2); cursor: pointer;
+  transition: color 0.16s var(--ease), border-color 0.16s var(--ease), background 0.16s var(--ease);
+}
+.bell:hover, .bell.on { color: var(--ink); border-color: var(--ink3); }
+.bell.on { background: var(--chip); }
+.bell .icon { width: 15px; height: 15px; }
+.bell-num { font-size: 11.5px; line-height: 1; }
+/* The worst thing in the list is what the dot beside the count is coloured by.
+   A blocked install and a waiting update are not the same morning. */
+.bell-num::before {
+  content: ""; display: inline-block; vertical-align: middle;
+  width: 5px; height: 5px; margin: -1px 6px 0 0; border-radius: 50%;
+  background: var(--ink3);
+}
+.bell.degraded .bell-num::before { background: var(--warn); }
+.bell.blocked .bell-num::before { background: var(--bad); }

@@ -1,0 +1,495 @@
+import { Fragment } from "react";
+
+import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
+import { agentAttached, onThisMac, ownedByConnect } from "../data/agent-state";
+import { PLACES } from "../data/places";
+import { canTurn, keyName, keyNote, keyWord, TURNS } from "../data/ways-in";
+import { leaveWord } from "../data/world";
+
+import { addKeyFlow, nameKeyFlow, usePlanFlow } from "../flows/add-model";
+import { agentDeed, detachFlow, uninstallFlow } from "../flows/agent-manage";
+import { attachHeldFlow, installAgentFlow } from "../flows/attach-agent";
+import { fieldFlow, leaveFlow } from "../flows/field";
+import { dropLinkFlow } from "../flows/link-group";
+import { enableNamedFlow } from "../flows/enable-skill";
+import { disableSkillFlow, skillDeed, uninstallSkillFlow } from "../flows/skill-manage";
+import type { Flow } from "../flows/types";
+import type { AccessControl, AgentMood, Key, Rule, SectionKey, SkillMood, Spot, Thing, Turn, World } from "../data/types";
+import { hurtOf, techOf } from "../data/faults";
+import { toneOf, titleOf, whyOf, wordOf } from "../data/links";
+import type { Scope } from "../data/links";
+import { linkDeed, pauseFlow } from "../flows/link-manage";
+import { dropClientFlow } from "../flows/provider-setup";
+import type { Reading } from "../data/ways";
+import { Acts } from "./Acts";
+import { ICONS } from "./icons";
+import { Face } from "./Cluster";
+import { Authority } from "./Authority";
+import { ModelList } from "./ModelList";
+import { ProductionEntityUsage } from "./ProductionEntityUsage";
+import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import { SkillCopies } from "./SkillCopies";
+import { Trail } from "./Trail";
+
+/** What the provider granted, under the line that counts it.
+ *
+ *  The reading and the writing are the same list here rather than two, because
+ *  splitting them made a page nobody could count: what people want to know is
+ *  which of these change something, and a word on the row answers that where a
+ *  second heading only moves it. */
+const Scopes = ({ scopes }: { scopes: Scope[] }) => (
+  <div className="keys" key="scopes">
+    <ul>
+      {scopes.map((s) => (
+        <li key={s.scope} className={`k${s.writes ? " out" : ""}`}>
+          <span className="k-said">{s.said}</span>
+          {/* The provider's own string, beside the sentence rather than
+              instead of it. It is the only way to check a description against
+              the consent screen it claims to describe. */}
+          <span className="k-tail num">{s.scope}</span>
+          <span className="k-word">{s.writes ? "Changes things" : "Reads only"}</span>
+        </li>
+      ))}
+    </ul>
+    <p className="k-note">
+      Connect cannot make this list smaller on its own. Only the provider can, when you sign in again.
+    </p>
+  </div>
+);
+
+/** Every way into a place, one of them working, and the ways to change that.
+ *
+ *  A row used to be a button with two more buttons inside it, which is a thing
+ *  no keyboard can take apart. The name is a button of its own now and the
+ *  deeds stand beside it. Pressing the name makes that key the default, which
+ *  is the only choice worth making here: where work belongs is a decision, and
+ *  where work happens to be right now is the rule's business. */
+const Keys = ({ thing, onHome, onRotate, onAdd, onDrop, onPlan }: {
+  thing: Thing;
+  onHome: (tail: string) => void;
+  onRotate: () => void;
+  onAdd: () => void;
+  onDrop: (tail: string) => void;
+  onPlan: (flow: Flow) => void;
+}) => {
+  const keys: Key[] = thing.keys || [];
+  /* A place that sells a subscription as well as keys keeps the way onto it
+     here, beside the keys it would replace. */
+  const place = PLACES.find((x) => x.name === thing.name);
+  return (
+    <div className="keys" key="keys">
+      <ul>
+        {keys.map((k) => {
+          const now = k.state === "In use";
+          const out = !!k.limit;
+          /* A key the provider has stopped accepting cannot be handed the
+             work either, so it stands back beside the limited ones. */
+          const bad = k.state === "Needs attention";
+          return (
+            <li key={k.tail} className={`k${now ? " on" : ""}${out || bad ? " out" : ""}`}>
+              <button
+                type="button" className="k-face" disabled={!!k.home}
+                title={k.home ? "Already the default" : `Make ${keyName(k)} the default`}
+                onClick={() => onHome(k.tail)}
+              >
+                <span className="k-said">{keyName(k)}</span>
+                {/* The last four, beside the name rather than instead of it.
+                    It is what proves which key the name belongs to, and it is
+                    the only part of a key anybody may see. */}
+                {k.said ? <span className="k-tail num">{k.tail}</span> : null}
+                <span className="k-word">{keyWord(k)}</span>
+              </button>
+              {/* Home is a badge, not a state: it says where work belongs, and
+                  the word beside it says where work is. Those disagree every
+                  time a limit moves the work, which is the whole reason both
+                  are written down. */}
+              {k.home ? <span className="k-home">default</span> : null}
+              <button
+                className="dot k-edit" title={`Name ${k.tail}`}
+                onClick={() => onPlan(nameKeyFlow(thing.name, k))}
+              >{ICONS["gear"]}</button>
+              {/* Forgetting one. Connect keeps no copy of a key, so this is
+                  the whole of removing it. The last one has no button: a place
+                  with no way in is not a place you hold, and Disconnect is
+                  where that is said. */}
+              {keys.length > 1 ? (
+                <button className="dot k-drop" title={`Forget ${keyName(k)}`} onClick={() => onDrop(k.tail)}>
+                  {ICONS["bin"]}
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+      <div className="k-acts">
+        <button className="pill" disabled={!canTurn(keys)} onClick={onRotate}>Move the work now</button>
+        <button className="pill" onClick={onAdd}>Add a key</button>
+        {place && place.plan
+          ? <button className="pill" onClick={() => onPlan(usePlanFlow(thing, place))}>Use a plan instead</button>
+          : null}
+      </div>
+      {keyNote(keys, thing.turn) ? <p className="k-note">{keyNote(keys, thing.turn)}</p> : null}
+    </div>
+  );
+};
+
+/** What Connect does when the key doing the work stops working. This was a
+ *  rule nobody had chosen: work moved on its own and the only evidence was a
+ *  line of history afterwards. Three answers, each saying what it does rather
+ *  than naming itself, because a row labelled "Automatic failover" is a word
+ *  and not an answer. */
+const Rotation = ({ thing, onTurn }: { thing: Thing; onTurn: (turn: Turn) => void }) => {
+  const now = thing.turn ?? "limit";
+  return (
+    <div className="keys" key="turn">
+      <ul className="k-turn" role="radiogroup" aria-label="What happens when a key stops working">
+        {TURNS.map((t) => (
+          <li
+            key={t.turn} className={`k${t.turn === now ? " on" : ""}`}
+            role="radio" aria-checked={t.turn === now} tabIndex={t.turn === now ? 0 : -1}
+            onClick={() => onTurn(t.turn)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onTurn(t.turn); }
+            }}
+          >
+            <span className="k-said">{t.word}</span>
+            <span className="k-note">{t.said}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+};
+
+/* One thing, opened: what it is, every field it carries, its history over a
+   window you pick, and the way to be rid of it. Three of the fields are doors
+   rather than lines, and they open where they are counted. */
+export function ThingPanel({
+  world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
+  onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
+  onConnectionIntent,
+  onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onSelectModel, usageSnapshot,
+}: {
+  world: World;
+  section: { key: SectionKey; label: string };
+  thing: Thing;
+  trail?: { spot: Spot; ways: Reading[]; list: import("../data/types").Call[] };
+  shadow: string;
+  deep: string | null;
+  setDeep: (key: string | null) => void;
+  /* Which way this agent is going to go wrong, when the demo is showing one. */
+  mood?: AgentMood | undefined;
+  /* The same for a skill. Kept apart, because an agent that will not install
+     and a skill whose copy will not write are two different demos. */
+  skillMood?: SkillMood | undefined;
+  /* Running in a browser, where Connect cannot see this Mac. */
+  limited?: boolean;
+  onList: () => void;
+  /* Opening one of this place's models on its own page. */
+  onModel: (name: string) => void;
+  onOffer: (name: string, offer: string[] | "all" | null) => void;
+  onDropKey: (name: string, tail: string) => void;
+  /** Where work belongs. Not where it is: a limit moves the work and leaves
+   *  home where it was. */
+  onHomeKey: (name: string, tail: string) => void;
+  onTurn: (name: string, turn: Turn) => void;
+  onRotate: (name: string) => void;
+  onRule: (name: string, area: string, act: string | null, rule: Rule) => void;
+  onUsage: (spot: Spot) => void;
+  start: (flow: Flow | Promise<Flow>) => void;
+  onConnectionIntent?: (intent: "reauthorize" | "disconnect", thing: Thing) => void;
+  onAgentAction?: (thing: Thing, command?: "attach" | "detach" | "update") => void;
+  onAccessIntent?: (access: AccessControl) => void;
+  onWorkbench?: (thing: Thing) => void;
+  onPackageAction?: (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => void;
+  onSelectModel?: (thing: Thing) => void;
+  usageSnapshot?: UsageSnapshotV1;
+}) {
+  const deepKey = (label: string) => `${thing.name} · ${label}`;
+  /* An agent's page ends in a state and a button, and the two are worked out
+     together so they cannot disagree: Not installed offers the install,
+     Detached offers the attach, Needs attention offers the repair. An attached
+     agent whose pane is not certified for this Mac has no button at all, which
+     is why this can come back empty. */
+  const deed: { word: string; run: () => Flow | Promise<Flow> } | null = section.key === "agents" && !onAgentAction
+    ? (() => {
+      const d = agentDeed(thing, mood, (t) => installAgentFlow(world, t, mood),
+        (t) => attachHeldFlow(world, t, mood), limited);
+      return d ? { word: d.word, run: () => d.flow } : null;
+    })()
+    /* A skill works the same way and for the same reason: Off offers the
+       enable, an update offers the update, a copy that will not write offers
+       to settle it, and a door with no key offers to open the door. An
+       ordinary enabled skill offers nothing, because the page below is already
+       everything it can do. */
+    : section.key === "skills"
+      ? (() => {
+        const d = skillDeed(world, thing, skillMood, (t) => enableNamedFlow(world, t.name, skillMood));
+        return d ? { word: d.word, run: d.flow } : null;
+      })()
+      /* And a connection: Setup required offers the setup, Needs attention
+         offers the sign in, paused offers the un pausing. A Ready connection
+         offers nothing, because the page below is already everything. */
+      : section.key === "connections" && !onConnectionIntent
+        ? (() => {
+          const d = linkDeed(thing);
+          return d ? { word: d.word, run: () => d.flow(world) } : null;
+        })()
+        : null;
+  return (
+    <div className="panel" key={`d:${thing.name}`}>
+      <div className="body-top">
+        {/* The label, where there is one, and never the stored name: two Gmail
+            connections are told apart by the account they hold, so the name
+            carries it and the heading does not have to. */}
+        <h3 className="thing"><Face item={thing} />{titleOf(thing)}<Authority of={thing.authority !== titleOf(thing) ? thing.authority : undefined} /></h3>
+        <button className="add quiet" onClick={onList}>All {section.label.toLowerCase()}</button>
+      </div>
+      <p className="thing-line under">
+        {/* Paused is not a sixth state. It is a switch across all five, so it
+            is read off the link rather than written into the state, which is
+            how a paused connection can still say what it would be. */}
+        <span className={`state${section.key === "connections" ? toneOf(thing) : `${thing.idle ? " idle" : ""}${thing.warn ? " warn" : ""}`}`}>
+          {section.key === "connections" ? wordOf(thing) : thing.state}
+        </span>
+        <span className="thing-meta">{thing.meta}</span>
+      </p>
+      {/* What the state means, in a sentence, on the one page where somebody
+          has stopped to ask. The word alone told people what to call it and
+          not what it meant. */}
+      {section.key === "connections" && whyOf(thing) ? (
+        <p className="thing-why">{whyOf(thing)}</p>
+      ) : null}
+      {deed ? (
+      <div className="thing-do">
+          <button className="say-do" onClick={() => {
+            if (thing.packageControl && onPackageAction && section.key === "skills") {
+              const command = thing.state === "Update available" ? "update" : thing.state === "Needs attention" ? "recover" : thing.state === "Off" ? "enable" : "disable";
+              onPackageAction(thing, command);
+            } else start(deed.run());
+          }}>
+            {ICONS["agents"]}<span>{deed.word}</span>
+          </button>
+        </div>
+      ) : null}
+      {section.key === "connections" && thing.control && onConnectionIntent ? (
+        <div className="thing-do">
+          <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
+            {ICONS["agents"]}<span>Reauthorize</span>
+          </button>
+          <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Disconnect</button>
+        </div>
+      ) : null}
+      {section.key === "agents" && thing.agentControl && onAgentAction ? (
+        <div className="thing-do">
+          {thing.agentControl.updateAvailable ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
+          {thing.agentControl.attached && thing.agentControl.toolsCapable && !thing.agentControl.toolsAttached && world.connections.marks.length > 0 ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Add tools</span></button> : null}
+          {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Attach</span></button>}
+          {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open Workbench</button> : null}
+        </div>
+      ) : null}
+      {section.key === "models" && thing.modelControl && onSelectModel ? (
+        <div className="thing-do">
+          <button className="say-do" type="button" disabled={thing.modelControl.selected} onClick={() => onSelectModel(thing)}>
+            {ICONS["models"]}<span>{thing.modelControl.selected ? "Starting model" : "Use for agents"}</span>
+          </button>
+        </div>
+      ) : null}
+      <div className="scroll">
+        <dl className="fields">
+          {(thing.fields || []).map(([label, value, action]) => {
+            /* Three fields are doors rather than lines: they hold a list, and
+               the list opens where it is counted. */
+            const opens = label === "Keys" || label === "Permissions" || label === "Actions"
+              || label === "Models" || label === "Rotation" || label === "Written to";
+            const shown = opens && deep === deepKey(label);
+            const act = () => (opens
+              ? setDeep(shown ? null : deepKey(label))
+              : onAccessIntent && thing.accessControl && (label === "Agent access" || label === "Tool access")
+                ? onAccessIntent(thing.accessControl)
+                : start(fieldFlow(world, section.key, thing, label, action ?? null, mood)));
+            return (
+              <Fragment key={label}>
+                <div>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                  {action
+                    ? (opens || action === "Manage"
+                      ? (
+                        <button
+                          className={`field-act trim${shown ? " on" : ""}`}
+                          aria-expanded={opens ? shown : undefined}
+                          aria-label={opens ? (shown ? `Close ${label}` : label) : `${label} settings`}
+                          title={opens ? (shown ? `Close ${label}` : label) : `${label} settings`}
+                          onClick={act}
+                        >
+                          {ICONS["gear"]}
+                        </button>
+                      )
+                      : <button className="field-act" onClick={act}>{action}</button>)
+                    : <span></span>}
+                </div>
+
+                {/* What came off this place, under the line that counts it.
+                    The models used to open the whole flat list of every model
+                    from every provider, which answered a question nobody
+                    standing here had asked. */}
+                {shown && label === "Models"
+                  ? <div className="keys" key="kit"><ModelList world={world} from={thing.name} onModel={onModel} onOffer={onOffer} onSelectModel={onSelectModel} /></div>
+                  : null}
+
+                {shown && label === "Actions"
+                  ? <Acts thing={thing} onRule={(area, name, rule) => onRule(thing.name, area, name, rule)} />
+                  : null}
+
+                {shown && label === "Permissions"
+                  ? <Scopes scopes={thing.link?.scopes ?? []} />
+                  : null}
+
+                {shown && label === "Written to"
+                  ? <SkillCopies thing={thing} start={start} />
+                  : null}
+
+                {shown && label === "Rotation"
+                  ? <Rotation thing={thing} onTurn={(t) => onTurn(thing.name, t)} />
+                  : null}
+
+                {shown && label === "Keys"
+                  ? (
+                    <Keys
+                      thing={thing}
+                      onHome={(t) => onHomeKey(thing.name, t)}
+                      onRotate={() => onRotate(thing.name)}
+                      onAdd={() => start(addKeyFlow(thing.name))}
+                      onDrop={(t) => onDropKey(thing.name, t)}
+                      onPlan={start}
+                    />
+                  )
+                  : null}
+              </Fragment>
+            );
+          })}
+        </dl>
+        {/* The failure in the service's own words, folded away. It is the only
+            thing on this page a support desk can act on, and it is the one
+            thing nobody reading it casually should have to. */}
+        {hurtOf(thing) ? (
+          <>
+            <p className="thing-hurt">{hurtOf(thing)}</p>
+            {techOf(thing) ? (
+              <>
+                <button
+                  className="a-more"
+                  aria-expanded={deep === deepKey("tech")}
+                  onClick={() => setDeep(deep === deepKey("tech") ? null : deepKey("tech"))}
+                >
+                  {deep === deepKey("tech") ? "Hide what the service said" : "What the service said"}
+                </button>
+                {deep === deepKey("tech")
+                  ? <p className="thing-tech num">{techOf(thing)}</p>
+                  : null}
+              </>
+            ) : null}
+          </>
+        ) : null}
+        {/* A skill and a package make no calls of their own, so a history
+            panel here would offer a window switch onto nothing. One line is
+            the honest version. */}
+        {section.key === "skills" || section.key === "packages" ? (
+          <p className="a-none flat">
+            {section.key === "skills"
+              ? "A skill makes no calls of its own. Its work shows under the agent that used it."
+              : "A package makes no calls of its own. Its work shows under the skills and connections it brought."}
+          </p>
+        ) : usageSnapshot ? (
+          <ProductionEntityUsage thing={thing} usage={usageSnapshot} />
+        ) : trail ? (
+          <Trail
+            key={`t:${thing.name}`} memo={`t:${section.key}:${thing.name}`}
+            list={trail.list} ways={trail.ways} shadow={shadow}
+            onOpen={() => onUsage(trail.spot)} onSpot={onUsage}
+          />
+        ) : null}
+        {/* Nothing to remove where nothing arrived. An agent that is not on
+            this Mac has no detaching to do, and a Detach button under it would
+            be an offer to undo nothing. */}
+        {section.key === "agents" && !onThisMac(thing) ? null : (
+          <div className="ways-out">
+            {/* Pausing is not disconnecting, and the page used to offer only
+                the second. Somebody who wants an agent to stop using a
+                connection for a week should not have to hand the credentials
+                back and build it again. */}
+            {section.key === "connections" && !onConnectionIntent ? (
+              <button className="quiet" onClick={() => start(pauseFlow(world, thing))}>
+                {thing.link?.off ? `Turn ${titleOf(thing)} back on` : `Pause ${titleOf(thing)}`}
+              </button>
+            ) : null}
+            {/* Taking back the app you registered with the provider. It
+                stands here rather than on a page of its own, and the screen
+                behind it names the connections that depend on it, because a
+                registration is only ever worth as much as what stands on
+                it. */}
+            {thing.link?.own?.held ? (
+              <button className="quiet" onClick={() => start(dropClientFlow(world, thing))}>
+                Remove the {thing.link.own.need.service} app
+              </button>
+            ) : null}
+            {/* Detaching an agent is not removing it. It stops Connect
+                driving it and leaves the program where it stands, so it goes
+                through its own flow rather than the one that drops a row. */}
+            {/* Already detached, there is nothing to detach. */}
+            {/* A skill that is already off has nothing to turn off, so the
+                only word left under it is the one that takes it away. */}
+            {/* A package that is off has nothing to turn off either, and its
+                removal is a different sentence from a skill's, so it is not
+                served by the generic word. */}
+            {section.key === "packages" ? (
+              <button className="quiet" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, thing.on === false ? "enable" : "disable") : start(packEnableFlow(world, thing))}>
+                {thing.on === false ? `Enable ${thing.name}` : `Disable ${thing.name}`}
+              </button>
+            ) : null}
+            {section.key === "packages" ? (
+              <button className="danger" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, "uninstall") : start(packRemoveFlow(world, thing))}>
+                Remove {thing.name}
+              </button>
+            ) : null}
+            {section.key !== "packages"
+              && (section.key !== "agents" || agentAttached(thing))
+              && (section.key !== "skills" || thing.on) ? (
+              <button
+                className="danger"
+                onClick={() => start(section.key === "agents"
+                  ? detachFlow(thing)
+                  : section.key === "skills"
+                    ? disableSkillFlow(thing)
+                    : section.key === "connections"
+                      ? dropLinkFlow(world, thing)
+                      : leaveFlow(world, section.key, thing))}
+              >
+                {leaveWord(world, section.key, thing)}
+              </button>
+            ) : null}
+            {/* Off and gone are two different answers, and one button used to
+                serve both. Turning a skill off withdraws the copies and leaves
+                the row; removing it takes the saved revision away as well. */}
+            {section.key === "skills" ? (
+              <button className="danger" onClick={() => start(uninstallSkillFlow(thing))}>
+                Remove {thing.name}
+              </button>
+            ) : null}
+            {/* Taking it off the Mac is a second thing, said in its own word.
+                It used to be a question two steps inside Detach, so this page
+                carried no word "uninstall" anywhere on it. Connect only offers
+                it for what it installed itself: an agent that was here before
+                Connect met it belongs to whoever put it there. */}
+            {section.key === "agents" && ownedByConnect(thing) ? (
+              <button className="danger" onClick={() => start(uninstallFlow(thing))}>
+                Uninstall {thing.name}
+              </button>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
