@@ -3,6 +3,7 @@ const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test fe
 
 mod authorization;
 mod control_client;
+mod room_folder;
 
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
@@ -718,7 +719,7 @@ pub fn run() {
             window.set_focus().map_err(std::io::Error::other)?;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, connect_skill_import, connect_usage_export, authorization::connect_open_authorization, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
