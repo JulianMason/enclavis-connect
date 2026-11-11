@@ -254,7 +254,7 @@ export const reinstateSupersededAttachment = (db: DatabaseSync, staged: Attachme
   const predecessorAttachmentId = (db.prepare("SELECT predecessor_attachment_id FROM attachments WHERE attachment_id = ? AND lifecycle_state = 'detached'").get(staged.attachmentId) as { readonly predecessor_attachment_id?: string | null } | undefined)?.predecessor_attachment_id ?? undefined;
   if (predecessorAttachmentId === undefined) return false;
   const changes = db.prepare(
-    "UPDATE attachments SET lifecycle_state = 'attached', updated_at = ? WHERE attachment_id = ? AND agent_id = ? AND lifecycle_state = 'detached' AND model_canary = 'pass' AND tool_canary IN ('pass', 'skipped')",
+    "UPDATE attachments SET lifecycle_state = 'attached', updated_at = ? WHERE attachment_id = ? AND agent_id = ? AND lifecycle_state = 'detached' AND model_canary IN ('pass', 'skipped') AND tool_canary IN ('pass', 'skipped') AND 'pass' IN (model_canary, tool_canary)",
   ).run(at, predecessorAttachmentId, staged.agentId).changes;
   return Number(changes) === 1;
 };

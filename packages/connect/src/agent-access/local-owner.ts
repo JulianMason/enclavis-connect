@@ -536,7 +536,10 @@ export const createLocalAgentAccess = ({
             try { await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), secret); }
             catch {
               console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
-              return rejectedResult(planId, "apply_failed");
+              // No pass was issued, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
+              releaseAttachment(database, row.attachmentId, { model: "skipped", tool: "fail" }, at.toISOString());
+              if (live !== undefined && !reinstateSupersededAttachment(database, row, at.toISOString())) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
+              const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed;
             }
             if (live !== undefined) {
               externalHandshakeStages.delete(live.attachmentId);
