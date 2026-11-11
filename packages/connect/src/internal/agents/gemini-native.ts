@@ -89,8 +89,10 @@ export const chatCompletionToSse = (completion: WireObject): string | undefined 
   if (!isWireText(completion.id) || !isWireText(completion.model) || !isWireArray(completion.choices) || !isWireObject(completion.choices[0])) return undefined;
   const choice = completion.choices[0];
   const message = isWireObject(choice.message) ? choice.message : undefined;
-  if (!isWireText(message?.content) || !isWireText(choice.finish_reason)) return undefined;
-  const first: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta: { role: "assistant", content: message.content }, finish_reason: null }] };
+  const toolCalls = isWireArray(message?.tool_calls) ? message.tool_calls.map((call, index) => isWireObject(call) ? { index, ...call } : call) : undefined;
+  if (message === undefined || (!isWireText(message.content) && toolCalls === undefined) || !isWireText(choice.finish_reason)) return undefined;
+  const delta: WireObject = { role: "assistant", content: isWireText(message.content) ? message.content : null, ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }) };
+  const first: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta, finish_reason: null }] };
   const final: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason }] };
   return `data: ${JSON.stringify(first)}\n\ndata: ${JSON.stringify(final)}\n\ndata: [DONE]\n\n`;
 };

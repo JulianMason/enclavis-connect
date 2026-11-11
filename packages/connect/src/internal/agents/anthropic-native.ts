@@ -1,0 +1,113 @@
+import { randomBytes } from "node:crypto";
+import type { ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
+
+/** A connection that only speaks the Messages API takes Chat Completions and Responses through this adapter. */
+export const speaksMessagesOnly = (connection: Pick<ModelConnectionRow, "wireProfile" | "subscriptionProfile">): boolean =>
+  connection.wireProfile === "anthropic_api" || connection.subscriptionProfile === "claude_subscription";
+export const translatedToMessages = (path: string): boolean => path === "/v1/chat/completions" || path === "/v1/responses";
+
+const defaultMaxTokens = 8192;
+
+const contentText = (value: WireValue | undefined): string | undefined => {
+  if (value === null || value === undefined) return "";
+  if (isWireText(value)) return value;
+  if (!isWireArray(value)) return undefined;
+  const text: string[] = [];
+  for (const part of value) {
+    if (!isWireObject(part) || (part.type !== "text" && part.type !== "input_text" && part.type !== "output_text") || !isWireText(part.text)) return undefined;
+    text.push(part.text);
+  }
+  return text.join("");
+};
+
+const toolInput = (value: WireValue | undefined): WireObject | undefined => {
+  if (!isWireText(value)) return undefined;
+  try { const parsed = parseWireObject(JSON.parse(value.length === 0 ? "{}" : value)); return parsed; } catch { return undefined; }
+};
+
+const toolChoice = (value: WireValue | undefined): WireObject | null | undefined => {
+  if (value === undefined || value === "auto") return null;
+  if (value === "required") return { type: "any" };
+  if (value === "none") return { type: "none" };
+  if (isWireObject(value) && value.type === "function" && isWireObject(value.function) && isWireText(value.function.name)) return { type: "tool", name: value.function.name };
+  return undefined;
+};
+
+/** Converts an OpenAI Chat Completions request into an Anthropic Messages request. */
+export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
+  if (!isWireArray(asked.messages) || !isWireText(asked.model)) return undefined;
+  const system: string[] = [];
+  const messages: WireObject[] = [];
+  const append = (role: "user" | "assistant", block: WireObject): void => {
+    const last = messages.at(-1);
+    if (last?.role === role && isWireArray(last.content)) last.content = [...last.content, block];
+    else messages.push({ role, content: [block] });
+  };
+  for (const entry of asked.messages) {
+    if (!isWireObject(entry) || !isWireText(entry.role)) return undefined;
+    const text = contentText(entry.content);
+    if (text === undefined) return undefined;
+    if (entry.role === "system" || entry.role === "developer") { system.push(text); continue; }
+    if (entry.role === "tool") {
+      if (!isWireText(entry.tool_call_id)) return undefined;
+      append("user", { type: "tool_result", tool_use_id: entry.tool_call_id, content: text });
+      continue;
+    }
+    if (entry.role !== "user" && entry.role !== "assistant") return undefined;
+    if (text.length > 0) append(entry.role, { type: "text", text });
+    if (entry.role === "assistant" && entry.tool_calls !== undefined) {
+      if (!isWireArray(entry.tool_calls)) return undefined;
+      for (const call of entry.tool_calls) {
+        const input = isWireObject(call) && isWireObject(call.function) ? toolInput(call.function.arguments) : undefined;
+        if (!isWireObject(call) || !isWireText(call.id) || !isWireObject(call.function) || !isWireText(call.function.name) || input === undefined) return undefined;
+        append("assistant", { type: "tool_use", id: call.id, name: call.function.name, input });
+      }
+    }
+  }
+  if (messages.length === 0) return undefined;
+  const request: WireObject = { model: asked.model, messages, max_tokens: isWireNumber(asked.max_completion_tokens) ? asked.max_completion_tokens : isWireNumber(asked.max_tokens) ? asked.max_tokens : defaultMaxTokens };
+  if (system.length > 0) request.system = system.join("\n");
+  if (isWireNumber(asked.temperature)) request.temperature = asked.temperature;
+  if (isWireNumber(asked.top_p)) request.top_p = asked.top_p;
+  if (isWireText(asked.stop)) request.stop_sequences = [asked.stop];
+  else if (isWireArray(asked.stop) && asked.stop.every(isWireText)) request.stop_sequences = asked.stop;
+  if (asked.tools !== undefined) {
+    if (!isWireArray(asked.tools)) return undefined;
+    const tools: WireObject[] = [];
+    for (const tool of asked.tools) {
+      if (!isWireObject(tool) || tool.type !== "function" || !isWireObject(tool.function) || !isWireText(tool.function.name)) return undefined;
+      tools.push({ name: tool.function.name, ...(isWireText(tool.function.description) ? { description: tool.function.description } : {}), input_schema: isWireObject(tool.function.parameters) ? tool.function.parameters : { type: "object", properties: {} } });
+    }
+    if (tools.length > 0) request.tools = tools;
+  }
+  const choice = toolChoice(asked.tool_choice);
+  if (choice === undefined) return undefined;
+  if (choice !== null && request.tools !== undefined) request.tool_choice = choice;
+  return request;
+};
+
+const finishReason = (stop: WireValue | undefined): string =>
+  stop === "max_tokens" ? "length" : stop === "tool_use" ? "tool_calls" : stop === "refusal" ? "content_filter" : "stop";
+
+/** Converts a complete Anthropic Messages answer into a Chat Completion. */
+export const anthropicToChatCompletion = (body: string, model: string): WireObject | undefined => {
+  try {
+    const answer = parseWireObject(JSON.parse(body));
+    if (answer === undefined || answer.type !== "message" || !isWireArray(answer.content)) return undefined;
+    const text: string[] = [];
+    const toolCalls: WireObject[] = [];
+    for (const block of answer.content) {
+      if (!isWireObject(block)) return undefined;
+      if (block.type === "text" && isWireText(block.text)) text.push(block.text);
+      else if (block.type === "tool_use" && isWireText(block.id) && isWireText(block.name) && isWireObject(block.input)) toolCalls.push({ id: block.id, type: "function", function: { name: block.name, arguments: JSON.stringify(block.input) } });
+      else if (block.type !== "thinking" && block.type !== "redacted_thinking") return undefined;
+    }
+    const message: WireObject = { role: "assistant", content: text.length === 0 && toolCalls.length > 0 ? null : text.join("") };
+    if (toolCalls.length > 0) message.tool_calls = toolCalls;
+    const completion: WireObject = { id: `chatcmpl-${isWireText(answer.id) ? answer.id : randomBytes(12).toString("hex")}`, object: "chat.completion", created: Math.floor(Date.now() / 1_000), model, choices: [{ index: 0, message, finish_reason: finishReason(answer.stop_reason) }] };
+    const usage = isWireObject(answer.usage) ? answer.usage : undefined;
+    if (usage !== undefined && isWireNumber(usage.input_tokens) && isWireNumber(usage.output_tokens)) completion.usage = { prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens, total_tokens: usage.input_tokens + usage.output_tokens };
+    return completion;
+  } catch { return undefined; }
+};

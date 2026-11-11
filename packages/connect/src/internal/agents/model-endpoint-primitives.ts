@@ -8,6 +8,7 @@ import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { listCurrentModelRoutes, readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
@@ -419,7 +420,7 @@ const anthropicDialect = (path: string): boolean => path === "/v1/messages" || p
 const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
   connection.wireProfile === "gemini_api"
     ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
-    : (connection.wireProfile !== "anthropic_api" && connection.subscriptionProfile !== "claude_subscription") || anthropicDialect(path);
+    : !speaksMessagesOnly(connection) || anthropicDialect(path) || translatedToMessages(path);
 type SubscriptionKind = "codex" | "claude";
 const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 
