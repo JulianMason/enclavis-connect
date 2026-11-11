@@ -1,6 +1,7 @@
 import type { PackageRecoveryChoiceV1, PackageSnapshotV1 } from "./package-types.js";
 
 export * from "./package-types.js";
+export type * from "./tool-call-types.js";
 export type AuthorityIdV1 = "local" | "enclavis";
 export type ResourceKindV1 = "model" | "tool";
 export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "Packages" | "HostComposition";
@@ -38,10 +39,13 @@ export interface ModelRouteTargetV1 {
   readonly priority?: number;
 }
 export interface ModelRouteAffinityV1 { readonly enabled: boolean; readonly ttlSeconds: number }
+/** Upstream statuses that move a call to the route's next target before any output, and how long the failing target rests. */
+export interface ModelRouteFailoverV1 { readonly statuses: readonly number[]; readonly cooldownSeconds?: number }
 export interface ModelRoutePolicyV1 {
   readonly schema: "ModelRoutePolicyV1";
   readonly strategy: ModelRouteSchedulingStrategyV1;
   readonly affinity?: ModelRouteAffinityV1;
+  readonly failover?: ModelRouteFailoverV1;
   readonly maxPhysicalAttempts: number;
   readonly substitution: "exact_model" | "explicit";
 }
@@ -835,7 +839,7 @@ export interface UsageBreakdownV1 { readonly key: string; readonly label: string
 export interface UsageWindowV1 { readonly from: string; readonly to: string; readonly calls: readonly UsageCallV1[]; readonly totals: UsageBreakdownV1; readonly byAgent: readonly UsageBreakdownV1[]; readonly byModel: readonly UsageBreakdownV1[]; readonly byConnection: readonly UsageBreakdownV1[] }
 export interface UsageRangeQueryV1 { readonly from: string; readonly to: string }
 export interface UsageRangeV1 { readonly schema: "UsageRangeV1"; readonly window: UsageWindowV1 }
-export interface UsageSnapshotV1 { readonly schema: "UsageSnapshotV1"; readonly status: "ready" | "empty" | "degraded"; readonly availableFrom?: string; readonly windows: { readonly today: UsageWindowV1; readonly days7: UsageWindowV1; readonly days30: UsageWindowV1 }; readonly providerLimits: readonly { readonly provider: string; readonly remaining: UsageAmountV1; readonly resetAt: UsageAmountV1 }[]; readonly degradation?: "malformed_invocation_ledger" }
+export interface UsageSnapshotV1 { readonly schema: "UsageSnapshotV1"; readonly status: "ready" | "empty" | "degraded"; readonly availableFrom?: string; readonly windows: { readonly today: UsageWindowV1; readonly days7: UsageWindowV1; readonly days30: UsageWindowV1 }; readonly providerLimits: readonly { readonly provider: string; readonly remaining: UsageAmountV1; readonly resetAt: UsageAmountV1 }[]; readonly toolCalls: readonly import("./tool-call-types.js").ToolCallLogEntryV1[]; readonly degradation?: "malformed_invocation_ledger" }
 export interface ProductProjectionV1 { readonly schema: "ProductProjectionV1"; readonly daemon: ProductDaemonV1; readonly connections: ConnectionSnapshotV1; readonly enclavisConnections: ConnectionSnapshotV1; readonly enclavisAccount: EnclavisAccountSnapshotV1; readonly catalogue: CatalogueSnapshotV1; readonly agentAccess: AgentSnapshotV1; readonly packages: PackageSnapshotV1; readonly workbench: WorkbenchSnapshotV1; readonly toolkits: ToolkitSnapshotV1; readonly channels: ChannelDeliverySnapshotV1; readonly usage: UsageSnapshotV1 }
 export interface PendingInvocationApprovalV1 { readonly schema: "PendingInvocationApprovalV1"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly decisionDigest: string; readonly prompt: string }
 export interface InvocationInspectionV1 { readonly schema: "InvocationInspectionV1"; readonly status: "ready"; readonly continuations: readonly PendingInvocationApprovalV1[] }

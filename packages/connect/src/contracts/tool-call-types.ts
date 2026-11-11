@@ -1,0 +1,23 @@
+/** What happened to one tool call, in the words the owner reads. */
+export type ToolCallOutcomeV1 = "succeeded" | "failed" | "waiting_for_approval" | "running" | "effect_unknown";
+
+/**
+ * One tool call read from the invocation ledger. It carries no arguments and
+ * no result: those stay in the ledger behind the invocation id.
+ */
+export interface ToolCallLogEntryV1 {
+  readonly invocationId: string;
+  readonly occurredAt: string;
+  readonly settledAt?: string;
+  readonly agent: { readonly attachmentId: string; readonly label: string };
+  readonly tool: { readonly kind: "tool" | "code"; readonly operationKey: string };
+  readonly account?: { readonly connectionId: string; readonly label: string };
+  readonly outcome: ToolCallOutcomeV1;
+  readonly failure?: { readonly reason: string; readonly message: string };
+  readonly durationMs?: number;
+  readonly approval?: { readonly kind: "approval" | "authorization"; readonly status: "pending" | "approved" | "denied" | "not_answered" };
+  readonly parentInvocationId?: string;
+}
+
+export interface ToolCallLogQueryV1 { readonly limit?: number; readonly tool?: string; readonly failed?: boolean }
+export interface ToolCallLogV1 { readonly schema: "ToolCallLogV1"; readonly matched: number; readonly entries: readonly ToolCallLogEntryV1[] }

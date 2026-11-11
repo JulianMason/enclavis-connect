@@ -30,6 +30,7 @@ const exactOwnedNames = new Set([
   "connectd.log",
   "connectd.error.log",
   "c0-lifecycle-handoff.json",
+  "network.json",
 ]);
 
 const relativePath = (base: string, candidate: string): string | undefined => {
@@ -53,6 +54,7 @@ export const isConnectOwnedDataPath = (candidate: string, data = dataDirectory()
   if (value === "artifacts" || value.startsWith(`artifacts${sep}`)) return true;
   if (value === "agents" || value.startsWith(`agents${sep}`)) return true;
   if (value === "room-wake" || value.startsWith(`room-wake${sep}`)) return true;
+  if (value === "updates" || value.startsWith(`updates${sep}`)) return true;
   const socket = relativePath(data, socketPath(data));
   return socket !== undefined && value === socket;
 };

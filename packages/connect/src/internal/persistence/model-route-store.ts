@@ -1,5 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
-import type { ModelRoutePolicyV1, ModelRouteTargetV1, ModelRouteV1 } from "../../contracts/types.js";
+import type { ModelRouteFailoverV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelRouteV1 } from "../../contracts/types.js";
 
 export interface ModelRouteGenerationRow extends ModelRouteV1 {
   readonly revision: number;
@@ -32,7 +32,17 @@ const priorityOk = (value: number | undefined): boolean => value === undefined |
 const routeStrategy = (value: string | undefined): ModelRoutePolicyV1["strategy"] | undefined => value === "direct" || value === "round_robin" || value === "weighted_round_robin" || value === "fill_first" ? value : undefined;
 const substitution = (value: string | undefined): ModelRoutePolicyV1["substitution"] | undefined => value === "exact_model" || value === "explicit" ? value : undefined;
 export const validateModelRouteTarget = (target: ModelRouteTargetV1): boolean => target.schema === "ModelRouteTargetV1" && target.connectionId.length > 0 && target.connectionId.length <= 128 && target.connectionId.trim() === target.connectionId && Number.isSafeInteger(target.connectionGeneration) && target.connectionGeneration >= 1 && target.upstreamModelId.length > 0 && target.upstreamModelId.length <= 256 && target.label.length > 0 && target.label.length <= 128 && weightOk(target.weight) && priorityOk(target.priority);
-export const validateModelRoutePolicy = (policy: ModelRoutePolicyV1): boolean => policy.schema === "ModelRoutePolicyV1" && ["direct", "round_robin", "weighted_round_robin", "fill_first"].includes(policy.strategy) && Number.isSafeInteger(policy.maxPhysicalAttempts) && policy.maxPhysicalAttempts >= 1 && policy.maxPhysicalAttempts <= 16 && ["exact_model", "explicit"].includes(policy.substitution) && (policy.affinity === undefined || Number.isSafeInteger(policy.affinity.ttlSeconds) && policy.affinity.ttlSeconds >= 1 && policy.affinity.ttlSeconds <= 86400);
+export const failoverStatuses: readonly number[] = [408, 429, 500, 502, 503, 504, 529];
+const validFailover = (failover: ModelRouteFailoverV1): boolean => failover.statuses.length > 0 && new Set(failover.statuses).size === failover.statuses.length && failover.statuses.every((status) => failoverStatuses.includes(status)) && (failover.cooldownSeconds === undefined || Number.isSafeInteger(failover.cooldownSeconds) && failover.cooldownSeconds >= 1 && failover.cooldownSeconds <= 3600);
+/** Reads a failover rule from untrusted input; undefined when it is not one. */
+export const parseModelRouteFailover = (value: unknown): ModelRouteFailoverV1 | undefined => {
+  if (Object.prototype.toString.call(value) !== "[object Object]") return undefined;
+  const { statuses, cooldownSeconds, ...rest } = value as Record<string, unknown>;
+  if (Object.keys(rest).length > 0 || !Array.isArray(statuses) || !statuses.every((status) => Number.isSafeInteger(status)) || cooldownSeconds !== undefined && !Number.isSafeInteger(cooldownSeconds)) return undefined;
+  const failover: ModelRouteFailoverV1 = cooldownSeconds === undefined ? { statuses: [...statuses as number[]] } : { statuses: [...statuses as number[]], cooldownSeconds: cooldownSeconds as number };
+  return validFailover(failover) ? failover : undefined;
+};
+export const validateModelRoutePolicy = (policy: ModelRoutePolicyV1): boolean => policy.schema === "ModelRoutePolicyV1" && ["direct", "round_robin", "weighted_round_robin", "fill_first"].includes(policy.strategy) && Number.isSafeInteger(policy.maxPhysicalAttempts) && policy.maxPhysicalAttempts >= 1 && policy.maxPhysicalAttempts <= 16 && ["exact_model", "explicit"].includes(policy.substitution) && (policy.affinity === undefined || Number.isSafeInteger(policy.affinity.ttlSeconds) && policy.affinity.ttlSeconds >= 1 && policy.affinity.ttlSeconds <= 86400) && (policy.failover === undefined || validFailover(policy.failover));
 export const validateModelRouteDefinition = (modelId: string, targets: readonly ModelRouteTargetV1[], policy: ModelRoutePolicyV1): boolean => {
   if (modelId.length === 0 || modelId.length > 256 || targets.length === 0 || targets.length > 64 || !validateModelRoutePolicy(policy) || !targets.every(validateModelRouteTarget)) return false;
   const unique = new Set(targets.map((target) => `${target.connectionId}\u0000${target.connectionGeneration}\u0000${target.upstreamModelId}`));
@@ -53,9 +63,18 @@ const policyFrom = (value: Json): ModelRoutePolicyV1 => {
   if (!object(value)) throw new Error("model route has invalid policy");
   const strategy = routeStrategy(stringValue(value.strategy)); const maxPhysicalAttempts = integerValue(value.maxPhysicalAttempts); const selectedSubstitution = substitution(stringValue(value.substitution)); const affinity = value.affinity;
   if (stringValue(value.schema) !== "ModelRoutePolicyV1" || strategy === undefined || maxPhysicalAttempts === undefined || selectedSubstitution === undefined) throw new Error("model route has invalid policy");
-  if (affinity === undefined) { const result: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy, maxPhysicalAttempts, substitution: selectedSubstitution }; if (!validateModelRoutePolicy(result)) throw new Error("model route has invalid policy"); return result; }
-  if (!object(affinity) || (affinity.enabled !== true && affinity.enabled !== false) || integerValue(affinity.ttlSeconds) === undefined) throw new Error("model route has invalid affinity");
-  const result: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy, maxPhysicalAttempts, substitution: selectedSubstitution, affinity: { enabled: affinity.enabled, ttlSeconds: integerValue(affinity.ttlSeconds)! } }; if (!validateModelRoutePolicy(result)) throw new Error("model route has invalid policy"); return result;
+  let result: ModelRoutePolicyV1 = { schema: "ModelRoutePolicyV1", strategy, maxPhysicalAttempts, substitution: selectedSubstitution };
+  if (affinity !== undefined) {
+    if (!object(affinity) || (affinity.enabled !== true && affinity.enabled !== false) || integerValue(affinity.ttlSeconds) === undefined) throw new Error("model route has invalid affinity");
+    result = { ...result, affinity: { enabled: affinity.enabled, ttlSeconds: integerValue(affinity.ttlSeconds)! } };
+  }
+  if (value.failover !== undefined) {
+    const failover = parseModelRouteFailover(value.failover);
+    if (failover === undefined) throw new Error("model route has invalid failover");
+    result = { ...result, failover };
+  }
+  if (!validateModelRoutePolicy(result)) throw new Error("model route has invalid policy");
+  return result;
 };
 const hasExactly = (value: JsonRecord, names: readonly string[]): boolean => {
   const keys = Object.keys(value);

@@ -427,6 +427,25 @@ export const rejectPendingForReleasedAttachments = (db: DatabaseSync, at: string
   db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'the agent attachment was released before this approval could resume', updated_at = ? WHERE lifecycle_state = 'approval_pending' AND NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.attachment_id = invocations.attachment_id AND attachments.lifecycle_state = 'attached')").run(at);
 };
 
+/**
+ * Builds before child lineage could approve a program and leave the step it
+ * waited on without a link to it. Nothing can ever resume such a pair, so both
+ * settle once at startup instead of offering an approval for a dead program.
+ */
+export const settleStrandedLegacyPrograms = (db: DatabaseSync, at: string): number => {
+  const stranded = db.prepare(`SELECT p.invocation_id AS parent, c.invocation_id AS child FROM invocations p JOIN invocations c ON c.attachment_id = p.attachment_id AND c.parent_invocation_id IS NULL AND substr(c.client_request_id, 1, 70) = 'code-' || p.invocation_id || '-' WHERE p.lifecycle_state = 'accepted' AND p.approval_decision = 'approve' AND p.parent_invocation_id IS NULL AND json_extract(p.resource_address, '$.schema') = 'ConductorAddressV1' AND c.lifecycle_state IN ('accepted', 'approval_pending')`).all() as Array<{ parent: string; child: string }>;
+  if (stranded.length === 0) return 0;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    for (const { parent, child } of stranded) {
+      db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, approval_decision = NULL, failure_reason = 'cancelled', failure_message = 'Connect cancelled this step because the program that asked for it was started by an older version and can no longer continue. Nothing was sent.', updated_at = ? WHERE invocation_id = ? AND lifecycle_state IN ('accepted', 'approval_pending')").run(at, child);
+      db.prepare("UPDATE invocations SET lifecycle_state = 'failed', failure_reason = 'cancelled', failure_message = 'Connect stopped this program because it was started by an older version and its approved step can no longer continue. Run it again.', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'accepted'").run(at, parent);
+    }
+    db.exec("COMMIT");
+  } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
+  return new Set(stranded.map((pair) => pair.parent)).size;
+};
+
 /** A paused program has one next callback. Its child decision is never supplied by an agent. */
 export const resolvePendingConductorChild = (db: DatabaseSync, parentInvocationId: string, decision: OwnerDecisionV1, at: string): ApprovalState => {
   const children = db.prepare("SELECT invocation_id, continuation_id FROM invocations WHERE parent_invocation_id = ? AND continuation_kind = 'approval' AND (lifecycle_state = 'approval_pending' OR (lifecycle_state = 'accepted' AND approval_decision = 'approve')) ORDER BY child_ordinal").all(parentInvocationId) as Array<{ invocation_id: string; continuation_id: string }>;

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { AgentAccess } from "../../agent-access/index.js";
 import { createAgentAdapters } from "../agents/adapters/index.js";
 import { createAgentImports } from "../agents/agent-imports.js";
+import { createAppUpdater } from "../update/app-updater.js";
 import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
@@ -31,7 +32,7 @@ import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
-import { rejectPendingForReleasedAttachments } from "../persistence/invocation-store.js";
+import { rejectPendingForReleasedAttachments, settleStrandedLegacyPrograms } from "../persistence/invocation-store.js";
 import { createArtifactStore } from "../artifacts/local-owner.js";
 import type { Packages } from "../../packages/index.js";
 import { createLocalPackages } from "../../packages/local-owner.js";
@@ -66,6 +67,7 @@ import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contra
 import { liveAttachments } from "../persistence/attachment-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
 import { projectInvocationUsage, projectInvocationUsageRange } from "../projection/usage-projection.js";
+import { projectToolCallLog } from "../projection/tool-call-log.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -132,6 +134,7 @@ export const listEnabledExecutableIntegrationCandidates = (database: DatabaseSyn
 export const composeProductionHost = async (): Promise<ProductionHost> => {
   const runtimeIdentity = createRuntimeIdentity(controlSocketPath());
   const daemonStartedAt = new Date().toISOString();
+  const daemonVersion = process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? connectProductControlCompatibilityV1.releaseId;
   // This is the serving boundary. It must run before the owner lock, database
   // or socket can create anything in a data directory being judged.
   ensureOwnedDataDirectory();
@@ -246,11 +249,12 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const usageContext = async () => ({ agents: await agentAccess.snapshot({}), connections: [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })] });
     const usageSnapshot = async () => { const context = await usageContext(); return projectInvocationUsage(database.database, context.agents, context.connections); };
     const usageRange = async (query: import("../../contracts/types.js").UsageRangeQueryV1) => { const context = await usageContext(); return projectInvocationUsageRange(database.database, context.agents, context.connections, new Date(query.from), new Date(query.to)); };
+    const toolCalls = async (query: import("../../contracts/tool-call-types.js").ToolCallLogQueryV1) => { const context = await usageContext(); return projectToolCallLog(database.database, context.agents, context.connections, query); };
     const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_invalid" }), usage: usageSnapshot });
     const projection = createProductProjection(productControlQuery, {
       startedAt: daemonStartedAt,
       processId: process.pid,
-      version: process.env.ENCLAVIS_CONNECT_RUNTIME_VERSION ?? connectProductControlCompatibilityV1.releaseId,
+      version: daemonVersion,
       runtimeIdentity: runtimeIdentity.status,
       database: { path: database.path, schemaVersion: database.schemaVersion },
       credentialStore: () => ({ available: inspectCredentialStore().available }),
@@ -288,15 +292,18 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // that was never proved, and no owner has to ask for that to happen.
     await agentAccess.recover();
     await channels.recover();
+    const strandedPrograms = settleStrandedLegacyPrograms(database.database, new Date().toISOString());
+    if (strandedPrograms > 0) console.error(`Connect stopped ${strandedPrograms === 1 ? "one program" : `${strandedPrograms} programs`} left waiting by an older version. Run ${strandedPrograms === 1 ? "it" : "them"} again if still needed.`);
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();
     await registrationsChanged().catch(() => undefined);
     const imports = createAgentImports({ adapters, connections, packages });
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange, imports);
+    const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange, imports, updater);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: runRoomWake, stopOrphan: stopRoomWakeOrphan, agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange, imports });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
     control = startedControl;
 
     return {

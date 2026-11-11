@@ -83,7 +83,7 @@ const assertReleaseSourceContract = () => {
 };
 const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, sdk_package: inventory.sdk_package, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, conductor_runtime_sha256: inventory.conductor_runtime_sha256, conductor_manifest_sha256: inventory.conductor_manifest_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
 const prepareProductionConfig = () => {
-  const required = ["ENCLAVIS_DEVELOPER_IDENTITY", "ENCLAVIS_NOTARY_PROFILE", "ENCLAVIS_UPDATER_PRIVATE_KEY", "ENCLAVIS_UPDATER_PUBLIC_KEY", "ENCLAVIS_UPDATER_ENDPOINT"];
+  const required = ["ENCLAVIS_DEVELOPER_IDENTITY", "ENCLAVIS_NOTARY_PROFILE", "ENCLAVIS_UPDATER_PRIVATE_KEY", "ENCLAVIS_UPDATER_PUBLIC_KEY", "ENCLAVIS_UPDATER_ENDPOINT", "ENCLAVIS_UPDATER_MANIFEST_URL", "ENCLAVIS_DEVELOPER_TEAM_ID"];
   const missing = required.filter((name) => !process.env[name]);
   if (missing.length) throw new Error(`production release is fail-closed until real publication inputs are supplied: ${missing.join(", ")}`);
   if (!existsSync(process.env.ENCLAVIS_UPDATER_PRIVATE_KEY)) throw new Error("production release updater private-key path does not exist");

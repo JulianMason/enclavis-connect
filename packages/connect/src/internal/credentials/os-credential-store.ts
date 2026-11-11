@@ -88,9 +88,9 @@ const passwordPromptProgram = [
   "exit [lindex $outcome 3]",
 ].join("\n");
 
-const runSecurity = (args: readonly string[]): Promise<CommandOutcome> =>
+const runSecurity = (args: readonly string[], maxBuffer = 1024 * 1024, timeout = commandTimeoutMs): Promise<CommandOutcome> =>
   new Promise((resolve, reject) => {
-    const child = execFile(securityExecutable, [...args], { timeout: commandTimeoutMs, maxBuffer: 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => {
+    const child = execFile(securityExecutable, [...args], { timeout, maxBuffer, encoding: "utf8" }, (error, stdout, stderr) => {
       settleCommand(error, stdout, stderr, resolve, reject);
     });
     child.stdin?.end();
@@ -201,6 +201,8 @@ export const createOsCredentialStore = (): CredentialStore => {
     if (secret.includes("\n") || secret.includes("\r")) throw new Error("refusing to store credential material containing a line break");
     const chunks = splitForSecurityPrompt(secret);
     if (chunks.length === 0 || chunks.length > maximumCredentialChunks) throw new Error("credential material exceeds the macOS credential-store limit");
+    const previous = await readOne(locator);
+    const previousManifest = previous === undefined ? undefined : decodeManifest(previous);
     const manifest: ChunkManifest = { version: randomBytes(12).toString("hex"), count: chunks.length, digest: digest(secret) };
     // Chunks use an unguessable, one-write version. The old manifest remains
     // readable until every replacement chunk has passed a byte-for-byte readback.
@@ -211,23 +213,32 @@ export const createOsCredentialStore = (): CredentialStore => {
       await removeChunks(locator, manifest);
       throw error;
     }
+    if (previousManifest !== undefined) try { await removeChunks(locator, previousManifest); } catch { /* credentials prune removes what is left */ }
   },
   read: async (locator) => {
-    const stored = await readOne(locator);
-    if (stored === undefined) return undefined;
-    const manifest = decodeManifest(stored);
-    // Values written before chunking remain readable; the next replacement
-    // migrates them without a separate keychain-wide migration pass.
-    if (manifest === undefined) return stored;
-    const chunks: string[] = [];
-    for (let index = 0; index < manifest.count; index += 1) {
-      const chunk = await readOne(chunkLocator(locator, manifest.version, index));
-      if (chunk === undefined) throw new Error("the macOS credential store is missing credential material");
-      chunks.push(chunk);
+    // A replacement removes the chunks it superseded, so a read that loses
+    // that race reads the new manifest once more.
+    for (let attempt = 0; ; attempt += 1) {
+      const stored = await readOne(locator);
+      if (stored === undefined) return undefined;
+      const manifest = decodeManifest(stored);
+      // Values written before chunking remain readable; the next replacement
+      // migrates them without a separate keychain-wide migration pass.
+      if (manifest === undefined) return stored;
+      const chunks: string[] = [];
+      for (let index = 0; index < manifest.count; index += 1) {
+        const chunk = await readOne(chunkLocator(locator, manifest.version, index));
+        if (chunk === undefined) break;
+        chunks.push(chunk);
+      }
+      if (chunks.length < manifest.count) {
+        if (attempt === 0 && await readOne(locator) !== stored) continue;
+        throw new Error("the macOS credential store is missing credential material");
+      }
+      const secret = chunks.join("");
+      if (digest(secret) !== manifest.digest) throw new Error("the macOS credential store returned corrupt credential material");
+      return secret;
     }
-    const secret = chunks.join("");
-    if (digest(secret) !== manifest.digest) throw new Error("the macOS credential store returned corrupt credential material");
-    return secret;
   },
   present: async (locator) => {
     const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName]);
@@ -242,4 +253,36 @@ export const createOsCredentialStore = (): CredentialStore => {
     await removeOne(locator);
   },
   };
+};
+
+export const credentialServiceName = (): string => serviceName;
+
+const quotedAttribute = (record: string, name: string): string | undefined =>
+  new RegExp(`^\\s+"${name}"<blob>="(.*)"$`, "m").exec(record)?.[1];
+
+/**
+ * Lists the account name of every item under this service. It reads item
+ * attributes only, so it never asks for keychain access and never sees a value.
+ */
+export const listCredentialAccounts = async (): Promise<readonly string[]> => {
+  const outcome = await runSecurity(["dump-keychain"], 256 * 1024 * 1024, 60_000);
+  if (outcome.code !== 0) throw new Error("the macOS credential store could not list its items");
+  const accounts: string[] = [];
+  for (const record of outcome.stdout.split(/^keychain: /m)) {
+    if (!/^class: "genp"$/m.test(record) || quotedAttribute(record, "svce") !== serviceName) continue;
+    accounts.push(quotedAttribute(record, "acct") ?? "");
+  }
+  return accounts;
+};
+
+/** The chunk version a base item names, without returning anything it stores. */
+export const credentialChunkVersion = async (account: string): Promise<{ readonly version: string; readonly count: number } | undefined> => {
+  const outcome = await runSecurity(["find-generic-password", "-a", account, "-s", serviceName, "-w"]);
+  const manifest = outcome.code === 0 ? decodeManifest(storedValue(outcome.stdout)) : undefined;
+  return manifest === undefined ? undefined : { version: manifest.version, count: manifest.count };
+};
+
+export const removeCredentialAccount = async (account: string): Promise<void> => {
+  const outcome = await runSecurity(["delete-generic-password", "-a", account, "-s", serviceName]);
+  if (outcome.code !== 0 && outcome.code !== 44) throw new Error("the macOS credential store refused to remove an item");
 };

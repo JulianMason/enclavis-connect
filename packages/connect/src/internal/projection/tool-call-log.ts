@@ -1,0 +1,76 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/types.js";
+import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1, ToolCallOutcomeV1 } from "../../contracts/tool-call-types.js";
+import { agentLabelResolver } from "./agent-label.js";
+
+type Row = {
+  readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
+  readonly failure_reason: string | null; readonly failure_message: string | null; readonly continuation_kind: "approval" | "authorization" | null;
+  readonly approval_decision: "approve" | "deny" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string;
+};
+type Address = { readonly schema?: unknown; readonly operationKey?: unknown; readonly connectionId?: unknown; readonly resourceKind?: unknown };
+
+export const toolCallLogDefaultLimit = 50;
+export const toolCallLogMaximumLimit = 500;
+
+const terminal = new Set(["succeeded", "failed", "effect_unknown"]);
+const outcomeOf = (state: string): ToolCallOutcomeV1 =>
+  state === "succeeded" || state === "failed" || state === "effect_unknown" ? state : state === "approval_pending" ? "waiting_for_approval" : "running";
+const approvalOf = (row: Row): ToolCallLogEntryV1["approval"] => {
+  if (row.continuation_kind === null) return undefined;
+  const status = row.approval_decision === "approve" ? "approved" : row.approval_decision === "deny" ? "denied" : terminal.has(row.lifecycle_state) ? "not_answered" : "pending";
+  return { kind: row.continuation_kind, status };
+};
+const duration = (row: Row): number | undefined => {
+  if (!terminal.has(row.lifecycle_state)) return undefined;
+  const value = Date.parse(row.updated_at) - Date.parse(row.created_at);
+  return Number.isFinite(value) && value >= 0 ? value : undefined;
+};
+
+/**
+ * Reads tool calls from the one invocation ledger. Catalogue callbacks made
+ * from inside code are not tool calls and stay out; the tool calls code makes
+ * appear with their parent.
+ */
+export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshotV1, connections: readonly ConnectionSnapshotV1[], query: ToolCallLogQueryV1 = {}): ToolCallLogV1 => {
+  const agentLabel = agentLabelResolver(database, agents);
+  const accountLabels = new Map<string, string>([
+    ...connections.flatMap((snapshot) => snapshot.toolSources.map((item) => [item.connectionId, item.label] as const)),
+    ...(database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const),
+  ]);
+  const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, continuation_kind, approval_decision, parent_invocation_id, created_at, updated_at
+    FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address)
+      AND (json_extract(resource_address, '$.schema') = 'ConductorAddressV1' OR (json_extract(resource_address, '$.schema') = 'ResourceAddressV1' AND json_extract(resource_address, '$.resourceKind') = 'tool'))
+    ORDER BY created_at DESC, invocation_id`).all() as Row[];
+  const wanted = query.tool?.trim().toLowerCase();
+  const limit = Math.min(Math.max(query.limit ?? toolCallLogDefaultLimit, 1), toolCallLogMaximumLimit);
+  const entries: ToolCallLogEntryV1[] = [];
+  let matched = 0;
+  for (const row of rows) {
+    const address = JSON.parse(row.resource_address) as Address;
+    const code = address.schema === "ConductorAddressV1";
+    const operationKey = code ? "execute" : typeof address.operationKey === "string" ? address.operationKey : "unknown";
+    const outcome = outcomeOf(row.lifecycle_state);
+    if (query.failed === true && outcome !== "failed" && outcome !== "effect_unknown") continue;
+    if (wanted !== undefined && wanted.length > 0 && !operationKey.toLowerCase().includes(wanted)) continue;
+    matched += 1;
+    if (entries.length >= limit) continue;
+    const connectionId = typeof address.connectionId === "string" ? address.connectionId : undefined;
+    const approval = approvalOf(row);
+    const durationMs = duration(row);
+    entries.push({
+      invocationId: row.invocation_id,
+      occurredAt: row.created_at,
+      ...(terminal.has(row.lifecycle_state) ? { settledAt: row.updated_at } : {}),
+      agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) },
+      tool: { kind: code ? "code" : "tool", operationKey },
+      ...(connectionId === undefined ? {} : { account: { connectionId, label: accountLabels.get(connectionId) ?? "Removed account" } }),
+      outcome,
+      ...(row.failure_reason === null || row.failure_message === null ? {} : { failure: { reason: row.failure_reason, message: row.failure_message } }),
+      ...(durationMs === undefined ? {} : { durationMs }),
+      ...(approval === undefined ? {} : { approval }),
+      ...(row.parent_invocation_id === null ? {} : { parentInvocationId: row.parent_invocation_id }),
+    });
+  }
+  return { schema: "ToolCallLogV1", matched, entries };
+};

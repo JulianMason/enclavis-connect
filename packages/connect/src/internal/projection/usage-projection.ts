@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentSnapshotV1, ConnectionSnapshotV1, UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../contracts/types.js";
-import { liveAttachments } from "../persistence/attachment-store.js";
+import { agentLabelResolver } from "./agent-label.js";
+import { projectToolCallLog } from "./tool-call-log.js";
 
 type StoredAttempt = {
   readonly attempt?: number; readonly status?: "admitted" | "settled"; readonly connectionId?: string; readonly connectionGeneration?: number; readonly upstreamModelId?: string;
@@ -12,10 +13,6 @@ type StoredRow = { readonly invocation_id: string; readonly attachment_id: strin
 const unavailable = (): UsageAmountV1 => ({ provenance: "unavailable" });
 const reported = (value: number | undefined): UsageAmountV1 => value === undefined ? unavailable() : { value, provenance: "provider_reported" };
 const measured = (value: number | undefined): UsageAmountV1 => value === undefined ? unavailable() : { value, provenance: "measured" };
-const nameFor = (snapshot: AgentSnapshotV1, attachmentId: string, agentByAttachment: ReadonlyMap<string, string>): string => {
-  const agentId = agentByAttachment.get(attachmentId);
-  return snapshot.agents.find((agent) => agent.agentId === agentId)?.displayName ?? agentId ?? attachmentId;
-};
 const connectionName = (connections: readonly ConnectionSnapshotV1[], connectionId: string): string => connections.flatMap((snapshot) => [...snapshot.models, ...snapshot.toolSources]).find((item) => item.connectionId === connectionId)?.label ?? connectionId;
 const number = (value: unknown): number | undefined => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
 const time = (value: string | undefined): number | undefined => value === undefined ? undefined : Number.isFinite(Date.parse(value)) ? Date.parse(value) : undefined;
@@ -43,7 +40,7 @@ const window = (calls: readonly UsageCallV1[], from: Date, to: Date): UsageWindo
 
 /** Reads the existing invocation ledger only; it never materializes a second usage store. */
 const readCalls = (database: DatabaseSync, agents: AgentSnapshotV1, connections: readonly ConnectionSnapshotV1[]): { readonly calls: UsageCallV1[]; readonly malformed: boolean } => {
-  const agentByAttachment = new Map(liveAttachments(database).map((attachment) => [attachment.attachmentId, attachment.agentId] as const));
+  const nameFor = agentLabelResolver(database, agents);
   const rows = database.prepare("SELECT invocation_id, attachment_id, route_id, route_generation, lifecycle_state, model_attempts_json, model_attempt_format FROM invocations WHERE model_attempt_format = 'lease_v1' ORDER BY invocation_id").all() as StoredRow[];
   const calls: UsageCallV1[] = [];
   let malformed = false;
@@ -55,7 +52,7 @@ const readCalls = (database: DatabaseSync, agents: AgentSnapshotV1, connections:
       if (typeof attempt.attempt !== "number" || typeof attempt.connectionId !== "string" || typeof attempt.connectionGeneration !== "number" || typeof attempt.upstreamModelId !== "string" || typeof attempt.admittedAt !== "string") { malformed = true; continue; }
       calls.push({
         invocationId: row.invocation_id, attempt: attempt.attempt, occurredAt: attempt.admittedAt,
-        agent: { attachmentId: row.attachment_id, label: nameFor(agents, row.attachment_id, agentByAttachment) },
+        agent: { attachmentId: row.attachment_id, label: nameFor(row.attachment_id) },
         model: { ...(row.route_id === null ? {} : { routeId: row.route_id }), ...(row.route_generation === null ? {} : { routeGeneration: row.route_generation }), upstreamModelId: attempt.upstreamModelId },
         connection: { connectionId: attempt.connectionId, generation: attempt.connectionGeneration, label: connectionName(connections, attempt.connectionId) },
         lifecycle: lifecycle(row.lifecycle_state), ...(attempt.terminalClass === undefined ? {} : { terminalClass: attempt.terminalClass }),
@@ -72,7 +69,7 @@ export const projectInvocationUsage = (database: DatabaseSync, agents: AgentSnap
   const { calls, malformed } = readCalls(database, agents, connections);
   const start = new Date(now); start.setHours(0, 0, 0, 0);
   const day = 86_400_000;
-  return { schema: "UsageSnapshotV1", status: malformed ? "degraded" : calls.length === 0 ? "empty" : "ready", ...(calls[0] === undefined ? {} : { availableFrom: calls[0].occurredAt }), windows: { today: window(calls, start, now), days7: window(calls, new Date(start.getTime() - 6 * day), now), days30: window(calls, new Date(start.getTime() - 29 * day), now) }, providerLimits: [], ...(malformed ? { degradation: "malformed_invocation_ledger" } : {}) };
+  return { schema: "UsageSnapshotV1", status: malformed ? "degraded" : calls.length === 0 ? "empty" : "ready", ...(calls[0] === undefined ? {} : { availableFrom: calls[0].occurredAt }), windows: { today: window(calls, start, now), days7: window(calls, new Date(start.getTime() - 6 * day), now), days30: window(calls, new Date(start.getTime() - 29 * day), now) }, providerLimits: [], toolCalls: projectToolCallLog(database, agents, connections).entries, ...(malformed ? { degradation: "malformed_invocation_ledger" } : {}) };
 };
 
 /** A bounded owner query for the exact custom window selected by the user. */

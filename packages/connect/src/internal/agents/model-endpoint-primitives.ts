@@ -8,6 +8,8 @@ import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
+import { geminiNativeCall } from "./gemini-native.js";
 import { listCurrentModelRoutes, readDefaultModelRoute } from "../persistence/model-route-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
@@ -307,7 +309,8 @@ const passShape = /^[A-Za-z0-9_-]{43}$/;
 /**
  * The pass this request carried, in whichever header its dialect uses.
  *
- * An Anthropic client sends its key as `x-api-key`, an OpenAI client as
+ * An Anthropic client sends its key as `x-api-key`, a Gemini client as
+ * `x-goog-api-key`, an OpenAI client as
  * `Authorization: Bearer`, and Claude Code sends both. Two different values is
  * not a client Connect can read: it would have to guess which one the caller
  * meant, so it reads neither.
@@ -315,10 +318,9 @@ const passShape = /^[A-Za-z0-9_-]{43}$/;
 const bearer = (request: IncomingMessage): string | undefined => {
   const header = request.headers.authorization;
   const authorization = typeof header === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(header) ? header.slice(7) : undefined;
-  const key = request.headers["x-api-key"];
-  const apiKey = typeof key === "string" && passShape.test(key) ? key : undefined;
-  if (authorization !== undefined && apiKey !== undefined) return authorization === apiKey ? authorization : undefined;
-  return authorization ?? apiKey;
+  const keys = [request.headers["x-api-key"], request.headers["x-goog-api-key"]].filter((key): key is string => typeof key === "string" && passShape.test(key));
+  const presented = authorization === undefined ? keys : [authorization, ...keys];
+  return presented.every((key) => key === presented[0]) ? presented[0] : undefined;
 };
 
 const readBody = (request: IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
@@ -397,6 +399,8 @@ const relayedPaths: Readonly<Record<string, string>> = {
   "/messages": "/messages",
   "/v1/messages/count_tokens": "/messages/count_tokens",
   "/messages/count_tokens": "/messages/count_tokens",
+  "/v1/completions": "/completions",
+  "/v1/images/generations": "/images/generations",
 };
 
 /**
@@ -417,9 +421,10 @@ const relayedPaths: Readonly<Record<string, string>> = {
  */
 const anthropicDialect = (path: string): boolean => path === "/v1/messages" || path === "/v1/messages/count_tokens";
 const supportsConnectionDialect = (connection: ModelConnectionRow, path: string): boolean =>
-  connection.wireProfile === "gemini_api"
+  geminiNativeCall(path) !== undefined ? connection.wireProfile === "gemini_api"
+    : connection.wireProfile === "gemini_api"
     ? path === "/v1/chat/completions" || path === "/v1/responses" || path === "/v1/messages" || path === "/v1/messages/count_tokens"
-    : (connection.wireProfile !== "anthropic_api" && connection.subscriptionProfile !== "claude_subscription") || anthropicDialect(path);
+    : !speaksMessagesOnly(connection) || anthropicDialect(path) || translatedToMessages(path);
 type SubscriptionKind = "codex" | "claude";
 const subscriptionKind = (connection: ModelConnectionRow): SubscriptionKind | undefined => connection.subscriptionProfile === "codex_subscription" ? "codex" : connection.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 
@@ -472,7 +477,7 @@ const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
 const carriedHeaders = ["anthropic-version", "anthropic-beta", "x-client-request-id"] as const;
 
 /** Counting or compacting context is not a model answer a canary may claim. */
-const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count_tokens" || path === "/v1/responses/compact";
+const countsTokensOnly = (path: string): boolean => path === "/v1/messages/count_tokens" || path === "/v1/responses/compact" || geminiNativeCall(path)?.method === "countTokens";
 
 /** One call an agent asked for, as it goes upstream. */
 interface UpstreamCallV1 {

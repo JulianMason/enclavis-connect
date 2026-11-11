@@ -89,8 +89,10 @@ export const chatCompletionToSse = (completion: WireObject): string | undefined 
   if (!isWireText(completion.id) || !isWireText(completion.model) || !isWireArray(completion.choices) || !isWireObject(completion.choices[0])) return undefined;
   const choice = completion.choices[0];
   const message = isWireObject(choice.message) ? choice.message : undefined;
-  if (!isWireText(message?.content) || !isWireText(choice.finish_reason)) return undefined;
-  const first: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta: { role: "assistant", content: message.content }, finish_reason: null }] };
+  const toolCalls = isWireArray(message?.tool_calls) ? message.tool_calls.map((call, index) => isWireObject(call) ? { index, ...call } : call) : undefined;
+  if (message === undefined || (!isWireText(message.content) && toolCalls === undefined) || !isWireText(choice.finish_reason)) return undefined;
+  const delta: WireObject = { role: "assistant", content: isWireText(message.content) ? message.content : null, ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }) };
+  const first: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta, finish_reason: null }] };
   const final: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason }] };
   return `data: ${JSON.stringify(first)}\n\ndata: ${JSON.stringify(final)}\n\ndata: [DONE]\n\n`;
 };
@@ -135,4 +137,18 @@ export const geminiTokenCount = (body: string): number | undefined => {
     const response = parseWireObject(JSON.parse(body));
     return response !== undefined && isWireNumber(response.totalTokens) && Number.isSafeInteger(response.totalTokens) && response.totalTokens >= 0 ? response.totalTokens : undefined;
   } catch { return undefined; }
+};
+
+/** A native Gemini API call, as Gemini CLI and the Google SDKs write it. */
+export interface GeminiNativeCallV1 { readonly model: string; readonly method: "generateContent" | "streamGenerateContent" | "countTokens" }
+export const geminiNativeCall = (path: string): GeminiNativeCallV1 | undefined => {
+  const match = /^\/v1beta\/models\/([^/:]{1,256}):(generateContent|streamGenerateContent|countTokens)$/.exec(path);
+  if (match === null) return undefined;
+  try { return { model: decodeURIComponent(match[1]!), method: match[2] as GeminiNativeCallV1["method"] }; } catch { return undefined; }
+};
+
+/** The native call as it goes to the Gemini upstream, without the fields Connect added to route it. */
+export const geminiNativeUpstream = (call: GeminiNativeCallV1, upstreamModelId: string, asked: WireObject): { readonly path: string; readonly search: string; readonly body: string } => {
+  const { model: _model, stream: _stream, ...body } = asked;
+  return { path: `/models/${encodeURIComponent(upstreamModelId)}:${call.method}`, search: call.method === "streamGenerateContent" ? "?alt=sse" : "", body: JSON.stringify(body) };
 };

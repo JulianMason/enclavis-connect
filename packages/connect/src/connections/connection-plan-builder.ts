@@ -14,7 +14,7 @@ const maximumEndpointLength = 2048;
 const maximumProviderLength = 64;
 const maximumLabelLength = 128;
 const immutableTargets = (targets: readonly ModelRouteTargetV1[]): readonly ModelRouteTargetV1[] => Object.freeze(targets.map((target) => Object.freeze({ ...target })));
-const immutablePolicy = (policy: ModelRoutePolicyV1): ModelRoutePolicyV1 => Object.freeze(policy.affinity === undefined ? { ...policy } : { ...policy, affinity: Object.freeze({ ...policy.affinity }) });
+const immutablePolicy = (policy: ModelRoutePolicyV1): ModelRoutePolicyV1 => Object.freeze({ ...policy, ...(policy.affinity === undefined ? {} : { affinity: Object.freeze({ ...policy.affinity }) }), ...(policy.failover === undefined ? {} : { failover: Object.freeze({ ...policy.failover, statuses: Object.freeze([...policy.failover.statuses]) }) }) });
 const connectedTarget = (target: ModelRouteTargetV1, state: AuthorityState, database: DatabaseSync): boolean => {
   const connection = state.models.find((row) => row.connectionId === target.connectionId && row.generation === target.connectionGeneration);
   if (connection === undefined || !connection.enabled || connection.lifecycleState !== "connected") return false;
@@ -90,7 +90,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     if (prior?.lifecycleState === "tombstoned" || prior !== undefined && prior.modelId !== modelId || listCurrentModelRoutes(database).some((route) => route.routeId !== routeId && route.modelId === modelId)) return { reason: "conflict" };
     const targets = immutableTargets(command.targets);
     const policy = immutablePolicy(command.policy);
-    return { change: { kind: "model_route", routeId, generation: prior === undefined ? 1 : prior.generation + 1, label, modelId, targets, policy }, command: Object.freeze({ kind: "configure_model_route", routeId, label, modelId, targets, policy }), changes: [`configure model route ${label}`, `${command.policy.strategy} scheduling across ${command.targets.length} target${command.targets.length === 1 ? "" : "s"}`] };
+    return { change: { kind: "model_route", routeId, generation: prior === undefined ? 1 : prior.generation + 1, label, modelId, targets, policy }, command: Object.freeze({ kind: "configure_model_route", routeId, label, modelId, targets, policy }), changes: [`configure model route ${label}`, `${command.policy.strategy} scheduling across ${command.targets.length} target${command.targets.length === 1 ? "" : "s"}`, ...(command.policy.failover === undefined ? [] : [`move to the next target when the upstream answers ${command.policy.failover.statuses.join(", ")}${command.policy.failover.cooldownSeconds === undefined ? "" : ` and rest that target ${command.policy.failover.cooldownSeconds} seconds`}`])] };
   }
   if (command.kind === "disconnect") {
     const model = state.models.find((row) => row.connectionId === command.connectionId);

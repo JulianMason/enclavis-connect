@@ -15,12 +15,14 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.js";
 import type { AgentImports } from "../agents/agent-imports.js";
+import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import type { UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
+import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 
 const valueTag = (value: string | undefined) => Object.prototype.toString.call(value);
 const isText = (value: string | undefined): value is string => valueTag(value) === "[object String]";
@@ -113,8 +115,12 @@ export interface ControlServerParts {
   readonly socketPath?: string;
   readonly enclavis?: EnclavisAuthorityAdapter;
   readonly usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>;
+  readonly toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
+  /** A cheap liveness answer that reads no owner state. */
+  readonly health?: () => { readonly schema: "ConnectHealthV1"; readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number };
   readonly registrationsChanged?: () => Promise<void>;
   readonly imports?: AgentImports;
+  readonly updater?: AppUpdater;
 }
 
 type Asked = { readonly agentId: string; readonly revokedBefore: bigint; readonly launch?: AgentAttachmentLeafV1 } | { readonly error: string };
@@ -138,8 +144,11 @@ export const startControlServer = async ({
   credentials,
   enclavis,
   usage,
+  toolCalls,
+  health,
   registrationsChanged,
   imports,
+  updater,
   socketPath = controlSocketPath(),
 }: ControlServerParts): Promise<ControlServer> => {
   const commands = createPostAuthenticationCommandDispatcher({
@@ -155,9 +164,11 @@ export const startControlServer = async ({
     presentation: browser.presentation,
     status: () => createControlStatus(projection, database, browser, agent, catalogue),
     usage,
+    toolCalls,
     enclavis,
     registrationsChanged,
     imports,
+    updater,
   });
   /**
    * Whether a pass may be issued for the agent this request names.
@@ -197,6 +208,7 @@ export const startControlServer = async ({
     grants.timesRevoked(asked.agentId) !== asked.revokedBefore;
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
+    if (req.method === "GET" && routeIs(req.url, "/v1/health") && health !== undefined) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(health())); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined && attachmentCredential !== undefined) {
       const query = new URL(req.url ?? "/", "http://connect.invalid").searchParams;
       const agentId = query.get("agent");

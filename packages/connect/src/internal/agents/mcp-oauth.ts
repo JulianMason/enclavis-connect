@@ -19,7 +19,7 @@ const codeParts = (code: string): { attachmentId: string; generation: number } |
   const match = /^([0-9a-f-]{36})\.([1-9][0-9]*)\.([A-Za-z0-9_-]{43})$/.exec(code);
   return match === null ? undefined : { attachmentId: match[1], generation: Number(match[2]) };
 };
-const locator = (attachmentId: string, generation: number) => credentialLocator(`${attachmentId}:mcp-oauth`, "oauth_operation", generation);
+export const mcpOAuthLocator = (attachmentId: string, generation: number) => credentialLocator(`${attachmentId}:mcp-oauth`, "oauth_operation", generation);
 
 interface PendingCode { readonly code: string; readonly challenge: string; readonly clientId: string; readonly callback: string; readonly resource: string; readonly expiresAt: number }
 export interface McpOAuthResponse { readonly status: number; readonly body?: Readonly<Record<string, unknown>>; readonly redirect?: string }
@@ -39,7 +39,7 @@ export const createMcpOAuthIssuer = (database: DatabaseSync, credentials: Creden
     if (attachment === undefined) return { status: 403, body: { error: "access_denied" } };
     const code = `${attachment.attachmentId}.${attachment.generation}.${randomBytes(32).toString("base64url")}`;
     const pending: PendingCode = { code, challenge: url.searchParams.get("code_challenge")!, clientId, callback: redirectUri!, resource: requested, expiresAt: Date.now() + codeLifetimeMs };
-    await credentials.put(locator(attachment.attachmentId, attachment.generation), JSON.stringify(pending));
+    await credentials.put(mcpOAuthLocator(attachment.attachmentId, attachment.generation), JSON.stringify(pending));
     const next = new URL(redirectUri!); next.searchParams.set("code", code); const state = url.searchParams.get("state"); if (state !== null) next.searchParams.set("state", state);
     return { status: 302, redirect: next.toString() };
   };
@@ -49,13 +49,13 @@ export const createMcpOAuthIssuer = (database: DatabaseSync, credentials: Creden
     if (redeeming.has(code!)) return { status: 400, body: { error: "invalid_grant" } };
     redeeming.add(code!);
     try {
-      const rawPending = await credentials.read(locator(parts.attachmentId, parts.generation));
+      const rawPending = await credentials.read(mcpOAuthLocator(parts.attachmentId, parts.generation));
       let pending: PendingCode | undefined; try { pending = JSON.parse(rawPending ?? "") as PendingCode; } catch { pending = undefined; }
       if (pending === undefined || pending.expiresAt <= Date.now() || !equal(pending.code, code!) || pending.clientId !== clientId || pending.callback !== value.get("redirect_uri") || pending.resource !== resource() || createHash("sha256").update(value.get("code_verifier")!).digest("base64url") !== pending.challenge) return { status: 400, body: { error: "invalid_grant" } };
       const attachment = liveAttachments(database).find((row) => row.attachmentId === parts.attachmentId && row.generation === parts.generation && row.agentId === "codex" && row.credentialToolKey === "invoke" && row.verifierDigest !== undefined);
       const secret = attachment === undefined ? undefined : await readAttachmentCredential(credentials, attachment.attachmentId, attachment.generation, attachment.verifierDigest!);
       if (secret === undefined) return { status: 400, body: { error: "invalid_grant" } };
-      await credentials.remove(locator(parts.attachmentId, parts.generation));
+      await credentials.remove(mcpOAuthLocator(parts.attachmentId, parts.generation));
       // Validity is attachment-generation-bound and revoked by lifecycle, not
       // controlled by an independent wall-clock TTL.
       return { status: 200, body: { access_token: secret, token_type: "Bearer" } };
