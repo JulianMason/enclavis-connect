@@ -36,6 +36,9 @@ await build({
   format: "esm",
   target: "node24",
   sourcemap: true,
+  // Bundled CommonJS dependencies such as ws call require() for Node builtins, which an ES module lacks.
+  // package-daemon.mjs rebundles this file as CommonJS, where import.meta.url is empty and __filename exists.
+  banner: { js: 'import { createRequire as createDaemonRequire } from "node:module"; const require = createDaemonRequire(import.meta.url || __filename);' },
   plugins: [{
     name: "embed-shared-ui",
     setup(build) {
