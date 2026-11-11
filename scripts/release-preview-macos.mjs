@@ -67,6 +67,7 @@ const assertReleaseSourceContract = () => {
     join(root, "packages/connect/package.json"),
     join(root, "apps/daemon/package.json"),
     join(root, "apps/desktop/package.json"),
+    join(root, "apps/web/package.json"),
     join(root, "apps/desktop/src-tauri/tauri.conf.json"),
     join(root, "docs/release/compatibility-matrix.json"),
   ];

@@ -23,7 +23,7 @@ try {
   for (const forbidden of ["node:child_process", "node:sqlite", "ENCLAVIS_CONNECT_DATA_DIR", "ENCLAVIS_CONNECT_SOCKET", "packages/connect/src"]) {
     if (rootSource.includes(forbidden)) throw new Error(`packed SDK root contains forbidden dependency ${forbidden}`);
   }
-  console.log(JSON.stringify({ schema: "ConnectSdkPackInspectionV1", status: "pass", package: "@enclavis/connect-sdk", version: "0.1.0-c4.0", tarball_sha256: sha256(readFileSync(tarball)), entries: entries.length }));
+  console.log(JSON.stringify({ schema: "ConnectSdkPackInspectionV1", status: "pass", package: "@enclavis/connect-sdk", version: JSON.parse(readFileSync(join(packageRoot, "package.json"), "utf8")).version, tarball_sha256: sha256(readFileSync(tarball)), entries: entries.length }));
 } finally {
   rmSync(staging, { recursive: true, force: true });
 }

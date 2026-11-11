@@ -12,20 +12,20 @@ afterEach(() => {
 });
 
 describe("preview release source binding", () => {
-  it("keeps the C2 package, Desktop bundle, preview artifact names, and installed runtime on one newer release identity", () => {
+  it("keeps every release version copy on the root package.json version", () => {
     const root = process.cwd();
-    const json = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8")) as { version: string };
-    const version = json("packages/connect/package.json").version;
+    const json = (path: string) => JSON.parse(readFileSync(join(root, path), "utf8")) as { version?: string; release_line?: string };
+    const version = json("package.json").version;
 
-    expect(version).toBe("0.1.0-c3.2");
-    for (const path of ["package.json", "apps/daemon/package.json", "apps/desktop/package.json", "apps/desktop/src-tauri/tauri.conf.json"]) {
-      expect(json(path).version).toBe(version);
+    expect(version).toMatch(/^\d+\.\d+\.\d+-c\d+\.\d+$/);
+    for (const path of ["packages/connect/package.json", "packages/connect-sdk/package.json", "apps/daemon/package.json", "apps/desktop/package.json", "apps/web/package.json", "apps/desktop/src-tauri/tauri.conf.json"]) {
+      expect(json(path).version, path).toBe(version);
     }
-    expect(readFileSync(join(root, "scripts/release-preview-macos.mjs"), "utf8")).toContain(`const version = "${version}"`);
-    expect(readFileSync(join(root, "apps/daemon/src/lifecycle.ts"), "utf8")).toContain(`?? "${version}"`);
+    expect(json("docs/release/compatibility-matrix.json").release_line).toBe(version);
+    expect(readFileSync(join(root, "packages/connect-sdk/src/client/index.ts"), "utf8")).toContain(`releaseId: "${version}"`);
   });
 
-  it("fails closed on tracked edits and untracked release inputs while allowing proof evidence", () => {
+  it("fails closed on tracked edits and untracked release inputs while allowing build output", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-release-source-"));
     temporaryRepositories.push(directory);
     execFileSync("git", ["init", "-q"], { cwd: directory });
@@ -36,8 +36,8 @@ describe("preview release source binding", () => {
     execFileSync("git", ["commit", "-qm", "initial"], { cwd: directory });
 
     expect(() => assertCleanTrackedTree(directory, "before generation")).not.toThrow();
-    mkdirSync(join(directory, "docs/live-proof/C0/new-proof"), { recursive: true });
-    writeFileSync(join(directory, "docs/live-proof/C0/new-proof/manifest.json"), "allowed\n");
+    mkdirSync(join(directory, "artifacts"), { recursive: true });
+    writeFileSync(join(directory, "artifacts/release-inventory.json"), "allowed\n");
     expect(() => assertCleanTrackedTree(directory, "before generation")).not.toThrow();
     writeFileSync(join(directory, "untracked-source.txt"), "must be rejected\n");
     expect(() => assertCleanTrackedTree(directory, "before generation")).toThrow(/untracked non-ignored files:[\s\S]*untracked-source\.txt/);
