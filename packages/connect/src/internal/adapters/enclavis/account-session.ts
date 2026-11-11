@@ -76,10 +76,13 @@ const revokeRemoteSession = async (deployment: string, accessToken: string): Pro
 };
 const closeServer = (server: Server): Promise<void> => new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
 
+export const accountSessionLocator = (installationIdentity: string, deployment: string) =>
+  credentialLocator(createHash("sha256").update(JSON.stringify([installationIdentity, deployment])).digest("hex"), "account_session", 1);
+
 export const startEnclavisAccountSession = async (credentials: CredentialStore, installationIdentity: string, rawDeployment: string, signInOrigin: string): Promise<EnclavisAccountSession> => {
   const deployment = normalizeEnclavisDeployment(rawDeployment);
   // The Keychain is shared by every installation of this macOS user; scoping the grant to one installation, whose owner lock admits one daemon, keeps one writer per refresh family.
-  const grantLocator = credentialLocator(createHash("sha256").update(JSON.stringify([installationIdentity, deployment])).digest("hex"), "account_session", 1);
+  const grantLocator = accountSessionLocator(installationIdentity, deployment);
   const authorizations = `${deployment}/v1/auth/native/authorizations`;
   let stored = parseStored(await credentials.read(grantLocator), deployment);
   let state: EnclavisAccountStateV1 = stored === undefined ? "signed_out" : stored.authorizationId === undefined ? "ready" : "authorizing";

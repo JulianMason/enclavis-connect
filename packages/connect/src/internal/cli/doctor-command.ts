@@ -13,7 +13,7 @@ const launchLabel = (): string => {
   return candidate !== undefined && /^com\.enclavis\.connect\.test\.[a-z0-9-]+$/.test(candidate) ? candidate : productionLabel;
 };
 
-const readHealth = (socketPath: string): Promise<Health | undefined> => new Promise((resolve) => {
+export const readHealth = (socketPath: string): Promise<Health | undefined> => new Promise((resolve) => {
   const req = request({ socketPath, path: "/v1/health", method: "GET", timeout: 3_000 }, (res) => {
     let body = "";
     res.setEncoding("utf8");

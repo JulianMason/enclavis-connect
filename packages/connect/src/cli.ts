@@ -7,6 +7,7 @@ import { holdGrant, requestControl, requestGrant, requestAttachmentCredential } 
 import { AGENT_METADATA, agentDisplayName } from "./internal/agents/agent-adapter.js";
 import { runLogCommand } from "./internal/cli/log-command.js";
 import { runDoctorCommand } from "./internal/cli/doctor-command.js";
+import { runCredentialsCommand } from "./internal/cli/credentials-command.js";
 
 const command = process.argv[2] ?? "open";
 
@@ -15,11 +16,13 @@ const command = process.argv[2] ?? "open";
  * Connect's daemon-owned launch profile selects Connect without altering the
  * owner's normal agent login.
  */
-if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import", "log", "doctor"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|doctor|log|token|run <agent> [arguments]|import [--all|<item>...]|install|start|stop|uninstall --preserve|--remove]");
+if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import", "log", "doctor", "credentials"].includes(command)) {
+  console.error("Usage: enclavis-connect [open|status|doctor|log|credentials prune [--apply]|token|run <agent> [arguments]|import [--all|<item>...]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "log") {
   try { process.exitCode = await runLogCommand(process.argv.slice(3)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
+} else if (command === "credentials") {
+  try { process.exitCode = await runCredentialsCommand(process.argv.slice(3)); } catch (error) { console.error(error instanceof Error ? error.message : "credentials prune failed"); process.exitCode = 1; }
 } else if (command === "doctor") {
   process.exitCode = await runDoctorCommand(process.argv.slice(3));
 } else if (command === "credential-helper") {
