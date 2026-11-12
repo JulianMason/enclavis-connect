@@ -14,9 +14,8 @@ const amount = (calls: readonly UsageCallV1[], read: (call: UsageCallV1) => Usag
 
 const belongsTo = (thing: Thing, call: UsageCallV1): boolean => {
   const selector = thing.usageControl;
-  if (selector === undefined) return false;
+  if (selector === undefined || selector.kind === "connection") return false;
   if (selector.kind === "provider") return selector.connectionIds.includes(call.connection.connectionId);
-  if (selector.kind === "connection") return selector.connectionId === call.connection.connectionId;
   if (selector.kind === "agent") return selector.attachmentId === call.agent.attachmentId;
   return selector.connectionId === call.connection.connectionId
     && selector.connectionGeneration === call.connection.generation
@@ -28,6 +27,7 @@ export function ProductionEntityUsage({ thing, usage }: { readonly thing: Thing;
   const [windowKey, setWindowKey] = useState<keyof UsageSnapshotV1["windows"]>("days30");
   const calls = useMemo(() => usage.windows[windowKey].calls.filter((call) => belongsTo(thing, call)), [thing, usage, windowKey]);
   if (thing.usageControl === undefined) return <p className="a-none flat">Connect cannot match calls to this item, so it shows no usage here.</p>;
+  if (thing.usageControl.kind === "connection") return <p className="a-none flat">This connection makes no model calls. Activity lists each call an agent made to it.</p>;
   return <section aria-label={`${thing.name} usage`}>
     <div className="tabs" role="tablist" aria-label="Usage window">
       {(["today", "days7", "days30"] as const).map((key) => <button key={key} type="button" role="tab" aria-selected={windowKey === key} className={`tab${windowKey === key ? " on" : ""}`} onClick={() => setWindowKey(key)}>{key === "today" ? "Today" : key === "days7" ? "7 days" : "30 days"}</button>)}

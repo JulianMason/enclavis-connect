@@ -274,9 +274,9 @@ export function ThingPanel({
       ) : null}
       {section.key === "connections" && thing.control && onConnectionIntent ? (
         <div className="thing-do">
-          <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
+          {thing.control.signsInAgain ? <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
             {ICONS["who"]}<span>Sign in again</span>
-          </button>
+          </button> : null}
           <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Disconnect</button>
         </div>
       ) : null}

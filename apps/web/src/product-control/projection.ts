@@ -206,7 +206,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
   warn: toolState(source) === "Needs attention",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
-  control: { authorityId: source.authorityId, connectionId: source.connectionId },
+  control: { authorityId: source.authorityId, connectionId: source.connectionId, signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token") },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: source.label,
   accessControl: access && access.kind === "connection" ? access : undefined,

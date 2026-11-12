@@ -14,7 +14,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     const protocol = option.kind === "MCP over HTTP" ? "mcp" : option.kind === "OpenAPI 3.0" || option.kind === "OpenAPI 3.1" ? "openapi" : option.kind === "GraphQL" ? "graphql" : option.kind === "Google Discovery" ? "discovery" : undefined;
     return protocol ? { kind: "add_tool_source", protocol, ...(typeof option.address === "string" ? { source: option.address } : {}), label: option.name } : { kind: "add_tool_source", label: option.name, unavailableReason: option.kind === "Command line" ? "Command line sources are not supported by the current Product Control command." : "This catalogue entry does not carry a Product Control protocol mapping." };
   };
-  const connectionControl = readOnly && onProductIntent ? (kind: "reauthorize" | "disconnect", thing: Thing) => { if (thing.control) onProductIntent({ kind, ...thing.control, label: thing.name }); } : undefined;
+  const connectionControl = readOnly && onProductIntent ? (kind: "reauthorize" | "disconnect", thing: Thing) => { if (thing.control) onProductIntent({ kind, authorityId: thing.control.authorityId, connectionId: thing.control.connectionId, label: thing.name }); } : undefined;
   const agentIntent = (thing: Thing, requested?: "attach" | "detach" | "update"): ProductIntent => {
     const control = thing.agentControl;
     if (!control) return { kind: "agent_action", command: "attach", agentId: "", label: thing.name, unavailableReason: "Connect cannot manage this agent yet." };
