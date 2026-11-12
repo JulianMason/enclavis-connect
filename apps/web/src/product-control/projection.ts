@@ -42,13 +42,15 @@ const addressText = (source: string): string => {
 };
 const PACKAGE_STATES: Record<string, string> = { enabled: "Ready", disabled: "Off", installing: "Installing", updating: "Updating", recovery_required: "Needs attention", failed: "Needs attention", uninstalled: "Removed" };
 const packageState = (state: string): string => PACKAGE_STATES[state] ?? plain(state).replace(/\.$/, "");
-/* "Catching up" is true for a short while only. After that the owner is told
-   how long it has been and is offered the restart that checks every part again. */
+/* A connection that is not answering is said as that, with where to look.
+   Otherwise "catching up" is true for a short while only. After that the owner
+   is told how long it has been and is offered the restart that checks every part again. */
 const stuckAfterMs = 2 * 60_000;
-const stuck = (reason: string, staleForMs: number): boolean => reason === "stale_projection" && staleForMs >= stuckAfterMs;
-const daemonSays = (reason: string, staleForMs: number): string => stuck(reason, staleForMs)
-  ? `Part of Connect has not been ready for ${Math.floor(staleForMs / 60_000)} minutes. Restart Connect to check everything again.`
-  : plain(reason);
+type Product = ControlStatusV1["product"];
+const connectionsSay = (product: Product): string | undefined => product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" && product.connections.status === "degraded" ? `${plain(product.connections.degradation)} Open Connections to see which one.` : undefined;
+const stuck = (product: Product, staleForMs: number): boolean => product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" && connectionsSay(product) === undefined && staleForMs >= stuckAfterMs;
+const daemonSays = (product: Product, staleForMs: number): string | null => product.daemon.status !== "degraded" ? null
+  : connectionsSay(product) ?? (stuck(product, staleForMs) ? `Part of Connect has not been ready for ${Math.floor(staleForMs / 60_000)} minutes. Restart Connect to check everything again.` : plain(product.daemon.reason));
 const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
   const diagnostics = status.product.daemon.diagnostics;
   const healthy = status.product.daemon.status === "healthy";
@@ -58,7 +60,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
   const connectionNote = `${diagnostics.inventory.healthyConnections} of ${diagnostics.inventory.connections} healthy`;
   return {
     health: healthy ? "Ready" : "Needs attention",
-    because: healthy ? null : daemonSays(status.product.daemon.reason, staleForMs),
+    because: daemonSays(status.product, staleForMs),
     version: versionLabel(diagnostics.version),
     ...(identity === undefined ? {} : { build: identity.commit.slice(0, 12) }),
     parts: [
@@ -175,6 +177,7 @@ const catalogueModel = (model: ResourceSummaryV1, connection: ControlStatusV1["p
   id: `${model.address.authorityId}:${model.address.connectionId}:${model.address.connectionGeneration}:${model.address.operationKey}`,
   name: model.label,
   state: connection === undefined ? "Unavailable" : modelState(connection),
+  warn: connection === undefined || modelState(connection) === "Needs attention",
   meta: connection?.provider ?? model.sourceLabel ?? "Catalogue",
   from: connection?.provider ?? model.sourceLabel,
   authority: model.address.authorityId === "enclavis" ? "Enclavis" : undefined,
@@ -200,6 +203,7 @@ const catalogueModel = (model: ResourceSummaryV1, connection: ControlStatusV1["p
 const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl): Thing => ({
   name: source.label,
   state: toolState(source),
+  warn: toolState(source) === "Needs attention",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
   control: { authorityId: source.authorityId, connectionId: source.connectionId },
@@ -320,8 +324,8 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const add = (id: string, title: string, body: string, level: Attend["level"], open: string, detail?: string): void => {
     items.push({ id, title, body, level, act: "Open", to: detail ? { open, detail } : { open } });
   };
-  if (product.daemon.status === "degraded" && stuck(product.daemon.reason, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product.daemon.reason, staleForMs), level: "Blocked", act: "Restart", controlAction: "restart_connect" });
-  else if (product.daemon.status === "degraded") add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
+  if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
+  else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", plain(product.connections.degradation), "Degraded", "connections");
   if (product.catalogue.status === "degraded") add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
@@ -433,7 +437,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
     key: "production",
     title: "Current Connect state",
     health,
-    ...(product.daemon.status === "degraded" ? { because: daemonSays(product.daemon.reason, staleForMs) } : {}),
+    ...(product.daemon.status === "degraded" ? { because: daemonSays(product, staleForMs) ?? "" } : {}),
     wait: 0,
     attend,
     signed: product.enclavisAccount.state === "ready" || product.enclavisAccount.state === "reauth_required" || product.enclavisAccount.state === "unavailable" ? "in" : product.enclavisAccount.state === "authorizing" ? "pending" : "out",
