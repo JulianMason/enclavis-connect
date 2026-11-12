@@ -6,14 +6,13 @@ New to the repo? Read `docs/PLAN.md` first.
 
 ## Install
 
-The current release is an unsigned developer preview for Apple Silicon Macs on macOS 14 or later. You get it as a DMG. A signed and notarized download is coming. The npm package is not published yet.
+Connect runs on Apple Silicon Macs with macOS 14 or later. You download it from the Enclavis website as a DMG. Enclavis signs it with its own certificate. Apple does not notarize it, so you allow it once in System Settings the first time. The npm package is not published yet.
 
-1. Download the DMG and `checksums-sha256.txt`, or build them yourself (see below).
-2. Check the DMG SHA-256 against the checksum file.
-3. Open the DMG and drag Enclavis Connect to Applications.
-4. The app is ad hoc signed. Right-click it in Finder, choose **Open**, then choose **Open** again in the macOS warning.
+1. Download the DMG. Check its SHA-256 with `shasum -a 256` against the checksum on the download page.
+2. Open the DMG and drag Enclavis Connect to Applications.
+3. Open it from Applications. When macOS stops it, open System Settings, then Privacy & Security, and click **Open Anyway**.
 
-See `docs/release/install.md` for details.
+See `docs/release/install.md` for the full steps.
 
 ## Build
 
@@ -27,7 +26,11 @@ pnpm run ci                # build, typecheck, tests and guards
 pnpm run release:preview   # needs a clean tracked tree; commit first
 ```
 
-`release:preview` writes the DMG, the CLI tarball, checksums and provenance to `artifacts/`. To install the build:
+`release:preview` writes the DMG, the CLI tarball, checksums and provenance to `artifacts/`. It is ad hoc signed.
+
+`release:c5` builds the public release. It signs the app with one stable self signed identity and signs the DMG with the updater key. It needs `ENCLAVIS_SIGNING_IDENTITY` (the certificate name), `ENCLAVIS_SIGNING_KEYCHAIN` (the path of an unlocked keychain that holds it), `ENCLAVIS_UPDATER_PRIVATE_KEY` (the path of the updater key file; put its password in `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if it has one), `ENCLAVIS_UPDATER_PUBLIC_KEY`, `ENCLAVIS_UPDATER_ENDPOINT` and `ENCLAVIS_UPDATER_MANIFEST_URL`. Keep the identity and the updater key outside this repo, and use the same ones for every release: an update signed by any other certificate is refused. `pnpm run validate:c5` checks the result.
+
+To install the build:
 
 ```sh
 hdiutil attach -nobrowse -mountpoint /tmp/enclavis-connect-dmg artifacts/Enclavis-Connect-0.1.0-c4.0-macos-arm64.dmg

@@ -34,17 +34,27 @@ export const updateSignatureMatches = (publicKey: string, signature: string, art
   } catch { return false; }
 };
 
-/** Why a bundle's code signature is not from the expected team, or undefined when it is. */
-export const codeSignatureProblem = async (appPath: string, teamId: string): Promise<string | undefined> => {
-  try { await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath], { timeout: 120_000 }); }
+/** The installed app's designated requirement, or undefined when it is ad hoc signed and so names one exact build. */
+export const stableSignerRequirement = async (appPath: string): Promise<string | undefined> => {
+  const { stdout } = await run("/usr/bin/codesign", ["-d", "-r-", appPath], { timeout: 30_000 });
+  const requirement = /^designated => (.+)$/m.exec(stdout)?.[1]?.trim();
+  if (requirement === undefined) throw new Error("no designated requirement");
+  return requirement.startsWith("cdhash ") ? undefined : requirement;
+};
+
+/**
+ * Why an update's code signature is not acceptable, or undefined when it is.
+ * The signature must be intact. When the installed app is signed by a stable
+ * identity, the update must be signed by that same identity.
+ */
+export const codeSignatureProblem = async (updatePath: string, installedPath: string): Promise<string | undefined> => {
+  try { await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", updatePath], { timeout: 120_000 }); }
   catch { return "the app is not signed, or its signature does not cover every file"; }
-  try {
-    const { stderr } = await run("/usr/bin/codesign", ["-dv", "--verbose=2", appPath], { timeout: 30_000 });
-    const team = /^TeamIdentifier=(.+)$/m.exec(stderr)?.[1]?.trim();
-    if (team !== teamId) return "the app is signed by a different team";
-    if (!/^Authority=Developer ID Application: /m.test(stderr)) return "the app is not signed with a Developer ID";
-    return undefined;
-  } catch { return "Connect could not read the app's signature"; }
+  let requirement: string | undefined;
+  try { requirement = await stableSignerRequirement(installedPath); } catch { return "Connect could not read the installed app's signature"; }
+  if (requirement === undefined) return undefined;
+  try { await run("/usr/bin/codesign", ["--verify", "--deep", "--strict", `-R=${requirement}`, updatePath], { timeout: 120_000 }); return undefined; }
+  catch { return "it is not signed by the same signer as the installed app"; }
 };
 
 export interface BundleIdentityV1 { readonly identifier: string; readonly version: string }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readlinkSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 
@@ -12,7 +13,9 @@ const inventoryPath = join(root, "artifacts/c5-release-inventory.json");
 if (!existsSync(inventoryPath)) fail("C5 release inventory is absent; production packaging must complete before C5 validation");
 const inventory = readJson(inventoryPath);
 if (inventory.schema !== "ReleaseArtifactInventoryV1") fail("C5 inventory schema is not ReleaseArtifactInventoryV1");
-if (inventory.release_status !== "Public Release — signed and notarized" || inventory.signing !== "Developer ID Application" || inventory.notarization !== "stapled") fail("C5 inventory does not prove the required signed/notarized production status");
+if (inventory.release_status !== "Public Release: self signed, not notarized" || inventory.signing !== "self signed identity" || inventory.notarization !== "not_run") fail("C5 inventory does not state the self signed, not notarized production status");
+const signer = /^identifier "com\.enclavis\.connect" and certificate leaf = H"([0-9a-f]{40})"$/.exec(inventory.designated_requirement ?? "")?.[1];
+if (signer === undefined) fail("C5 inventory does not record the stable signer requirement of the app");
 if (!digest(inventory.artifact_set_sha256) || !digest(inventory.sbom_sha256) || !digest(inventory.provenance_sha256) || !digest(inventory.license_inventory_sha256)) fail("C5 inventory is missing content-bound publication digests");
 if (inventory.updater?.status !== "signed" || !digest(inventory.updater?.artifact_sha256) || !digest(inventory.updater?.updater_sha256) || !digest(inventory.updater?.public_key_sha256) || typeof inventory.updater?.endpoint !== "string" || inventory.updater.endpoint.length < 1) fail("C5 inventory does not contain a signed updater artifact, public key binding and endpoint");
 if (inventory.update_policy?.path !== "docs/release/update-policy.json" || !digest(inventory.update_policy?.sha256) || sha256(readFileSync(join(root, inventory.update_policy.path))) !== inventory.update_policy.sha256) fail("C5 inventory does not bind the updater/install/rollback policy");
@@ -39,7 +42,21 @@ const compatibility = readJson(join(root, "docs/release/compatibility-matrix.jso
 if (compatibility.schema !== "ConnectReleaseCompatibilityMatrixV1" || compatibility.support_policy?.supported_architectures?.join(",") !== "arm64") fail("release compatibility matrix is absent or malformed");
 const telemetry = readJson(join(root, "docs/release/telemetry-defaults.json"));
 if (telemetry.schema !== "ConnectTelemetryDefaultsV1" || telemetry.default_enabled !== false || telemetry.collection !== "none") fail("telemetry default policy is not disabled");
-const signatureProbe = spawnSync("codesign", ["-dv", "--verbose=4", join(root, "apps/desktop/src-tauri/target/release/bundle/macos/Enclavis Connect.app")], { encoding: "utf8" });
-const signatureText = `${signatureProbe.stdout ?? ""}\n${signatureProbe.stderr ?? ""}`;
-if (signatureProbe.status !== 0 || !/Authority=Developer ID Application:/.test(signatureText)) fail("C5 app does not carry a Developer ID Application signature");
+// Check the app a person actually downloads: the one inside the published DMG.
+const dmgArtifact = inventory.artifacts.find((artifact) => artifact.relative_path.endsWith(".dmg"));
+if (dmgArtifact === undefined) fail("C5 inventory does not name the DMG");
+const mount = mkdtempSync(join(tmpdir(), "enclavis-connect-c5-validate-"));
+if (spawnSync("hdiutil", ["attach", "-nobrowse", "-noautoopen", "-readonly", "-mountpoint", mount, join(root, dmgArtifact.relative_path)], { encoding: "utf8" }).status !== 0) fail("C5 DMG could not be opened");
+try {
+  const published = join(mount, "Enclavis Connect.app");
+  const satisfies = (path, requirement) => spawnSync("codesign", ["--verify", "--deep", "--strict", `-R=${requirement}`, path], { encoding: "utf8" }).status === 0;
+  if (!satisfies(published, inventory.designated_requirement)) fail("C5 app in the DMG is not signed by the recorded stable signer");
+  if (!satisfies(join(published, "Contents/MacOS/connectd"), `identifier "com.enclavis.connect.connectd" and certificate leaf = H"${signer}"`)) fail("C5 background service in the DMG is not signed by the recorded stable signer");
+  let applications;
+  try { applications = readlinkSync(join(mount, "Applications")); } catch { applications = undefined; }
+  if (applications !== "/Applications") fail("C5 DMG has no Applications link to drag the app onto");
+} finally {
+  spawnSync("hdiutil", ["detach", mount, "-force"]);
+  rmSync(mount, { recursive: true, force: true });
+}
 console.log(JSON.stringify({ status: "c5-release-validation-pass", artifact_set_sha256: inventory.artifact_set_sha256 }, null, 2));

@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { copyDatabaseInto } from "../persistence/database-access.js";
 import { sendOutbound } from "../upstream/http-request.js";
 import { appUpdateConfig, type AppUpdateConfigV1 } from "./update-config.js";
-import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, updateSignatureMatches } from "./update-verify.js";
+import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
 
 const run = promisify(execFile);
 const bundleIdentifier = "com.enclavis.connect";
@@ -67,19 +67,19 @@ const extractApp = async (dmg: string, work: string): Promise<string> => {
   } finally { await run("/usr/bin/hdiutil", ["detach", mount, "-force"], { timeout: 60_000 }).then(() => rmdirSync(mount)).catch(() => undefined); }
 };
 
-/** Why an app at this path is not the build the plan names, or undefined. */
-const bundleProblem = async (path: string, version: string, config: AppUpdateConfigV1): Promise<string | undefined> => {
+/** Why an app at this path is not the build the plan names, or undefined. The installed app sets which signer the update must have. */
+const bundleProblem = async (path: string, version: string, installedPath: string): Promise<string | undefined> => {
   const identity = await bundleIdentity(path);
   if (identity?.identifier !== bundleIdentifier) return "The update is not Enclavis Connect.";
   if (identity.version !== version) return "The update's version is not the one the update list names.";
   if (!existsSync(join(path, "Contents", "MacOS", "connectd"))) return "The update is missing Connect's background service.";
-  if (config.releaseMode) { const problem = await codeSignatureProblem(path, config.teamId ?? ""); if (problem !== undefined) return `The update was refused because ${problem}.`; }
-  return undefined;
+  const problem = await codeSignatureProblem(path, installedPath);
+  return problem === undefined ? undefined : `The update was refused because ${problem}.`;
 };
 
 /** The new app's own service must start and report the version it was built as. */
-const healthProblem = async (path: string, version: string, config: AppUpdateConfigV1): Promise<string | undefined> => {
-  const problem = await bundleProblem(path, version, config);
+const healthProblem = async (path: string, version: string, previousPath: string): Promise<string | undefined> => {
+  const problem = await bundleProblem(path, version, previousPath);
   if (problem !== undefined) return problem;
   try {
     const { stdout } = await run(join(path, "Contents", "MacOS", "connectd"), ["lifecycle", "version"], { timeout: 20_000, env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME ?? "" } });
@@ -131,9 +131,10 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         if (!updateSignatureMatches(config.publicKey, manifest.signature, digests.blake2b512)) refuse("The update was refused because it is not signed with Connect's update key.");
         const staged = await extractApp(dmg, work);
         rmSync(dmg, { force: true });
-        const problem = await bundleProblem(staged, manifest.version, config);
+        const problem = await bundleProblem(staged, manifest.version, config.installPath);
         if (problem !== undefined) refuse(problem);
-        const checks = ["The download matches the update list.", "The update is signed with Connect's update key.", config.releaseMode ? "The app is signed by the expected team." : "The app's code signature was not checked because this is not a release build."];
+        const sameSigner = await stableSignerRequirement(config.installPath).then((requirement) => requirement !== undefined, () => false);
+        const checks = ["The download matches the update list.", "The update is signed with Connect's update key.", sameSigner ? "The new app is signed by the same certificate as the app you have." : "The new app's signature is intact. The app you have is a test build, so its signer was not compared."];
         const base = { planId, expiresAt: new Date(Date.now() + planLifetimeMs).toISOString(), fromVersion: installed.version, toVersion: manifest.version, artifactSha256: manifest.sha256, releaseMode: config.releaseMode, checks };
         const plan = { schema: "ConnectUpdatePlanV1" as const, status: "ready" as const, ...base, planDigest: createHash("sha256").update(JSON.stringify({ ...base, installPath: config.installPath })).digest("hex") };
         plans.set(planId, { plan, config, work, staged });
@@ -159,7 +160,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         if (!copyDatabaseInto(database, backup)) return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced.");
         renameSync(config.installPath, previous);
         try { renameSync(staged, config.installPath); } catch { renameSync(previous, config.installPath); return result("failed", "Connect could not put the new version in place. The previous version is still installed."); }
-        const problem = await healthProblem(config.installPath, plan.toVersion, config);
+        const problem = await healthProblem(config.installPath, plan.toVersion, previous);
         if (problem === undefined) {
           try { pruneBackups(basename(previous)); } catch { /* an old backup left behind does no harm */ }
           return result("applied", `Connect ${plan.toVersion} is installed. Restart Connect to use it.`, { version: plan.toVersion, backup: { app: previous, database: backup } });

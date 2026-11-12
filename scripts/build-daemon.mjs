@@ -28,9 +28,9 @@ await build({
   target: "node24",
   plugins: [{ name: "daemon-entry", setup(build) { build.onResolve({ filter: /^\.\/main\.js$/ }, () => ({ path: "./daemon.js", external: true })); } }],
 });
-// A release build fixes its updater key, address and signing team here, so the environment cannot change them later.
+// A release build fixes its updater key and address here, so the environment cannot change them later.
 const releaseUpdate = process.env.ENCLAVIS_RELEASE_MODE === "production" ? (() => {
-  const settings = { manifestUrl: process.env.ENCLAVIS_UPDATER_MANIFEST_URL, publicKey: process.env.ENCLAVIS_UPDATER_PUBLIC_KEY, teamId: process.env.ENCLAVIS_DEVELOPER_TEAM_ID };
+  const settings = { manifestUrl: process.env.ENCLAVIS_UPDATER_MANIFEST_URL, publicKey: process.env.ENCLAVIS_UPDATER_PUBLIC_KEY };
   const missing = Object.entries(settings).filter(([, value]) => !value).map(([name]) => name);
   if (missing.length) throw new Error(`a production daemon build needs its updater settings: ${missing.join(", ")}`);
   if (!settings.manifestUrl.startsWith("https://")) throw new Error("a production daemon build needs an HTTPS update address");
