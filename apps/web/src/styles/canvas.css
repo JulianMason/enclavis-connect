@@ -45,7 +45,7 @@
    the app by sweeping the pointer over it. In the spine the name falls away,
    because the page beside it is already titled. */
 .sat-word {
-  font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink3);
+  font-size: 11px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink3);
   transition: font-size var(--move) var(--ease), opacity 0.2s linear;
 }
 .sat.small .sat-word { font-size: 0; opacity: 0; }

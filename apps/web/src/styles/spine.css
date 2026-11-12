@@ -102,7 +102,7 @@ button.row-face {
 /* Most of the world drew no mark. Two letters of the name, quiet enough to
    read as a placeholder and steady enough to recognise the second time. */
 .letters {
-  font-size: 10.5px; font-weight: 500; letter-spacing: 0.02em;
+  font-size: 11px; font-weight: 500; letter-spacing: 0.02em;
   color: var(--ink3); user-select: none;
 }
 .rows li.go:hover .letters { color: var(--ink2); }

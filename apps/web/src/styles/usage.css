@@ -76,7 +76,7 @@
 /* Where a figure came from, worn beside the thing it measures. It is set
    quietly: it qualifies the number, it is not a second number. */
 .said {
-  font-style: normal; font-size: 10px; letter-spacing: 0.04em;
+  font-style: normal; font-size: 11px; letter-spacing: 0.04em;
   padding: 2px 6px; border-radius: 999px; white-space: nowrap;
   color: var(--ink2); background: color-mix(in srgb, var(--ink) 6%, transparent);
 }
@@ -222,7 +222,7 @@
 .cal-week, .cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
 .cal-week span {
   padding: 2px 0; text-align: center;
-  font-size: 10px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
+  font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink3);
 }
 .cal-grid button {
   height: 28px; border: 0; border-radius: 8px; background: none;
