@@ -44,25 +44,27 @@ const SOURCE: Record<UsageAmountV1["provenance"], string> = { provider_reported:
 const STATE: Record<UsageCallV1["lifecycle"], { word: string; tone: string }> = { in_flight: { word: "Running", tone: " idle" }, succeeded: { word: "Done", tone: "" }, failed: { word: "Failed", tone: " warn" }, effect_unknown: { word: "Result unknown", tone: " warn" } };
 const WINDOWS = [["today", "Today"], ["days7", "7 days"], ["days30", "30 days"]] as const;
 const cost = (amount: UsageAmountV1): string => amount.value === undefined ? "Not reported" : money(amount.value);
+const priced = (amount: UsageAmountV1): string => amount.value === undefined ? "No provider sent a price" : SOURCE[amount.provenance];
+const tokens = (value: number | undefined): string => value === undefined ? "Tokens not reported" : `${number(value)} tokens`;
 const took = (value: number | undefined): string => value === undefined ? "None yet" : secs(value);
 const when = (iso: string): string => {
   const at = Date.parse(iso);
   return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${dayName(at)}, ${clock(at)}`;
 };
-const matches = (kind: "agent" | "model" | "connection", key: string, call: UsageCallV1): boolean => kind === "agent" ? call.agent.attachmentId === key : kind === "model" ? call.model.upstreamModelId === key : call.connection.connectionId === key;
+const matches = (kind: "agent" | "model" | "connection", key: string, call: UsageCallV1): boolean => kind === "agent" ? call.agent.label === key : kind === "model" ? call.model.upstreamModelId === key : call.connection.connectionId === key;
 type BreakdownSelection = { readonly kind: "agent" | "model" | "connection"; readonly item: UsageBreakdownV1 };
 type WindowKey = keyof UsageSnapshotV1["windows"] | "custom";
 
 /** One model call: which model, for whom, how it ended and when. */
 export const UsageCallRow = ({ call }: { readonly call: UsageCallV1 }) => <li>
   <span className="row-face"><span className="named"><h4>{call.model.upstreamModelId}</h4><span className="s">{call.agent.label} · {call.connection.label}</span></span></span>
-  <span className="end"><span className={`state${STATE[call.lifecycle].tone}`}>{STATE[call.lifecycle].word}</span><span className="s num">{when(call.occurredAt)} · {number(call.tokens.total.value)} tokens</span></span>
+  <span className="end"><span className={`state${STATE[call.lifecycle].tone}`}>{STATE[call.lifecycle].word}</span><span className="s num">{when(call.occurredAt)} · {tokens(call.tokens.total.value)}</span></span>
 </li>;
 
 const BreakdownRows = ({ title, kind, items, onSelect }: { readonly title: string; readonly kind: BreakdownSelection["kind"]; readonly items: readonly UsageBreakdownV1[]; readonly onSelect: (selection: BreakdownSelection) => void }) => <>
   <p className="a-sub">{title}</p>
   {items.length === 0 ? <p className="a-none">Nothing in this window.</p> : <ul className="rows activity">{items.map((item) => <li key={item.key} className="go"><button type="button" className="go-btn" onClick={() => onSelect({ kind, item })}>
-    <span className="row-face"><span className="named"><h4>{item.label}</h4><span className="s">{item.calls.toLocaleString("en-GB")} calls · {number(item.totalTokens.value)} tokens{item.failed ? ` · ${item.failed} failed` : ""}</span></span></span>
+    <span className="row-face"><span className="named"><h4>{item.label}</h4><span className="s">{item.calls.toLocaleString("en-GB")} calls · {tokens(item.totalTokens.value)}{item.failed ? ` · ${item.failed} failed` : ""}</span></span></span>
     <span className="end"><span className="s num">{cost(item.costUsd)}</span></span>
   </button></li>)}</ul>}
 </>;
@@ -122,10 +124,10 @@ export function ProductionUsage({ usage, stopped, offline, onRange, onExport }: 
       {stopped ? <p className="a-note">Connect is stopped. These are the last recorded calls.</p> : offline ? <p className="a-note">This Mac is offline. Provider limits cannot be checked.</p> : usage.status === "degraded" ? <p className="a-note">Connect could not read some calls, so these totals may be low.</p> : null}
       {!selected ? <p className="a-none">Choose the first and last day, then show them.</p> : <>
         <div className="reads">
-          <Read label="Spend" value={cost(selected.totals.costUsd)} under={SOURCE[selected.totals.costUsd.provenance]} />
+          <Read label="Spend" value={cost(selected.totals.costUsd)} under={priced(selected.totals.costUsd)} />
           <Read label="Tokens" value={number(selected.totals.totalTokens.value)} under={burnRate === undefined ? "Not reported" : `${number(Math.round(burnRate))} an hour`} />
           <Read label="Calls" value={selected.totals.calls.toLocaleString("en-GB")} under={failures ? `${failures} failed or unclear` : "None failed"} />
-          <Read label="Running now" value={active.length.toLocaleString("en-GB")} under={active.length ? `${new Set(active.map((call) => call.agent.attachmentId)).size} agents working` : "No agent is working"} />
+          <Read label="Running now" value={active.length.toLocaleString("en-GB")} under={active.length ? `${new Set(active.map((call) => call.agent.label)).size} agents working` : "No agent is working"} />
         </div>
         {active.length ? <><p className="a-sub">Running now</p><ul className="rows activity">{active.map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul></> : null}
         <p className="a-sub">Speed and failures</p>
@@ -143,7 +145,7 @@ export function ProductionUsage({ usage, stopped, offline, onRange, onExport }: 
           <div className="reads">
             <Read label="Calls" value={selection.item.calls.toLocaleString("en-GB")} under={`${selection.item.succeeded} done`} />
             <Read label="Tokens" value={number(selection.item.totalTokens.value)} under={SOURCE[selection.item.totalTokens.provenance]} />
-            <Read label="Spend" value={cost(selection.item.costUsd)} under={SOURCE[selection.item.costUsd.provenance]} />
+            <Read label="Spend" value={cost(selection.item.costUsd)} under={priced(selection.item.costUsd)} />
             <Read label="Failed" value={(selection.item.failed + selection.item.effectUnknown).toLocaleString("en-GB")} under={`${selection.item.effectUnknown} unclear`} />
           </div>
           <ul className="rows activity">{detailCalls.slice().reverse().map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul>

@@ -35,7 +35,7 @@ const grouped = (calls: readonly UsageCallV1[], key: (call: UsageCallV1) => read
 };
 const window = (calls: readonly UsageCallV1[], from: Date, to: Date): UsageWindowV1 => {
   const selected = calls.filter((call) => { const at = new Date(call.occurredAt); return at >= from && at < to; });
-  return { from: from.toISOString(), to: to.toISOString(), calls: selected, totals: breakdown("total", "Total", selected), byAgent: grouped(selected, (call) => [call.agent.attachmentId, call.agent.label]), byModel: grouped(selected, (call) => [call.model.upstreamModelId, call.model.upstreamModelId]), byConnection: grouped(selected, (call) => [call.connection.connectionId, call.connection.label]) };
+  return { from: from.toISOString(), to: to.toISOString(), calls: selected, totals: breakdown("total", "Total", selected), byAgent: grouped(selected, (call) => [call.agent.label, call.agent.label]), byModel: grouped(selected, (call) => [call.model.upstreamModelId, call.model.upstreamModelId]), byConnection: grouped(selected, (call) => [call.connection.connectionId, call.connection.label]) };
 };
 
 /** Reads the existing invocation ledger only; it never materializes a second usage store. */
