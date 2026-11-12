@@ -213,6 +213,10 @@ button.row-face {
 .rows.wide {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(336px, 1fr));
   column-gap: 26px; align-content: start;
+  /* A card's padding is only there for its hover. The grid bleeds by that
+     padding, so the icons and buttons inside stand on the same edges as the
+     headings and the full width rows around them. */
+  margin-inline: -10px;
 }
 .rows.wide li { border-bottom: 0; padding: 9px 10px; border-radius: 12px; align-items: flex-start; }
 .rows.wide li.go:hover { background: var(--chip); }
@@ -327,7 +331,7 @@ button.row-face {
 /* Browsing by shelf. The whole run of shelves is the one thing that scrolls;
    a shelf inside it does not, because six rows that scroll are six rows you
    have to work at to read. */
-.shelves { flex: 1; min-height: 0; overflow: auto; }
+.shelves { flex: 1; min-height: 0; overflow: auto; margin-inline: -10px; padding-inline: 10px; }
 .rows.open { flex: none; overflow: visible; }
 .shelf { margin-bottom: 18px; }
 .shelf:last-child { margin-bottom: 2px; }
