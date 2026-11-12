@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
-import type { PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import { WarnNote } from "../ui/Note";
 import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
 import { ProductUpdate } from "./ProductUpdate";
+import { SignInWait, type SignInWaiting } from "./SignInWait";
 import { plain } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit } from "../data/types";
@@ -20,6 +21,7 @@ export type ProductIntent =
   | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
+  | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "select_model"; readonly authorityId: AuthorityId; readonly connectionId: string; readonly connectionGeneration: number; readonly modelKey: string; readonly label: string }
   | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
@@ -97,6 +99,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "add_model": return "Add a model provider";
     case "add_tool_source": return "Add a connection";
     case "reauthorize": return `Sign in to ${intent.label} again`;
+    case "finish_sign_in": return `Finish adding ${intent.label}`;
     case "disconnect": return `Disconnect ${intent.label}`;
     case "select_model": return `Use ${intent.label} for agents`;
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
@@ -113,9 +116,12 @@ const intentTitle = (intent: ProductIntent): string => {
   }
 };
 
+const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
+
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
-export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: { intent: ProductIntent; transport: ControlTransport; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void }) {
+export function Ceremony({ intent, transport, connections, refresh, onClose, onLifecycle }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
+  const [waiting, setWaiting] = useState<SignInWaiting | null>(() => waitingOf(intent));
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [authorityId, setAuthorityId] = useState<AuthorityId>(authorityOf(intent));
@@ -133,7 +139,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
   const [continuation, setContinuation] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
-    setPending(null); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent));
+    setPending(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent));
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -231,6 +237,13 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision });
     setPending(null); setSecret("");
     await refresh();
+    // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
+    const value = record(result);
+    if (decision === "approve" && value?.status === "authorization_pending" && typeof value.authorizationUrl === "string" && (pending.actionId === "connections.add" || pending.actionId === "connections.reauthorize")) {
+      await transport.openAuthorization(value.authorizationUrl);
+      setWaiting({ actionId: pending.actionId, planId: pending.planId, planDigest: pending.planDigest, label: label.trim() || pending.label, ...(intent.kind === "reauthorize" ? { connectionId: intent.connectionId } : {}) });
+      return;
+    }
     await settle(result, decision === "deny");
   };
   const direct = async (decision?: Decision) => {
@@ -261,6 +274,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     <Box id={id} label={text}><select id={id} value={value} onChange={(event) => set(event.target.value)}>{options.map(([key, word]) => <option key={key} value={key}>{word}</option>)}</select></Box>;
 
   if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
+  if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   return <Sheet label={intentTitle(intent)} onClose={close}>
     <div className="panel" aria-label={intentTitle(intent)}>
@@ -310,6 +324,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
           : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and shows you the skill before it turns on.")
           : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Agents lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")
+          : intent.kind === "finish_sign_in" ? null
           : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} after you check it.`)
           : note(intent.unavailableReason, `Connect will ${intent.command} ${intent.label} after you check it.`)}
         {(intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>

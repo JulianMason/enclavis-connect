@@ -354,7 +354,11 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
     });
   } else if (product.workbench.status === "unavailable") add("workbench", "The Workbench cannot open", `${plain(product.workbench.reason)} Your agents still work without it.`, "Degraded", "diagnostics");
   if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Review", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
-  for (const authorization of [...(product.connections.pendingAuthorizations ?? []), ...(product.enclavisConnections.pendingAuthorizations ?? [])]) {
+  for (const { planId, planDigest, connectionId, label, state } of product.connections.pendingAuthorizations ?? []) {
+    const signedIn = state === "authorized";
+    items.push({ id: `authorization-${connectionId}`, title: signedIn ? `${label} is ready to finish` : `${label} is waiting for you to sign in`, body: signedIn ? "You signed in. Finish the setup to use its models." : "Sign in on the page in your browser. You can open it again or cancel.", level: "Waiting", act: signedIn ? "Finish" : "Open", controlSignIn: { planId, planDigest, connectionId, label } });
+  }
+  for (const authorization of product.enclavisConnections.pendingAuthorizations ?? []) {
     add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for you to sign in`, authorization.state === "authorized" ? "You signed in. Connect is finishing the setup." : "Finish signing in in your browser, then come back to Connect.", "Waiting", "connections", authorization.label);
   }
   for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: "An agent is waiting for your approval", body: plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt) } });

@@ -158,12 +158,27 @@ export function App() {
   /* Approvals, finished calls and health change while the window is open, so
      it asks again on a steady beat while it can be seen, faster while a sign in
      is waiting on the browser. */
-  const authorizing = status?.product.enclavisAccount.state === "authorizing";
+  const authorizing = status?.product.enclavisAccount.state === "authorizing" || (status?.product.connections.pendingAuthorizations?.length ?? 0) > 0;
   useEffect(() => {
     if (SCENARIOS) return;
-    const poll = window.setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, authorizing ? 3_000 : 5_000);
-    return () => window.clearInterval(poll);
+    const look = () => { if (document.visibilityState === "visible") void refresh(); };
+    const poll = window.setInterval(look, authorizing ? 3_000 : 5_000);
+    /* Coming back from the browser is when a sign in has news. */
+    window.addEventListener("focus", look);
+    document.addEventListener("visibilitychange", look);
+    return () => { window.clearInterval(poll); window.removeEventListener("focus", look); document.removeEventListener("visibilitychange", look); };
   }, [refresh, authorizing]);
+  /* A plan sign in that the browser finished, with no sheet left to finish it,
+     opens one that does. Once per sign in, so a refusal is not shown again and
+     again; Needs attention still holds it. */
+  const offered = useRef(new Set<string>());
+  useEffect(() => {
+    if (SCENARIOS || productIntent !== null) return;
+    const ready = status?.product.connections.pendingAuthorizations?.find((item) => item.state === "authorized" && !offered.current.has(item.planId));
+    if (ready === undefined) return;
+    offered.current.add(ready.planId);
+    setProductIntent({ kind: "finish_sign_in", planId: ready.planId, planDigest: ready.planDigest, connectionId: ready.connectionId, label: ready.label });
+  }, [status, productIntent]);
   const written = SCENARIOS ? stageOf(key || FIRST.key) : projection?.stage ?? LOADING_STAGE;
   /* One arrangement, kept in a list because the list is what the seats and
      the folds are written against. */
@@ -295,7 +310,7 @@ export function App() {
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
         <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
-        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} /> : null}
+        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} /> : null}
         {starting ? (
           <p className="lifting">
             <span>Starting Connect…</span>

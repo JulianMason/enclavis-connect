@@ -454,6 +454,8 @@ export interface Attend {
   /** Opaque invocation continuation supplied by ProductControl. */
   controlApproval?: { authorityId?: "local" | "enclavis"; invocationId: string; continuationId: string; prompt: string };
   controlAction?: "workbench_update" | "restart_connect";
+  /** A plan sign in on this Mac that Connect can finish or cancel. */
+  controlSignIn?: { planId: string; planDigest: string; connectionId: string; label: string };
   controlOperation?: "install" | "update" | "repair";
   controlTargetVersion?: string;
   icon?: string;
