@@ -67,9 +67,9 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
       { name: "Local service", state: "Working", note: "Running" },
       { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? "Saved on this Mac" : "Cannot be read" },
       { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : "Cannot save to your keychain" },
-      { name: "Models", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.models} ${diagnostics.inventory.models === 1 ? "provider" : "providers"}` },
+      { name: "Models", state: status.product.connections.models.every((model) => ["Ready", "Disabled"].includes(modelState(model))) ? "Working" : "Degraded", note: `${diagnostics.inventory.models} ${diagnostics.inventory.models === 1 ? "provider" : "providers"}` },
       { name: "Connections", state: diagnostics.inventory.healthyConnections === diagnostics.inventory.connections ? "Working" : "Degraded", note: connectionNote },
-      { name: "Agents", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.attachedAgents} attached` },
+      { name: "Agents", state: status.product.agentAccess.status === "degraded" ? "Degraded" : "Working", note: `${diagnostics.inventory.attachedAgents} attached` },
     ],
     rows: [
       ["Local service", `Process ${diagnostics.processId}`],
