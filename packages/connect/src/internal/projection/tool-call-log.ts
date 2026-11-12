@@ -5,7 +5,7 @@ import { agentLabelResolver } from "./agent-label.js";
 
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
-  readonly failure_reason: string | null; readonly failure_message: string | null; readonly continuation_kind: "approval" | "authorization" | null;
+  readonly failure_reason: string | null; readonly failure_message: string | null; readonly effect_reason: string | null; readonly continuation_kind: "approval" | "authorization" | null;
   readonly approval_decision: "approve" | "deny" | null; readonly parent_invocation_id: string | null; readonly created_at: string; readonly updated_at: string;
 };
 type Address = { readonly schema?: unknown; readonly operationKey?: unknown; readonly connectionId?: unknown; readonly resourceKind?: unknown };
@@ -38,7 +38,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     ...connections.flatMap((snapshot) => snapshot.toolSources.map((item) => [item.connectionId, item.label] as const)),
     ...(database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const),
   ]);
-  const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, continuation_kind, approval_decision, parent_invocation_id, created_at, updated_at
+  const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, parent_invocation_id, created_at, updated_at
     FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address)
       AND (json_extract(resource_address, '$.schema') = 'ConductorAddressV1' OR (json_extract(resource_address, '$.schema') = 'ResourceAddressV1' AND json_extract(resource_address, '$.resourceKind') = 'tool'))
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
@@ -67,6 +67,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(connectionId === undefined ? {} : { account: { connectionId, label: accountLabels.get(connectionId) ?? "Removed account" } }),
       outcome,
       ...(row.failure_reason === null || row.failure_message === null ? {} : { failure: { reason: row.failure_reason, message: row.failure_message } }),
+      ...(row.effect_reason === null ? {} : { failure: { reason: row.effect_reason, message: "Connect does not know whether this call finished." } }),
       ...(durationMs === undefined ? {} : { durationMs }),
       ...(approval === undefined ? {} : { approval }),
       ...(row.parent_invocation_id === null ? {} : { parentInvocationId: row.parent_invocation_id }),

@@ -32,7 +32,7 @@ import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
-import { rejectPendingForReleasedAttachments, settleStrandedLegacyPrograms } from "../persistence/invocation-store.js";
+import { rejectPendingForReleasedAttachments, settleInterruptedDispatches, settleStrandedLegacyPrograms } from "../persistence/invocation-store.js";
 import { createArtifactStore } from "../artifacts/local-owner.js";
 import type { Packages } from "../../packages/index.js";
 import { createLocalPackages } from "../../packages/local-owner.js";
@@ -294,6 +294,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await channels.recover();
     const strandedPrograms = settleStrandedLegacyPrograms(database.database, new Date().toISOString());
     if (strandedPrograms > 0) console.error(`Connect stopped ${strandedPrograms === 1 ? "one program" : `${strandedPrograms} programs`} left waiting by an older version. Run ${strandedPrograms === 1 ? "it" : "them"} again if still needed.`);
+    const interrupted = settleInterruptedDispatches(database.database, daemonStartedAt, new Date().toISOString());
+    if (interrupted > 0) console.error(`Connect stopped while ${interrupted === 1 ? "one call was" : `${interrupted} calls were`} running. Check whether ${interrupted === 1 ? "it" : "they"} finished before running ${interrupted === 1 ? "it" : "them"} again.`);
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
     await createdPackageHost.rehydrate();

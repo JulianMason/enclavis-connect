@@ -446,6 +446,21 @@ export const settleStrandedLegacyPrograms = (db: DatabaseSync, at: string): numb
   return new Set(stranded.map((pair) => pair.parent)).size;
 };
 
+/**
+ * A step an earlier daemon was dispatching has no process left to finish it.
+ * Whether it reached the provider is unknown, so it settles as effect unknown
+ * with process_crash rather than showing as running forever.
+ */
+export const settleInterruptedDispatches = (db: DatabaseSync, startedAt: string, at: string): number => {
+  const rows = db.prepare("SELECT invocation_id, model_attempt_format FROM invocations WHERE lifecycle_state = 'dispatching' AND updated_at < ?").all(startedAt) as Array<{ invocation_id: string; model_attempt_format: string }>;
+  for (const { invocation_id: invocationId, model_attempt_format: format } of rows) {
+    if (format === "legacy") { settle(db, { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" }, at); continue; }
+    const attempt = currentModelAttempt(db, invocationId);
+    if (attempt?.status === "admitted") settleModelInvocation(db, invocationId, attempt.attemptId, { outputStarted: false, terminalClass: "effect_unknown", effectReason: "process_crash" }, at);
+  }
+  return rows.length;
+};
+
 /** A paused program has one next callback. Its child decision is never supplied by an agent. */
 export const resolvePendingConductorChild = (db: DatabaseSync, parentInvocationId: string, decision: OwnerDecisionV1, at: string): ApprovalState => {
   const children = db.prepare("SELECT invocation_id, continuation_id FROM invocations WHERE parent_invocation_id = ? AND continuation_kind = 'approval' AND (lifecycle_state = 'approval_pending' OR (lifecycle_state = 'accepted' AND approval_decision = 'approve')) ORDER BY child_ordinal").all(parentInvocationId) as Array<{ invocation_id: string; continuation_id: string }>;
