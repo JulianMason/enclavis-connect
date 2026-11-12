@@ -13,7 +13,8 @@ export type ServiceCause =
 
 export interface ServiceDiagnosisV1 { readonly schema: "ConnectServiceDiagnosisV1"; readonly cause: ServiceCause }
 
-interface DiagnoseInput { readonly data: string; readonly socket: string; readonly service: string; readonly version: string }
+/** `printService` gives the launchd record of the service, or nothing when it is not loaded. */
+interface DiagnoseInput { readonly data: string; readonly socket: string; readonly printService: () => Promise<string>; readonly version: string }
 
 /** A process this young that does not answer yet is still starting. */
 const startingForMs = 60_000;
@@ -62,14 +63,14 @@ const startFailure = (errorLog: string): ServiceCause => {
   return "start_failed";
 };
 
-const decide = async ({ data, socket, service, version }: DiagnoseInput): Promise<{ readonly cause: ServiceCause; readonly detail: string }> => {
+const decide = async ({ data, socket, printService, version }: DiagnoseInput): Promise<{ readonly cause: ServiceCause; readonly detail: string }> => {
   if (existsSync(data)) {
     try { accessSync(data, fsConstants.R_OK | fsConstants.W_OK | fsConstants.X_OK); }
     catch (error) { return { cause: "data_unreadable", detail: `data folder ${(error as NodeJS.ErrnoException).code ?? "unreadable"}` }; }
   }
   const answer = await health(socket);
   if ("version" in answer) return answer.version === version ? { cause: "answering", detail: `service ${answer.version}` } : { cause: "version_mismatch", detail: `service ${answer.version}, app ${version}` };
-  const printed = await read("launchctl", ["print", service]);
+  const printed = await printService();
   if (printed.length === 0) return { cause: "stopped", detail: "service not loaded" };
   const field = (name: string): string | undefined => new RegExp(`^\\t${name} = (.+)$`, "m").exec(printed)?.[1]?.trim();
   const state = field("state"); const pid = field("pid"); const signal = field("last terminating signal"); const exit = field("last exit code");

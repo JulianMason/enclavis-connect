@@ -618,7 +618,7 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
   else if (command === "version") process.stdout.write(`${runtimeVersion()}\n`);
-  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), service: `${launchDomain()}/${launchAgentLabel}`, version: runtimeVersion() }))}\n`);
+  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), printService: () => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true), version: runtimeVersion() }))}\n`);
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
