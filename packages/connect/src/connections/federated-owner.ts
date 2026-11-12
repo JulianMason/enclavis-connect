@@ -14,7 +14,7 @@ export const createFederatedConnections = (local: Connections, enclavis: Connect
     apply: async (planId: string, confirmation: OwnerConfirmationV1): Promise<ConnectionResultV1> => {
       const authority = plans.get(planId) ?? "local";
       const result = await (authority === "enclavis" ? enclavis : local).apply(planId, confirmation);
-      if (result.status !== "rejected" || result.reason !== "generation_conflict") plans.delete(planId);
+      if (result.status !== "authorization_pending" && (result.status !== "rejected" || result.reason !== "generation_conflict")) plans.delete(planId);
       return result;
     },
   };
