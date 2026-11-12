@@ -27,6 +27,7 @@ export const ICONS: Record<string, ReactNode> = {
   key: <svg className="icon" viewBox="0 0 24 24"><circle cx="9" cy="9" r="3.8" /><path d="M11.7 11.7 L19 19" /><path d="M16.2 16.2 L14.4 18" /></svg>,
   gear: <svg className="icon" viewBox="0 0 24 24"><path d="M4 8.4 H10" /><path d="M14 8.4 H20" /><circle cx="12" cy="8.4" r="2.2" /><path d="M4 15.6 H8" /><path d="M12 15.6 H20" /><circle cx="10" cy="15.6" r="2.2" /></svg>,
   plus: <svg className="icon" viewBox="0 0 24 24"><path d="M12 5.6 V18.4" /><path d="M5.6 12 H18.4" /></svg>,
+  close: <svg className="icon" viewBox="0 0 24 24"><path d="M6.6 6.6 L17.4 17.4" /><path d="M17.4 6.6 L6.6 17.4" /></svg>,
   minus: <svg className="icon" viewBox="0 0 24 24"><path d="M5.6 12 H18.4" /></svg>,
   /* A skill is a written way of working, so it wears a page with the steps
      ruled on it. It must not be a book or a scroll, which read as reading

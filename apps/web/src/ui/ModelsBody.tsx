@@ -2,13 +2,13 @@ import { useMemo } from "react";
 
 import { CUSTOM, MODEL_AISLES, PROVIDERS } from "../data/places";
 import { commas } from "../data/say";
-import type { Thing, World } from "../data/types";
-import { listOf, marksOf } from "../data/world";
+import type { World } from "../data/types";
+import { marksOf } from "../data/world";
 import type { Option } from "../flows/types";
 import { Browse } from "./Browse";
 import type { Deed } from "./Deeds";
 import { ConnectedShelf } from "./LinkList";
-import { ModelList } from "./ModelList";
+import { ModelList, modelRows, type ModelSwitch } from "./ModelList";
 
 export type ModelTab = "providers" | "models";
 const MODEL_TABS: { key: ModelTab; label: string }[] = [
@@ -18,7 +18,7 @@ const MODEL_TABS: { key: ModelTab; label: string }[] = [
 
 /** The Models page under its title: the two tabs, then the providers you have
  *  above the catalogue, or every model you can use. */
-export function ModelsBody({ world, tab, setTab, deedsOnPlace, onOpen, onAdd, onModel, onOffer, onSelectModel }: {
+export function ModelsBody({ world, tab, setTab, deedsOnPlace, onOpen, onAdd, onModel, onOffer, onSwitch }: {
   world: World;
   tab: ModelTab;
   setTab: (tab: ModelTab) => void;
@@ -27,7 +27,7 @@ export function ModelsBody({ world, tab, setTab, deedsOnPlace, onOpen, onAdd, on
   onAdd: (option: Option) => void;
   onModel: (name: string) => void;
   onOffer: (name: string, offer: string[] | "all" | null) => void;
-  onSelectModel?: (thing: Thing) => void;
+  onSwitch?: (changes: ModelSwitch[]) => Promise<void>;
 }) {
   const places = marksOf(world, "models").map((p) => ({ ...p, got: true, note: p.state, said: p.meta || p.state }));
   const allPlaces = useMemo(() => {
@@ -46,7 +46,7 @@ export function ModelsBody({ world, tab, setTab, deedsOnPlace, onOpen, onAdd, on
       <div className="tabs" role="tablist" aria-label="Models">
         {MODEL_TABS.map(({ key, label }) => (
           <button key={key} role="tab" aria-selected={tab === key} className={`tab${tab === key ? " on" : ""}`} onClick={() => setTab(key)}>
-            {label}<span className="count num">{key === "providers" ? places.length : listOf(world, "models").length}</span>
+            {label}<span className="count num">{key === "providers" ? places.length : modelRows(world).length}</span>
           </button>
         ))}
       </div>
@@ -60,7 +60,7 @@ export function ModelsBody({ world, tab, setTab, deedsOnPlace, onOpen, onAdd, on
           head={<ConnectedShelf list={places} onOpen={onOpen} />}
         />
       ) : (
-        <ModelList key="models" world={world} onModel={onModel} onOffer={onOffer} onSelectModel={onSelectModel} />
+        <ModelList key="models" world={world} onModel={onModel} onOffer={onOffer} onSwitch={onSwitch} />
       )}
     </>
   );

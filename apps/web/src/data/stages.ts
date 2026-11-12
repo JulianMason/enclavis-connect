@@ -8,7 +8,7 @@ import { countActs } from "./acts";
 import { NEEDS_CLIENT } from "./registration";
 import { scopesFor } from "./links";
 import { SECTION_KEYS } from "./types";
-import { linkIn, sayIn } from "./world";
+import { homeMarks, linkIn, sayIn } from "./world";
 import type { Attend, Stage, World } from "./types";
 
 /* ==================== the states Home can be in ====================
@@ -639,15 +639,14 @@ export const worldFor = (stage: Stage): World => {
  *  it. Nothing is suggested when nothing is obviously missing. */
 export interface Nudge {
   say: string;
-  act: string;
   to: string;
 }
 
 export const nudgeOf = (world: World): Nudge | null => {
-  const has = (key: (typeof SECTION_KEYS)[number]) => world[key].marks.length > 0;
-  if (!has("models")) return { say: "Nothing can answer yet. Start by adding a model.", act: "Add models", to: "models" };
-  if (!has("agents")) return { say: "You have models but no coding agent attached.", act: "Attach an agent", to: "agents" };
-  if (!has("connections")) return { say: "Your agents can think but cannot reach anything yet.", act: "Connect apps & data", to: "connections" };
+  const has = (key: (typeof SECTION_KEYS)[number]) => homeMarks(world, key).length > 0;
+  if (!has("models")) return { say: "Nothing can answer yet. Start by adding a model.", to: "models" };
+  if (!has("agents")) return { say: "You have models but no coding agent attached.", to: "agents" };
+  if (!has("connections")) return { say: "Your agents can think but cannot reach anything yet.", to: "connections" };
   return null;
 };
 

@@ -22,6 +22,8 @@ const belongsTo = (thing: Thing, call: UsageCallV1): boolean => {
     && selector.operationKey === call.model.upstreamModelId;
 };
 
+const WHEN = { today: "today", days7: "in the last 7 days", days30: "in the last 30 days" } as const;
+
 /** Entity detail usage derived only from the invocation ledger projection. */
 export function ProductionEntityUsage({ thing, usage }: { readonly thing: Thing; readonly usage: UsageSnapshotV1 }) {
   const [windowKey, setWindowKey] = useState<keyof UsageSnapshotV1["windows"]>("days30");
@@ -30,10 +32,11 @@ export function ProductionEntityUsage({ thing, usage }: { readonly thing: Thing;
   if (thing.usageControl === undefined) return <p className="a-none flat">Connect cannot match calls to this item, so it shows no usage here.</p>;
   if (thing.usageControl.kind === "connection") return <p className="a-none flat">This connection makes no model calls. Activity lists each call an agent made to it.</p>;
   return <section aria-label={`${thing.name} usage`}>
+    <p className="a-sub">Usage</p>
     <div className="tabs" role="tablist" aria-label="Usage window">
       {(["today", "days7", "days30"] as const).map((key) => <button key={key} type="button" role="tab" aria-selected={windowKey === key} className={`tab${windowKey === key ? " on" : ""}`} onClick={() => setWindowKey(key)}>{key === "today" ? "Today" : key === "days7" ? "7 days" : "30 days"}</button>)}
     </div>
-    {calls.length === 0 ? <p className="a-none flat">No recorded model calls in this window.</p> : <>
+    {calls.length === 0 ? <p className="a-none flat">{thing.usageControl.kind === "agent" ? `${thing.name} made no model calls` : `No agent used ${thing.name}`} {WHEN[windowKey]}.</p> : <>
       <div className="reads">
         <Read label="Calls" value={calls.length.toLocaleString("en-GB")} under={`${calls.filter((call) => call.lifecycle === "failed" || call.lifecycle === "effect_unknown").length} failed or unclear`} />
         <Read label="Tokens" value={amount(calls, (call) => call.tokens.total)} under="Counted for each call" />

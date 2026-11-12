@@ -21,6 +21,9 @@ const REAL: Record<string, Real> = {
   "OpenRouter": { light: "openrouter_light.svg", dark: "openrouter_dark.svg" },
   "GitHub": { light: "github_light.svg", dark: "github_dark.svg" },
   "Claude Code": { light: "claude-ai-icon.svg" },
+  /* A plan sign in names its provider after the plan, not the company. */
+  "Claude": { light: "claude-ai-icon.svg" },
+  "OpenAI Codex": { light: "openai.svg", dark: "openai_dark.svg" },
   "Google Drive": { light: "drive.svg" },
 };
 

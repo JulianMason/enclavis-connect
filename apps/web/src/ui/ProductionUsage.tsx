@@ -73,7 +73,7 @@ const BreakdownRows = ({ title, kind, items, onSelect }: { readonly title: strin
 /** Production usage reads the canonical invocation ledger projection. Custom
  * windows are owner queries, so the UI never filters a partial local copy and
  * calls it complete. */
-export function ProductionUsage({ usage, stopped, offline, onRange, onExport }: { readonly usage: UsageSnapshotV1; readonly stopped?: boolean; readonly offline?: boolean; readonly onRange?: (from: string, to: string) => Promise<UsageRangeV1>; readonly onExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled"> }) {
+export function ProductionUsage({ usage, has, stopped, offline, onRange, onExport }: { readonly usage: UsageSnapshotV1; readonly has?: { readonly models: boolean; readonly agents: boolean }; readonly stopped?: boolean; readonly offline?: boolean; readonly onRange?: (from: string, to: string) => Promise<UsageRangeV1>; readonly onExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled"> }) {
   const [key, setKey] = useState<WindowKey>("today");
   const [custom, setCustom] = useState<UsageWindowV1 | null>(null);
   const [from, setFrom] = useState(() => usage.availableFrom?.slice(0, 10) ?? usage.windows.days30.from.slice(0, 10));
@@ -106,7 +106,7 @@ export function ProductionUsage({ usage, stopped, offline, onRange, onExport }: 
     finally { setLoading(false); }
   };
 
-  if (usage.status === "empty") return <div className="panel" key="usage"><div className="body-top"><h3>Usage</h3></div><div className="scroll"><p className="a-none">No model calls yet.</p><p className="a-note">Add a model, then attach an agent to it. Every call the agent makes shows here, with its tokens, time and cost.</p></div></div>;
+  if (usage.status === "empty") return <div className="panel" key="usage"><div className="body-top"><h3>Usage</h3></div><div className="scroll"><p className="a-none">No model calls yet.</p><p className="a-note">{!has?.models ? "Add a model, then attach an agent to it. " : !has.agents ? "Attach an agent to one of your models. " : ""}Every call an agent makes through Connect shows here, with its tokens, time and cost.</p></div></div>;
   const ttft = selected?.calls.flatMap((call) => call.timeToFirstTokenMs.value === undefined ? [] : [call.timeToFirstTokenMs.value]) ?? [];
   const latency = selected?.calls.flatMap((call) => call.latencyMs.value === undefined ? [] : [call.latencyMs.value]) ?? [];
   const failures = selected ? selected.totals.failed + selected.totals.effectUnknown : 0;
