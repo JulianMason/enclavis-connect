@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import type { EnclavisRoomWakeAgentV1, EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { factsFor } from "../data/agents";
 import { Face } from "./Cluster";
+import { ICONS } from "./icons";
 
 export type RoomWakeLink = EnclavisRoomWakeSnapshotV1["links"][number];
 export type RoomWakeProposal = EnclavisRoomWakeSnapshotV1["proposals"][number];
@@ -34,6 +35,9 @@ const agentState = (agent: EnclavisRoomWakeAgentV1): { word: string; tone: strin
 const lastAsked = (agent: EnclavisRoomWakeAgentV1): string => agent.lastWake === undefined
   ? "Not asked from a room yet"
   : `Asked by ${agent.lastWake.requestedBy || "a teammate"}, ${ago(agent.lastWake.startedAt)}, ${OUTCOME[agent.lastWake.status]}`;
+// Below full access the agent skips its own settings, so a sign in kept only there is not seen.
+const signedOut = (agent: EnclavisRoomWakeAgentV1): string | undefined => agent.lastWake?.status !== "failed" || agent.lastWake.signedOut !== true ? undefined
+  : `Could not sign in at this level. ${agent.agentKey === "codex" ? "Sign in to Codex itself" : "Set its key in the environment Enclavis Connect starts with"}, or give it full access.`;
 
 /** Each agent this Mac can offer to rooms, with its switch and what it may do. */
 export function AgentRows({ agents, busy, onToggle, levels }: {
@@ -46,12 +50,16 @@ export function AgentRows({ agents, busy, onToggle, levels }: {
     <ul className="rows acct-agents">
       {agents.map((agent) => {
         const state = agentState(agent);
+        const signIn = signedOut(agent);
         return (
           <li key={agent.agentKey}>
             <div className="acct-agent-top">
               <span className="row-face">
                 <AgentFace name={agent.displayName} />
-                <span className="row-say"><h4>{agent.displayName}</h4><p>{lastAsked(agent)}</p></span>
+                <span className="row-say">
+                  <h4>{agent.displayName}</h4><p>{lastAsked(agent)}</p>
+                  {signIn ? <p className="acct-fell"><span className="acct-fell-mark" aria-hidden>{ICONS.warn}</span><span>{signIn}</span></p> : null}
+                </span>
               </span>
               <span className={`state${state.tone}`}>{state.word}</span>
             </div>

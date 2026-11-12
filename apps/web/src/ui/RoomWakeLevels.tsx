@@ -183,7 +183,7 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
               <span className="row-say">
                 <h4>{landed(item, shut ? "a Project you cannot open" : item.projectName)}</h4>
                 <p>{item.own ? "You" : item.requestedBy || "A teammate"} asked {agentName(item.agentKey) ?? "your agent"}, {ago(item.at)}</p>
-                {item.fellBack ? <p className="acct-fell">{ICONS.info}<span>Not merged because {item.fellBack}.</span></p> : null}
+                {item.fellBack ? <p className="acct-fell"><span className="acct-fell-mark" aria-hidden>{ICONS.info}</span><span>Not merged because {item.fellBack}.</span></p> : null}
               </span>
             </span>
             {shut || !run ? null : (

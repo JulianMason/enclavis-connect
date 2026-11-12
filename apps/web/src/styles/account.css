@@ -117,5 +117,6 @@
 
 /* Done automatically: a fallback says why in a quiet line under the row. */
 .acct-older { margin: 2px 0 6px; }
-.acct-landed .row-say p.acct-fell { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); white-space: normal; }
-.acct-landed .acct-fell .icon { flex: none; width: 12px; height: 12px; margin-top: 2px; }
+.rows .row-say p.acct-fell { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); white-space: normal; }
+.rows .acct-fell-mark { display: flex; flex: none; }
+.rows .acct-fell .icon { flex: none; width: 12px; height: 12px; margin-top: 2px; }
