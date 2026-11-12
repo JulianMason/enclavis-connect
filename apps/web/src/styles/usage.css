@@ -6,7 +6,7 @@
    cut through the middle of a letter. The fade lives in the gap under the
    title, so nothing moves and the first line is never dimmed at rest. */
 .scroll {
-  flex: 1; min-height: 0; overflow: auto; padding-right: 4px;
+  flex: 1; min-height: 0; overflow: auto; padding-right: 4px; margin-right: -4px;
   margin-top: -12px; padding-top: 12px;
   mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
 }
