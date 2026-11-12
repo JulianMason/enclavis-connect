@@ -189,6 +189,9 @@
    side. One button on a screen whose point is that something else has to
    happen first is an explanation with no door out of it. */
 .note-acts { display: flex; align-items: center; gap: 10px; }
+/* The quiet way out beside the one action stands as tall as it, so the two
+   read as one choice. */
+.note-acts .cta ~ .pill { height: 40px; padding: 0 18px; border-radius: 20px; font-size: 12.5px; }
 
 .copy-line { display: flex; gap: 8px; align-items: center; }
 .copy-line input { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }

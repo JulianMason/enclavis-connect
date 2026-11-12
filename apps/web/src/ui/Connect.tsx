@@ -216,11 +216,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const deedsOnPlace = (name: string): Deed[] | null => {
     const held = findThing(world, "models", name);
     if (!held) return null;
+    if (readOnly && !(held.control && connectionControl)) return [{ name: "Manage", run: () => openSheet(name) }];
     return [
       { name: "Manage", run: () => openSheet(name) },
       {
         name: leaveWord(world, "models", held), danger: true,
-        run: () => { setSheet(true); start(leaveFlow(world, "models", held)); },
+        run: () => { if (readOnly) connectionControl?.("disconnect", held); else { setSheet(true); start(leaveFlow(world, "models", held)); } },
       },
     ];
   };

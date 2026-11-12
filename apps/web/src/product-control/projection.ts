@@ -4,6 +4,7 @@ import { agentFace } from "../data/agents";
 import { agentHurt, onThisMac } from "../data/agent-state";
 import { plain, refusalSays } from "./plain";
 import { plainToolNames } from "./tool-words";
+import { PLACES } from "../data/places";
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
 import type { Self } from "../data/connect";
@@ -59,7 +60,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
   const identity = diagnostics.runtimeIdentity.status === "verified" ? diagnostics.runtimeIdentity.identity : undefined;
   const records = diagnostics.database.status === "ready" ? "Ready" : "Unavailable";
   const credentials = diagnostics.credentialStore.status === "ready" ? "Ready" : "Unavailable";
-  const connectionNote = `${diagnostics.inventory.healthyConnections} of ${diagnostics.inventory.connections} healthy`;
+  const connectionNote = diagnostics.inventory.connections ? `${diagnostics.inventory.healthyConnections} of ${diagnostics.inventory.connections} working` : "None yet";
   return {
     health: healthy ? "Ready" : "Needs attention",
     because: daemonSays(status.product, staleForMs),
@@ -346,14 +347,14 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
       title: operation === "install" ? "Install the Workbench" : operation === "repair" ? "Repair the Workbench" : "A Workbench update is ready",
       body: operation === "install" ? "The Workbench lets your agents work side by side in one window." : operation === "repair" ? "OpenCode needs the current Workbench setup to open in it." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
       level: "Waiting",
-      act: "Review",
+      act: operation === "install" ? "Install" : operation === "repair" ? "Repair" : "Update",
       to: { open: "agents" },
       controlAction: "workbench_update",
       controlOperation: operation,
       ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
     });
   } else if (product.workbench.status === "unavailable") add("workbench", "The Workbench cannot open", `${plain(product.workbench.reason)} Your agents still work without it.`, "Degraded", "diagnostics");
-  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Review", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
+  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Update", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
   for (const { planId, planDigest, connectionId, label, state } of product.connections.pendingAuthorizations ?? []) {
     const signedIn = state === "authorized";
     items.push({ id: `authorization-${connectionId}`, title: signedIn ? `${label} is ready to finish` : `${label} is waiting for you to sign in`, body: signedIn ? "You signed in. Finish the setup to use its models." : "Sign in on the page in your browser. You can open it again or cancel.", level: "Waiting", act: signedIn ? "Finish" : "Open", controlSignIn: { planId, planDigest, connectionId, label } });
@@ -390,8 +391,9 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
       thing: {
         name: model.provider,
         icon: "models",
+        logo: PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())?.logo,
         state: stateFor(connectionStatus.get(model.authorityId) ?? "empty"),
-        meta: model.authorityId === "enclavis" ? "Enclavis" : "Local Connect",
+        meta: model.authorityId === "enclavis" ? "Your Enclavis account" : "On this Mac",
         authority: model.authorityId === "enclavis" ? "Enclavis" : undefined,
         fields: fields(["Models", "Reading catalogue"]),
       },
@@ -411,6 +413,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
   }
   world.models.marks = [...providers.values()].map(({ thing, connectionIds, modelCount }) => ({
     ...thing,
+    ...(connectionIds.size === 1 ? { control: { authorityId: thing.authority ? "enclavis" as const : "local" as const, connectionId: [...connectionIds][0]! } } : {}),
     usageControl: { kind: "provider" as const, connectionIds: [...connectionIds] },
     fields: fields(["Models", `${modelCount} discovered`], ["Connections", String(connectionIds.size)]),
   }));

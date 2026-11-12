@@ -206,6 +206,19 @@ export function ThingPanel({
   usageSnapshot?: UsageSnapshotV1;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
+  const leave = !onConnectionIntent
+    ? () => start(section.key === "agents"
+      ? detachFlow(thing)
+      : section.key === "skills"
+        ? disableSkillFlow(thing)
+        : section.key === "connections"
+          ? dropLinkFlow(world, thing)
+          : leaveFlow(world, section.key, thing))
+    : section.key === "models" && thing.control
+      ? () => onConnectionIntent("disconnect", thing)
+      : section.key === "skills" && thing.packageControl && onPackageAction
+        ? () => onPackageAction(thing, "disable")
+        : null;
   /* An agent's page ends in a state and a button, and the two are worked out
      together so they cannot disagree: Not installed offers the install,
      Detached offers the attach, Needs attention offers the repair. An attached
@@ -277,7 +290,7 @@ export function ThingPanel({
           {thing.control.signsInAgain ? <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
             {ICONS["who"]}<span>Sign in again</span>
           </button> : null}
-          <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Disconnect</button>
+          <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Remove</button>
         </div>
       ) : null}
       {section.key === "agents" && thing.agentControl && onAgentAction ? (
@@ -292,7 +305,7 @@ export function ThingPanel({
       {section.key === "models" && thing.modelControl && onSelectModel ? (
         <div className="thing-do">
           <button className="say-do" type="button" disabled={thing.modelControl.selected} onClick={() => onSelectModel(thing)}>
-            {ICONS["models"]}<span>{thing.modelControl.selected ? "Starting model" : "Use for agents"}</span>
+            {ICONS["models"]}<span>{thing.modelControl.selected ? "Starting model" : "Use as starting model"}</span>
           </button>
         </div>
       ) : null}
@@ -414,6 +427,9 @@ export function ThingPanel({
         {/* Nothing to remove where nothing arrived. An agent that is not on
             this Mac has no detaching to do, and a Detach button under it would
             be an offer to undo nothing. */}
+        {/* Read from the real service, a way out either goes through that
+            service or is not offered. The ones Connect has no command for
+            stay off the page rather than stand there doing nothing. */}
         {section.key === "agents" && !onThisMac(thing) ? null : (
           <div className="ways-out">
             {/* Pausing is not disconnecting, and the page used to offer only
@@ -454,19 +470,11 @@ export function ThingPanel({
                 Remove {thing.name}
               </button>
             ) : null}
-            {section.key !== "packages"
+            {leave
+              && section.key !== "packages"
               && (section.key !== "agents" || agentAttached(thing))
               && (section.key !== "skills" || thing.on) ? (
-              <button
-                className="danger"
-                onClick={() => start(section.key === "agents"
-                  ? detachFlow(thing)
-                  : section.key === "skills"
-                    ? disableSkillFlow(thing)
-                    : section.key === "connections"
-                      ? dropLinkFlow(world, thing)
-                      : leaveFlow(world, section.key, thing))}
-              >
+              <button className="danger" onClick={leave}>
                 {leaveWord(world, section.key, thing)}
               </button>
             ) : null}
@@ -474,7 +482,7 @@ export function ThingPanel({
                 serve both. Turning a skill off withdraws the copies and leaves
                 the row; removing it takes the saved revision away as well. */}
             {section.key === "skills" ? (
-              <button className="danger" onClick={() => start(uninstallSkillFlow(thing))}>
+              <button className="danger" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, "uninstall") : start(uninstallSkillFlow(thing))}>
                 Remove {thing.name}
               </button>
             ) : null}
