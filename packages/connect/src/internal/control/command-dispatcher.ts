@@ -137,6 +137,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       try { return { status: 200, body: JSON.stringify({ schema: "EnclavisAllowV1", url: await enclavis.allowRefused((attachmentId) => names.get(attachmentId)) ?? null }) }; }
       catch (error) { return { status: 502, body: JSON.stringify({ error: "enclavis_allow_failed", message: error instanceof Error ? error.message : "Enclavis did not answer." }) }; }
     }
+    if (path === "/enclavis/cancel-sign-in") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); enclavis.cancelSignIn(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);

@@ -28,6 +28,7 @@ import type { Flow, Option, PickStep, Running, Values } from "../flows/types";
 import { SECTION_KEYS } from "../data/types";
 import type { Attend, Health, Rule, SectionKey, Spot, Stage, Thing, Turn, World } from "../data/types";
 import { AccountDoor } from "./AccountDoor";
+import type { AccountNote } from "./Account";
 import type { RoomWakeCommit } from "./account-live";
 import { accountWorry, moodOf, signedOf, type AccountMood, type Who } from "../data/enclavis";
 import { AgentList } from "./AgentList";
@@ -60,7 +61,7 @@ const TABS: { key: SectionKey; label: string }[] = [
   { key: "skills", label: "Skills" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -80,8 +81,9 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   onToolCalls?: ToolCallReader;
   packageSources?: readonly PackageCatalogueItem[];
   packageSourceFailure?: string | null;
-  accountNote?: string | null;
+  accountNote?: AccountNote | null;
   onSignInAction?: () => void;
+  onCancelAction?: () => void;
   onSignOutAction?: () => void;
   onRoomWakeAction?: RoomWakeCommit;
   /** Reads everything from the daemon again. */
@@ -486,6 +488,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             mood={mood} world={world} setMood={setMood} setWorld={setWorld} start={start}
             who={accountWho} account={accountSnapshot} note={accountNote}
             onSignInAction={onSignInAction}
+            onCancelAction={onCancelAction}
             onSignOutAction={onSignOutAction}
             onRoomWakeAction={onRoomWakeAction}
             onRefresh={onRefresh}

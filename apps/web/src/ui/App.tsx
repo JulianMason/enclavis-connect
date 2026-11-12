@@ -8,6 +8,7 @@ import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/s
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
 import { useBox } from "./box";
 import { Connect } from "./Connect";
+import type { AccountNote } from "./Account";
 import type { PackageCatalogueItem } from "./PackageList";
 import { LAYOUTS, SHADOW } from "./geometry";
 import { useInertGoo } from "./goo";
@@ -58,7 +59,7 @@ export function App() {
   const [projection, setProjection] = useState<ProductControlProjection | null>(null);
   const [status, setStatus] = useState<ControlStatusV1 | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [accountNote, setAccountNote] = useState<string | null>(null);
+  const [accountNote, setAccountNote] = useState<AccountNote | null>(null);
   const [productIntent, setProductIntent] = useState<ProductIntent | null>(null);
   const [seek, setSeek] = useState(0);
   const [packageSources, setPackageSources] = useState<readonly PackageCatalogueItem[]>([]);
@@ -87,17 +88,19 @@ export function App() {
       setFailure(error instanceof ControlTransportFailure && error.code !== "unreachable" && error.code !== "timeout" ? error.message : "It is not answering on this Mac. This window asks again every few seconds.");
     }
   }, [transport]);
-  const accountAction = useCallback(async (actionId: "enclavis.sign_in" | "enclavis.sign_out") => {
+  const accountAction = useCallback(async (actionId: "enclavis.sign_in" | "enclavis.cancel_sign_in" | "enclavis.sign_out") => {
     setAccountNote(null);
     try {
-      const result = await transport.action({ schema: "connect.control.v1", actionId, operation: "commit", input: {} }) as { authorizationUrl?: unknown; expiresAt?: unknown };
+      const result = await transport.action({ schema: "connect.control.v1", actionId, operation: "commit", input: {} }) as { authorizationUrl?: unknown; expiresAt?: unknown; state?: unknown };
       if (actionId === "enclavis.sign_in") {
         const url = enclavisSignInUrl(result, status?.product.enclavisAccount.signInOrigin);
-        if (url === undefined) setAccountNote("Enclavis returned an invalid sign in page. Nothing was opened.");
+        if (url === undefined) setAccountNote({ text: "Enclavis returned an invalid sign in page. Nothing was opened.", warn: true });
         else await transport.openAuthorization(url);
       }
+      // The daemon answers a cancel with the account it went back to, so the note says which one that is.
+      if (actionId === "enclavis.cancel_sign_in") setAccountNote({ text: result.state === "ready" ? "You cancelled the new sign in. You are still signed in as before." : "You cancelled the sign in. Nothing was signed in and nothing was written.", warn: false });
     } catch (error) {
-      setAccountNote(error instanceof ControlTransportFailure && error.code === "enclavis_signing_out" ? "Enclavis is still signing out. Sign in again once it finishes." : `Enclavis ${actionId === "enclavis.sign_in" ? "sign in could not start" : "sign out did not finish"}. ${error instanceof Error ? error.message : ""}`.trim());
+      setAccountNote({ warn: true, text: error instanceof ControlTransportFailure && error.code === "enclavis_signing_out" ? "Enclavis is still signing out. Sign in again once it finishes." : `Enclavis ${actionId === "enclavis.sign_out" ? "sign out did not finish" : actionId === "enclavis.sign_in" ? "sign in could not start" : "sign in did not cancel"}. ${error instanceof Error ? error.message : ""}`.trim() });
     } finally { await refresh(); }
   }, [refresh, status, transport]);
   /* The Account screen shows its own refusals, so this only commits and then refreshes, which
@@ -253,7 +256,7 @@ export function App() {
       <div className="shell">
         <div className="bar"><span className="brand">Enclavis Connect</span></div>
         <main className="stage">
-          <p className="lifting"><span>{failure ? "Connect is unavailable" : "Loading Connect…"}</span>{failure ? <><span className="lifting-why">{failure}</span><button className="add" type="button" onClick={() => void refresh()}>Try again</button></> : null}</p>
+          <p className="lifting alone"><span>{failure ? "Connect is unavailable" : "Loading Connect…"}</span>{failure ? <><span className="lifting-why">{failure}</span><button className="add" type="button" onClick={() => void refresh()}>Try again</button></> : null}</p>
         </main>
       </div>
     );
@@ -290,7 +293,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} /> : null}
         {starting ? (
           <p className="lifting">

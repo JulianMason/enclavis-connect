@@ -92,7 +92,7 @@ type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly que
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
 type UsageRangeActionV1 = { readonly kind: "usage_range"; readonly query: UsageRangeQueryV1 } | { readonly kind: "tool_call_log"; readonly query: ToolCallLogQueryV1 };
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
-type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
+type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
 type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
 
@@ -103,6 +103,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.usage, version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "UsageRangeQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/usage" },
   { actionId: "invocations.tool_calls", version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "ToolCallLogQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/tool-calls" },
   { actionId: "enclavis.sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-in" },
+  { actionId: "enclavis.cancel_sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisCancelSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/cancel-sign-in" },
   { actionId: "enclavis.sign_out", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignOutV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-out" },
   { actionId: "enclavis.retry", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisRetryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/retry" },
   { actionId: "enclavis.allow", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisAllowV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/allow" },
@@ -254,6 +255,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_account_snapshot" };
   if (id === "enclavis.sign_in" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_sign_in" };
+  if (id === "enclavis.cancel_sign_in" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_cancel_sign_in" };
   if (id === "enclavis.sign_out" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_sign_out" };
   if (id === "enclavis.retry" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_retry" };
   if (id === "enclavis.allow" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_allow" };
@@ -397,6 +399,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "package_recipe") return (await execute("/package-recipes/prepare", JSON.stringify({ packageId: typed.packageId, revision: typed.revision, contributionId: typed.contributionId, credential: typed.credential }))) ?? error(404, "not_found");
   if (typed.kind === "enclavis_account_snapshot") return (await execute("/enclavis/account", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_sign_in") return (await execute("/enclavis/sign-in", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "enclavis_cancel_sign_in") return (await execute("/enclavis/cancel-sign-in", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_sign_out") return (await execute("/enclavis/sign-out", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_retry") return (await execute("/enclavis/retry", "{}")) ?? error(404, "not_found");
   if (typed.kind === "enclavis_allow") return (await execute("/enclavis/allow", "{}")) ?? error(404, "not_found");

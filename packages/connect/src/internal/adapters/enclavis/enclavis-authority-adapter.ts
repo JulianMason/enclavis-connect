@@ -38,6 +38,7 @@ export interface EnclavisAuthorityAdapter {
   accountSnapshot(): EnclavisAccountSnapshotV1;
   beginSignIn(): Promise<EnclavisSignInChallengeV1>;
   signOut(): Promise<void>;
+  cancelSignIn(): void;
   retryRefused(): Promise<void>;
   /** Asks Enclavis once per agent it refused for want of the owner's yes, and returns the page where the owner decides. Undefined when no agent waits. */
   allowRefused(agentName: (attachmentId: string) => string | undefined): Promise<string | undefined>;
@@ -107,6 +108,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, ...(snapshot.state === "ready" && unanswered.size > 0 ? { state: "unavailable", reason: "enclavis_not_answering" } as const : {}), channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
     beginSignIn: () => account.beginSignIn(),
     signOut: () => channel.signOut(),
+    cancelSignIn: () => account.cancelSignIn(),
     retryRefused: () => channel.retryRefused(),
     allowRefused: async (agentName) => {
       const waiting = new Map(channel.refusedRegistrations("hosted_grant_required").map((registration) => [registration.attachmentId, registration]));

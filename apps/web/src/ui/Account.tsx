@@ -14,7 +14,7 @@ import { refusalSays } from "../product-control/plain";
  * Enclavis rooms, working on Project folders you link on this Mac. */
 
 const ENDED: Partial<Record<AccountMood, { say: string; why: string }>> = {
-  cancelled: { say: "You cancelled on the Enclavis page", why: "Nothing was signed in and nothing was written." },
+  cancelled: { say: "You cancelled the sign in", why: "Nothing was signed in and nothing was written." },
   expired: { say: "That sign in expired", why: "Nothing was signed in. Starting again makes a fresh one." },
   "no-browser": { say: "Connect could not open your browser", why: "Connect never asks for your password here. Open the address below yourself instead." },
 };
@@ -43,13 +43,15 @@ type Open =
   | { readonly kind: "remove"; readonly link: RoomWakeLink }
   | { readonly kind: "review"; readonly proposalId: string }
   | { readonly kind: "discard"; readonly proposalId: string; readonly fromReview: boolean };
+/** A word from the window about the last account action; only a failure is a warning. */
+export type AccountNote = { readonly text: string; readonly warn: boolean };
 type Said = { readonly where: "refusal" | "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean };
 
 export function Account({ mood, who, account: given, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake, onRefresh }: {
   mood: AccountMood;
   who: Who | null;
   account?: EnclavisAccountSnapshotV1;
-  note?: string | null;
+  note?: AccountNote | null;
   world: World;
   onSignIn: () => void;
   onCancel: () => void;
@@ -181,7 +183,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
         </div>
       )}
 
-      {note ? <p className="acct-note warn">{ICONS["warn"]}<span>{note}</span></p> : null}
+      {note ? <p className={`acct-note${note.warn ? " warn" : ""}`} role="status">{ICONS[note.warn ? "warn" : "info"]}<span>{note.text}</span></p> : null}
       {ended ? <p className="acct-note">{ICONS["info"]}<span><strong>{ended.say}.</strong> {ended.why}</span></p> : null}
       {inn && !well ? (
         <p className="acct-note warn">{ICONS["warn"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span>
