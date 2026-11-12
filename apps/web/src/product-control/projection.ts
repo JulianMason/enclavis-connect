@@ -42,7 +42,14 @@ const addressText = (source: string): string => {
 };
 const PACKAGE_STATES: Record<string, string> = { enabled: "Ready", disabled: "Off", installing: "Installing", updating: "Updating", recovery_required: "Needs attention", failed: "Needs attention", uninstalled: "Removed" };
 const packageState = (state: string): string => PACKAGE_STATES[state] ?? plain(state).replace(/\.$/, "");
-const selfFromStatus = (status: ControlStatusV1): Self => {
+/* "Catching up" is true for a short while only. After that the owner is told
+   how long it has been and is offered the restart that checks every part again. */
+const stuckAfterMs = 2 * 60_000;
+const stuck = (reason: string, staleForMs: number): boolean => reason === "stale_projection" && staleForMs >= stuckAfterMs;
+const daemonSays = (reason: string, staleForMs: number): string => stuck(reason, staleForMs)
+  ? `Part of Connect has not been ready for ${Math.floor(staleForMs / 60_000)} minutes. Restart Connect to check everything again.`
+  : plain(reason);
+const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
   const diagnostics = status.product.daemon.diagnostics;
   const healthy = status.product.daemon.status === "healthy";
   const identity = diagnostics.runtimeIdentity.status === "verified" ? diagnostics.runtimeIdentity.identity : undefined;
@@ -51,7 +58,7 @@ const selfFromStatus = (status: ControlStatusV1): Self => {
   const connectionNote = `${diagnostics.inventory.healthyConnections} of ${diagnostics.inventory.connections} healthy`;
   return {
     health: healthy ? "Ready" : "Needs attention",
-    because: healthy ? null : plain(status.product.daemon.reason),
+    because: healthy ? null : daemonSays(status.product.daemon.reason, staleForMs),
     version: versionLabel(diagnostics.version),
     build: identity?.commit.slice(0, 12) ?? "unavailable",
     parts: [
@@ -307,13 +314,14 @@ const packageSkillRows = (
   };
 });
 
-const attention = (status: ControlStatusV1): Attend[] => {
+const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const product = status.product;
   const items: Attend[] = [];
   const add = (id: string, title: string, body: string, level: Attend["level"], open: string, detail?: string): void => {
     items.push({ id, title, body, level, act: "Open", to: detail ? { open, detail } : { open } });
   };
-  if (product.daemon.status === "degraded") add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
+  if (product.daemon.status === "degraded" && stuck(product.daemon.reason, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product.daemon.reason, staleForMs), level: "Blocked", act: "Restart", controlAction: "restart_connect" });
+  else if (product.daemon.status === "degraded") add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", plain(product.connections.degradation), "Degraded", "connections");
   if (product.catalogue.status === "degraded") add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
@@ -347,7 +355,7 @@ const attention = (status: ControlStatusV1): Attend[] => {
  * Maps only facts carried by ControlStatusV1 into the old canvas shape. It
  * deliberately leaves prototype-only identity, access and history fields out.
  */
-export const projectControlStatus = (status: ControlStatusV1): ProductControlProjection => {
+export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): ProductControlProjection => {
   const product = status.product;
   const world: World = {
     models: { ...SECTIONS.models, marks: [], rows: [] },
@@ -419,13 +427,13 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
   world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));
 
-  const attend = attention(status);
+  const attend = attention(status, staleForMs);
   const health = product.daemon.status === "healthy" ? "Ready" : "Needs attention";
   const stage: Stage = {
     key: "production",
     title: "Current Connect state",
     health,
-    ...(product.daemon.status === "degraded" ? { because: plain(product.daemon.reason) } : {}),
+    ...(product.daemon.status === "degraded" ? { because: daemonSays(product.daemon.reason, staleForMs) } : {}),
     wait: 0,
     attend,
     signed: product.enclavisAccount.state === "ready" || product.enclavisAccount.state === "reauth_required" || product.enclavisAccount.state === "unavailable" ? "in" : product.enclavisAccount.state === "authorizing" ? "pending" : "out",
@@ -434,5 +442,5 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
     limited: true,
     still: true,
   };
-  return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status) };
+  return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status, staleForMs) };
 };

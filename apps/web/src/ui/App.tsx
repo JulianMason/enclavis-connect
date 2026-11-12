@@ -70,12 +70,17 @@ export function App() {
     setPackageSources(available);
     setPackageSourceFailure(available.length === 0 && pages.every((page) => page.status === "rejected") ? "The package catalogue is unavailable. Installed packages remain manageable." : null);
   }, [transport]);
+  /* When the service first said it was catching up, so the window can tell the
+     owner once that has gone on too long to be true. */
+  const staleSince = useRef<number | null>(null);
   const refresh = useCallback(async () => {
     setFailure(null);
     try {
       const next = await transport.status();
+      const daemon = next.product.daemon;
+      staleSince.current = daemon.status === "degraded" && daemon.reason === "stale_projection" ? staleSince.current ?? Date.now() : null;
       setStatus(next);
-      setProjection(projectControlStatus(next));
+      setProjection(projectControlStatus(next, staleSince.current === null ? 0 : Date.now() - staleSince.current));
     } catch (error) {
       setProjection(null);
       setFailure(error instanceof Error ? error.message : "Connect is unavailable.");
@@ -145,11 +150,15 @@ export function App() {
     URL.revokeObjectURL(url);
   }, [status]);
   useEffect(() => { if (!SCENARIOS) { void refresh(); void refreshPackageSources(); } }, [refresh, refreshPackageSources]);
+  /* Approvals, finished calls and health change while the window is open, so
+     it asks again on a steady beat while it can be seen, faster while a sign in
+     is waiting on the browser. */
+  const authorizing = status?.product.enclavisAccount.state === "authorizing";
   useEffect(() => {
-    if (SCENARIOS || status?.product.enclavisAccount.state !== "authorizing") return;
-    const poll = window.setInterval(() => void refresh(), 3_000);
+    if (SCENARIOS) return;
+    const poll = window.setInterval(() => { if (document.visibilityState === "visible") void refresh(); }, authorizing ? 3_000 : 5_000);
     return () => window.clearInterval(poll);
-  }, [refresh, status?.product.enclavisAccount.state]);
+  }, [refresh, authorizing]);
   const written = SCENARIOS ? stageOf(key || FIRST.key) : projection?.stage ?? LOADING_STAGE;
   /* One arrangement, kept in a list because the list is what the seats and
      the folds are written against. */
