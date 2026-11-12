@@ -74,17 +74,32 @@ const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]
     if (name !== undefined) return under.length > 0 ? under : name;
     return under.split("/").filter(Boolean).at(-1) ?? "the home folder";
   };
+  // A path cut short is local too: one after an ellipsis, or one that starts inside a known folder. A repo path such as src/index.ts is neither.
+  // ponytail: a repo path whose first two parts also appear inside a linked folder's path reads as cut short; match on more parts if that bites.
+  const cut = (token: string): string => {
+    const bare = token.replace(/[.:!?]+$/, ""); const ellipsis = /^(?:…|\.\.\.)/.exec(bare)?.[0] ?? "";
+    const parts = bare.slice(ellipsis.length).replace(/^\/+/, "").split("/");
+    if (ellipsis === "" && (bare.startsWith("/") || parts.length < 2 || !roots.some((root) => `${root}/`.includes(`${parts[0]}/${parts[1]}/`)))) return token;
+    for (let size = parts.length; size > 0; size -= 1) {
+      const root = roots.find((candidate) => projects.has(candidate) && candidate.endsWith(parts.slice(0, size).join("/")));
+      if (root !== undefined) return named(root, `/${parts.slice(size).join("/")}`) + token.slice(bare.length);
+    }
+    return (parts.filter(Boolean).at(-1) ?? "the work folder") + token.slice(bare.length);
+  };
+  const token = new RegExp(`(?<![^${pathEnd}])[^${pathEnd}]*/[^${pathEnd}]*`, "g");
   return {
     scrub: (text: string): string => {
       let out = ""; let at = 0;
       for (const { start, end, root } of find(text)) { out += text.slice(at, start) + named(root, text.slice(start + root.length, end)); at = end; }
-      return out + text.slice(at);
+      return (out + text.slice(at)).replace(token, cut);
     },
     // A path can arrive split across outputs, so a tail that starts one, or a path not yet ended, waits for more text.
     held: (text: string): number => {
       let keep = 0;
       for (const root of roots) for (let size = Math.min(root.length, text.length); size > keep; size -= 1) if (root.startsWith(text.slice(-size))) { keep = size; break; }
       for (const { start, end } of find(text)) if (end === text.length) keep = Math.max(keep, end - start);
+      const last = text.split(new RegExp(`[${pathEnd}]`)).at(-1) ?? "";
+      if (/[/…]|\.\.$/.test(last)) keep = Math.max(keep, last.length);
       return keep;
     },
   };
@@ -202,7 +217,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     catch { if (closed) return; code = "connection_lost"; }
     if (closed) return;
     if (code !== undefined && status !== "cancelled") console.error(JSON.stringify({ event: "room_wake_settle_refused", code }));
-    write({ ...wake, status, endedAt: new Date().toISOString(), ...(message === undefined ? {} : { message }) });
+    write({ ...wake, status: cancelled.delete(wake.wakeId) ? "cancelled" : status, endedAt: new Date().toISOString(), ...(message === undefined ? {} : { message }) });
   };
 
   const serve = async (wakeId: string, agentKey: string): Promise<void> => {
@@ -253,7 +268,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     const send = (text: string): void => {
       const current = seq; seq += 1; lastSent = Date.now();
       outputs = outputs.then(async () => {
-        if (sendFailure !== undefined) return;
+        if (sendFailure !== undefined || cancelled.has(wakeId)) return;
         try { sendFailure = refusal(await exchange("wake.output", { schema: "RoomWakeOutputV1", wakeId, seq: current, text })); }
         catch { sendFailure = "connection_lost"; }
         if (sendFailure !== undefined) controller.abort();
@@ -327,6 +342,9 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     },
     cancel: (payload) => {
       if (closed || !object(payload) || payload.schema !== "RoomWakeCancelV1" || typeof payload.wakeId !== "string") return;
+      // A cancel that lands after the run already left a change waiting takes the change back too.
+      const proposal = state.proposals.find((item) => item.wakeId === payload.wakeId);
+      if (proposal !== undefined) void decideProposal(root, proposal, linkOf(proposal.projectId), false).then((refused) => { if (refused === undefined) { state.proposals = state.proposals.filter((item) => item !== proposal); save(); } }).catch(() => undefined);
       const wake = recordFor(payload.wakeId);
       if (wake === undefined || (wake.status !== "claiming" && wake.status !== "running")) return;
       cancelled.add(payload.wakeId); runningWakes.get(payload.wakeId)?.abort();
