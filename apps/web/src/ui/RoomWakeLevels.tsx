@@ -1,16 +1,18 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { EnclavisAccountSnapshotV1, EnclavisRoomWakeAgentV1, EnclavisRoomWakeFinishV1, EnclavisRoomWakeLandingV1, EnclavisRoomWakeLevelsV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeWorkV1 } from "../../../../packages/connect/src/contracts/types";
 import type { RoomWakeChange } from "./account-live";
 import { Confirm } from "./AccountSheets";
 import { Face } from "./Cluster";
+import { CopyName } from "./Note";
 import { AgentFace, ago, initials } from "./RoomWakeRows";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
 import { ICONS } from "./icons";
 
 type Run = (key: string, input: RoomWakeChange) => Promise<EnclavisAccountSnapshotV1 | string>;
 type Teammate = EnclavisRoomWakeSnapshotV1["teammates"][number];
 type Levels = EnclavisRoomWakeLevelsV1;
-type Row = { readonly audience: string; readonly who: string; readonly levels: Levels; readonly named?: string };
+type Row = { readonly audience: string; readonly who: string; readonly levels: Levels; readonly named?: boolean };
 type Ask = { readonly row: Row; readonly next: Levels };
 
 const WORK: Record<EnclavisRoomWakeWorkV1, string> = { read: "Read only", edit: "Edit files", run: "Edit and run commands", full: "Full access" };
@@ -39,10 +41,11 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
   const [adding, setAdding] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const opener = useRef<HTMLElement | null>(null);
+  const triggers = useRef(new Map<string, HTMLElement>());
   const rows: Row[] = [
     { audience: "teammates", who: "Teammates", levels: agent.teammates },
     { audience: "own", who: "My own requests", levels: agent.own },
-    ...agent.rules.map((rule) => ({ audience: `account:${rule.accountId}`, who: rule.name, levels: rule, named: rule.accountId })),
+    ...agent.rules.map((rule) => ({ audience: `account:${rule.accountId}`, who: rule.name, levels: rule, named: true })),
   ];
   const ruled = new Set(agent.rules.map((rule) => rule.accountId));
   const choices = teammates.filter((teammate) => !ruled.has(teammate.accountId));
@@ -56,8 +59,8 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
       : { agentKey: agent.agentKey, audience: row.audience, work: next.work, finish: next.finish, ...(confirmed ? { confirmed: true } : {}) });
     if (typeof result === "string") setRefused(result);
   };
-  const pick = (row: Row, next: Levels, from: HTMLElement) => {
-    if ((next.work === "full" && row.levels.work !== "full") || (next.finish === "merge" && row.levels.finish !== "merge")) { opener.current = from; setAsk({ row, next }); return; }
+  const pick = (row: Row, next: Levels, from: string) => {
+    if ((next.work === "full" && row.levels.work !== "full") || (next.finish === "merge" && row.levels.finish !== "merge")) { opener.current = triggers.current.get(from) ?? null; setAsk({ row, next }); return; }
     void commit(row, next);
   };
   const add = (teammate: Teammate) => {
@@ -80,23 +83,18 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
         const works = agent.works.filter((work) => row.audience !== "teammates" || work !== "full");
         const shown = works.includes(row.levels.work) ? works : [...works, row.levels.work];
         const reads = row.levels.work === "read";
+        const label = row.named ? `Rule for ${row.who}` : row.who;
         return (
           <div className="acct-level" key={row.audience}>
-            <span className="acct-level-who">{row.named ? <span className="acct-level-face" aria-hidden>{initials(row.who)}</span> : null}<span>{row.who}</span></span>
-            <select
-              className={row.levels.work === "full" ? "risky" : undefined} value={row.levels.work} disabled={!run || working}
-              aria-label={`${row.who}: while it works`}
-              onChange={(event) => pick(row, { ...row.levels, work: event.target.value as EnclavisRoomWakeWorkV1 }, event.currentTarget)}
-            >
-              {shown.map((work) => <option key={work} value={work}>{WORK[work]}</option>)}
-            </select>
-            <select
-              className={!reads && row.levels.finish === "merge" ? "risky" : undefined} value={reads ? "none" : row.levels.finish} disabled={!run || working || reads}
-              aria-label={`${row.who}: when it finishes`}
-              onChange={(event) => pick(row, { ...row.levels, finish: event.target.value as EnclavisRoomWakeFinishV1 }, event.currentTarget)}
-            >
-              {reads ? <option value="none">Nothing is kept</option> : (Object.keys(FINISH) as EnclavisRoomWakeFinishV1[]).map((finish) => <option key={finish} value={finish}>{FINISH[finish]}</option>)}
-            </select>
+            <span className="acct-level-who" title={label}>{label}</span>
+            <Select value={row.levels.work} disabled={!run || working} onValueChange={(work) => pick(row, { ...row.levels, work: work as EnclavisRoomWakeWorkV1 }, `${row.audience}:work`)}>
+              <SelectTrigger ref={(node) => { if (node) triggers.current.set(`${row.audience}:work`, node); }} className={row.levels.work === "full" ? "risky" : undefined} aria-label={`${label}: while it works`}><SelectValue /></SelectTrigger>
+              <SelectContent>{shown.map((work) => <SelectItem key={work} value={work}>{WORK[work]}</SelectItem>)}</SelectContent>
+            </Select>
+            <Select value={reads ? "none" : row.levels.finish} disabled={!run || working || reads} onValueChange={(finish) => pick(row, { ...row.levels, finish: finish as EnclavisRoomWakeFinishV1 }, `${row.audience}:finish`)}>
+              <SelectTrigger ref={(node) => { if (node) triggers.current.set(`${row.audience}:finish`, node); }} className={!reads && row.levels.finish === "merge" ? "risky" : undefined} aria-label={`${label}: when it finishes`}><SelectValue /></SelectTrigger>
+              <SelectContent>{reads ? <SelectItem value="none">Nothing is kept</SelectItem> : (Object.keys(FINISH) as EnclavisRoomWakeFinishV1[]).map((finish) => <SelectItem key={finish} value={finish}>{FINISH[finish]}</SelectItem>)}</SelectContent>
+            </Select>
             <span className="acct-level-end">
               {row.named && run ? <button type="button" className="pill" disabled={working} aria-label={`Remove the rule for ${row.who}`} onClick={() => void commit(row, null)}>Remove</button> : null}
             </span>
@@ -139,7 +137,9 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
 }
 
 const SHOWN = 5;
-const landed = (item: EnclavisRoomWakeLandingV1): string => item.result === "merged" ? `Merged into ${item.into} automatically` : `Added branch ${item.branch} automatically`;
+const landed = (item: EnclavisRoomWakeLandingV1, place: string): string => item.result === "merged"
+  ? `Merged the change into ${item.into} in ${place} automatically.`
+  : `Added the change to ${place} as a new branch automatically.`;
 
 /** What Connect accepted or merged on its own, newest first, each with an honest way back. */
 export function Landings({ landings, agentName, hidden, busy, run }: {
@@ -151,8 +151,13 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
 }) {
   const [undoing, setUndoing] = useState<EnclavisRoomWakeLandingV1 | null>(null);
   const [said, setSaid] = useState<{ text: string; warn: boolean } | null>(null);
+  const [all, setAll] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
-  const shown = landings.filter((item) => item.undone === undefined).slice(-SHOWN).reverse();
+  const kept = landings.filter((item) => item.undone === undefined).reverse();
+  const shown = all ? kept : kept.slice(0, SHOWN);
+  // A merge that fell back to a branch waits in the bell until the owner has seen it here, said once per new set.
+  const unseen = shown.filter((item) => item.fellBack !== undefined && item.seen !== true).map((item) => item.landingId).join();
+  useEffect(() => { if (run && unseen) for (const landingId of unseen.split(",")) void run(`seen:${landingId}`, { landingId, seen: true }); }, [unseen]);
   if (shown.length === 0 && said === null) return null;
 
   const undo = async (item: EnclavisRoomWakeLandingV1) => {
@@ -161,7 +166,7 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
     if (!run) return;
     const result = await run(item.landingId, { landingId: item.landingId, undo: true });
     setSaid(typeof result === "string" ? { text: result, warn: true }
-      : { text: item.result === "merged" ? `Undid the merge into ${item.into} with a new commit. Nothing was pushed.` : `Deleted branch ${item.branch} from ${item.projectName}.`, warn: false });
+      : { text: item.result === "merged" ? `Undid the merge into ${item.into} with a new commit. Nothing was pushed.` : `Deleted the new branch from ${item.projectName}.`, warn: false });
   };
 
   return <>
@@ -170,19 +175,19 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
     <ul className="rows acct-waiting acct-landed">
       {shown.map((item) => {
         const shut = hidden(item);
-        const agent = agentName(item.agentKey) ?? "your agent";
         return (
           <li key={item.landingId}>
             <span className="row-face">
               <AgentFace name={agentName(item.agentKey)} />
               <span className="row-say">
-                <h4>{landed(item)}</h4>
-                <p>{item.own ? "You" : item.requestedBy || "A teammate"} asked {agent} in {shut ? "a Project you cannot open" : item.projectName}, {ago(item.at)}</p>
+                <h4>{landed(item, shut ? "a Project you cannot open" : item.projectName)}</h4>
+                <p>{item.own ? "You" : item.requestedBy || "A teammate"} asked {agentName(item.agentKey) ?? "your agent"}, {ago(item.at)}</p>
                 {item.fellBack ? <p className="acct-fell">{ICONS.info}<span>Not merged because {item.fellBack}.</span></p> : null}
               </span>
             </span>
             {shut || !run ? null : (
               <span className="row-end">
+                {item.result === "branch" ? <CopyName name={item.branch} /> : null}
                 <button type="button" className="pill" disabled={busy === item.landingId} onClick={(event) => { opener.current = event.currentTarget; setUndoing(item); }}>Undo</button>
               </span>
             )}
@@ -190,12 +195,13 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
         );
       })}
     </ul>
+    {kept.length > SHOWN ? <button type="button" className="pill acct-older" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${kept.length - SHOWN} older`}</button> : null}
     {undoing ? (
       <Confirm
-        title={undoing.result === "merged" ? `Undo the merge into ${undoing.into}?` : `Delete branch ${undoing.branch}?`}
-        say={undoing.result === "merged"
-          ? `Connect adds a commit on ${undoing.into} that reverses this change, only if that is clean. Nothing is pushed. The room still shows the change as accepted.`
-          : `The branch is deleted from your ${undoing.projectName} folder, unless it has new commits. The room still shows the change as accepted.`}
+        title={undoing.result === "merged" ? `Undo the merge into ${undoing.into}?` : "Delete the new branch?"}
+        say={`${undoing.result === "merged"
+          ? `Connect adds a commit on ${undoing.into} that reverses this change, only if that is clean. Nothing is pushed.`
+          : `The branch is deleted from your ${undoing.projectName} folder, unless it has new commits.`} ${undoing.own ? "The room still shows this change." : "The room still shows this change as accepted."}`}
         act={undoing.result === "merged" ? "Undo the merge" : "Delete branch"}
         onConfirm={() => void undo(undoing)} onClose={() => { setUndoing(null); requestAnimationFrame(() => opener.current?.focus()); }}
       />

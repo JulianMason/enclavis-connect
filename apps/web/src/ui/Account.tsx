@@ -4,6 +4,7 @@ import type { SectionKey, World } from "../data/types";
 import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1, EnclavisRoomWakeAgentV1 } from "../../../../packages/connect/src/contracts/types";
 import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeChange, type RoomWakeCommit } from "./account-live";
 import { ChangesSheet, Confirm, FolderSheet } from "./AccountSheets";
+import { CopyName } from "./Note";
 import { AgentLevels, Landings } from "./RoomWakeLevels";
 import { AgentRows, FolderRows, initials, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
@@ -68,7 +69,6 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
-  const [copied, setCopied] = useState<string | null>(null);
   const [listing, setListing] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [allowing, setAllowing] = useState(false);
@@ -161,7 +161,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
 
   const noteAt = (where: Said["where"]) => said?.where === where
     ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS[said.warn ? "warn" : "done"]}<span>{said.text}</span>
-        {said.copy ? <button type="button" className="field-act" onClick={() => { const name = said.copy!; void navigator.clipboard?.writeText(name).then(() => setCopied(name)); }}>{copied === said.copy ? "Copied" : "Copy branch name"}</button> : null}
+        {said.copy ? <CopyName key={said.copy} name={said.copy} /> : null}
       </p>
     : null;
 

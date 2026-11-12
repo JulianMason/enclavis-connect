@@ -108,28 +108,14 @@
 }
 .acct-level { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .acct-level-head { font-size: 11.5px; color: var(--ink3); margin-bottom: -2px; }
-.acct-level-who { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.acct-level-who > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.acct-level-face {
-  flex: none; width: 20px; height: 20px; border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center;
-  background: var(--line); color: var(--ink3); font-size: 9px; letter-spacing: 0.03em;
-}
+.acct-level-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-level-end { display: flex; justify-content: flex-end; }
-.acct-levels select {
-  width: 100%; height: 30px; padding: 0 8px;
-  border-radius: 8px; border: 1px solid var(--line);
-  background: var(--chip); color: var(--ink);
-  font: inherit; font-size: 12px;
-  transition: border-color 0.2s var(--ease);
-}
-.acct-levels select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.acct-levels select:disabled { color: var(--ink3); }
-.acct-levels select.risky { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.acct-levels .sel.risky { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
 .acct-level-say { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11.5px; color: var(--ink3); }
 .acct-note.acct-level-say { margin: 4px 0 0; }
 .acct-level-add { grid-column: 1 / -1; justify-self: start; margin-top: 2px; }
 
 /* Done automatically: a fallback says why in a quiet line under the row. */
+.acct-older { margin: 2px 0 6px; }
 .acct-landed .row-say p.acct-fell { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); white-space: normal; }
 .acct-landed .acct-fell .icon { flex: none; width: 12px; height: 12px; margin-top: 2px; }
