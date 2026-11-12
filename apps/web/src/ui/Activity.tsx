@@ -17,7 +17,7 @@ const OUTCOME: Record<Entry["outcome"], { word: string; tone: string }> = {
   effect_unknown: { word: "Result unknown", tone: " warn" },
 };
 const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
-  pending: "Waiting for your approval", approved: "Approved by you", denied: "Denied by you", not_answered: "Not answered",
+  pending: "", approved: "Approved by you", denied: "Denied by you", not_answered: "Not answered",
 };
 const SHOWN = 500;
 
