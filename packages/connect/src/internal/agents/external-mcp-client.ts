@@ -9,7 +9,7 @@ import type { AttachmentRow } from "../persistence/attachment-store.js";
  * authority.
  */
 export const externalMcpAgentId = "external-mcp-client";
-export const externalMcpDisplayName = "External MCP client";
+export const externalMcpDisplayName = "Other MCP app";
 export const externalMcpMarker = "external-mcp-client:streamable-http";
 export const externalMcpDeliveryMode = "one_time_bearer";
 

@@ -1,8 +1,9 @@
 const spaced = (key: string): string => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_./:-]+/g, " ").trim().toLowerCase();
 
-/** "create_issue" and "github.createIssue" both read "Create issue"; a key with no words stays as it is. */
+/** "create_issue" and "github.createIssue" both read "Create issue". A GraphQL root says what the call
+ *  does, so "query.book" reads "Query book". A key with no words stays as it is. */
 export const toolWords = (key: string): string => {
-  const words = spaced(key.includes(".") ? key.slice(key.lastIndexOf(".") + 1) || key : key);
+  const words = spaced(/^(query|mutation|subscription)\./.test(key) || !key.includes(".") ? key : key.slice(key.lastIndexOf(".") + 1) || key);
   return words ? `${words[0]!.toUpperCase()}${words.slice(1)}` : key;
 };
 
