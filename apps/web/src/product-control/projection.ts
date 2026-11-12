@@ -2,7 +2,8 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } fr
 
 import { agentFace } from "../data/agents";
 import { onThisMac } from "../data/agent-state";
-import { plain } from "./plain";
+import { plain, versionLabel } from "./plain";
+import { plainToolNames } from "./tool-words";
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
 import type { Self } from "../data/connect";
@@ -51,12 +52,12 @@ const selfFromStatus = (status: ControlStatusV1): Self => {
   return {
     health: healthy ? "Ready" : "Needs attention",
     because: healthy ? null : plain(status.product.daemon.reason),
-    version: diagnostics.version,
+    version: versionLabel(diagnostics.version),
     build: identity?.commit.slice(0, 12) ?? "unavailable",
     parts: [
-      { name: "Local service", state: healthy ? "Working" : "Unavailable", note: healthy ? "Running" : "Not answering" },
+      { name: "Local service", state: "Working", note: "Running" },
       { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? "Saved on this Mac" : "Cannot be read" },
-      { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : "Cannot be read" },
+      { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : "Cannot save to your keychain" },
       { name: "Models", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.models} configured` },
       { name: "Connections", state: diagnostics.inventory.healthyConnections === diagnostics.inventory.connections ? "Working" : "Degraded", note: connectionNote },
       { name: "Agents", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.attachedAgents} attached` },
@@ -66,7 +67,7 @@ const selfFromStatus = (status: ControlStatusV1): Self => {
       ["Started", diagnostics.startedAt],
       ["Version", diagnostics.version],
       ["Records", diagnostics.database.path],
-      ["Credential store", credentials === "Ready" ? "Ready" : "Cannot be read"],
+      ["Credential store", credentials === "Ready" ? "Saved and deleted a test item" : "Could not save a test item"],
       ["Build", identity === undefined ? "Not checked" : identity.commit],
       ["Workbench", status.product.workbench.status === "ready" ? `Version ${status.product.workbench.observedVersion ?? "unknown"}` : plain(status.product.workbench.reason)],
     ],
@@ -338,7 +339,7 @@ const attention = (status: ControlStatusV1): Attend[] => {
   for (const authorization of [...(product.connections.pendingAuthorizations ?? []), ...(product.enclavisConnections.pendingAuthorizations ?? [])]) {
     add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for you to sign in`, authorization.state === "authorized" ? "You signed in. Connect is finishing the setup." : "Finish signing in in your browser, then come back to Connect.", "Waiting", "connections", authorization.label);
   }
-  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: "An agent is waiting for your approval", body: approval.prompt, level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: approval.prompt } });
+  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: "An agent is waiting for your approval", body: plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt) } });
   return items;
 };
 

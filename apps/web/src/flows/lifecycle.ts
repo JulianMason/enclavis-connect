@@ -196,6 +196,8 @@ export interface Action {
   run?: LifecycleLabel;
   /** Starts Connect in place, which is the one lifecycle row with no flow. */
   start?: boolean;
+  /** Checks for a newer Connect and offers it. */
+  update?: boolean;
   /** Not something a browser tab can do to the app on your Mac. */
   host?: boolean;
   danger?: boolean;
@@ -219,7 +221,8 @@ export const menuFor = (health: Health, signed: SignedState, who?: string): Acti
     ? { label: "Start Connect", icon: "power", start: true, host: true }
     : { label: "Stop Connect", icon: "power", run: "Stop Connect", host: true },
   { label: "Restart Connect", icon: "restart", run: "Restart Connect", host: true },
-  { label: "Usage", icon: "usage", go: "usage" },
+  { label: "Activity", icon: "activity", go: "activity" },
+  { label: "Check for updates", icon: "fresh", update: true, host: true },
   { label: "Diagnostics", icon: "doctor", go: "diagnostics" },
   { label: "Remove Connect", icon: "bin", run: "Remove Connect", host: true, danger: true },
 ];

@@ -1,8 +1,10 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
+import { attachmentCredentialLocator } from "../internal/agents/attachment-credentials.js";
 import { isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
-import { detachedAttachments, findLiveAttachment, releaseAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { detachedAttachments, findLiveAttachment, reinstateSupersededAttachment, releaseAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
 import type { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
@@ -17,9 +19,10 @@ interface AttachmentRecoveryOptions {
   readonly acquisition: ReturnType<typeof createAgentAcquisitionManager>;
   readonly byId: ReadonlyMap<string, AgentAdapter>;
   readonly installationFor: ReturnType<typeof createAgentDiscoveryOwner>["installationFor"];
+  readonly credentials?: CredentialStore;
 }
 
-export const createAttachmentRecovery = ({ database, adapters, grants, now, modelOrigin, acquisition, byId, installationFor }: AttachmentRecoveryOptions) => {
+export const createAttachmentRecovery = ({ database, adapters, grants, now, modelOrigin, acquisition, byId, installationFor, credentials }: AttachmentRecoveryOptions) => {
   /**
    * Puts an agent's file back exactly as Connect found it.
    *
@@ -84,8 +87,19 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         if (row.binaryPath.startsWith("vendor-acquisition:")) continue;
         // A configurable MCP client intentionally remains staged until the
         // client itself authenticates and completes initialize + tools/list.
-        // It has no native file to roll back on daemon restart.
-        if (isExternalMcpAttachment(row)) continue;
+        // It has no native file to roll back on daemon restart. It waits only
+        // while its pass is stored: older builds left the row staged when the
+        // store refused the pass, and no client can ever finish that, so it is
+        // released like a failed attach and a proven earlier generation returns.
+        if (isExternalMcpAttachment(row)) {
+          if (credentials !== undefined && !await credentials.present(attachmentCredentialLocator(row.attachmentId, row.generation))) {
+            const at = now().toISOString();
+            rejectPendingForAttachmentRelease(database, row.attachmentId, at);
+            releaseAttachment(database, row.attachmentId, { model: "skipped", tool: "fail" }, at);
+            reinstateSupersededAttachment(database, row, at);
+          }
+          continue;
+        }
         const adapter = byId.get(row.agentId);
         if (adapter === undefined) continue;
         // The file to put back is the one the row names, not the one an agent

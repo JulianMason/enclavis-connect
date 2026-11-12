@@ -3,6 +3,8 @@ import { createControlTransport } from "../product-control";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 
 export type RoomWakeChange = Readonly<Record<string, string | boolean | null>>;
+/** Commits a change through the window, which then refreshes everything that counts it. */
+export type RoomWakeCommit = (change: RoomWakeChange) => Promise<EnclavisAccountSnapshotV1>;
 
 type Invoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
 const invoke = (): Invoke | undefined => {
@@ -31,7 +33,8 @@ const POLL_MS = 5_000;
 /** The account as the daemon has it now. App only refreshes after an action, so this screen
  *  keeps its own copy current while it is open, and changes go straight to the daemon so a
  *  refusal can be shown where it happened. */
-export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, live: boolean) {
+export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, commit: RoomWakeCommit | undefined) {
+  const live = commit !== undefined;
   const transport = useMemo(() => live ? createControlTransport() : undefined, [live]);
   const [held, setHeld] = useState<{ readonly base: EnclavisAccountSnapshotV1 | undefined; readonly snapshot: EnclavisAccountSnapshotV1 } | null>(null);
   const [lost, setLost] = useState(false);
@@ -52,11 +55,11 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, l
   }, [transport, signedIn, account]);
 
   const change = useCallback(async (input: RoomWakeChange): Promise<EnclavisAccountSnapshotV1> => {
-    if (transport === undefined) throw new Error("Connect is not running, so nothing was changed.");
-    const snapshot = await transport.action<EnclavisAccountSnapshotV1>({ schema: "connect.control.v1", actionId: "enclavis.room_wake", operation: "commit", input: { ...input } });
+    if (commit === undefined) throw new Error("Connect is not running, so nothing was changed.");
+    const snapshot = await commit(input);
     setHeld({ base: account, snapshot });
     return snapshot;
-  }, [transport, account]);
+  }, [commit, account]);
 
   const current = held !== null && held.base === account && held.snapshot.state === account?.state ? held.snapshot : account;
   return { account: current, lost: signedIn && lost, change };

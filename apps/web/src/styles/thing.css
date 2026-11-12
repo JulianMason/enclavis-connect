@@ -80,7 +80,7 @@
    limit moves the work, which is why the badge is drawn beside the state word
    rather than instead of it. */
 .keys .k-home {
-  font-size: 10.5px; letter-spacing: 0.04em; color: var(--ink3);
+  font-size: 11px; letter-spacing: 0.04em; color: var(--ink3);
   padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px;
 }
 /* A key sitting out a limit cannot be handed the work, so it says so and

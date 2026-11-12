@@ -16,10 +16,14 @@ export const ago = (iso: string): string => {
   for (const [unit, size] of SPANS) if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
   return "just now";
 };
-export const initials = (name: string): string => name.split(/\s+/).map((word) => word[0] ?? "").join("").slice(0, 2).toUpperCase();
+/** "Ada Lovelace" gives AL, "Mary Ann Smith" gives MS, "ada@example.com" gives A. */
+export const initials = (name: string): string => {
+  const marks = (name.split("@")[0] || name).split(/[\s._-]+/).map((word) => word.match(/[\p{L}\p{N}]/u)?.[0] ?? "").filter(Boolean);
+  return (marks.length > 1 ? `${marks[0]}${marks[marks.length - 1]}` : marks[0] ?? "").toUpperCase();
+};
 export const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 export const lastPart = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || path;
-export const AgentFace = ({ name }: { name: string }) => <Face item={{ logo: factsFor(name)?.logo, letters: initials(name), icon: "agents" }} />;
+export const AgentFace = ({ name }: { name?: string }) => <Face item={{ logo: name ? factsFor(name)?.logo : undefined, letters: name ? initials(name) : undefined, icon: "agents" }} />;
 
 const agentState = (agent: EnclavisRoomWakeAgentV1): { word: string; tone: string } =>
   !agent.enabled ? { word: "Turned off on this Mac", tone: " off" }
@@ -109,7 +113,7 @@ export const proposalTitle = (proposal: RoomWakeProposal, agent: string, project
 /** Changes teammates asked for, each waiting for the owner. */
 export function ProposalCards({ proposals, agentName, hidden, busy, onReview, onAccept, onDiscard }: {
   proposals: readonly RoomWakeProposal[];
-  agentName: (agentKey: string) => string;
+  agentName: (agentKey: string) => string | undefined;
   hidden: (proposal: RoomWakeProposal) => boolean;
   busy: string | null;
   onReview: (proposal: RoomWakeProposal, opener: HTMLElement) => void;
@@ -127,7 +131,7 @@ export function ProposalCards({ proposals, agentName, hidden, busy, onReview, on
             <span className="row-face">
               <AgentFace name={agent} />
               <span className="row-say">
-                <h4>{proposalTitle(proposal, agent, shut ? "a Project you cannot open" : proposal.projectName)}</h4>
+                <h4>{proposalTitle(proposal, agent ?? "your agent", shut ? "a Project you cannot open" : proposal.projectName)}</h4>
                 <p>{plural(proposal.files.length, "file")} changed, {ago(proposal.createdAt)}</p>
               </span>
             </span>

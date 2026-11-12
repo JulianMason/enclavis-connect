@@ -10,8 +10,9 @@ const SAID: Record<string, string> = {
   conflict: "Something else is changing this. Wait a moment, then try again.",
   not_authorized: "You are not allowed to make this change.",
   source_changed: "It changed while you were looking. Start again.",
-  model_selection_required: "Pick a model first.",
+  model_selection_required: "Choose a starting model first. Open Models and pick Use for agents on one.",
   model_not_configured: "Add a model first.",
+  tools_not_configured: "Add a tool first. Open Connections and add the app or service it should use.",
   herdr_not_installed: "The Workbench is not installed.",
   herdr_incompatible: "This version of the Workbench does not work with Connect.",
   herdr_protocol_unsupported: "This version of the Workbench does not work with Connect.",
@@ -44,3 +45,6 @@ export const plain = (reason: string | undefined | null): string => {
   if (!reason) return "Something went wrong. Try again.";
   return SAID[reason] ?? `${reason.charAt(0).toUpperCase()}${reason.slice(1).replaceAll("_", " ")}.`;
 };
+
+/** "0.1.0-c4.0" reads as "0.1.0": the build tag after the number means nothing to a person. */
+export const versionLabel = (version: string): string => version.match(/^\d+(?:\.\d+)*/)?.[0] ?? version;

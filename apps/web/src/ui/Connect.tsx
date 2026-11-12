@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { countOf, dropKeyIn, findThing, homeKeyIn, leaveWord, listOf, marksOf, offerIn, rotateIn, ruleIn, turnIn } from "../data/world";
+import { countOf, dropKeyIn, findThing, homeKeyIn, leaveWord, listOf, offerIn, rotateIn, ruleIn, turnIn } from "../data/world";
 import { titleOf, underOf } from "../data/links";
-import { LinkList, ThingRow } from "./LinkList";
-import { CUSTOM, MODEL_AISLES, PROVIDERS } from "../data/places";
+import { ConnectedShelf, ThingRow } from "./LinkList";
+import { ModelsBody, type ModelTab } from "./ModelsBody";
 import { commas } from "../data/say";
 import { askAttends, askById } from "../data/asks";
 import { orderWants, worldFor, worriesOf } from "../data/stages";
@@ -27,6 +27,7 @@ import type { Flow, Option, PickStep, Running, Values } from "../flows/types";
 import { SECTION_KEYS } from "../data/types";
 import type { Attend, Health, Rule, SectionKey, Spot, Stage, Thing, Turn, World } from "../data/types";
 import { AccountDoor } from "./AccountDoor";
+import type { RoomWakeCommit } from "./account-live";
 import { accountWorry, moodOf, signedOf, type AccountMood, type Who } from "../data/enclavis";
 import { AgentList } from "./AgentList";
 import { SkillList } from "./SkillList";
@@ -36,14 +37,12 @@ import { Attention } from "./Attention";
 import { Bell } from "./Bell";
 import { Browse } from "./Browse";
 import type { Deed } from "./Deeds";
-import { PlaceStrip } from "./PlaceStrip";
 import { Diagnostics } from "./Diagnostics";
 import { FlowPanel } from "./FlowPanel";
 import { type Box, coreY, cx, type Layout, NAV, PAGE_MAX, PAGE_WIDE, RAIL, sectionOf } from "./geometry";
 import { Home } from "./Home";
 import { ICONS } from "./icons";
 import { Mark } from "./Mark";
-import { ModelList } from "./ModelList";
 import { HITS, type Place } from "./nav";
 import { Sheet } from "./Sheet";
 import { Spine } from "./Spine";
@@ -51,6 +50,7 @@ import { useHold } from "./nav";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage } from "./ProductionUsage";
+import { Activity, type ToolCallReader } from "./Activity";
 import type { ProductIntent } from "../product-control";
 import type { EnclavisAccountSnapshotV1, UsageRangeV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { useProductionIntents } from "./useProductionIntents";
@@ -59,11 +59,7 @@ const TABS: { key: SectionKey; label: string }[] = [
   { key: "skills", label: "Skills" },
   { key: "packages", label: "Packages" },
 ];
-const MODEL_TABS: { key: "providers" | "models"; label: string }[] = [
-  { key: "providers", label: "Providers" },
-  { key: "models", label: "Models" },
-];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -80,12 +76,13 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   usageSnapshot?: UsageSnapshotV1;
   onUsageRange?: (from: string, to: string) => Promise<UsageRangeV1>;
   onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled">;
+  onToolCalls?: ToolCallReader;
   packageSources?: readonly PackageCatalogueItem[];
   packageSourceFailure?: string | null;
   accountNote?: string | null;
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
-  onRoomWakeAction?: (change: Readonly<Record<string, string | boolean | null>>) => void;
+  onRoomWakeAction?: RoomWakeCommit;
   onProductIntent?: (intent: ProductIntent) => void;
   desktop?: boolean;
   productionSelf?: Self;
@@ -99,7 +96,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const [zoom, setZoom] = useState<string | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [tab, setTab] = useState<SectionKey>("connections");
-  const [mTab, setMTab] = useState<"providers" | "models">("providers");
+  const [mTab, setMTab] = useState<ModelTab>("providers");
   const [shop, setShop] = useState<Shop | null>(null);
   const [noShop, setNoShop] = useState(false);
   const [spot, setSpot] = useState<Spot | null>(null);
@@ -115,9 +112,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const usage = open === "usage";
   const account = open === "account";
   const doctor = open === "diagnostics";
+  const activity = open === "activity";
   const worries = open === "attention";
   const wants = orderWants([...askAttends(world), ...worriesOf(stage), ...accountWorry(mood, world)]);
-  const loose = usage || account || doctor || worries;
+  const loose = usage || account || doctor || worries || activity;
   const index = NAV.findIndex((n) => n.key === open);
   const section = sectionOf(open);
   const body = world[section.key];
@@ -132,6 +130,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   useEffect(() => {
     setWorld(projectionWorld ?? worldFor(stage));
     setMood(moodOf(stage.signed, stage.account));
+  }, [stage, projectionWorld]);
+  useEffect(() => {
     setOpen(stage.shows?.key ?? stage.opens ?? null);
     setDetail(stage.shows?.name ?? null); setSpot(null); returnFocus.current = null; setFlow(null);
     setMenu(false); setZoom(null); setPast([]); setFuture([]);
@@ -139,7 +139,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       const built = lifecycleFlow("Remove Connect", { as: stage.removing });
       setFlow({ step: 0, ...built, value: {} });
     }
-  }, [stage, projectionWorld]);
+  }, [stage.key]);
   const [past, setPast] = useState<Place[]>([]);
   const [future, setFuture] = useState<Place[]>([]);
   const land = (p: Place) => { setOpen(p.open); setDetail(p.detail); setSpot(p.spot); };
@@ -208,22 +208,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     const got = new Set(mine.map((r) => r.name));
     return shop.options.filter((o) => !got.has(o.name));
   }, [shop, held]);
-  const places = marksOf(world, "models")
-    .map((p) => ({ ...p, got: true, note: p.state, said: p.meta || p.state }));
-  const allPlaces = useMemo(() => {
-    const got = new Map(places.map((p) => [p.name, p]));
-    const shop = PROVIDERS
-      .filter((p) => p.name !== CUSTOM.name)
-      .map((p) => {
-        const mine = got.get(p.name);
-        return mine
-          ? { ...p, ...mine, aisle: p.aisle }
-          : { ...p, said: p.found ? `${p.note} · ${p.found} models` : p.note };
-      });
-    const own = places.filter((p) => !PROVIDERS.some((s) => s.name === p.name));
-    return [...own, ...shop] as unknown as Option[];
-  }, [places.map((p) => `${p.name}:${p.state}`).join("|")]);
-  const placeShelves = MODEL_AISLES;
   const deedsOnPlace = (name: string): Deed[] | null => {
     const held = findThing(world, "models", name);
     if (!held) return null;
@@ -334,6 +318,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const runAction = (action: Action) => {
     if (action.off) return;
     if (action.go) { openList(action.go); return; }
+    if (action.update) {
+      setMenu(false);
+      if (readOnly) onProductIntent?.({ kind: "product_update", ...(!desktop ? { unavailableReason: "Open Connect on your Mac to update it." } : {}) });
+      else start(updateFlow(stage));
+      return;
+    }
     if (readOnly && (action.start || action.run === "Stop Connect" || action.run === "Restart Connect")) {
       const lifecycle = action.start ? "start" : action.run === "Stop Connect" ? "stop" : "restart";
       setMenu(false);
@@ -509,6 +499,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onExport={() => readOnly ? onDiagnosticsExport?.() : start(doctorFlow(stage.doctorFail))}
             onAct={recover}
           />
+        ) : activity ? (
+          <Activity read={onToolCalls} />
         ) : usage ? (
           usageSnapshot ? <ProductionUsage usage={usageSnapshot} stopped={stage.health === "Stopped"} offline={!!stage.offline} onRange={onUsageRange} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}
@@ -549,24 +541,11 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               )}
             </div>
             {section.key === "models" ? (
-              <div className="tabs" role="tablist" aria-label="Models">
-                {MODEL_TABS.map(({ key, label }) => (
-                  <button
-                    key={key}
-                    role="tab"
-                    aria-selected={mTab === key}
-                    className={`tab${mTab === key ? " on" : ""}`}
-                    onClick={() => setMTab(key)}
-                  >
-                    {label}
-                    <span className="count num">
-                      {key === "providers" ? places.length : listOf(world, "models").length}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            {section.key === "connections" ? (
+              <ModelsBody
+                world={world} tab={mTab} setTab={setMTab} deedsOnPlace={deedsOnPlace} onOpen={openSheet} onAdd={addPlace}
+                onModel={(name) => openThing("models", name)} onOffer={offerModel} onSelectModel={readOnly ? selectModel : undefined}
+              />
+            ) : section.key === "connections" ? (<>
               <div className="tabs" role="tablist" aria-label="Connections">
                 {TABS.map(({ key, label }) => (
                   <button
@@ -583,32 +562,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   <button className="add quiet" onClick={() => start(addFlow(tab))}>{world[tab].add}</button>
                 )}
               </div>
-            ) : null}
-            {section.key === "models" ? (
-              mTab === "providers" ? (
-                <Browse
-                  key="places"
-                  options={allPlaces}
-                  shelves={placeShelves}
-                  seat={`Search ${commas(allPlaces.length)} providers`}
-                  tail={[CUSTOM as unknown as Option]}
-                  wide={true}
-                  act="Add"
-                  menuFor={(o) => (o.got ? deedsOnPlace(o.name) : null)}
-                  onPick={(o) => (o.got ? openSheet(o.name) : addPlace(o))}
-                  head={<PlaceStrip list={places} deedsFor={deedsOnPlace} onOpen={openSheet} />}
-                />
-              ) : (
-                <ModelList
-                  key="models"
-                  world={world}
-                  onModel={(name) => openThing("models", name)}
-                  onOffer={offerModel}
-                  onSelectModel={readOnly ? selectModel : undefined}
-                />
-              )
-            ) : section.key === "connections" ? (
-              tab === "connections" ? (
+              {tab === "connections" ? (
                 <Browse
                   key="shop"
                   options={[...mine, ...stock]}
@@ -621,14 +575,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   act="Add"
                   menuFor={deedsFor}
                   onPick={(o) => (o.got ? openSheet(o.name) : addService(o))}
-                  head={mine.length ? (
-                    <section className="shelf">
-                      <div className="shelf-top">
-                        <h4>Connected<span className="count num">{countOf(world, "connections")}</span></h4>
-                      </div>
-                      <LinkList list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} />
-                    </section>
-                  ) : null}
+                  head={mine.length ? <ConnectedShelf list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} /> : null}
                 />
               ) : tab === "skills" ? (
                 <SkillList
@@ -682,8 +629,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                     <ThingRow key={row.name} row={row} on={() => openThing(tab, row.name)} />
                   ))}
                 </ul>
-              )
-            ) : section.key === "agents" ? (
+              )}
+            </>) : section.key === "agents" ? (
               <AgentList
                 world={world}
                 onAgent={(name) => openThing("agents", name)}

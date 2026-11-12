@@ -17,7 +17,7 @@ import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { connectDataRuntimeRoot, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
-import { inspectCredentialStore } from "../credentials/store-status.js";
+import { inspectCredentialStore, watchCredentialStore } from "../credentials/store-status.js";
 import { createOnePasswordCredentialProvider } from "../credentials/onepassword-provider.js";
 import { createOAuthOperations } from "../credentials/oauth-operations.js";
 import { createHttpOAuthExchange } from "../credentials/oauth-http-exchange.js";
@@ -147,7 +147,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lock.release();
     throw error;
   }
-  const credentials = createOsCredentialStore();
+  const credentials = watchCredentialStore(createOsCredentialStore());
   const onePassword = createOnePasswordCredentialProvider(credentials);
   const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
   let oauthCallback: OAuthCallbackServer;
@@ -300,7 +300,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await registrationsChanged().catch(() => undefined);
     const imports = createAgentImports({ adapters, connections, packages });
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange, imports, updater);
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange, imports, updater, toolCalls);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: runRoomWake, stopOrphan: stopRoomWakeOrphan, agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     browser = startedBrowser;
     const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });

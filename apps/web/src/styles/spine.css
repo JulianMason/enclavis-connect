@@ -50,9 +50,9 @@
 }
 .rows li:last-child { border-bottom: 0; }
 .rows h4 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; }
-/* A row that leads somewhere says so by moving, not by growing a chevron.
-   The name moves, never the whole row, so the word on the right holds its
-   place and is never pushed off the edge. */
+/* A row that leads somewhere says so at rest with a quiet chevron, and again
+   under the pointer by moving. The name moves, never the whole row, so the
+   word on the right holds its place and is never pushed off the edge. */
 .rows li.go { cursor: pointer; }
 .rows li.go .go-btn {
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
@@ -92,11 +92,17 @@ button.row-face {
 /* A row that is ticked keeps its one fact beside the tick, at the far end,
    so the eye reads name, fact, tick across every row alike. */
 .rows .row-end { display: flex; align-items: center; gap: 14px; }
+.go-btn .row-end { gap: 8px; }
+/* The box ends where the chevron's ink does, so it lines up with the words
+   above it and never pushes a list sideways. */
+.go-mark { display: grid; place-items: center start; width: 11px; overflow: hidden; color: var(--ink3); transition: color 0.16s var(--ease); }
+.go-mark .icon { width: 14px; height: 14px; }
+.rows li.go:hover .go-mark { color: var(--accent); }
 
 /* Most of the world drew no mark. Two letters of the name, quiet enough to
    read as a placeholder and steady enough to recognise the second time. */
 .letters {
-  font-size: 10.5px; font-weight: 500; letter-spacing: 0.02em;
+  font-size: 11px; font-weight: 500; letter-spacing: 0.02em;
   color: var(--ink3); user-select: none;
 }
 .rows li.go:hover .letters { color: var(--ink2); }
@@ -327,41 +333,6 @@ button.row-face {
   cursor: pointer; transition: color 0.16s var(--ease), background 0.16s var(--ease);
 }
 .see-all:hover { color: var(--ink); background: var(--chip); }
-
-/* One line of the apps you already have, pushed past sideways. The bar it
-   scrolls on is left off: the row is short enough to reach the end of, and a
-   scrollbar under nine apps is furniture. */
-.strip {
-  display: flex; gap: 8px; overflow-x: auto; padding: 2px 0 6px;
-  scrollbar-width: none;
-}
-.strip::-webkit-scrollbar { display: none; }
-/* A pill is two things, so it is two buttons under one edge: the name opens
-   the connection, the dots manage it. They share the border rather than each
-   drawing their own, because two outlines touching read as two pills. */
-.strip-app {
-  flex: none; position: relative;
-  display: flex; align-items: center;
-  padding-right: 4px; border-radius: 999px;
-  border: 1px solid var(--line); background: transparent;
-  transition: border-color 0.16s var(--ease), background 0.16s var(--ease);
-}
-.strip-app:hover { background: var(--chip); border-color: var(--ink3); }
-.strip-open {
-  display: flex; align-items: center; gap: 8px;
-  padding: 7px 4px 7px 8px; border: 0; border-radius: 999px; background: none;
-  font: inherit; font-size: 12.5px; color: var(--ink); cursor: pointer;
-  white-space: nowrap;
-}
-/* The dots are quiet until the pointer is on the pill, so a row of connections
-   reads as a row of connections rather than a row of menus. */
-.strip-app .dot { width: 22px; height: 22px; opacity: 0; }
-.strip-app:hover .dot, .strip-app .dot[aria-expanded="true"],
-.strip-app .dot:focus-visible { opacity: 0.55; }
-.strip-app .dot:hover, .strip-app .dot[aria-expanded="true"] { opacity: 1; }
-.strip-app .ava.solo { width: 22px; height: 22px; }
-.strip-app .ava .logo, .strip-app .ava .icon { width: 13px; height: 13px; }
-.strip-app .ava .mark { width: 15px; height: 15px; }
 
 .rows.last { flex: none; margin-top: 2px; border-top: 1px solid var(--line); }
 

@@ -64,8 +64,15 @@ export const cx = (box: Box): number => Math.round(box.w / 2);
    mark cannot sit at a fixed height while the rows move with the window. */
 export const CORE_Y = 76;
 
+/* The floor at its fullest: the two quiet ways in, one thing that needs you
+   with its heading and the way to the rest, the one action, and air under it. */
+const FLOOR_NEED = 196;
 const liftBy = (box: Box, floor: number): number =>
-  Math.round(Math.max(0, box.h - floor - 96) * 0.45);
+  Math.round(Math.max(0, box.h - floor - FLOOR_NEED) * 0.45);
+/* A window too short for the floor takes the difference out of the air, never
+   out of the circles: a quarter from over the mark, most of the rest from
+   between the words and the row, the remainder from over the floor. */
+const shortBy = (box: Box, floor: number): number => Math.max(0, floor + FLOOR_NEED - box.h);
 export const RAIL = 84;
 export const BEAD = { width: 9, height: 9, borderRadius: 5 };
 
@@ -101,7 +108,7 @@ export interface Layout {
   seat: (i: number, box: Box) => Seat;
   /** The line the attention band and the hint stand on, under the lowest node. */
   floor: (box: Box) => number;
-  /** How far the whole group is dropped to sit in the window it is given. */
+  /** How far the whole group is dropped to sit in the window it is given, or raised in one too short for it. */
   lift: (box: Box) => number;
 }
 
@@ -125,12 +132,18 @@ const ROWS: Layout = {
     const size = Math.round(112 * k);
     return {
       left: Math.round(cx(box) + TRIO[i]! * k - size / 2),
-      top: Math.round(ROW * k) + ROWS.lift(box),
+      top: Math.round(ROW * k) + ROWS.lift(box) - Math.round(shortBy(box, Math.round(FLOOR * k)) * 0.45),
       size,
     };
   },
-  floor: (box) => Math.round(FLOOR * growth(box)) + ROWS.lift(box),
-  lift: (box) => liftBy(box, Math.round(FLOOR * growth(box))),
+  floor: (box) => {
+    const floor = Math.round(FLOOR * growth(box));
+    return floor + ROWS.lift(box) - Math.round(shortBy(box, floor) * 0.75);
+  },
+  lift: (box) => {
+    const floor = Math.round(FLOOR * growth(box));
+    return liftBy(box, floor) - Math.round(shortBy(box, floor) * 0.25);
+  },
 };
 
 export const LAYOUTS: Layout[] = [ROWS];

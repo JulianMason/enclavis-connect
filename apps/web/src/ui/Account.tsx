@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { HOST, hostedNow, hostWell, hostWhy, type AccountMood, type Who } from "../data/enclavis";
 import type { SectionKey, World } from "../data/types";
 import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1, EnclavisRoomWakeAgentV1 } from "../../../../packages/connect/src/contracts/types";
-import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeChange } from "./account-live";
+import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeChange, type RoomWakeCommit } from "./account-live";
 import { ChangesSheet, Confirm, FolderSheet } from "./AccountSheets";
 import { AgentRows, FolderRows, initials, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
@@ -54,9 +54,9 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   onSignOut: () => void;
   onThing: (key: SectionKey, name: string) => void;
   /** Present when the daemon is behind the page, so this screen can read and change the account itself. */
-  onRoomWake?: (change: RoomWakeChange) => void;
+  onRoomWake?: RoomWakeCommit;
 }) {
-  const { account, lost, change } = useLiveAccount(given, onRoomWake !== undefined);
+  const { account, lost, change } = useLiveAccount(given, onRoomWake);
   const [open, setOpen] = useState<Open | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
@@ -82,7 +82,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   const ready = QUIET.has(account?.channel?.state);
   const known = new Set(roomWake?.projects.map((project) => project.projectId));
   const hiddenId = (projectId: string, title: string) => !title || (account?.channel?.state === "ready" && !known.has(projectId));
-  const agentName = (agentKey: string) => roomWake?.agents.find((agent) => agent.agentKey === agentKey)?.displayName ?? "your agent";
+  const agentName = (agentKey: string) => roomWake?.agents.find((agent) => agent.agentKey === agentKey)?.displayName;
   const proposal = open?.kind === "review" || open?.kind === "discard" ? roomWake?.proposals.find((item) => item.proposalId === open.proposalId) : undefined;
   const live = onRoomWake !== undefined;
 
@@ -149,7 +149,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
 
       {inn ? (
         <div className="acct-who">
-          <span className="acct-face" aria-hidden>{initials(name)}</span>
+          <span className="acct-face" aria-hidden>{initials(name) || ICONS["who"]}</span>
           <span className="acct-named"><strong>{name}</strong>{mail ? <span>{mail}</span> : null}</span>
           <span className={`state${state.tone}`}>{state.word}</span>
         </div>
@@ -225,8 +225,8 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
               {models > 0 ? <div><dt>Models</dt><dd>{plural(models, `${HOST} model`)} in your Models list</dd><button className="field-act" onClick={() => onThing("models", "")}>Open Models</button></div> : null}
               {connections > 0 ? <div><dt>Connections</dt><dd>{plural(connections, `${HOST} connection`)} in your Connections list</dd><button className="field-act" onClick={() => onThing("connections", "")}>Open Connections</button></div> : null}
               {tools.length > 0 ? <div><dt>Tools</dt><dd>{tools.map((source) => source.label).join(", ")}</dd><span></span></div> : null}
-              <div><dt>What stays on this Mac</dt><dd>Your keys, your files, your local models and every credential you added yourself.</dd><span></span></div>
             </dl>
+            <p className="acct-say acct-stays">Your keys, your files, your local models and every credential you added yourself stay on this Mac.</p>
           </>
         ) : (
           <>
@@ -254,7 +254,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
       ) : null}
       {open?.kind === "review" && proposal ? (
         <ChangesSheet
-          proposal={proposal} agent={agentName(proposal.agentKey)} project={proposal.projectName} busy={busy === proposal.proposalId} refused={refused}
+          proposal={proposal} agent={agentName(proposal.agentKey) ?? "your agent"} project={proposal.projectName} busy={busy === proposal.proposalId} refused={refused}
           onAccept={live ? () => void decide(proposal, true) : undefined}
           onDiscard={live ? () => setOpen({ kind: "discard", proposalId: proposal.proposalId, fromReview: true }) : undefined}
           onClose={shut}
