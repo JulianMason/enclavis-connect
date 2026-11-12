@@ -1,3 +1,4 @@
+import { refused } from "./plain";
 import type { ControlSession, ControlTransport, ProductControlEnvelope, ProductControlError, ProductStatus } from "./types";
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -48,7 +49,7 @@ const readJson = async <T>(response: Response): Promise<T> => {
     const message = (value as { readonly message?: unknown }).message;
     throw new ControlTransportFailure(code, code === "invalid_or_expired_session" || code === "invalid_or_expired_ticket"
       ? "Your Connect session has expired. Reload Connect from its signed link."
-      : code === "room_wake_refused" && typeof message === "string" ? message : "Connect could not complete that request.", response.status);
+      : code === "room_wake_refused" && typeof message === "string" ? message : refused(code), response.status);
   }
   return value as T;
 };
@@ -164,7 +165,7 @@ const tauriTransport = (): ControlTransport => {
   const call = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
     try { return await Promise.race([invoke("connect_control", { envelope }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new ControlTransportFailure("timeout", "Connect took too long to answer.")), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
-    catch (error) { if (error instanceof ControlTransportFailure) throw error; if (error === "enclavis_signing_out") throw new ControlTransportFailure(error, "Connect could not complete that request."); if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length)); throw new ControlTransportFailure("unreachable", "Connect is unavailable. Nothing was changed."); }
+    catch (error) { if (error instanceof ControlTransportFailure) throw error; if (error === "enclavis_signing_out") throw new ControlTransportFailure(error, refused(error)); if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length)); throw new ControlTransportFailure("unreachable", "Connect is unavailable. Nothing was changed."); }
     finally { if (timer !== undefined) window.clearTimeout(timer); }
   };
   return {

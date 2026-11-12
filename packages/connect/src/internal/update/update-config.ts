@@ -28,12 +28,12 @@ export const appUpdateConfig = (): AppUpdateConfigResultV1 => {
     try {
       const parsed = JSON.parse(baked) as Record<string, unknown>;
       manifestUrl = text(parsed.manifestUrl); publicKey = text(parsed.publicKey);
-    } catch { return unavailable("This build's update settings cannot be read."); }
+    } catch { return unavailable("This build's update settings cannot be read, so Connect cannot check for updates. Install Connect again to fix it."); }
   } else {
     manifestUrl = text(process.env.ENCLAVIS_CONNECT_UPDATE_MANIFEST_URL);
     publicKey = text(process.env.ENCLAVIS_CONNECT_UPDATE_PUBLIC_KEY);
   }
-  if (manifestUrl === undefined || publicKey === undefined) return unavailable("This build of Connect does not check for updates.");
+  if (manifestUrl === undefined || publicKey === undefined) return unavailable("This build of Connect does not check for updates. To update, install the newest Connect the way you installed this one.");
   let url: URL;
   try { url = new URL(manifestUrl); } catch { return unavailable("The update address is not valid."); }
   if (url.protocol !== "https:" && (releaseMode || url.protocol !== "http:")) return unavailable("The update address must use HTTPS.");

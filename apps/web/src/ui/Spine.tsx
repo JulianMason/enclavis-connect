@@ -232,7 +232,7 @@ export function Spine({
             tabIndex={menu ? 0 : -1}
             aria-disabled={action.off ? true : undefined}
             aria-describedby={action.off ? OFF_NOTE : undefined}
-            onClick={() => { if (!action.off) onAction(action); }}
+            onClick={() => onAction(action)}
           >
             <span className="act-face">{ICONS[action.icon]}<span>{action.label}</span></span>
           </button>

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
+import { refused } from "../product-control/plain";
 import { Ceremony, ControlTransportFailure, createControlTransport, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
 import type { ControlStatusV1, EnclavisAccountSnapshotV1, UsageRangeV1 } from "../../../../packages/connect/src/contracts/types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
@@ -70,7 +71,7 @@ export function App() {
     const pages = await Promise.allSettled((["executor", "integrations"] as const).map((source) => transport.action<PackageSourceSearchResultV1>({ schema: "connect.control.v1", actionId: "packages.sources", operation: "query", input: { source, query: "", limit: 20, offset: 0 } })));
     const available = pages.flatMap((page) => page.status === "fulfilled" ? page.value.results : []);
     setPackageSources(available);
-    setPackageSourceFailure(available.length === 0 && pages.every((page) => page.status === "rejected") ? "The package catalogue is unavailable. Installed packages remain manageable." : null);
+    setPackageSourceFailure(available.length === 0 && pages.every((page) => page.status === "rejected") ? "Connect could not load the package list, so you cannot add new packages now. Packages you have keep working. Reopen Connect to try again." : null);
   }, [transport]);
   /* When the service first said it was catching up, so the window can tell the
      owner once that has gone on too long to be true. */
@@ -86,7 +87,7 @@ export function App() {
     } catch (error) {
       setProjection(null);
       // A new value on each failed read, so the unavailable screen reads the cause again on the same beat.
-      setFailure(error instanceof ControlTransportFailure ? { code: error.code, message: error.message } : { code: "unknown", message: "Connect could not complete that request." });
+      setFailure(error instanceof ControlTransportFailure ? { code: error.code, message: error.message } : { code: "unknown", message: refused("unknown") });
     }
   }, [transport]);
   const accountAction = useCallback(async (actionId: "enclavis.sign_in" | "enclavis.cancel_sign_in" | "enclavis.sign_out") => {
@@ -95,7 +96,7 @@ export function App() {
       const result = await transport.action({ schema: "connect.control.v1", actionId, operation: "commit", input: {} }) as { authorizationUrl?: unknown; expiresAt?: unknown; state?: unknown };
       if (actionId === "enclavis.sign_in") {
         const url = enclavisSignInUrl(result, status?.product.enclavisAccount.signInOrigin);
-        if (url === undefined) setAccountNote({ text: "Enclavis returned an invalid sign in page. Nothing was opened.", warn: true });
+        if (url === undefined) setAccountNote({ text: "Enclavis sent a sign in page Connect cannot open, so nothing was opened. Try again in a moment.", warn: true });
         else await transport.openAuthorization(url);
       }
       // The daemon answers a cancel with the account it went back to, so the note says which one that is.
