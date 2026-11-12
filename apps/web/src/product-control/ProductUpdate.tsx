@@ -12,7 +12,7 @@ type Stage =
   | { readonly at: "checking" } | { readonly at: "applying" } | { readonly at: "restarting" }
   | { readonly at: "plan"; readonly plan: AppUpdatePlanV1 }
   | { readonly at: "done"; readonly result: AppUpdateResultV1 }
-  | { readonly at: "lost"; readonly message: string };
+  | { readonly at: "lost"; readonly message: string; readonly again?: "restart" };
 
 const envelope = (operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId: "product.update", operation, input });
 /** Two builds of one version read the same once cleaned, so they keep their full names. */
@@ -41,9 +41,12 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
   const restart = async () => {
     setStage({ at: "restarting" });
     try {
-      const answer = await transport.action<{ terminal?: string }>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "restart" } });
+      const answer = await transport.action<{ terminal?: string; status?: string }>({ schema: "connect.control.v1", actionId: "product.lifecycle", operation: "commit", input: { action: "restart" } });
       onRestarted?.(answer.terminal === "stopped" ? "Stopped" : "Ready");
-      onDone();
+      if (answer.status !== "failed") { onDone(); return; }
+      setStage(answer.terminal === "stopped"
+        ? { at: "lost", message: "Connect did not come back. Start Connect again. Your setup is safe." }
+        : { at: "lost", message: "Connect could not restart. The update is installed and starts the next time Connect opens.", again: "restart" });
     } catch (error) { fail(error); }
   };
 
@@ -53,7 +56,7 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
     if (stage.at === "checking") return working("Checking for an update");
     if (stage.at === "applying") return working("Installing the update. This can take a minute.");
     if (stage.at === "restarting") return working("Restarting Connect");
-    if (stage.at === "lost") return <><p className="acct-note warn">{stage.message}</p><div className="note-acts"><button className="cta" type="button" onClick={check}>Try again</button>{close()}</div></>;
+    if (stage.at === "lost") return <><p className="acct-note warn">{stage.message}</p><div className="note-acts"><button className="cta" type="button" onClick={() => void (stage.again === "restart" ? restart() : check())}>Try again</button>{close()}</div></>;
     if (stage.at === "done") {
       const applied = stage.result.status === "applied";
       return <>
