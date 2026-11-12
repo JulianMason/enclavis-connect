@@ -195,7 +195,10 @@ const tauriTransport = (): ControlTransport => {
         throw new ControlTransportFailure("usage_export_failed", message);
       }
     },
-    openAuthorization: async (url) => { await invoke("connect_open_authorization", { url }); return true; },
+    openAuthorization: async (url) => {
+      try { await invoke("connect_open_authorization", { url }); return true; }
+      catch { throw new ControlTransportFailure("browser_open_failed", "Connect could not open your browser."); }
+    },
   };
 };
 
