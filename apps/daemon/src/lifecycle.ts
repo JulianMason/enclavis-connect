@@ -10,6 +10,7 @@ import { assertOwnedDataDirectory, connectDataLifecycleLockPath, connectDataMark
 import { requestBrowserReceipt, requestBrowserTicket, requestStatus, controlSocketPath } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runOwnedCommand } from "../../../scripts/bounded-io.mjs";
 import { normalizeEnclavisDeployment } from "../../../packages/connect/src/internal/adapters/enclavis/deployment.js";
+import { diagnoseService } from "./diagnose.js";
 import packageManifest from "../../../package.json" with { type: "json" };
 
 const productionLaunchAgentLabel = "com.enclavis.connect.connectd";
@@ -617,6 +618,7 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
   else if (command === "version") process.stdout.write(`${runtimeVersion()}\n`);
+  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), service: `${launchDomain()}/${launchAgentLabel}`, version: runtimeVersion() }))}\n`);
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
@@ -629,6 +631,6 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
     const ownedEntries = entries.filter((entry) => isConnectOwnedDataEntry(entry, data));
     const foreignEntries = entries.filter((entry) => !isConnectOwnedDataEntry(entry, data));
     process.stdout.write(`${JSON.stringify({ installed: existsSync(launchAgentPath()), running: await loaded(), sidecar: sidecarPath(), dataDirectory: data, connect_database_identity: existsSync(database) && isConnectDatabase(database), remaining_entries: { owned_count: ownedEntries.length, foreign_count: foreignEntries.length, classification: foreignEntries.length > 0 ? ownedEntries.length > 0 ? "mixed" : "foreign" : ownedEntries.length > 0 ? "owned" : "empty" } })}\n`);
-  } else throw new Error("usage: connectd lifecycle open | install | start | restart | stop | uninstall --preserve|--remove | status | version");
+  } else throw new Error("usage: connectd lifecycle open | install | start | restart | stop | uninstall --preserve|--remove | status | version | diagnose");
   return true;
 };
