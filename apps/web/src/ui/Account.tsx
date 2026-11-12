@@ -152,7 +152,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   };
 
   const noteAt = (where: Said["where"]) => said?.where === where
-    ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS["fresh"]}<span>{said.text}</span></p>
+    ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS[said.warn ? "warn" : "done"]}<span>{said.text}</span></p>
     : null;
 
   return (
@@ -177,17 +177,17 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
         </div>
       )}
 
-      {note ? <p className="acct-note warn">{ICONS["fresh"]}<span>{note}</span></p> : null}
-      {ended ? <p className="acct-note">{ICONS["fresh"]}<span><strong>{ended.say}.</strong> {ended.why}</span></p> : null}
-      {inn && !well ? <p className="acct-note warn">{ICONS["fresh"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span></p> : null}
+      {note ? <p className="acct-note warn">{ICONS["warn"]}<span>{note}</span></p> : null}
+      {ended ? <p className="acct-note">{ICONS["info"]}<span><strong>{ended.say}.</strong> {ended.why}</span></p> : null}
+      {inn && !well ? <p className="acct-note warn">{ICONS["warn"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span></p> : null}
       {inn && refusalSaid ? (
-        <p className="acct-note warn" role="status">{ICONS["fresh"]}<span><strong>{refusalSaid.title}.</strong> {refusalSaid.body}</span>
+        <p className="acct-note warn" role="status">{ICONS["warn"]}<span><strong>{refusalSaid.title}.</strong> {refusalSaid.body}</span>
           {live && refusal?.code === "hosted_grant_required" ? <button type="button" className="field-act" disabled={allowing} onClick={() => void allowNow()}>{allowing ? "Opening" : "Allow in Enclavis"}</button> : null}
           {live ? <button type="button" className="field-act" disabled={retrying} onClick={() => void tryAgain()}>{retrying ? "Trying" : "Try again"}</button> : null}
         </p>
       ) : null}
       {inn && refusalSaid ? noteAt("refusal") : null}
-      {inn && lost ? <p className="acct-note warn" role="alert">{ICONS["fresh"]}<span>Connect is not answering. What you see may be out of date.</span></p> : null}
+      {inn && lost ? <p className="acct-note warn" role="alert">{ICONS["warn"]}<span>Connect is not answering. What you see may be out of date.</span></p> : null}
 
       <div className="scroll">
         {waiting ? (

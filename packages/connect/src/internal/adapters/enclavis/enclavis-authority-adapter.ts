@@ -9,6 +9,7 @@ import { createRemoteChannel, type RemoteChannel } from "./remote-channel.js";
 import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
 import type { RoomWakeChangeV1 } from "./room-wake-project.js";
 
+const allowAttempts = 5;
 const object = (value: JsonV1): value is { readonly [key: string]: JsonV1 } => value !== null && !Array.isArray(value) && typeof value === "object";
 const failure = (message: string): InvocationOutcomeV1 => ({ schema: "InvocationResultV1", status: "failed", invocationId: createHash("sha256").update(message).digest("hex"), reason: "dispatch_failed", message });
 const inactiveConnections = (state: EnclavisAccountSnapshotV1["state"]): ConnectionSnapshotV1 => state === "signed_out" || state === "authorizing"
@@ -92,8 +93,16 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
       // The installation identity goes in the body of an authenticated request, never in the page address.
       for (const registration of waiting.values()) {
         const name = agentName(registration.attachmentId);
-        const response = await sendOutbound({ url: `${snapshot.deployment}/v1/connect/hosted-agent-grants`, method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}`, "idempotency-key": randomUUID() }, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity, ...(name === undefined ? {} : { agent_name: name.slice(0, 255) }), ...(device === undefined ? {} : { device_name: device.slice(0, 255) }) }), timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: 64 * 1024 });
-        let parked: unknown; try { parked = JSON.parse(response.body); } catch { parked = undefined; }
+        const request = { url: `${snapshot.deployment}/v1/connect/hosted-agent-grants`, method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}`, "idempotency-key": randomUUID() }, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity, ...(name === undefined ? {} : { agent_name: name.slice(0, 255) }), ...(device === undefined ? {} : { device_name: device.slice(0, 255) }) }), timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: 64 * 1024 } as const;
+        // Enclavis answers 409 request_in_progress at once while another ask of the Account holds its lock, before it reads the key or the body, so the same request is sent again after a short wait.
+        let response = await sendOutbound(request); let parked: unknown;
+        for (let attempt = 1; ; attempt += 1) {
+          try { parked = JSON.parse(response.body); } catch { parked = undefined; }
+          const busy = response.status === 409 && (parked as { error?: { code?: unknown } } | null)?.error?.code === "request_in_progress";
+          if (!busy || attempt >= allowAttempts) break;
+          await new Promise((resolve) => setTimeout(resolve, 250 * 2 ** (attempt - 1)));
+          response = await sendOutbound(request);
+        }
         const approvalId = response.status === 202 && typeof parked === "object" && parked !== null ? (parked as { approval_id?: unknown }).approval_id : undefined;
         if (typeof approvalId !== "string" || approvalId.length === 0 || approvalId.length > 255) throw new Error(`Enclavis did not take the request (${response.status}).`);
         page.searchParams.append("approval", approvalId);

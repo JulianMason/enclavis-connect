@@ -132,6 +132,7 @@ export function ProposalCards({ proposals, agentName, hidden, busy, onReview, on
               <AgentFace name={agent} />
               <span className="row-say">
                 <h4>{proposalTitle(proposal, agent ?? "your agent", shut ? "a Project you cannot open" : proposal.projectName)}</h4>
+                {!shut && proposal.request ? <p className="acct-asked" title={proposal.request}>“{proposal.request}”</p> : null}
                 <p>{plural(proposal.files.length, "file")} changed, {ago(proposal.createdAt)}</p>
               </span>
             </span>

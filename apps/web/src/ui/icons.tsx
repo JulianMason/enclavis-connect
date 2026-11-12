@@ -13,6 +13,8 @@ export const ICONS: Record<string, ReactNode> = {
      already read it. */
   bell: <svg className="icon" viewBox="0 0 24 24"><path d="M6.2 16.4 V10.8 A5.8 5.8 0 0 1 17.8 10.8 V16.4 L19.4 18.6 H4.6 Z" /><path d="M10.2 18.6 A1.9 1.9 0 0 0 13.8 18.6" /></svg>,
   warn: <svg className="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" /><path d="M12 7.8 V12.8" /><path d="M12 16 V16.2" /></svg>,
+  info: <svg className="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" /><path d="M12 11.2 V16.2" /><path d="M12 7.8 V8" /></svg>,
+  done: <svg className="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" /><path d="M8.4 12.2 L10.9 14.7 L15.6 9.6" /></svg>,
   back: <svg className="icon" viewBox="0 0 24 24"><path d="M14.2 5.8 L8 12 L14.2 18.2" /></svg>,
   dots: <svg className="icon" viewBox="0 0 24 24"><path d="M6 12 H6.1" /><path d="M12 12 H12.1" /><path d="M18 12 H18.1" /></svg>,
   twist: <svg className="icon" viewBox="0 0 24 24"><path d="M9.8 5.8 L16 12 L9.8 18.2" /></svg>,
