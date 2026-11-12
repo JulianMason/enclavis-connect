@@ -198,7 +198,7 @@ export function ThingPanel({
   onRule: (name: string, area: string, act: string | null, rule: Rule) => void;
   onUsage: (spot: Spot) => void;
   start: (flow: Flow | Promise<Flow>) => void;
-  onConnectionIntent?: (intent: "reauthorize" | "disconnect", thing: Thing) => void;
+  onConnectionIntent?: (intent: "reauthorize" | "disconnect", thing: Thing, keeps?: string) => void;
   onAgentAction?: (thing: Thing, command?: "attach" | "detach" | "update") => void;
   onAccessIntent?: (access: AccessControl) => void;
   onWorkbench?: (thing: Thing) => void;
@@ -378,7 +378,7 @@ export function ThingPanel({
               </Fragment>
             );
           })}
-          {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one) => onConnectionIntent("disconnect", one) : undefined} /> : null}
+          {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one, keeps) => onConnectionIntent("disconnect", one, keeps) : undefined} /> : null}
         </dl>
         {/* The failure in the service's own words, folded away. It is the only
             thing on this page a support desk can act on, and it is the one

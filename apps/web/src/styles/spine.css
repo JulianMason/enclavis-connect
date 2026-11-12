@@ -34,6 +34,9 @@
 
 /* One line: the name of the section and how many things are in it. */
 .body-top { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
+/* A list page is read for its rows, so its header block keeps to one short
+   step between title, tabs and search. */
+.panel > .body-top:not(:has(h3.thing)) { margin-bottom: 12px; }
 .body-top h3 { margin: 0; font-size: 26px; font-weight: 300; letter-spacing: -0.032em; }
 /* The count is a footnote to the title, not a second title. */
 .body-top .count { margin-left: 0.62em; font-size: 0.46em; letter-spacing: 0; color: var(--ink3); }
@@ -406,7 +409,7 @@ button.row-face {
    three places to lose your place. */
 /* The four tabs of the Connections page. One line, counts inline, and the way
    of adding for the tab you are on sitting at the end of the same line. */
-.tabs { display: flex; align-items: center; gap: 4px; margin: 2px 0 14px; }
+.tabs { display: flex; align-items: center; gap: 4px; margin: 0 0 8px; }
 .tab {
   appearance: none; border: 0; background: none; cursor: pointer;
   padding: 6px 11px; border-radius: 999px;
