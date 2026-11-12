@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { EnclavisRoomWakeAgentV1, EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { factsFor } from "../data/agents";
 import { Face } from "./Cluster";
@@ -34,11 +35,12 @@ const lastAsked = (agent: EnclavisRoomWakeAgentV1): string => agent.lastWake ===
   ? "Not asked from a room yet"
   : `Asked by ${agent.lastWake.requestedBy || "a teammate"}, ${ago(agent.lastWake.startedAt)}, ${OUTCOME[agent.lastWake.status]}`;
 
-/** Each agent this Mac can offer to rooms, with its two switches. */
-export function AgentRows({ agents, busy, onToggle }: {
+/** Each agent this Mac can offer to rooms, with its switch and what it may do. */
+export function AgentRows({ agents, busy, onToggle, levels }: {
   agents: readonly EnclavisRoomWakeAgentV1[];
   busy: string | null;
-  onToggle?: (agent: EnclavisRoomWakeAgentV1, field: "enabled" | "allowProposals") => void;
+  onToggle?: (agent: EnclavisRoomWakeAgentV1) => void;
+  levels: (agent: EnclavisRoomWakeAgentV1) => ReactNode;
 }) {
   return (
     <ul className="rows acct-agents">
@@ -55,15 +57,9 @@ export function AgentRows({ agents, busy, onToggle }: {
             </div>
             <div className="acct-switch">
               <span className="acct-switch-say"><span>Answer when mentioned in rooms</span></span>
-              <button className="sw" aria-pressed={agent.enabled} aria-label={`${agent.displayName}: answer when mentioned in rooms`} disabled={!onToggle || busy === `${agent.agentKey}:enabled`} onClick={() => onToggle?.(agent, "enabled")} />
+              <button className="sw" aria-pressed={agent.enabled} aria-label={`${agent.displayName}: answer when mentioned in rooms`} disabled={!onToggle || busy === `${agent.agentKey}:enabled`} onClick={() => onToggle?.(agent)} />
             </div>
-            <div className="acct-switch">
-              <span className="acct-switch-say">
-                <span>Let teammates propose changes</span>
-                <small>{agent.allowProposals ? "What a teammate asks for waits here until you accept or discard it." : "Teammates get an answer. Nothing they ask for is kept."}</small>
-              </span>
-              <button className="sw" aria-pressed={agent.allowProposals} aria-label={`${agent.displayName}: let teammates propose changes`} disabled={!onToggle || busy === `${agent.agentKey}:allowProposals`} onClick={() => onToggle?.(agent, "allowProposals")} />
-            </div>
+            {levels(agent)}
           </li>
         );
       })}

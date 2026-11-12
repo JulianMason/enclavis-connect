@@ -4,6 +4,7 @@ import type { SectionKey, World } from "../data/types";
 import type { EnclavisAccountFactV1, EnclavisAccountSnapshotV1, EnclavisRoomWakeAgentV1 } from "../../../../packages/connect/src/contracts/types";
 import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeChange, type RoomWakeCommit } from "./account-live";
 import { ChangesSheet, Confirm, FolderSheet } from "./AccountSheets";
+import { AgentLevels, Landings } from "./RoomWakeLevels";
 import { AgentRows, FolderRows, initials, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
 import { refusalSays } from "../product-control/plain";
@@ -105,9 +106,9 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
     try { return await change(input); } catch (error) { return failed(error); } finally { setBusy(null); }
   };
 
-  const toggle = async (agent: EnclavisRoomWakeAgentV1, field: "enabled" | "allowProposals") => {
+  const toggle = async (agent: EnclavisRoomWakeAgentV1) => {
     setSaid(null);
-    const result = await run(`${agent.agentKey}:${field}`, { agentKey: agent.agentKey, [field]: !agent[field] });
+    const result = await run(`${agent.agentKey}:enabled`, { agentKey: agent.agentKey, enabled: !agent.enabled });
     if (typeof result === "string") setSaid({ where: "agents", text: result, warn: true });
   };
   const openFolders = async (from: HTMLElement, projectId?: string) => {
@@ -232,6 +233,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
                 onDiscard={live ? (item, from) => show({ kind: "discard", proposalId: item.proposalId, fromReview: false }, from) : undefined}
               />
             </> : null}
+            {roomWake ? <Landings landings={roomWake.landings} agentName={agentName} busy={busy} hidden={(item) => hiddenId(item.projectId, item.projectName)} run={live ? run : undefined} /> : null}
 
             <h4 className="a-head">Your agents in Enclavis rooms</h4>
             {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach this Mac right now. Your agents answer again once Connect reconnects.</span></p> : null}
@@ -242,12 +244,13 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
             ) : roomWake.agents.length === 0 ? (
               <p className="acct-say">No agent on this Mac can answer in rooms yet. Agents you add to Connect appear here.</p>
             ) : (
-              <AgentRows agents={roomWake.agents} busy={busy} onToggle={live ? (agent, field) => void toggle(agent, field) : undefined} />
+              <AgentRows agents={roomWake.agents} busy={busy} onToggle={live ? (agent) => void toggle(agent) : undefined}
+                levels={(agent) => <AgentLevels agent={agent} teammates={roomWake.teammates} busy={busy} run={live ? run : undefined} />} />
             )}
 
             {roomWake ? <>
               <h4 className="a-head">Project folders</h4>
-              <p className="acct-say">Your own requests leave a new branch in the folder. Teammates work on a separate copy. Nothing is merged or pushed. The agent runs as you on this Mac.</p>
+              <p className="acct-say">Agents work on a separate copy of the folder. What happens when they finish is set for each agent above. Nothing is pushed. The agent runs as you on this Mac.</p>
               {noteAt("folders")}
               {roomWake.links.length === 0
                 ? <p className="acct-say">No Project folders yet. Link one so your agents can work on it when someone asks.</p>
