@@ -134,11 +134,14 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   };
   // The owner's decision on a proposal goes back once per wake. It waits on disk until Enclavis answers
   // it, is sent only to a server that asked for it, and a lost connection gets at most 20 tries.
-  // A server that never asks for it would keep it forever, so it goes after 7 days.
-  const sendOutcomes = (): Promise<void> => queue(async () => {
+  // A server that never asks for it would keep it forever, so it goes after 7 days, checked on every poll.
+  const expireOutcomes = (): void => {
     const expired = state.outcomes.filter((item) => !(Date.now() - Date.parse(item.queuedAt ?? "") < outcomeMaxAgeMs));
     for (const item of expired) console.error(JSON.stringify({ event: "room_wake_outcome_expired", wakeId: item.wakeId, queuedAt: item.queuedAt }));
     if (expired.length > 0) { state.outcomes = state.outcomes.filter((item) => !expired.includes(item)); save(); }
+  };
+  const sendOutcomes = (): Promise<void> => queue(async () => {
+    expireOutcomes();
     for (const item of [...state.outcomes]) {
       if (closed || !channel.negotiated(roomWakeOutcomeCapabilityV1)) return;
       let answer: JsonV1 | undefined;
@@ -241,6 +244,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
 
   const tick = async (): Promise<void> => {
     if (closed) return;
+    expireOutcomes();
     agents = await options.agents();
     if (!options.accountReady() || agents.length === 0) { lease?.(); lease = undefined; reported = undefined; reportedDevice = undefined; reportedKeys = new Set(); return; }
     if (lease === undefined || channel.snapshot().state === "idle") { const previous = lease; lease = channel.acquireLease(); previous?.(); return; }
