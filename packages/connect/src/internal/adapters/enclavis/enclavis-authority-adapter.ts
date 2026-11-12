@@ -1,8 +1,9 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import type { JsonV1, RemoteAuthorityArtifactReferenceV1, RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import type { Catalogue } from "../../../catalogue/index.js";
 import type { Connections } from "../../../connections/index.js";
 import type { ConnectionCommandV1, ConnectionPlanV1, ConnectionResultV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, EnclavisSignInChallengeV1, InvocationInspectRequestV1, InvocationInspectionV1, InvocationOutcomeV1, InvocationRequestV1, OwnerConfirmationV1, ResourceAddressV1, ResourceDescriptionV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../../../contracts/types.js";
+import { sendOutbound } from "../../upstream/http-request.js";
 import type { EnclavisAccountSession } from "./account-session.js";
 import { createRemoteChannel, type RemoteChannel } from "./remote-channel.js";
 import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
@@ -24,6 +25,8 @@ export interface EnclavisAuthorityAdapter {
   beginSignIn(): Promise<EnclavisSignInChallengeV1>;
   signOut(): Promise<void>;
   retryRefused(): Promise<void>;
+  /** Asks Enclavis once per agent it refused for want of the owner's yes, and returns the page where the owner decides. Undefined when no agent waits. */
+  allowRefused(agentName: (attachmentId: string) => string | undefined): Promise<string | undefined>;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
@@ -32,7 +35,7 @@ export interface EnclavisAuthorityAdapter {
   close(): Promise<void>;
 }
 
-export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string): EnclavisAuthorityAdapter => {
+export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, releaseId: string, deviceName: () => Promise<string | undefined> = async () => undefined): EnclavisAuthorityAdapter => {
   const channel: RemoteChannel = createRemoteChannel(account, releaseId);
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
   let roomWake: RoomWakeOwner | undefined;
@@ -72,6 +75,23 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     beginSignIn: () => account.beginSignIn(),
     signOut: () => channel.signOut(),
     retryRefused: () => channel.retryRefused(),
+    allowRefused: async (agentName) => {
+      const waiting = new Map(channel.refusedRegistrations("hosted_grant_required").map((registration) => [registration.attachmentId, registration]));
+      if (waiting.size === 0) return undefined;
+      const snapshot = account.snapshot(); const token = await account.accessToken();
+      if (snapshot.state !== "ready" || snapshot.deployment === undefined || snapshot.signInOrigin === undefined || token === undefined) throw new Error("Sign in to Enclavis first.");
+      const device = await deviceName(); const page = new URL("/connect/agents/allow", snapshot.signInOrigin);
+      // The installation identity goes in the body of an authenticated request, never in the page address.
+      for (const registration of waiting.values()) {
+        const name = agentName(registration.attachmentId);
+        const response = await sendOutbound({ url: `${snapshot.deployment}/v1/connect/hosted-agent-grants`, method: "POST", headers: { "content-type": "application/json", accept: "application/json", authorization: `Bearer ${token}`, "idempotency-key": randomUUID() }, body: JSON.stringify({ attachment_id: registration.attachmentId, installation_identity: registration.installationIdentity, ...(name === undefined ? {} : { agent_name: name.slice(0, 255) }), ...(device === undefined ? {} : { device_name: device.slice(0, 255) }) }), timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: 64 * 1024 });
+        let parked: unknown; try { parked = JSON.parse(response.body); } catch { parked = undefined; }
+        const approvalId = response.status === 202 && typeof parked === "object" && parked !== null ? (parked as { approval_id?: unknown }).approval_id : undefined;
+        if (typeof approvalId !== "string" || approvalId.length === 0 || approvalId.length > 255) throw new Error(`Enclavis did not take the request (${response.status}).`);
+        page.searchParams.append("approval", approvalId);
+      }
+      return page.toString();
+    },
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
     streamModel: async (payload, onEvent, signal) => {
       try { await synchronizeRegistrations(); return (await channel.stream("invocation.start", payload, onEvent, signal)).terminal; }

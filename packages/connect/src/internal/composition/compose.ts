@@ -205,7 +205,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     } catch {}
     if (hosted !== undefined) {
       const account = await startEnclavisAccountSession(credentials, database.installationIdentity, hosted.deployment, hosted.signInOrigin);
-      enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId);
+      enclavis = createEnclavisAuthorityAdapter(account, connectProductControlCompatibilityV1.releaseId, roomWakeDeviceName);
     }
     const remoteConnections: Connections = enclavis?.connections ?? { snapshot: async () => ({ schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "empty", models: [], toolSources: [], generation: 0 }), prepare: async () => ({ schema: "ConnectionPlanV1", planId: "enclavis-unavailable", status: "rejected", reason: "not_authorized" }), apply: async () => ({ schema: "ConnectionResultV1", status: "rejected", planId: "enclavis-unavailable", reason: "unsupported_in_c0" }) };
     const connections = createFederatedConnections(localAuthority.connections, remoteConnections);
