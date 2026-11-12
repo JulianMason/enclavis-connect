@@ -58,15 +58,16 @@ export const wakeCurrentCertifiedAgent = (input: Parameters<typeof wakeCertified
 // text leaves this module; otherwise its plain text output is the answer.
 type RoomWakeFormat = "text" | "events";
 export type RoomWakeWorkV1 = EnclavisRoomWakeWorkV1;
-// Read only offers no tool that writes. Edit offers the file tools only, so the owner's own allow
-// rules cannot run a command. Edit and run lets commands run without asking inside the operating
-// system sandbox, which keeps their writes in the working directory. Full access skips every check.
-// Every level names its mode, so the owner's settings default mode never decides it.
+// Read only offers no tool that writes. Edit offers the file tools only. Edit and run adds commands
+// inside the operating system sandbox, which keeps their writes in the working directory. Below full
+// access, --restricted ignores the owner's settings files, so their allow rules cannot reach past the
+// copy, and it confines the file tools to the working directory. Full access skips every check.
 const claudeSandbox = JSON.stringify({ sandbox: { enabled: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false } });
+const claudeFiles = "Read,Grep,Glob,Edit,Write,NotebookEdit";
 const claudeWork: Record<RoomWakeWorkV1, readonly string[]> = {
-  read: ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"],
-  edit: ["--permission-mode", "acceptEdits", "--tools", "Read,Grep,Glob,Edit,Write,NotebookEdit"],
-  run: ["--permission-mode", "acceptEdits", "--allowedTools", "Bash", "--settings", claudeSandbox],
+  read: ["--restricted", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"],
+  edit: ["--restricted", "--permission-mode", "acceptEdits", "--tools", claudeFiles],
+  run: ["--restricted", "--permission-mode", "acceptEdits", "--tools", `${claudeFiles},Bash`, "--allowedTools", "Bash", "--settings", claudeSandbox],
   full: ["--permission-mode", "bypassPermissions"],
 };
 // Codex has no edit only mode: its workspace-write sandbox also runs commands, so edit is not offered.
@@ -102,7 +103,7 @@ export const roomWakeWorks = async (agentId: string, executablePath: string): Pr
   const help = await helpFor(agentId, executablePath);
   const has = (flag: string): boolean => help.includes(flag);
   const works: [RoomWakeWorkV1, boolean][] = agentId === "claude-code"
-    ? [["read", has("--tools") && has("dontAsk")], ["edit", has("--tools") && has("acceptEdits")], ["run", has("--allowedTools") && has("--settings")], ["full", has("bypassPermissions")]]
+    ? [["read", has("--restricted") && has("dontAsk")], ["edit", has("--restricted") && has("acceptEdits")], ["run", has("--restricted") && has("--settings")], ["full", has("bypassPermissions")]]
     : agentId === "codex" ? [["read", has("read-only")], ["run", has("workspace-write")], ["full", has("--dangerously-bypass-approvals-and-sandbox")]] : [];
   return works.flatMap(([work, ok]) => ok ? [work] : []);
 };
