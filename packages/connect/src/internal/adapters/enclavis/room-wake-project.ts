@@ -109,13 +109,25 @@ export const finishCheckout = (checkout: RoomWakeCheckoutV1, link: RoomWakeLinkV
   return { settle: { startCommit: checkout.startCommit, resultCommit, branch: resultCommit === null ? null : checkout.branch, filesChanged: files.length, dirty: checkout.dirty }, files, diff };
 });
 
+const hasBranch = (repo: string, branch: string): Promise<boolean> => git(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]).then(() => true, () => false);
+// Git's own words name commands and paths and go to the log; the owner reads what is wrong and what to do.
+const acceptRefused = async (folder: string, repo: string, proposal: RoomWakeProposalV1): Promise<string> => {
+  const name = proposal.projectName;
+  if (!existsSync(folder)) return `The folder linked to ${name} is not on this Mac any more. Link it again, then accept.`;
+  if (!await hasBranch(repo, proposal.branch)) return `This change is no longer on this Mac, so it cannot be added to ${name}. Discard it.`;
+  if (await hasBranch(folder, proposal.branch)) return `Your folder for ${name} already has a branch named ${proposal.branch} with other work. Rename or delete that branch, then accept again.`;
+  return `Connect could not add the change to ${name}. Your folder was not changed. Try again in a moment.`;
+};
 /** Accept fetches the proposal's branch into the owner's linked repo as a branch; discard deletes it. Neither merges nor pushes. */
 export const decideProposal = (root: string, proposal: RoomWakeProposalV1, link: RoomWakeLinkV1 | undefined, accept: boolean): Promise<string | undefined> => locked(async () => {
   const repo = checkoutPath(root, proposal.projectId);
   if (accept) {
     if (link === undefined) return `Link ${proposal.projectName} to a folder on this Mac, then accept again.`;
     try { await git(link.folder, ["fetch", "--quiet", "--no-tags", repo, `refs/heads/${proposal.branch}:refs/heads/${proposal.branch}`]); }
-    catch (error) { return `The branch could not be added to ${proposal.projectName}: ${error instanceof Error ? error.message : "git failed"}`; }
+    catch (error) {
+      console.error(JSON.stringify({ event: "room_wake_accept_failed", message: error instanceof Error ? error.message : "git failed" }));
+      return acceptRefused(link.folder, repo, proposal);
+    }
   }
   await quiet(git(repo, ["branch", "-D", proposal.branch]));
   await dropUnreachable(repo);

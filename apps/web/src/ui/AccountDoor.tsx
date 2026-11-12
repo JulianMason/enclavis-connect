@@ -2,7 +2,7 @@ import { hostedIn, nextMood, WHO, type AccountMood, type Who } from "../data/enc
 import { signOutFlow } from "../flows/enclavis";
 import type { Flow } from "../flows/types";
 import type { SectionKey, World } from "../data/types";
-import { Account } from "./Account";
+import { Account, type AccountNote } from "./Account";
 import type { RoomWakeCommit } from "./account-live";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 
@@ -11,7 +11,7 @@ import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src
  * The page itself only draws what it is told. What signing in and signing out
  * actually do to the window is here, in one place, so there is one way into
  * an account and one way out of one. */
-export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who, account, note, onSignInAction, onSignOutAction, onRoomWakeAction, onRefresh }: {
+export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who, account, note, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onRefresh }: {
   mood: AccountMood;
   world: World;
   setMood: (mood: AccountMood) => void;
@@ -20,8 +20,9 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
   onThing: (key: SectionKey, name: string) => void;
   who?: Who | null;
   account?: EnclavisAccountSnapshotV1;
-  note?: string | null;
+  note?: AccountNote | null;
   onSignInAction?: () => void;
+  onCancelAction?: () => void;
   onSignOutAction?: () => void;
   onRoomWakeAction?: RoomWakeCommit;
   onRefresh?: () => Promise<void>;
@@ -39,7 +40,9 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
         setMood(next);
         if (next === "in") setWorld((w) => hostedIn(w, true));
       }}
-      onCancel={() => setMood("cancelled")}
+      /* With the daemon behind the page, the daemon ends the sign in and says
+         which account is left; the window only follows. */
+      onCancel={() => onCancelAction ? onCancelAction() : setMood("cancelled")}
       /* Signing out is a screen before it is a change, so the button opens
          the screen. What it costs is worked out from the world it is about
          to take things out of. */

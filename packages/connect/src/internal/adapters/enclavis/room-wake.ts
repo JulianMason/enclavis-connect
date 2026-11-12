@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
@@ -32,8 +32,10 @@ const chunks = (text: string): string[] => {
   }
   return parts;
 };
-// A path in prose ends at one of these. A path with a space in it is cut at the space.
+// A path in prose ends at one of these, unless it is quoted or the longer path is on disk.
 const pathEnd = "\\s'\"`<>()\\[\\]{},;";
+const quotes = "'\"`";
+const piece = new RegExp(`^ +[^${pathEnd}]+`);
 const real = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
 /** Keeps local paths out of room text: a Project folder becomes its name, a path under it becomes relative, and any other path under the home folder becomes its last part. */
 const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]) => {
@@ -42,18 +44,44 @@ const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]
   const literal = roots.map((root) => root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   // A folder ends at a slash, at an end mark, or at a full stop that ends the sentence.
   const pattern = new RegExp(`(${literal})(?=[/${pathEnd}]|[.:!?](?:[${pathEnd}]|$)|$)(/[^${pathEnd}]*)?`, "g");
+  // A quoted path runs to its closing quote. A bare one takes the words after a space while the longer path, or a folder in it, is on disk.
+  const find = (text: string): { start: number; end: number; root: string }[] => {
+    const found: { start: number; end: number; root: string }[] = [];
+    for (const match of text.matchAll(pattern)) {
+      const start = match.index; let end = start + match[0].length;
+      if (start < (found.at(-1)?.end ?? 0)) continue;
+      const quote = text[start - 1] ?? "";
+      // A quote not yet closed on its line runs to the end, so a streamed path waits for the rest.
+      if (quote !== "" && quotes.includes(quote)) {
+        const close = text.indexOf(quote, end); const line = text.indexOf("\n", end);
+        if (close >= 0 && (line < 0 || close < line)) end = close; else if (close < 0 && line < 0) end = text.length;
+      } else for (let reach = end, step = 0; step < 8; step += 1) {
+        const next = piece.exec(text.slice(reach)); if (next === null) break;
+        reach += next[0].length;
+        const candidate = text.slice(start, reach).replace(/[.:!?]+$/, ""); const slash = candidate.lastIndexOf("/");
+        if (existsSync(candidate) || slash > end - start && existsSync(candidate.slice(0, slash))) end = start + candidate.length;
+      }
+      found.push({ start, end, root: match[1]! });
+    }
+    return found;
+  };
+  const named = (root: string, rest: string): string => {
+    const under = rest.slice(1);
+    const name = projects.get(root);
+    if (name !== undefined) return under.length > 0 ? under : name;
+    return under.split("/").filter(Boolean).at(-1) ?? "the home folder";
+  };
   return {
-    scrub: (text: string): string => text.replace(pattern, (_match, root: string, rest: string | undefined) => {
-      const under = rest?.slice(1) ?? "";
-      const name = projects.get(root);
-      if (name !== undefined) return under.length > 0 ? under : name;
-      return under.split("/").filter(Boolean).at(-1) ?? "the home folder";
-    }),
+    scrub: (text: string): string => {
+      let out = ""; let at = 0;
+      for (const { start, end, root } of find(text)) { out += text.slice(at, start) + named(root, text.slice(start + root.length, end)); at = end; }
+      return out + text.slice(at);
+    },
     // A path can arrive split across outputs, so a tail that starts one, or a path not yet ended, waits for more text.
     held: (text: string): number => {
       let keep = 0;
       for (const root of roots) for (let size = Math.min(root.length, text.length); size > keep; size -= 1) if (root.startsWith(text.slice(-size))) { keep = size; break; }
-      for (const match of text.matchAll(pattern)) if (match.index + match[0].length === text.length) keep = Math.max(keep, match[0].length);
+      for (const { start, end } of find(text)) if (end === text.length) keep = Math.max(keep, end - start);
       return keep;
     },
   };
@@ -134,11 +162,14 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   };
   // The owner's decision on a proposal goes back once per wake. It waits on disk until Enclavis answers
   // it, is sent only to a server that asked for it, and a lost connection gets at most 20 tries.
-  // A server that never asks for it would keep it forever, so it goes after 7 days.
-  const sendOutcomes = (): Promise<void> => queue(async () => {
+  // A server that never asks for it would keep it forever, so it goes after 7 days, checked on every poll.
+  const expireOutcomes = (): void => {
     const expired = state.outcomes.filter((item) => !(Date.now() - Date.parse(item.queuedAt ?? "") < outcomeMaxAgeMs));
     for (const item of expired) console.error(JSON.stringify({ event: "room_wake_outcome_expired", wakeId: item.wakeId, queuedAt: item.queuedAt }));
     if (expired.length > 0) { state.outcomes = state.outcomes.filter((item) => !expired.includes(item)); save(); }
+  };
+  const sendOutcomes = (): Promise<void> => queue(async () => {
+    expireOutcomes();
     for (const item of [...state.outcomes]) {
       if (closed || !channel.negotiated(roomWakeOutcomeCapabilityV1)) return;
       let answer: JsonV1 | undefined;
@@ -241,6 +272,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
 
   const tick = async (): Promise<void> => {
     if (closed) return;
+    expireOutcomes();
     agents = await options.agents();
     if (!options.accountReady() || agents.length === 0) { lease?.(); lease = undefined; reported = undefined; reportedDevice = undefined; reportedKeys = new Set(); return; }
     if (lease === undefined || channel.snapshot().state === "idle") { const previous = lease; lease = channel.acquireLease(); previous?.(); return; }

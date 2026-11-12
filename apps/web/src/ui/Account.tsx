@@ -14,11 +14,10 @@ import { refusalSays } from "../product-control/plain";
  * Enclavis rooms, working on Project folders you link on this Mac. */
 
 const ENDED: Partial<Record<AccountMood, { say: string; why: string }>> = {
-  cancelled: { say: "You cancelled on the Enclavis page", why: "Nothing was signed in and nothing was written." },
+  cancelled: { say: "You cancelled the sign in", why: "Nothing was signed in and nothing was written." },
   expired: { say: "That sign in expired", why: "Nothing was signed in. Starting again makes a fresh one." },
-  "no-browser": { say: "Connect could not open your browser", why: "Connect never asks for your password here. Open the address below yourself instead." },
+  "no-browser": { say: "Connect could not open your browser", why: "Connect never asks for your password here. Try the browser again below." },
 };
-const WHERE = "https://enclavis.ai/connect/sign-in";
 const QUIET = new Set([undefined, "ready", "idle"]);
 const CONNECTING = new Set<string | undefined>(["connecting", "handshaking", "replaying", "reconnecting", "refreshing_auth"]);
 const ADDS = [
@@ -43,13 +42,16 @@ type Open =
   | { readonly kind: "remove"; readonly link: RoomWakeLink }
   | { readonly kind: "review"; readonly proposalId: string }
   | { readonly kind: "discard"; readonly proposalId: string; readonly fromReview: boolean };
-type Said = { readonly where: "refusal" | "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean };
+/** A word from the window about the last account action; only a failure is a warning. */
+export type AccountNote = { readonly text: string; readonly warn: boolean };
+/** `copy` is an exact name the owner may need in their own tools, offered to copy rather than read. */
+type Said = { readonly where: "refusal" | "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean; readonly copy?: string };
 
 export function Account({ mood, who, account: given, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake, onRefresh }: {
   mood: AccountMood;
   who: Who | null;
   account?: EnclavisAccountSnapshotV1;
-  note?: string | null;
+  note?: AccountNote | null;
   world: World;
   onSignIn: () => void;
   onCancel: () => void;
@@ -65,6 +67,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const [listing, setListing] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [allowing, setAllowing] = useState(false);
@@ -136,7 +139,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
     }
     if (open !== null) shut();
     setSaid(accept
-      ? { where: "waiting", text: `Added branch ${item.branch} to ${item.projectName}. Nothing was merged.` }
+      ? { where: "waiting", text: `Added the change to ${item.projectName} as a new branch. Nothing was merged.`, copy: item.branch }
       : { where: "waiting", text: `Discarded the change ${item.requestedBy || "a teammate"} proposed to ${item.projectName}.` });
   };
 
@@ -156,7 +159,9 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   const askAgain = async (refresh: () => Promise<void>) => { setRetrying(true); try { await refresh(); } finally { setRetrying(false); } };
 
   const noteAt = (where: Said["where"]) => said?.where === where
-    ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS[said.warn ? "warn" : "done"]}<span>{said.text}</span></p>
+    ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS[said.warn ? "warn" : "done"]}<span>{said.text}</span>
+        {said.copy ? <button type="button" className="field-act" onClick={() => { const name = said.copy!; void navigator.clipboard?.writeText(name).then(() => setCopied(name)); }}>{copied === said.copy ? "Copied" : "Copy branch name"}</button> : null}
+      </p>
     : null;
 
   return (
@@ -181,7 +186,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
         </div>
       )}
 
-      {note ? <p className="acct-note warn">{ICONS["warn"]}<span>{note}</span></p> : null}
+      {note ? <p className={`acct-note${note.warn ? " warn" : ""}`} role="status">{ICONS[note.warn ? "warn" : "info"]}<span>{note.text}</span></p> : null}
       {ended ? <p className="acct-note">{ICONS["info"]}<span><strong>{ended.say}.</strong> {ended.why}</span></p> : null}
       {inn && !well ? (
         <p className="acct-note warn">{ICONS["warn"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span>
@@ -202,13 +207,13 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
           <>
             <p className="acct-say">
               {mood === "no-browser"
-                ? "Open the address below in any browser and sign in there. Connect picks it up from there, and everything on this Mac keeps working."
+                ? `Once your browser opens the ${HOST} sign in page, sign in there and Connect picks it up. Everything on this Mac keeps working.`
                 : `Your browser is open on the ${HOST} sign in page. Connect picks it up when you finish there, and everything on this Mac keeps working.`}
             </p>
             <dl className="fields flat">
               <div>
-                <dt>The address</dt>
-                <dd className="num">{WHERE}</dd>
+                <dt>Sign in page</dt>
+                <dd>{mood === "no-browser" ? "Not open yet" : "Open in your browser"}</dd>
                 <button className="field-act" onClick={onSignIn}>{mood === "no-browser" ? "Try the browser again" : "Open browser again"}</button>
               </div>
             </dl>
