@@ -49,3 +49,8 @@ export const plain = (reason: string | undefined | null): string => {
   if (!reason) return "Something went wrong. Try again.";
   return SAID[reason] ?? `${reason.charAt(0).toUpperCase()}${reason.slice(1).replaceAll("_", " ")}.`;
 };
+
+/** Enclavis turned down agents from this Mac. The code stays out of sight; the words say what to do. */
+export const refusalSays = (code: string): { readonly title: string; readonly body: string } => code === "hosted_grant_required"
+  ? { title: "Enclavis did not let your agents in from this Mac", body: "Ask your Enclavis admin for agent access, then select Try again. Everything on this Mac keeps working." }
+  : { title: "Enclavis turned down an agent from this Mac", body: "Select Try again. If it happens again, ask your Enclavis admin. Everything on this Mac keeps working." };

@@ -93,7 +93,7 @@ export const createProductProjection = (control: ProductControlQuery, runtime: P
   snapshot: async () => {
     // Every visible usage figure comes from the invocation owner in this same
     // snapshot, so the page and exported rows cannot observe different facts.
-    const [connectionSnapshot, enclavisConnections, enclavisAccount, modelPage, toolPage, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels, usage] = await Promise.all([
+    const [connectionSnapshot, enclavisConnections, enclavisAccount, modelResult, toolResult, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels, usage] = await Promise.all([
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections, { authorityId: "local" }),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections, { authorityId: "enclavis" }),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount),
@@ -106,6 +106,12 @@ export const createProductProjection = (control: ProductControlQuery, runtime: P
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.channels),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.usage),
     ]);
+    // Enclavis not answering is an account fact the account says itself, so the catalogue shows what this Mac still has.
+    const settle = (page: ProductControlCatalogueSearchPageV1): ProductControlCatalogueSearchPageV1 => page.status !== "degraded" || page.degradation !== "authority_unavailable" ? page
+      : page.total === 0 ? { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 }
+      : { schema: "SearchPageV1", status: "ready", items: page.items, nextCursor: page.nextCursor, total: page.total, authorityRevision: page.authorityRevision };
+    const modelPage = settle(modelResult);
+    const toolPage = settle(toolResult);
     const isDegraded = connectionSnapshot.status === "degraded" || modelPage.status === "degraded" || modelPage.status === "catalogue_changed" || toolPage.status === "degraded" || toolPage.status === "catalogue_changed" || modelPage.authorityRevision !== toolPage.authorityRevision || agentSnapshot.status === "degraded" || channels.status === "degraded";
     const accountProjection = { ...enclavisAccount, hostedImpact: hostedImpact(enclavisConnections) };
     // An agent that is only installed is a fact about this machine, not

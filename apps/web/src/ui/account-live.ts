@@ -61,6 +61,12 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
     return snapshot;
   }, [commit, account]);
 
+  const retry = useCallback(async (): Promise<void> => {
+    if (transport === undefined) throw new Error("Connect is not running, so nothing was tried.");
+    const snapshot = await transport.action<EnclavisAccountSnapshotV1>({ schema: "connect.control.v1", actionId: "enclavis.retry", operation: "commit", input: {} });
+    setHeld({ base: account, snapshot });
+  }, [transport, account]);
+
   const current = held !== null && held.base === account && held.snapshot.state === account?.state ? held.snapshot : account;
-  return { account: current, lost: signedIn && lost, change };
+  return { account: current, lost: signedIn && lost, change, retry };
 }
