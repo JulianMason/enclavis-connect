@@ -132,22 +132,30 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   }
 } else if (command === "room-wake") {
   // The Account screen's room wake controls: agent switches, Project folder links and waiting proposals.
-  const [verb = "status", first, second] = process.argv.slice(3);
+  const [verb = "status", first, second, third, fourth] = process.argv.slice(3).filter((word) => word !== "--yes");
+  const confirmed = process.argv.includes("--yes");
   const resolve = (path: string): string => path.startsWith("/") ? path : `${process.cwd()}/${path}`;
   const change = verb === "on" || verb === "off" ? first && { agentKey: first, enabled: verb === "on" }
     : verb === "proposals" && first && (second === "on" || second === "off") ? { agentKey: first, allowProposals: second === "on" }
     : verb === "link" && first && second ? { projectId: first, folder: resolve(second) }
     : verb === "unlink" && first ? { projectId: first, folder: null }
-    : (verb === "accept" || verb === "discard") && first ? { proposalId: first, decision: verb } : undefined;
-  if (change === undefined && verb !== "status" && verb !== "proposals") {
-    console.error("Usage: enclavis-connect room-wake [status|proposals|on <agent>|off <agent>|proposals <agent> on|off|link <projectId> <folder>|unlink <projectId>|accept <proposalId>|discard <proposalId>]");
+    : (verb === "accept" || verb === "discard") && first ? { proposalId: first, decision: verb }
+    : verb === "levels" && first && second && third === "remove" ? { agentKey: first, audience: second, remove: true }
+    : verb === "levels" && first && second && third && fourth ? { agentKey: first, audience: second, work: third, finish: fourth, ...(confirmed ? { confirmed: true } : {}) }
+    : verb === "undo" && first ? { landingId: first, undo: true } : undefined;
+  if (change === undefined && verb !== "status" && verb !== "proposals" && !(verb === "levels" && first && !second)) {
+    console.error("Usage: enclavis-connect room-wake [status|proposals|on <agent>|off <agent>|proposals <agent> on|off|link <projectId> <folder>|unlink <projectId>|accept <proposalId>|discard <proposalId>|levels <agent>|levels <agent> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <agent> account:<id> remove|undo <landingId>]");
     process.exitCode = 2;
   } else {
     try {
       const account = (change ? await requestControl("enclavis.room_wake", "commit", change) : await requestControl("enclavis.account", "query", {})) as { readonly roomWake?: EnclavisRoomWakeSnapshotV1 };
       const wake = account.roomWake;
       if (wake === undefined) process.stdout.write("Room wake starts once Connect is signed in to Enclavis.\n");
-      else if (verb === "proposals") process.stdout.write(wake.proposals.length === 0 ? "No proposals are waiting.\n" : wake.proposals.map((proposal) => `Proposal ${proposal.proposalId} in ${proposal.projectName} from ${proposal.requestedBy || "a teammate"} on branch ${proposal.branch}\nChanged files: ${proposal.files.join(", ")}\n\n${proposal.diff}\n`).join("\n"));
+      else if (verb === "levels") {
+        const agent = wake.agents.find((item) => item.agentKey === first);
+        const line = (who: string, levels: { readonly work: string; readonly finish: string }) => `${who}: while it works ${levels.work}, when it finishes ${levels.finish}`;
+        process.stdout.write(agent === undefined ? "That agent is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this agent can use: ${agent.works.join(", ")}\n`);
+      } else if (verb === "proposals") process.stdout.write(wake.proposals.length === 0 ? "No proposals are waiting.\n" : wake.proposals.map((proposal) => `Proposal ${proposal.proposalId} in ${proposal.projectName} from ${proposal.requestedBy || "a teammate"} on branch ${proposal.branch}\nChanged files: ${proposal.files.join(", ")}\n\n${proposal.diff}\n`).join("\n"));
       else process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
     } catch (error) {
       const text = error instanceof Error ? error.message : "connectd room wake failed";
