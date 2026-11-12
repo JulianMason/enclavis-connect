@@ -11,7 +11,7 @@ import { commitMessage, decideProposal, finishCheckout, linkFolder, prepareCheck
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
 export interface RoomWakeOwner { snapshot(): EnclavisRoomWakeSnapshotV1; change(change: RoomWakeChangeV1): Promise<string | undefined>; close(): void }
 type WakeRecord = Omit<EnclavisRoomWakeV1, "status" | "requestedBy"> & { readonly wakeId: string; readonly agentKey: string; readonly requestedBy?: string; readonly status: EnclavisRoomWakeV1["status"] | "skipped"; readonly process?: RoomWakeProcessV1; readonly checkout?: RoomWakeCheckoutV1 };
-type Outcome = Pick<RoomWakeOutcomeV1, "wakeId" | "decision" | "filesChanged"> & { readonly attempts: number };
+type Outcome = Pick<RoomWakeOutcomeV1, "wakeId" | "decision" | "filesChanged"> & { readonly attempts: number; readonly queuedAt?: string };
 type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo: boolean; readonly edits: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal };
 
 const object = (value: JsonV1 | undefined): value is { readonly [key: string]: JsonV1 } => value !== null && value !== undefined && !Array.isArray(value) && typeof value === "object";
@@ -22,6 +22,7 @@ const flushMs = 400;
 const keepAliveMs = 30_000;
 const keptWakes = 200;
 const outcomeAttempts = 20;
+const outcomeMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
 const chunks = (text: string): string[] => {
   const parts: string[] = [];
   for (let start = 0; start < text.length;) {
@@ -69,6 +70,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     catch { return { enabled: {}, allow: {}, links: {}, proposals: [], wakes: [], outcomes: [] }; }
   })();
   const save = (): void => { mkdirSync(root, { recursive: true, mode: 0o700 }); const temporary = `${statePath}.${process.pid}.tmp`; writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 }); renameSync(temporary, statePath); };
+  // A decision report saved before the age limit existed starts its 7 days now, once.
+  if (state.outcomes.some((item) => item.queuedAt === undefined)) { state.outcomes = state.outcomes.map((item) => ({ ...item, queuedAt: item.queuedAt ?? new Date().toISOString() })); save(); }
   const write = (next: WakeRecord): void => { state.wakes = [...state.wakes.filter((wake) => wake.wakeId !== next.wakeId), next].slice(-keptWakes); save(); };
   const recordFor = (wakeId: string): WakeRecord | undefined => state.wakes.find((wake) => wake.wakeId === wakeId);
   const enabled = (agentKey: string): boolean => state.enabled[agentKey] !== false;
@@ -131,7 +134,11 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   };
   // The owner's decision on a proposal goes back once per wake. It waits on disk until Enclavis answers
   // it, is sent only to a server that asked for it, and a lost connection gets at most 20 tries.
+  // A server that never asks for it would keep it forever, so it goes after 7 days.
   const sendOutcomes = (): Promise<void> => queue(async () => {
+    const expired = state.outcomes.filter((item) => !(Date.now() - Date.parse(item.queuedAt ?? "") < outcomeMaxAgeMs));
+    for (const item of expired) console.error(JSON.stringify({ event: "room_wake_outcome_expired", wakeId: item.wakeId, queuedAt: item.queuedAt }));
+    if (expired.length > 0) { state.outcomes = state.outcomes.filter((item) => !expired.includes(item)); save(); }
     for (const item of [...state.outcomes]) {
       if (closed || !channel.negotiated(roomWakeOutcomeCapabilityV1)) return;
       let answer: JsonV1 | undefined;
@@ -287,7 +294,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
         if (refused !== undefined) return refused;
         state.proposals = state.proposals.filter((candidate) => candidate.proposalId !== proposal.proposalId);
         const accepted = change.decision === "accept";
-        if (proposal.wakeId !== undefined) state.outcomes = [...state.outcomes.filter((item) => item.wakeId !== proposal.wakeId), { wakeId: proposal.wakeId, decision: accepted ? "accepted" : "discarded", ...(accepted ? { filesChanged: proposal.files.length } : {}), attempts: 0 } satisfies Outcome].slice(-keptWakes);
+        if (proposal.wakeId !== undefined) state.outcomes = [...state.outcomes.filter((item) => item.wakeId !== proposal.wakeId), { wakeId: proposal.wakeId, decision: accepted ? "accepted" : "discarded", ...(accepted ? { filesChanged: proposal.files.length } : {}), attempts: 0, queuedAt: new Date().toISOString() } satisfies Outcome].slice(-keptWakes);
       }
       save();
       void sendOutcomes().catch(() => undefined);
