@@ -10,7 +10,7 @@ import { commitMessage, decideProposal, finishCheckout, linkFolder, prepareCheck
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
 export interface RoomWakeOwner { snapshot(): EnclavisRoomWakeSnapshotV1; change(change: RoomWakeChangeV1): Promise<string | undefined>; close(): void }
 type WakeRecord = Omit<EnclavisRoomWakeV1, "status" | "requestedBy"> & { readonly wakeId: string; readonly agentKey: string; readonly requestedBy?: string; readonly status: EnclavisRoomWakeV1["status"] | "skipped"; readonly process?: RoomWakeProcessV1; readonly checkout?: RoomWakeCheckoutV1 };
-type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal };
+type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo: boolean; readonly edits: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal };
 
 const object = (value: JsonV1 | undefined): value is { readonly [key: string]: JsonV1 } => value !== null && value !== undefined && !Array.isArray(value) && typeof value === "object";
 const refusal = (value: JsonV1): string | undefined => object(value) && value.schema === "RemoteAuthorityErrorV1" ? String(value.message) : undefined;
@@ -156,7 +156,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       else if (Date.now() - lastSent >= keepAliveMs) send("");
     };
     const flusher = setInterval(flush, flushMs); flusher.unref();
-    const result = await options.run({ agentId: agentKey, executablePath: agent.executablePath, prompt: job.prompt, cwd, repo: checkout !== undefined, timeoutMs, signal: controller.signal, onStart: (started) => { if (runningWakes.has(wakeId)) { wake = { ...wake, process: started }; write(wake); } }, onOutput: (text) => {
+    const result = await options.run({ agentId: agentKey, executablePath: agent.executablePath, prompt: job.prompt, cwd, repo: checkout !== undefined, edits: checkout !== undefined && checkout.mode !== "ask", timeoutMs, signal: controller.signal, onStart: (started) => { if (runningWakes.has(wakeId)) { wake = { ...wake, process: started }; write(wake); } }, onOutput: (text) => {
       if (overflow) return;
       if (total + text.length > roomWakeLimitsV1.output) { overflow = true; controller.abort(); return; }
       total += text.length; pending += text;
