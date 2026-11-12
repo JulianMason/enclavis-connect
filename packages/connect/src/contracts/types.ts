@@ -496,7 +496,7 @@ export interface DegradedAgentSnapshotV1 {
 export type AgentSnapshotV1 = EmptyAgentSnapshotV1 | AvailableAgentSnapshotV1 | DegradedAgentSnapshotV1;
 
 export interface PlanChangeSummaryV1 { readonly redactedChanges: readonly string[] }
-export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured";
+export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured" | "tools_not_configured";
 export type PlanExpiredReasonV1 = "expired";
 
 export interface ReadyConnectionPlanV1 {

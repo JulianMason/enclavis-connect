@@ -20,7 +20,7 @@ export const createAgentSurfaceResolver = ({ database, modelOrigin, catalogue }:
 * environment when it runs, so a configuration file Connect writes grants
 * nothing to anyone who copies it.
 */
-return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | undefined> => {
+return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | "tools_not_configured" | undefined> => {
   const models = listCatalogueModels(database);
   // An agent that needs a model cannot be attached before the owner adds one,
   // whatever else is missing, so that is the one thing it is told.
@@ -44,15 +44,19 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
     return connection !== undefined && connection.modelKey === undefined && connection.label === candidate.operationKey;
   });
   const model = routed ?? named ?? (models.length === 1 ? models[0] : undefined);
+  // Which model to use is the owner's question, so it is asked before anything
+  // Connect can settle by itself, such as a tool list that is still loading.
+  if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
   // The agent calls Connect's stable `invoke`; the source operation stays an
   // address argument, so catalogue breadth never changes its MCP vocabulary.
   // The public MCP endpoint invokes the composed catalogue, whose revision is
   // a federated token rather than the local database revision. Ask that exact
   // owner for a current token before selecting the local canary candidate.
   const toolPage = withTools && catalogue !== undefined ? await catalogue.search({ resourceKind: "tool" }) : undefined;
+  // A settled list with nothing in it is the owner's to fix: add a tool.
+  if (toolPage?.status === "ready" && toolPage.total < 1) return "tools_not_configured";
   if (toolPage !== undefined && ((toolPage.status !== "ready" && toolPage.status !== "degraded") || toolPage.total < 1 || !Number.isSafeInteger(toolPage.authorityRevision) || toolPage.authorityRevision < 1)) return undefined;
   const selectedTool = withTools ? findCanaryTool(database) : undefined; const tool = selectedTool?.tool;
-  if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;
   if (withTools && tool === undefined) return undefined;
   const origin = modelOrigin();
   if (origin.length === 0) return undefined;
