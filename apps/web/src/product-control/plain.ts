@@ -13,6 +13,7 @@ const SAID: Record<string, string> = {
   model_selection_required: "Choose a starting model first. Open Models and pick Use for agents on one.",
   model_not_configured: "Add a model first.",
   tools_not_configured: "Add a tool first. Open Connections and add the app or service it should use.",
+  tools_not_eligible: "Connect could not find a tool it can safely try without details from you, so it cannot test this agent. Add a tool that runs without any details, then try again.",
   herdr_not_installed: "The Workbench is not installed.",
   herdr_incompatible: "This version of the Workbench does not work with Connect.",
   herdr_protocol_unsupported: "This version of the Workbench does not work with Connect.",

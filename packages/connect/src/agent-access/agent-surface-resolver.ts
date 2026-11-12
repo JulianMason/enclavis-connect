@@ -3,7 +3,8 @@ import type { Catalogue } from "../catalogue/index.js";
 import { connectTokenEnvName, type ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import { listCatalogueModels, listModelConnections } from "../internal/persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../internal/persistence/model-route-store.js";
-import { findCanaryTool } from "../internal/persistence/tool-connection-store.js";
+import { findCanaryTool, listCatalogueTools } from "../internal/persistence/tool-connection-store.js";
+import { classifyCanaryTool } from "./canary-tool.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 
 interface AgentSurfaceResolverOptions {
@@ -20,7 +21,7 @@ export const createAgentSurfaceResolver = ({ database, modelOrigin, catalogue }:
 * environment when it runs, so a configuration file Connect writes grants
 * nothing to anyone who copies it.
 */
-return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | "tools_not_configured" | undefined> => {
+return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV1 | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | undefined> => {
   const models = listCatalogueModels(database);
   // An agent that needs a model cannot be attached before the owner adds one,
   // whatever else is missing, so that is the one thing it is told.
@@ -57,7 +58,9 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
   if (toolPage?.status === "ready" && toolPage.total < 1) return "tools_not_configured";
   if (toolPage !== undefined && ((toolPage.status !== "ready" && toolPage.status !== "degraded") || toolPage.total < 1 || !Number.isSafeInteger(toolPage.authorityRevision) || toolPage.authorityRevision < 1)) return undefined;
   const selectedTool = withTools ? findCanaryTool(database) : undefined; const tool = selectedTool?.tool;
-  if (withTools && tool === undefined) return undefined;
+  // Tools exist, but none can be tried without details only the owner has.
+  // A candidate that is merely being refreshed is a wait, not that.
+  if (withTools && tool === undefined) return listCatalogueTools(database).some((row) => classifyCanaryTool(row) !== undefined) ? undefined : "tools_not_eligible";
   const origin = modelOrigin();
   if (origin.length === 0) return undefined;
   const catalogueRevision = toolPage?.authorityRevision ?? currentAuthorityRevision(database);
