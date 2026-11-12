@@ -108,7 +108,7 @@
 }
 .acct-level { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .acct-level-head { font-size: 11.5px; color: var(--ink3); margin-bottom: -2px; }
-.acct-level-who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.acct-level-who { min-width: 0; overflow-wrap: anywhere; }
 .acct-level-end { display: flex; justify-content: flex-end; }
 .acct-levels .sel.risky { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
 .acct-level-say { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11.5px; color: var(--ink3); }

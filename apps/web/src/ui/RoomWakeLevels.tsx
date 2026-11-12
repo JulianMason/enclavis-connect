@@ -86,7 +86,7 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
         const label = row.named ? `Rule for ${row.who}` : row.who;
         return (
           <div className="acct-level" key={row.audience}>
-            <span className="acct-level-who" title={label}>{label}</span>
+            <span className="acct-level-who">{label}</span>
             <Select value={row.levels.work} disabled={!run || working} onValueChange={(work) => pick(row, { ...row.levels, work: work as EnclavisRoomWakeWorkV1 }, `${row.audience}:work`)}>
               <SelectTrigger ref={(node) => { if (node) triggers.current.set(`${row.audience}:work`, node); }} className={row.levels.work === "full" ? "risky" : undefined} aria-label={`${label}: while it works`}><SelectValue /></SelectTrigger>
               <SelectContent>{shown.map((work) => <SelectItem key={work} value={work}>{WORK[work]}</SelectItem>)}</SelectContent>
@@ -154,8 +154,9 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
   const [all, setAll] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const kept = landings.filter((item) => item.undone === undefined).reverse();
-  const shown = all ? kept : kept.slice(0, SHOWN);
-  // A merge that fell back to a branch waits in the bell until the owner has seen it here, said once per new set.
+  // A merge that fell back to a branch waits in the bell until the owner has seen it here, so it is shown even when older.
+  const [pinned] = useState(() => new Set(kept.filter((item) => item.fellBack !== undefined && item.seen !== true).map((item) => item.landingId)));
+  const shown = all ? kept : kept.filter((item, index) => index < SHOWN || pinned.has(item.landingId));
   const unseen = shown.filter((item) => item.fellBack !== undefined && item.seen !== true).map((item) => item.landingId).join();
   useEffect(() => { if (run && unseen) for (const landingId of unseen.split(",")) void run(`seen:${landingId}`, { landingId, seen: true }); }, [unseen]);
   if (shown.length === 0 && said === null) return null;
@@ -195,7 +196,7 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
         );
       })}
     </ul>
-    {kept.length > SHOWN ? <button type="button" className="pill acct-older" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${kept.length - SHOWN} older`}</button> : null}
+    {all || kept.length > shown.length ? <button type="button" className="pill acct-older" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : `Show ${kept.length - shown.length} older`}</button> : null}
     {undoing ? (
       <Confirm
         title={undoing.result === "merged" ? `Undo the merge into ${undoing.into}?` : "Delete the new branch?"}
