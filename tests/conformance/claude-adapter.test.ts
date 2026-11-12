@@ -508,7 +508,7 @@ describe.skipIf(realClaude === undefined)("the real Claude Code binary", () => {
     const modelLocator = credentialLocator("models-1", "api_key", 1);
     const toolLocator = credentialLocator("tools-1", "api_key", 1);
     insertStagedModelConnection(owner.database, {
-      connectionId: "models-1", provider: "test", endpoint: addresses.models, label: "Test models", enabled: true, generation: 1,
+      connectionId: "models-1", provider: "Anthropic", endpoint: addresses.models, label: "Test models", enabled: true, generation: 1,
       lifecycleState: "staging", credentialKind: "api_key", credentialLocator: modelLocator.account,
       accountLabel: undefined, planId: "model-plan", planDigest: "a".repeat(64), revision: 1,
     }, at);

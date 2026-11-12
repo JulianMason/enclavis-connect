@@ -120,6 +120,9 @@ const fetchSchema = async (source: string, secret: string | undefined): Promise<
   } catch { return undefined; }
 };
 
+/** "query book" and "mutation addBook" read "Query book" and "Mutation add book", as the call log names them. */
+const said = (words: string): string => { const spaced = words.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/_+/g, " ").toLowerCase(); return `${spaced.charAt(0).toUpperCase()}${spaced.slice(1)}`; };
+
 const operations = (source: string, response: Record<string, unknown>): readonly Operation[] | undefined => {
   const schema = record(record(response.data)?.__schema);
   if (schema === undefined) return undefined;
@@ -141,7 +144,7 @@ const operations = (source: string, response: Record<string, unknown>): readonly
       const variables = current.args.map((argument) => `$${argument.name}: ${graphqlType(argument.type)}`).join(", ");
       const passes = current.args.map((argument) => `${argument.name}: $${argument.name}`).join(", ");
       const query = `${root.kind} ${current.name.charAt(0).toUpperCase()}${current.name.slice(1)}${variables.length === 0 ? "" : `(${variables})`} { ${current.name}${passes.length === 0 ? "" : `(${passes})`}${selection(current.type, types ?? new Map()) ? ` ${selection(current.type, types ?? new Map())}` : ""} }`;
-      found.push({ key, kind: root.kind, field: current, endpoint: source, schema: JSON.stringify({ type: "object", properties, ...(requiredArguments.length === 0 ? {} : { required: requiredArguments }), additionalProperties: false }), label: `${root.kind} ${current.name}`, description: current.description || `GraphQL ${root.kind} ${current.name}`, query });
+      found.push({ key, kind: root.kind, field: current, endpoint: source, schema: JSON.stringify({ type: "object", properties, ...(requiredArguments.length === 0 ? {} : { required: requiredArguments }), additionalProperties: false }), label: said(`${root.kind} ${current.name}`), description: current.description || `GraphQL ${root.kind} ${current.name}`, query });
       if (found.length > maximumOperations) return undefined;
     }
   }

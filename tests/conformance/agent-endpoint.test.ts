@@ -653,7 +653,7 @@ describe("the endpoint an agent talks to", () => {
       response.end(body);
     });
     cleanup.push(() => server.close());
-    const connect = await daemon(server.origin);
+    const connect = await daemon(server.origin, Date.now, undefined, "Anthropic");
     const grant = connect.grants.issue();
     connect.witness.watch(grant.token);
 

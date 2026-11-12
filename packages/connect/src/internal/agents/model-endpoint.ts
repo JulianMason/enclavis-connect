@@ -531,7 +531,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (attachment?.lifecycleState === "staging" && isExternalMcpAttachment(attachment)
           && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list")) {
           const errorId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
-          send(response, 403, { jsonrpc: "2.0", id: errorId, error: { code: -32003, message: "Complete this external MCP attachment's initialization and tools/list handshake before calling tools." } });
+          send(response, 403, { jsonrpc: "2.0", id: errorId, error: { code: -32003, message: "Complete this MCP app's initialization and tools/list handshake before calling tools." } });
           return;
         }
         // A tool call holds a socket to the source while it runs, exactly as a
@@ -771,7 +771,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               const nativeMessages = !nativeGemini && speaksMessagesOnly(targetConnection) && translatedToMessages(path);
               const native = nativeGemini || nativeMessages;
               const outboundAsked = { ...asked, model: lease.target.upstreamModelId };
-              const compatibility = codexCompatibility || needsChatCompatibility(targetConnection.provider, path, outboundAsked);
+              const compatibility = codexCompatibility || !speaksMessagesOnly(targetConnection) && targetConnection.wireProfile !== "gemini_api" && needsChatCompatibility(targetConnection.provider, path, outboundAsked, targetConnection.endpoint);
               const directCodexResponses = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;
               const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(outboundAsked)), stream: true } : chatRequestToResponses(outboundAsked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(outboundAsked) : targetConnection.provider === "ollama" ? lowerOllamaAdditionalTools(outboundAsked) : outboundAsked;
               let nativeRequest: WireObject | undefined;

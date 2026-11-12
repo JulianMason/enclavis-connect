@@ -274,9 +274,9 @@ export function ThingPanel({
       ) : null}
       {section.key === "connections" && thing.control && onConnectionIntent ? (
         <div className="thing-do">
-          <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
+          {thing.control.signsInAgain ? <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
             {ICONS["who"]}<span>Sign in again</span>
-          </button>
+          </button> : null}
           <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Disconnect</button>
         </div>
       ) : null}
@@ -284,7 +284,7 @@ export function ThingPanel({
         <div className="thing-do">
           {thing.agentControl.updateAvailable ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
           {thing.agentControl.attached && thing.agentControl.toolsCapable && !thing.agentControl.toolsAttached && world.connections.marks.length > 0 ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Add tools</span></button> : null}
-          {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Attach</span></button>}
+          {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
           {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open Workbench</button> : null}
         </div>
       ) : null}

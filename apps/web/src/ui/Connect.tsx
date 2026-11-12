@@ -255,6 +255,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     : limitTo(menuActions, !readOnly && !!stage.limited);
   const onAttend = (item: Attend) => {
     if (readOnly && item.controlApproval) { onProductIntent?.({ kind: "resume_approval", ...item.controlApproval }); return; }
+    if (readOnly && item.controlAction === "restart_connect") { onProductIntent?.({ kind: "lifecycle", action: "restart", ...(!desktop ? { unavailableReason: "Open Connect on your Mac to do this." } : {}) }); return; }
     if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion } : { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion, unavailableReason: "Installing or updating the Workbench needs Connect Desktop." }); return; }
     const ask = askById(world, item.id);
     if (ask) { start(approveFlow(world, ask)); return; }

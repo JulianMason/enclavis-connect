@@ -294,7 +294,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
         "Sends Claude Code to Connect for models, and names the model you chose.",
         "Lets Claude Code use a recognised local model name; Connect maps it to the model you chose with its standard 200k context window.",
         ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
-        "Sets the generation-bound command Claude Code runs to fetch its pass.",
+        "Sets the command Claude Code runs to fetch a pass for this attachment.",
         "Holds no key. Nothing Connect writes into either file is a credential.",
         "Leaves every other setting of yours as it is, and writes the file back as plain JSON.",
       ],

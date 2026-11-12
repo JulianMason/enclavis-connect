@@ -43,7 +43,7 @@ export const runDocsCommand = async (args: readonly string[]): Promise<number> =
     "Attach an agent",
     "  Open Connect with enclavis-connect open, choose Agents, then Attach. Connect writes the agent's settings and checks that a model call and a tool call work before it reports the agent as attached.",
     ...AGENT_METADATA.map(([agentId, name]) => attachLine(agentId, name, agents.get(agentId))),
-    "  Any other MCP client: choose External MCP client in Connect and pick a Toolkit. Connect shows the address and the pass once.",
+    "  Any other MCP app: choose Other MCP app in Connect and pick a Toolkit. Connect shows the address and the pass once.",
     "",
     "Other commands",
     "  enclavis-connect token <agent> prints a pass for an agent that asks for its key by running a command.",

@@ -92,7 +92,7 @@ export interface Thing {
   authority?: string;
   /** Opaque ProductControl identity for a real connection. It is never rendered
    *  as product copy, but lets its row ask the correct owner to act. */
-  control?: { authorityId: "local" | "enclavis"; connectionId: string };
+  control?: { authorityId: "local" | "enclavis"; connectionId: string; signsInAgain?: boolean };
   /** Exact owner address for a discovered model. */
   modelControl?: {
     authorityId: "local" | "enclavis";
@@ -105,14 +105,14 @@ export interface Thing {
   usageControl?:
     | { kind: "provider"; connectionIds: readonly string[] }
     | { kind: "model"; connectionId: string; connectionGeneration: number; operationKey: string }
-    | { kind: "agent"; attachmentId: string }
+    | { kind: "agent"; label: string }
     | { kind: "connection"; connectionId: string };
   /** Opaque Package identity retained so management actions use the Packages
    * owner rather than the prototype flow state. */
   packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
-  agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; supported: boolean; workbenchEligible: boolean };
+  agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; supported: boolean; workbenchEligible: boolean };
   context?: string;
   /** What a model costs, in the provider's own terms. It is on the thing as
    *  well as in its fields, because the list shows it beside the name and a
@@ -453,7 +453,7 @@ export interface Attend {
   mark?: string;
   /** Opaque invocation continuation supplied by ProductControl. */
   controlApproval?: { authorityId?: "local" | "enclavis"; invocationId: string; continuationId: string; prompt: string };
-  controlAction?: "workbench_update";
+  controlAction?: "workbench_update" | "restart_connect";
   controlOperation?: "install" | "update" | "repair";
   controlTargetVersion?: string;
   icon?: string;

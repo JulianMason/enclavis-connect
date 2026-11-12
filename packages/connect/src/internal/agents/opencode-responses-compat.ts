@@ -8,10 +8,10 @@ import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, par
  * OpenCode's ordinary endpoint exposes Chat Completions, so it needs the seam
  * for both the Responses and Messages callers. OpenCode Go routes are
  * model-specific: GLM 5.2 needs Chat Completions while models such as GPT 5.6
- * Luna speak Responses directly. A direct OpenAI connection already speaks
- * Responses, but cannot receive an Anthropic Messages request; that one route
- * is translated to Chat Completions. Other provider labels retain the exact
- * protocol the owner chose when creating the connection.
+ * Luna speak Responses directly. Every other connection is OpenAI compatible
+ * unless it is Anthropic's own, or an address a provider serves for Anthropic
+ * clients. Those take a Messages request as it is. The rest cannot, so that one
+ * route is translated to Chat Completions.
  */
 const zenResponsesModel = (value: WireValue | undefined): boolean => {
   if (!isWireText(value)) return false;
@@ -22,14 +22,14 @@ const zenResponsesModel = (value: WireValue | undefined): boolean => {
     || model.startsWith("muse-spark-");
 };
 
-export const needsChatCompatibility = (provider: string, path: string, request: WireObject): boolean => {
+export const needsChatCompatibility = (provider: string, path: string, request: WireObject, endpoint = ""): boolean => {
   const identity = provider.trim().toLowerCase();
   if (identity === "opencode" || identity === "opencode-zen") {
     if (path === "/v1/messages") return true;
     return path === "/v1/responses" && !zenResponsesModel(request.model);
   }
   if (identity === "opencode-go") return path === "/v1/messages" || path === "/v1/responses" && request.model === "glm-5.2";
-  return identity === "openai" && path === "/v1/messages";
+  return path === "/v1/messages" && identity !== "anthropic" && identity !== "claude" && !/anthropic/i.test(endpoint);
 };
 
 const responseContent = (value: WireValue | undefined): string => {

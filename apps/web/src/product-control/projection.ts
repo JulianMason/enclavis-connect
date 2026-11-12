@@ -42,7 +42,18 @@ const addressText = (source: string): string => {
 };
 const PACKAGE_STATES: Record<string, string> = { enabled: "Ready", disabled: "Off", installing: "Installing", updating: "Updating", recovery_required: "Needs attention", failed: "Needs attention", uninstalled: "Removed" };
 const packageState = (state: string): string => PACKAGE_STATES[state] ?? plain(state).replace(/\.$/, "");
-const selfFromStatus = (status: ControlStatusV1): Self => {
+/* A connection that is not answering is said as that, with where to look.
+   Otherwise "catching up" is true for a short while only. After that the owner
+   is told how long it has been and is offered the restart that checks every part again.
+   A stale tool list comes from a connection that is not ready, so the
+   connections card or that restart card already says it truly. */
+const stuckAfterMs = 2 * 60_000;
+type Product = ControlStatusV1["product"];
+const connectionsSay = (product: Product): string | undefined => product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" && product.connections.status === "degraded" ? `${plain(product.connections.degradation)} Open Connections to see which one.` : undefined;
+const stuck = (product: Product, staleForMs: number): boolean => product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" && connectionsSay(product) === undefined && staleForMs >= stuckAfterMs;
+const daemonSays = (product: Product, staleForMs: number): string | null => product.daemon.status !== "degraded" ? null
+  : connectionsSay(product) ?? (stuck(product, staleForMs) ? `Part of Connect has not been ready for ${Math.floor(staleForMs / 60_000)} minutes. Restart Connect to check everything again.` : plain(product.daemon.reason));
+const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
   const diagnostics = status.product.daemon.diagnostics;
   const healthy = status.product.daemon.status === "healthy";
   const identity = diagnostics.runtimeIdentity.status === "verified" ? diagnostics.runtimeIdentity.identity : undefined;
@@ -51,16 +62,16 @@ const selfFromStatus = (status: ControlStatusV1): Self => {
   const connectionNote = `${diagnostics.inventory.healthyConnections} of ${diagnostics.inventory.connections} healthy`;
   return {
     health: healthy ? "Ready" : "Needs attention",
-    because: healthy ? null : plain(status.product.daemon.reason),
+    because: daemonSays(status.product, staleForMs),
     version: versionLabel(diagnostics.version),
-    build: identity?.commit.slice(0, 12) ?? "unavailable",
+    ...(identity === undefined ? {} : { build: identity.commit.slice(0, 12) }),
     parts: [
       { name: "Local service", state: "Working", note: "Running" },
       { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? "Saved on this Mac" : "Cannot be read" },
       { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : "Cannot save to your keychain" },
-      { name: "Models", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.models} configured` },
+      { name: "Models", state: status.product.connections.models.every((model) => ["Ready", "Disabled"].includes(modelState(model))) ? "Working" : "Degraded", note: `${diagnostics.inventory.models} ${diagnostics.inventory.models === 1 ? "provider" : "providers"}` },
       { name: "Connections", state: diagnostics.inventory.healthyConnections === diagnostics.inventory.connections ? "Working" : "Degraded", note: connectionNote },
-      { name: "Agents", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.attachedAgents} attached` },
+      { name: "Agents", state: status.product.agentAccess.status === "degraded" ? "Degraded" : "Working", note: `${diagnostics.inventory.attachedAgents} attached` },
     ],
     rows: [
       ["Local service", `Process ${diagnostics.processId}`],
@@ -168,6 +179,7 @@ const catalogueModel = (model: ResourceSummaryV1, connection: ControlStatusV1["p
   id: `${model.address.authorityId}:${model.address.connectionId}:${model.address.connectionGeneration}:${model.address.operationKey}`,
   name: model.label,
   state: connection === undefined ? "Unavailable" : modelState(connection),
+  warn: connection === undefined || modelState(connection) === "Needs attention",
   meta: connection?.provider ?? model.sourceLabel ?? "Catalogue",
   from: connection?.provider ?? model.sourceLabel,
   authority: model.address.authorityId === "enclavis" ? "Enclavis" : undefined,
@@ -193,9 +205,10 @@ const catalogueModel = (model: ResourceSummaryV1, connection: ControlStatusV1["p
 const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl): Thing => ({
   name: source.label,
   state: toolState(source),
+  warn: toolState(source) === "Needs attention",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
-  control: { authorityId: source.authorityId, connectionId: source.connectionId },
+  control: { authorityId: source.authorityId, connectionId: source.connectionId, signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token") },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: source.label,
   accessControl: access && access.kind === "connection" ? access : undefined,
@@ -234,8 +247,8 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     fresh: item.updateAvailable,
     drift: item.needsRepair,
     idle: !item.attached,
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, supported: item.supported !== false, workbenchEligible },
-    ...(item.attachmentId === undefined ? {} : { usageControl: { kind: "agent" as const, attachmentId: item.attachmentId } }),
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible },
+    usageControl: { kind: "agent" as const, label: item.displayName },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
       ["Installed", item.installed ? "Yes" : "No"],
@@ -307,15 +320,17 @@ const packageSkillRows = (
   };
 });
 
-const attention = (status: ControlStatusV1): Attend[] => {
+const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const product = status.product;
   const items: Attend[] = [];
   const add = (id: string, title: string, body: string, level: Attend["level"], open: string, detail?: string): void => {
     items.push({ id, title, body, level, act: "Open", to: detail ? { open, detail } : { open } });
   };
-  if (product.daemon.status === "degraded") add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
+  if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
+  else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", plain(product.connections.degradation), "Degraded", "connections");
-  if (product.catalogue.status === "degraded") add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
+  const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
+  if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
   if (product.enclavisAccount.state === "reauth_required") add("enclavis-reauth", "Sign in to Enclavis again", "Your Enclavis models and tools stay off until you sign in again.", "Waiting", "account");
   const proposals = product.enclavisAccount.roomWake?.proposals.length ?? 0;
@@ -347,7 +362,7 @@ const attention = (status: ControlStatusV1): Attend[] => {
  * Maps only facts carried by ControlStatusV1 into the old canvas shape. It
  * deliberately leaves prototype-only identity, access and history fields out.
  */
-export const projectControlStatus = (status: ControlStatusV1): ProductControlProjection => {
+export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): ProductControlProjection => {
   const product = status.product;
   const world: World = {
     models: { ...SECTIONS.models, marks: [], rows: [] },
@@ -419,13 +434,13 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
   world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));
 
-  const attend = attention(status);
+  const attend = attention(status, staleForMs);
   const health = product.daemon.status === "healthy" ? "Ready" : "Needs attention";
   const stage: Stage = {
     key: "production",
     title: "Current Connect state",
     health,
-    ...(product.daemon.status === "degraded" ? { because: plain(product.daemon.reason) } : {}),
+    ...(product.daemon.status === "degraded" ? { because: daemonSays(product, staleForMs) ?? "" } : {}),
     wait: 0,
     attend,
     signed: product.enclavisAccount.state === "ready" || product.enclavisAccount.state === "reauth_required" || product.enclavisAccount.state === "unavailable" ? "in" : product.enclavisAccount.state === "authorizing" ? "pending" : "out",
@@ -434,5 +449,5 @@ export const projectControlStatus = (status: ControlStatusV1): ProductControlPro
     limited: true,
     still: true,
   };
-  return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status) };
+  return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status, staleForMs) };
 };
