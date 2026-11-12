@@ -96,11 +96,11 @@ const accessCommand = (access: AccessControl, selected: Readonly<Record<string, 
 
 const intentTitle = (intent: ProductIntent): string => {
   switch (intent.kind) {
-    case "add_model": return "Add a model provider";
+    case "add_model": return intent.provider ? `Add ${intent.provider}` : "Add a model provider";
     case "add_tool_source": return "Add a connection";
     case "reauthorize": return `Sign in to ${intent.label} again`;
     case "finish_sign_in": return `Finish adding ${intent.label}`;
-    case "disconnect": return `Disconnect ${intent.label}`;
+    case "disconnect": return `Remove ${intent.label}`;
     case "select_model": return `Use ${intent.label} for agents`;
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Agent access"}`;
@@ -116,11 +116,51 @@ const intentTitle = (intent: ProductIntent): string => {
   }
 };
 
+/* The button says the thing it does. A plan sign in is named for the service
+   people know, not the provider record behind it. */
+const BRAND: Record<keyof typeof OAUTH_SUBSCRIPTIONS, string> = { claude_subscription: "Claude", codex_subscription: "ChatGPT" };
+const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS | undefined): string => {
+  switch (intent.kind) {
+    case "add_model": return plan ? `Sign in with ${BRAND[plan]}` : "Connect";
+    case "add_tool_source": return "Connect";
+    case "reauthorize": return "Sign in again";
+    case "select_model": return `Use ${intent.label}`;
+    case "access_change": return "Save";
+    case "resume_approval": return "Approve";
+    case "workbench_open": return "Open";
+    case "skill_import": return "Choose folder";
+    default: return intentTitle(intent);
+  }
+};
+
+/* Giving an agent more reach is the one access change worth a second look,
+   so it is said back in plain words before it is saved. Narrowing access is not. */
+const RANK: Record<Limit, number> = { read: 0, ask: 1, write: 2 };
+const raisedAccess = (access: AccessControl, selected: Readonly<Record<string, boolean>>, limits: Readonly<Record<string, Limit>>): string[] => [...new Set(access.targets.filter((target) => target.disabledReason === undefined).flatMap((target) => {
+  const key = targetKey(target);
+  const on = selected[key] ?? target.selected;
+  const limit = limits[key] ?? target.limit;
+  if (!on || (target.selected && RANK[limit] <= RANK[target.limit])) return [];
+  const [who, what] = access.kind === "agent" ? [access.ownerLabel, target.label] : [target.label, access.ownerLabel];
+  return [limit === "read" ? `${who} can read ${what}.` : limit === "ask" ? `${who} can make changes in ${what} after you approve each one.` : `${who} can make changes in ${what} without asking.`];
+}))];
+
+const PACKAGE_SAY: Record<"install" | "update" | "enable" | "disable" | "recover" | "uninstall", (label: string) => string> = {
+  install: (label) => `Connect installs ${label} on this Mac. Your agents can use it once it is on.`,
+  update: (label) => `Connect updates ${label} to its newest version.`,
+  enable: (label) => `Your agents can use ${label} again.`,
+  disable: (label) => `Your agents stop using ${label}. It stays installed, so you can turn it on again.`,
+  recover: (label) => `Connect puts ${label} back the way it was installed.`,
+  uninstall: (label) => `Connect removes ${label} from this Mac. Your agents can no longer use it.`,
+};
+
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
 export function Ceremony({ intent, transport, connections, refresh, onClose, onLifecycle }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
+  const [raised, setRaised] = useState<string[] | null>(null);
+  const [going, setGoing] = useState(false);
   const [waiting, setWaiting] = useState<SignInWaiting | null>(() => waitingOf(intent));
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -139,7 +179,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   const [continuation, setContinuation] = useState<Record<string, unknown> | null>(null);
 
   useEffect(() => {
-    setPending(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent));
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent));
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -180,10 +220,10 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     const credential = secret ? { kind: "api_key" as const, value: secret } : { kind: "none" as const };
     if (intent.kind === "add_model") {
       const named = label.trim() ? { label: label.trim() } : {};
-      if (signIn === undefined) return { actionId: "connections.add", label: "model provider", input: { kind: "add_model", authorityId, provider: provider.trim(), endpoint: endpoint.trim(), ...named, ...(intent.wireProfile ? { wireProfile: intent.wireProfile } : {}), credential } };
+      if (signIn === undefined) return { actionId: "connections.add", label: provider.trim() || "the provider", input: { kind: "add_model", authorityId, provider: provider.trim(), endpoint: endpoint.trim(), ...named, ...(intent.wireProfile ? { wireProfile: intent.wireProfile } : {}), credential } };
       // The callback that finishes a plan sign in listens on this Mac, so the connection stays here.
       const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters };
-      return { actionId: "connections.add", label: "model provider", input: { kind: "add_model", authorityId: "local", provider: signIn.provider, endpoint: signIn.modelEndpoint, ...named, credential: oauth } };
+      return { actionId: "connections.add", label: signIn.provider, input: { kind: "add_model", authorityId: "local", provider: signIn.provider, endpoint: signIn.modelEndpoint, ...named, credential: oauth } };
     }
     if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential } };
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
@@ -206,17 +246,24 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     return null;
   }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, protocol, provider, secret, signIn, source]);
   const valid = intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
-  const prepare = async () => {
-    if (!draft) return;
+  const prepare = async (): Promise<Pending | undefined> => {
+    if (!draft) return undefined;
     const plan = await run(draft.actionId, "prepare", draft.input);
     setSecret("");
     const value = record(plan);
-    if (!value) return;
+    if (!value) return undefined;
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
       setMessage(intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? plain(value.reason) : "Connect could not get this change ready. Try again.");
-      return;
+      return undefined;
     }
-    setPending({ label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan });
+    return { label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan };
+  };
+  /* The person already chose this change by pressing its button, so the plan
+     Connect makes is approved in the same step. The daemon still checks it. */
+  const go = async () => {
+    setGoing(true);
+    try { const plan = await prepare(); if (plan) await decide(plan, "approve"); }
+    finally { setGoing(false); }
   };
   const prepareSkill = async () => {
     setBusy(true); setMessage(null);
@@ -232,8 +279,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     } catch (error) { setMessage(errorText(error)); }
     finally { setBusy(false); }
   };
-  const decide = async (decision: Decision) => {
-    if (!pending) return;
+  const decide = async (pending: Pending, decision: Decision) => {
     const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision });
     setPending(null); setSecret("");
     await refresh();
@@ -264,27 +310,43 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     }
   };
 
-  const summary = planLines(pending?.plan);
-  const primary = () => intent.kind === "workbench_open" || intent.kind === "lifecycle" ? direct() : intent.kind === "skill_import" ? prepareSkill() : intent.kind === "resume_approval" ? direct("approve") : prepare();
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && valid) void primary(); };
+  const primary = () => {
+    if (intent.kind === "workbench_open" || intent.kind === "lifecycle") return direct();
+    if (intent.kind === "skill_import") return prepareSkill();
+    if (intent.kind === "resume_approval") return direct("approve");
+    if (intent.kind === "access_change" && raised === null) {
+      const lines = raisedAccess(intent.access, accessSelected, accessLimits);
+      if (lines.length) { setRaised(lines); return; }
+    }
+    return go();
+  };
+  /* Choosing a starting model is one press on its row, so it runs without a
+     sheet. A sheet appears only if Connect refuses it, to say why. */
+  const quiet = intent.kind === "select_model";
+  useEffect(() => { if (quiet) void go(); }, [intent]); // eslint-disable-line react-hooks/exhaustive-deps
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid) void primary(); };
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
   const note = (reason: string | undefined, text: string) => reason ? warn(reason) : say(text);
   const select = (id: string, text: string, value: string, set: (value: string) => void, options: readonly (readonly [string, string])[]) =>
     <Box id={id} label={text}><select id={id} value={value} onChange={(event) => set(event.target.value)}>{options.map(([key, word]) => <option key={key} value={key}>{word}</option>)}</select></Box>;
 
+  if (quiet && !message) return null;
   if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   return <Sheet label={intentTitle(intent)} onClose={close}>
     <div className="panel" aria-label={intentTitle(intent)}>
-      <div className="body-top"><h3>{pending ? `Check: ${intentTitle(intent)}` : intentTitle(intent)}</h3></div>
+      <div className="body-top"><h3>{pending ? `Add ${pending.label}` : raised ? "Give more access" : intentTitle(intent)}</h3></div>
       {message ? warn(message) : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
       {pending ? <section className="scroll">
-        {say("Check the change below. Nothing changes until you approve it.")}
-        <ul className="lines">{summary.map((line) => <li key={line}>{line}</li>)}</ul>
-        <div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void decide("deny")}>Cancel</button></div>
+        {say(`${pending.label} comes from the folder you chose. Once you add it, your agents can use it.`)}
+        <div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide(pending, "approve")}>Add {pending.label}</button><button className="pill" type="button" disabled={busy} onClick={() => void decide(pending, "deny")}>Cancel</button></div>
+      </section> : raised ? <section className="scroll">
+        {say("After you save:")}
+        <ul className="lines">{raised.map((line) => <li key={line}>{line}</li>)}</ul>
+        <div className="note-acts"><button className="cta" type="button" disabled={busy || going} onClick={() => void go()}>Give access</button><button className="pill" type="button" disabled={busy || going} onClick={() => setRaised(null)}>Back</button></div>
       </section> : <form className="scroll" onSubmit={submit}>
         {intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
           {intent.signIn ? select("cer-way", "How to connect", way, (value) => setWay(value as "plan" | "key"), [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "Use an API key"]]) : null}
@@ -300,7 +362,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
             <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
           </>}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
-          : intent.kind === "disconnect" ? say("Agents stop using this connection, and Connect deletes its saved sign in. You can add it again later.")
+          : intent.kind === "disconnect" ? say(`Agents stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
           : intent.kind === "select_model" ? say("Attached agents start with this model. They can still pick another one.")
           : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this agent your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this agent. The agent stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this agent." : intent.command === "repair" ? "Connect puts its settings in this agent back the way it wrote them." : "Connect adds its settings to this agent so it can use your models and tools.")
           : intent.kind === "access_change" ? <>
@@ -320,21 +382,21 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           </>
           : intent.kind === "resume_approval" ? say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Agent", agentId, setAgentId, [["", "Choose an attached agent"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the agent there."))
-          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "Connect installs the Workbench, then asks you to approve it." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Workbench." : `Connect updates the Workbench${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
-          : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and shows you the skill before it turns on.")
+          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "The Workbench lets your agents work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Workbench." : `Connect updates the Workbench${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
+          : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and names the skill before you add it.")
           : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Agents lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")
           : intent.kind === "finish_sign_in" ? null
-          : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} after you check it.`)
-          : note(intent.unavailableReason, `Connect will ${intent.command} ${intent.label} after you check it.`)}
+          : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your agents can use it once it is on.`)
+          : note(intent.unavailableReason, PACKAGE_SAY[intent.command](intent.label))}
         {(intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>
           {select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]])}
           <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Agents never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}
         <div className="note-acts">
-          <button className="cta" type="submit" disabled={busy || !valid}>{intent.kind === "resume_approval" ? "Approve" : intent.kind === "workbench_open" ? "Open" : intent.kind === "skill_import" ? "Choose folder" : intent.kind === "lifecycle" ? `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect` : "Review change"}</button>
+          <button className="cta" type="submit" disabled={busy || going || !valid}>{actLabel(intent, signIn?.profile)}</button>
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button> : null}
-          <button className="pill" type="button" disabled={busy} onClick={close}>Cancel</button>
+          <button className="pill" type="button" disabled={busy || going} onClick={close}>Cancel</button>
         </div>
       </form>}
     </div>
@@ -346,19 +408,9 @@ const Box = ({ id, label, note, children }: { id: string; label: string; note?: 
   {note ? <p className="field-note">{note}</p> : null}
 </>;
 
-/* The plan says what it will change in its own lines. Where it carries none,
-   one plain line stands in, because the step before already said what. */
 /** What the other app needs to reach Connect, and nothing it does not. */
 const handoff = (detail: Record<string, unknown>): (readonly [string, string, string])[] => {
   const text = (key: string) => typeof detail[key] === "string" ? detail[key] as string : "";
   const value = [text("authorizationScheme"), text("credential")].filter(Boolean).join(" ");
   return ([["handoff-address", "Address", text("endpoint")], ["handoff-header", "Header name", text("headerName")], ["handoff-value", "Header value", value]] as const).filter(([, , item]) => item);
-};
-
-const planLines = (plan: unknown): string[] => {
-  const lines = record(record(plan)?.changeSummary)?.redactedChanges;
-  const said = Array.isArray(lines) ? lines.filter((line): line is string => typeof line === "string" && line.trim() !== "") : [];
-  return said.length === 0
-    ? ["Approve to make the change you asked for."]
-    : said.map((line) => `${line.charAt(0).toUpperCase()}${line.slice(1)}${/[.!?]$/.test(line) ? "" : "."}`);
 };

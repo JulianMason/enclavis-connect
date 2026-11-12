@@ -1,33 +1,55 @@
 import { useState } from "react";
 
+import { commas } from "../data/say";
 import { ableOf, kitOf, listOf, marksOf } from "../data/world";
 import { offerWord } from "../data/ways-in";
 import type { Thing, World } from "../data/types";
-import { Face } from "./Cluster";
 import { Authority } from "./Authority";
+import { ICONS } from "./icons";
 
-/* Every model you hold, in one flat list. It used to be two deep, a shelf per
-   provider with the models folded inside, which meant the page said "14" and
-   showed you six names. The providers now have a tab of their own, so this one
-   answers the only question left: which models are here, and who may reach for
-   each.
+/* A short list opens whole. A long one starts folded, so the page opens as a
+   list of providers with counts and the starting model of each. */
+const OPEN_WHOLE = 30;
 
-   The order is the order they arrived, which keeps a provider's models
-   together without a heading having to say so. */
+const idOf = (m: Thing): string => m.modelControl?.operationKey ?? m.name;
+const groupOf = (m: Thing): string => `${m.modelControl?.authorityId ?? m.authority ?? ""}:${m.from ?? ""}`;
+/* One row per model per provider. A provider that lists a model twice still
+   shows it once. */
+const keyOf = (m: Thing): string => `${groupOf(m)}:${idOf(m)}`;
+
+/* Every model you can use, grouped by the provider it comes from. Each row is
+   one line on one grid: the name, a short state, and the mark that makes it
+   the starting model. Inside one provider's page the same rows stand without
+   the provider headings. */
 export function ModelList({ world, from, onModel, onOffer, onSelectModel }: {
   world: World;
-  /** One place's own set, when this list is standing inside that place. The
-   *  models are flat and each row says where it came from, so a provider's
-   *  set is read back off that rather than kept as a second list. */
+  /** One provider's own models, when this list stands inside that provider. */
   from?: string;
   onModel: (name: string) => void;
   onOffer: (name: string, offer: string[] | "all" | null) => void;
   onSelectModel?: (thing: Thing) => void;
 }) {
+  const [text, setText] = useState("");
+  const [open, setOpen] = useState<Record<string, boolean>>({});
   /* Only one model at a time is being told who may use it. */
   const [who, setWho] = useState<string | null>(null);
   const agents = marksOf(world, "agents").map((a) => a.name);
-  const rows = from ? kitOf(world, from) : listOf(world, "models");
+  const rows = [...new Map((from ? kitOf(world, from) : listOf(world, "models")).map((m) => [keyOf(m), m])).values()];
+
+  if (!rows.length) {
+    return <p className="group-none">{from ? "This provider has no models yet." : world.models.none}</p>;
+  }
+
+  const hunt = text.trim().toLowerCase();
+  const met = hunt ? rows.filter((m) => `${m.name} ${idOf(m)} ${m.from ?? ""}`.toLowerCase().includes(hunt)) : rows;
+  const groups = new Map<string, { name: string; rows: Thing[] }>();
+  for (const m of met) {
+    const group = groups.get(groupOf(m)) ?? { name: m.from ?? "Other", rows: [] };
+    group.rows.push(m);
+    groups.set(groupOf(m), group);
+  }
+  const isOpen = (key: string) => !!from || !!hunt || (open[key] ?? rows.length <= OPEN_WHOLE);
+  const controlled = rows.some((m) => m.modelControl);
 
   /* Picking a named agent is a different answer from every agent, so the first
      name you pick starts a fresh list. Taking the last one away is the same as
@@ -38,67 +60,80 @@ export function ModelList({ world, from, onModel, onOffer, onSelectModel }: {
     onOffer(m.name, next.length ? next : null);
   };
 
-  const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
+  const row = (m: Thing) => {
+    const able = ableOf(world, m);
+    const control = m.modelControl;
+    const id = idOf(m);
+    return (
+      <li key={keyOf(m)} className={`mdl${control?.selected || (!control && m.offer) ? " on" : ""}`}>
+        <span aria-hidden={true} />
+        <button type="button" className="mdl-name" title={id} onClick={() => onModel(m.id ?? m.name)}>
+          <span>{m.name}</span>{id !== m.name ? <em>{id}</em> : null}<Authority of={m.authority} />
+        </button>
+        {control ? (
+          <span className={`mdl-state${able === "Available" ? "" : " warn"}`}>{control.selected ? "Starting model" : able === "Available" ? "" : able}</span>
+        ) : (
+          <button type="button" className={`scope${who === m.name ? " open" : ""}`} onClick={() => setWho(who === m.name ? null : m.name)}>{offerWord(m.offer)}</button>
+        )}
+        {control ? (
+          <input
+            type="radio" name={`start-${keyOf(m)}`} className="mdl-pick" checked={control.selected}
+            disabled={!onSelectModel} aria-label={`Start agents with ${m.name}`}
+            onChange={() => onSelectModel?.(m)}
+          />
+        ) : (
+          <button
+            type="button" className="sw" aria-pressed={!!m.offer} aria-label={`Offer ${m.name} to agents`}
+            onClick={() => onOffer(m.name, m.offer ? null : "all")}
+          />
+        )}
+        {!control && who === m.name ? (
+          <div className="whom">
+            <button type="button" className={`chip${m.offer === "all" ? " on" : ""}`} onClick={() => onOffer(m.name, "all")}>Every agent</button>
+            {agents.map((a) => (
+              <button key={a} type="button" className={`chip${Array.isArray(m.offer) && m.offer.includes(a) ? " on" : ""}`} onClick={() => pick(m, a)}>{a}</button>
+            ))}
+          </div>
+        ) : null}
+      </li>
+    );
+  };
 
-  if (!rows.length) {
-    return <p className="group-none">{from ? "Nothing came back off this place." : world.models.none}</p>;
-  }
+  if (from) return <ul className="mdl-rows one">{rows.map(row)}</ul>;
 
   return (
-    <ul className="kit flat">
-      {rows.map((m) => (
-        <li key={m.id ?? m.name} className={`mdl${m.modelControl ? m.modelControl.selected ? "" : " off" : m.offer ? "" : " off"}`}>
-          <button
-            type="button"
-            className="mdl-top go"
-            onClick={() => onModel(m.id ?? m.name)}
-            onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}
-          >
-            <div className="row-face">
-              <Face item={m} />
-              <div className="named">
-                <h4>{m.name}<Authority of={m.authority} /></h4>
-                {/* Where it comes from, what it costs, whether it can answer
-                    right now, and who may reach for it. A model is a bill and
-                    a piece of authority as well as a name, so the row says
-                    both rather than making you open it to find out. */}
-                <p className="mdl-say">
-                  <span>{m.from}</span>
-                  {m.cost ? <span>{m.cost}</span> : null}
-                  <span className={ableOf(world, m) === "Available" ? "" : "warn"}>{ableOf(world, m)}</span>
-                  {m.modelControl ? <button className={`scope${m.modelControl.selected ? " open" : ""}`} disabled={m.modelControl.selected} onClick={(e) => { stop(e); onSelectModel?.(m); }}>{m.modelControl.selected ? "Starting model" : "Use for agents"}</button> : <button
-                    className={`scope${who === m.name ? " open" : ""}`}
-                    onClick={(e) => { stop(e); setWho(who === m.name ? null : m.name); }}
-                  >{offerWord(m.offer)}</button>}
-                </p>
-              </div>
-            </div>
-            <span className="ctx">{m.context}</span>
-            <button
-              className="sw" aria-pressed={m.modelControl?.selected ?? !!m.offer}
-              aria-label={m.modelControl ? `Use ${m.name} for agents` : `Offer ${m.name} to agents`}
-              disabled={m.modelControl?.selected}
-              onClick={(e) => { stop(e); if (m.modelControl) onSelectModel?.(m); else onOffer(m.name, m.offer ? null : "all"); }}
-            ></button>
-          </button>
-
-          {!m.modelControl && who === m.name ? (
-            <div className="whom">
+    <div className="mdl-list">
+      <div className="hunt">
+        <input
+          type="search" value={text} placeholder={`Search ${commas(rows.length)} models`}
+          aria-label="Search models" spellCheck={false} autoComplete="off"
+          onChange={(e) => setText(e.target.value)}
+        />
+      </div>
+      <p className="mdl-key">{controlled
+        ? rows.some((m) => m.modelControl?.selected)
+          ? "Agents can use every model here. They start with the marked one."
+          : "Agents can use every model here. Mark one to choose the model they start with."
+        : "Agents can use the models you turn on."}</p>
+      <div className="mdl-scroll">
+        {groups.size ? [...groups].map(([key, group]) => {
+          const shown = isOpen(key);
+          const starting = group.rows.find((m) => m.modelControl?.selected);
+          return (
+            <section key={key} className="mdl-group">
               <button
-                className={`chip${m.offer === "all" ? " on" : ""}`}
-                onClick={() => onOffer(m.name, "all")}
-              >Every agent</button>
-              {agents.map((a) => (
-                <button
-                  key={a}
-                  className={`chip${Array.isArray(m.offer) && m.offer.includes(a) ? " on" : ""}`}
-                  onClick={() => pick(m, a)}
-                >{a}</button>
-              ))}
-            </div>
-          ) : null}
-        </li>
-      ))}
-    </ul>
+                type="button" className="mdl-head" aria-expanded={shown}
+                onClick={() => setOpen({ ...open, [key]: !shown })}
+              >
+                <span className={`twist${shown ? " open" : ""}`}>{ICONS.twist}</span>
+                <h4>{group.name}<span className="count num">{commas(group.rows.length)}</span></h4>
+                <span className="mdl-state">{!shown && starting ? `Starts with ${starting.name}` : ""}</span>
+              </button>
+              {shown ? <ul className="mdl-rows">{group.rows.map(row)}</ul> : null}
+            </section>
+          );
+        }) : <p className="a-none">No model by that name.</p>}
+      </div>
+    </div>
   );
 }
