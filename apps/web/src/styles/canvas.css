@@ -222,14 +222,13 @@
 .sat.more:hover { color: var(--ink); }
 
 /* ==================== marks on the face ====================
-   The second face puts the set inside its own circle: up to three marks in
-   one row across the middle, which is the widest line a circle has. A row
-   reads left to right like everything else on the screen, where a square of
-   four asks to be read in two directions. */
-.sat-face.marks { gap: 0; }
+   A set whose things are pictures puts up to three of them where the icon
+   stands, in one row, at the icon's height, so every circle keeps one stack.
+   A row reads left to right like everything else on the screen, where a
+   square of four asks to be read in two directions. */
 .sat-grid {
   display: flex; align-items: center; justify-content: center;
-  gap: 8px;
+  gap: 8px; height: 26px;
 }
 /* A mark on the face is drawn at 17px, the size it is everywhere else in
    Connect. The box is the mark and nothing more, so the gap between two of
@@ -249,14 +248,6 @@
   :root[data-theme="auto"] .sat-grid .real.night { display: block; }
 }
 .sat-grid .ava:hover { translate: 0 0; }
-/* The name a circle can no longer carry, on the line the marks used to use. */
-.node-word {
-  position: absolute; transform: translateX(-50%);
-  font-size: 12px; letter-spacing: -0.01em; color: var(--ink3);
-  white-space: nowrap; pointer-events: none;
-  transition: opacity 0.32s var(--ease);
-}
-
 /* Colour on a face means one thing: connected and approved. A mark that was
    found but never attached, or that is still waiting on an answer, keeps its
    shape and loses its colour, so a glance at a circle is a glance at what is

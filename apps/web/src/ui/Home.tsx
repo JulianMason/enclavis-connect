@@ -103,19 +103,10 @@ export function Home({
         const all = homeMarks(world, nav.key);
         const section = world[nav.key];
         /* When the marks are on the circle, the row under it would be the same
-           marks twice. The name takes that line instead, because a circle full
-           of logos no longer has room to say what it is. */
+           marks twice, so the row stands back. */
         const inside = wears(world, nav.key);
         return (
           <div key={nav.key}>
-            {inside ? (
-              <div
-                className="node-word"
-                style={{ left: seat.left + seat.size / 2, top: clusterTop(seat), opacity: shown ? 1 : 0 }}
-              >
-                {nav.label}
-              </div>
-            ) : null}
             <Cluster
               all={all}
               cx={seat.left + seat.size / 2}

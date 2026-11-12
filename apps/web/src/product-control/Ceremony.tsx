@@ -23,7 +23,7 @@ export type ProductIntent =
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
-  | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
+  | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string }
   | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
   | { readonly kind: "access_change"; readonly access: AccessControl }
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
@@ -127,6 +127,8 @@ const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS 
     case "resume_approval": return "Approve";
     case "workbench_open": return "Open";
     case "skill_import": return "Choose folder";
+    /* The title already names which sign in, so the button stays short. */
+    case "disconnect": return intent.keeps ? "Remove this sign in" : intentTitle(intent);
     default: return intentTitle(intent);
   }
 };
@@ -354,7 +356,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
             <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
           </>}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
-          : intent.kind === "disconnect" ? say(`Agents stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
+          : intent.kind === "disconnect" ? say(intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Agents stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
           : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this agent your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this agent. The agent stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this agent." : intent.command === "repair" ? "Connect puts its settings in this agent back the way it wrote them." : "Connect adds its settings to this agent so it can use your models and tools.")
           : intent.kind === "access_change" ? <>
             {say(`Choose which ${intent.access.kind === "agent" ? "connections this agent can use" : "agents can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}

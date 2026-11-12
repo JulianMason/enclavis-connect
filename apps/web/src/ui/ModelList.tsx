@@ -17,10 +17,13 @@ const groupOf = (m: Thing): string => `${m.modelControl?.authorityId ?? m.author
    shows it once. */
 const keyOf = (m: Thing): string => `${groupOf(m)}:${idOf(m)}`;
 
-/* ponytail: order is read off the id alone. A trailing date marks a snapshot;
-   it sits after the plain names only when its undated name is in the same
-   provider, because Anthropic lists dated ids and nothing else. The rest go
-   newest first by the small version numbers in the id, then by name. */
+/* ponytail: order is read off the id alone. The provider's own family, the
+   first word most of its ids share, comes first; open weight models and other
+   families follow. A provider with no clear family, such as Ollama, keeps one
+   tier. A trailing date marks a snapshot; it sits after the plain names only
+   when its undated name is in the same provider, because Anthropic lists dated
+   ids and nothing else. Inside a tier the rest go newest first by the small
+   version numbers in the id, then by name. */
 const DATED = /-(\d{8}|\d{4}-\d{2}-\d{2}|\d{4})$/;
 const dateOf = (id: string): string => DATED.exec(id)?.[1]?.replaceAll("-", "") ?? "";
 /* A size such as 20b or 16k is not a version, so gpt-oss-20b does not stand
@@ -30,10 +33,28 @@ const newerFirst = (a: number[], b: number[]): number => {
   for (let i = 0; i < Math.max(a.length, b.length); i += 1) if ((a[i] ?? -1) !== (b[i] ?? -1)) return (b[i] ?? -1) - (a[i] ?? -1);
   return 0;
 };
+const familyOf = (id: string): string => /^[a-z]+/i.exec(id)?.[0].toLowerCase() ?? "";
+const OPEN_WEIGHT = /(^|-)oss(-|$)/i;
 const ordered = (rows: Thing[]): Thing[] => {
   const ids = new Set(rows.map(idOf));
+  const families = new Map<string, Map<string, number>>();
+  for (const m of rows) {
+    const counts = families.get(groupOf(m)) ?? new Map<string, number>();
+    counts.set(familyOf(idOf(m)), (counts.get(familyOf(idOf(m))) ?? 0) + 1);
+    families.set(groupOf(m), counts);
+  }
+  const own = new Map([...families].map(([group, counts]) => {
+    const total = [...counts.values()].reduce((sum, n) => sum + n, 0);
+    const [main, most] = [...counts].sort((a, b) => b[1] - a[1])[0]!;
+    return [group, most * 2 > total ? main : null];
+  }));
+  const offFamily = (m: Thing) => {
+    const family = own.get(groupOf(m));
+    return family != null && (familyOf(idOf(m)) !== family || OPEN_WEIGHT.test(idOf(m))) ? 1 : 0;
+  };
   const snapshot = (m: Thing) => DATED.test(idOf(m)) && ids.has(idOf(m).replace(DATED, "")) ? 1 : 0;
   return [...rows].sort((a, b) => snapshot(a) - snapshot(b)
+    || offFamily(a) - offFamily(b)
     || newerFirst(versionOf(idOf(a)), versionOf(idOf(b)))
     || dateOf(idOf(b)).localeCompare(dateOf(idOf(a)))
     || idOf(a).localeCompare(idOf(b)));
@@ -159,8 +180,10 @@ export function ModelList({ world, from, onModel, onOffer, onSwitch }: {
           aria-label="Search models" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
+        {/* The sentence that says what a switch does stands beside the search
+            and not under it, so the list keeps that line. */}
+        {note ?? <p className="mdl-key">Agents can use the models you turn on.</p>}
       </div>
-      {note ?? <p className="mdl-key">Agents can use the models you turn on.</p>}
       <div className="mdl-scroll">
         {groups.size ? [...groups].map(([key, group]) => {
           const shown = isOpen(key);
@@ -197,7 +220,8 @@ export function ModelList({ world, from, onModel, onOffer, onSwitch }: {
 }
 
 /* The same switch on one model's own page, with the sentence that says what
-   it does, because there is no list around it to say that. */
+   it does, because there is no list around it to say that. The switch comes
+   first, so it stays put when the sentence changes. */
 export function ModelSwitchRow({ thing, onSwitch }: { thing: Thing; onSwitch: (changes: ModelSwitch[]) => Promise<void> }) {
   const [moving, setMoving] = useState<boolean | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -213,8 +237,8 @@ export function ModelSwitchRow({ thing, onSwitch }: { thing: Thing; onSwitch: (c
   };
   return (
     <div className="thing-do mdl-own">
-      <span>{on ? "Agents can use this model." : "Connect does not offer this model to agents."}</span>
       <button type="button" className="sw" aria-pressed={on} aria-label={`Agents can use ${thing.name}`} onClick={flip} />
+      <span>{on ? "Agents can use this model." : "Connect does not offer this model to agents."}</span>
       {failed ? <p className="mdl-key warn" role="status">{failed}</p> : null}
     </div>
   );

@@ -701,7 +701,9 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       ) : null}
       <p
         className={`hint${spine || menu || !ready || wants.length || stage.update || stage.progress !== undefined || stage.health === "Stopped" ? " fade-out" : ""}`}
-        style={{ top: box.h - 26 }}
+        /* On the line of the menu button in the corner, whose centre is
+           48 from the floor, so the words keep clear of the window edge. */
+        style={{ top: box.h - 48, translate: "0 -50%" }}
       >
         Click a circle to open it. Press Escape to come back.
       </p>

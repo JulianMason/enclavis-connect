@@ -65,7 +65,10 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
      name off the bottom, and a shelf you cannot see is a shelf you do not know
      is there, which is the whole thing this is fixing. */
   const FRONT = 6;
-  const onMac = browsing ? options.filter((o) => o.here) : [];
+  /* What the head already lists is not shown again on a shelf below it. A
+     search still finds it, because there the list is the answer. */
+  const shelved = head ? options.filter((o) => !o.got) : options;
+  const onMac = browsing ? shelved.filter((o) => o.here) : [];
 
   const held = size || met.length || 1;
   const pages = Math.max(1, Math.ceil(met.length / held));
@@ -208,7 +211,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
             </section>
           ) : null}
           {shelves!.map((a) => {
-            const stock = options.filter((o) => !o.here && o.aisle === a.name);
+            const stock = shelved.filter((o) => !o.here && o.aisle === a.name);
             if (!stock.length) return null;
             return (
               <section className="shelf" key={a.name}>

@@ -111,9 +111,18 @@ const providerLogo = (model: ModelConnection): string | undefined =>
 /* The provider's own name, as the list of providers spells it, so a sign in
    to "ollama" and the Ollama in that list are the same thing. */
 const providerName = (model: ModelConnection): string => PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())?.name ?? model.provider;
+const addedTime = (model: ModelConnection): number => Date.parse(model.detail?.addedAt ?? "");
 const addedOn = (model: ModelConnection): string | undefined => {
-  const at = Date.parse(model.detail?.addedAt ?? "");
+  const at = addedTime(model);
   return Number.isNaN(at) ? undefined : dayName(at);
+};
+/* Two sign ins added the same day are told apart by the minute, and the one
+   added last is marked. */
+const newest = (list: readonly ModelConnection[]): ModelConnection | undefined =>
+  list.filter((item) => !Number.isNaN(addedTime(item))).reduce<ModelConnection | undefined>((best, item) => (best === undefined || addedTime(item) > addedTime(best) ? item : best), undefined);
+const addedAtTime = (model: ModelConnection): string | undefined => {
+  const at = addedTime(model);
+  return Number.isNaN(at) ? undefined : `${dayName(at)} at ${new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
 const initials = (name: string): string => name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]!.toUpperCase()).join("");
 const toolState = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): string => {
@@ -237,7 +246,8 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
       /* A model wears the mark of the provider it comes from. */
       ...(logo ? { logo } : { letters: initials(provider) }),
       state: enabled ? state : "Off",
-      warn: state === "Needs attention",
+      idle: !enabled,
+      warn: enabled && state === "Needs attention",
       meta: provider,
       from: provider,
       authority: authorityId === "enclavis" ? "Enclavis" : undefined,
@@ -460,7 +470,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
       authority: first.authorityId === "enclavis" ? "Enclavis" : undefined,
       ...(connections.length === 1
         ? { control: control(first) }
-        : { signIns: connections.map((item, index) => ({ label: item.label, way: signInWord(item), ...(addedOn(item) ? { added: addedOn(item) } : {}), state: states[index]!, control: control(item) })) }),
+        : { signIns: connections.map((item, index) => ({ label: item.label, way: signInWord(item), ...(addedAtTime(item) ? { added: addedAtTime(item) } : {}), ...(item === newest(connections) ? { newest: true } : {}), state: states[index]!, control: control(item) })) }),
       usageControl: { kind: "provider" as const, connectionIds: connections.map((item) => item.connectionId) },
       fields: fields(["Signs in with", ways.join(" and ")], ...(connections.length === 1 && addedOn(first) ? [["Added", addedOn(first)!] as Field] : []), ["Models", modelCount.toLocaleString("en-GB"), "Show"]),
     } satisfies Thing;

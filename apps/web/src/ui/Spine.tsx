@@ -160,24 +160,13 @@ export function Spine({
                   page beside it is already titled and a 48px button is no
                   place to recognise a logo.
 
-                  On the canvas it is one of two things. Either the marks of
-                  what is in the set, which is what somebody is looking for and
-                  can be recognised without being read, or the count and the
-                  name, which have to be. A set with no logos to show, and an
-                  empty one, both come to the same thing: the icon of the
-                  section and its name underneath. */}
-              {spine || !wears(world, nav.key) ? (
-                <span className="sat-face">
-                  {ICONS[nav.key]}
-                  <span className="n num">{count}</span>
-                  <span className="sat-word">{nav.label}</span>
-                </span>
-              ) : (
-                /* The name always sits under the circle in this face, whether
-                   the set is full or empty, so the three read off one line
-                   instead of some naming themselves inside and some out. */
-                <span className="sat-face marks">
-                  <span className={`sat-grid n${Math.min(FACE_MARKS, homeMarks(world, nav.key).length)}`}>
+                  On the canvas every circle is one stack: what is in the set,
+                  how many, and the name. The top line is the marks of what is
+                  in the set when they are pictures, which can be recognised
+                  without being read, and the icon of the section otherwise. */}
+              <span className="sat-face">
+                {!spine && wears(world, nav.key) ? (
+                  <span className="sat-grid">
                     {homeMarks(world, nav.key).slice(0, FACE_MARKS).map((item) => (
                       /* Colour is the signal, and it says one thing: this is
                          connected and approved. Anything found but not
@@ -191,8 +180,10 @@ export function Spine({
                       </span>
                     ))}
                   </span>
-                </span>
-              )}
+                ) : ICONS[nav.key]}
+                <span className="n num">{count}</span>
+                <span className="sat-word">{nav.label}</span>
+              </span>
             </button>
           </Liquid.Item>
         );

@@ -225,5 +225,5 @@
    one that writes is what somebody scanning this list came to find. */
 .keys .k.out .k-word { color: var(--warn); }
 /* A model's own switch, with the sentence that says what it does. */
-.thing-do.mdl-own { flex-wrap: wrap; gap: 12px 18px; font-size: 13px; color: var(--ink2); }
+.thing-do.mdl-own { flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--ink2); }
 .thing-do.mdl-own > p { flex-basis: 100%; margin: 0; }

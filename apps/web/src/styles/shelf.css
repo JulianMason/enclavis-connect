@@ -83,6 +83,7 @@
    every model name starts on the same left edge as its provider name. */
 .mdl-list { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .mdl-key { flex: none; margin: 0 0 10px; font-size: 12px; color: var(--ink3); }
+.hunt .mdl-key { flex: 1; min-width: 0; margin: 0 0 0 10px; }
 .mdl-key.warn { color: var(--warn); }
 .mdl-scroll { flex: 1; min-height: 0; overflow: auto; }
 .mdl-group + .mdl-group { border-top: 1px solid var(--line); }
