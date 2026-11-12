@@ -44,7 +44,9 @@ export const roomWakeCancelCapabilityV1 = "room-wake.cancel.v1" as const;
 export const roomWakeProjectCapabilityV1 = "room-wake.project.v1" as const;
 /** Opts in to naming this Mac: a report may carry ``deviceName`` so teammates see which Mac answers. */
 export const roomWakeDeviceCapabilityV1 = "room-wake.device.v1" as const;
-export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list";
+/** Opts in to ``wake.outcome``: the owner's Accept or Discard of a proposed change, reported once per wake. */
+export const roomWakeOutcomeCapabilityV1 = "room-wake.outcome.v1" as const;
+export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });
 export interface RoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly canWake: boolean; readonly allowProposals?: boolean }
 export interface RoomWakeAgentsReportV1 { readonly schema: "RoomWakeAgentsReportV1"; readonly installationIdentity: string; readonly agents: readonly RoomWakeAgentV1[]; readonly projectIds?: readonly string[]; readonly deviceName?: string }
@@ -57,6 +59,8 @@ export interface RoomWakeCancelV1 { readonly schema: "RoomWakeCancelV1"; readonl
 export interface RoomWakeClaimV1 { readonly schema: "RoomWakeClaimV1"; readonly wakeId: string }
 export interface RoomWakeJobV1 { readonly schema: "RoomWakeJobV1"; readonly wakeId: string; readonly agentKey: string; readonly prompt: string; readonly conversationId: string; readonly runId: string; readonly requestedBy: { readonly displayName: string }; readonly leaseSeconds: number; readonly project?: RoomWakeJobProjectV1 }
 export interface RoomWakeOutputV1 { readonly schema: "RoomWakeOutputV1"; readonly wakeId: string; readonly seq: number; readonly text: string }
+export interface RoomWakeOutcomeV1 { readonly schema: "RoomWakeOutcomeV1"; readonly wakeId: string; readonly decision: "accepted" | "discarded"; readonly filesChanged?: number }
+export interface RoomWakeOutcomeResultV1 { readonly schema: "RoomWakeOutcomeResultV1"; readonly wakeId: string; readonly decision: "accepted" | "discarded" }
 export interface RoomWakeSettleV1 { readonly schema: "RoomWakeSettleV1"; readonly wakeId: string; readonly status: "completed" | "failed" | "refused" | "cancelled"; readonly finalText?: string; readonly errorText?: string; readonly project?: RoomWakeSettleProjectV1 }
 
 export interface RemoteAuthorityClientEnvelopeV1 {
