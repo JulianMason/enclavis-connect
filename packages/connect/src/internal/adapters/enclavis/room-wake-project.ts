@@ -12,7 +12,7 @@ import { accountIdPattern, isFinish, isWork } from "./room-wake-levels.js";
 export type RoomWakeLinkV1 = EnclavisRoomWakeSnapshotV1["links"][number];
 export type RoomWakeProposalV1 = EnclavisRoomWakeSnapshotV1["proposals"][number];
 export type RoomWakeChangeV1 = { readonly agentKey: string; readonly enabled: boolean } | { readonly agentKey: string; readonly allowProposals: boolean } | { readonly projectId: string; readonly folder: string | null } | { readonly proposalId: string; readonly decision: "accept" | "discard" } | { readonly projects: "refresh" }
-  | { readonly agentKey: string; readonly audience: string; readonly work: EnclavisRoomWakeWorkV1; readonly finish: EnclavisRoomWakeFinishV1; readonly confirmed?: boolean } | { readonly agentKey: string; readonly audience: string; readonly remove: true } | { readonly landingId: string; readonly undo: true };
+  | { readonly agentKey: string; readonly audience: string; readonly work: EnclavisRoomWakeWorkV1; readonly finish: EnclavisRoomWakeFinishV1; readonly confirmed?: boolean } | { readonly agentKey: string; readonly audience: string; readonly remove: true } | { readonly landingId: string; readonly undo: true } | { readonly landingId: string; readonly seen: true };
 export interface RoomWakeCheckoutV1 { readonly mode: RoomWakeModeV1; readonly repo: string; readonly worktree: string; readonly branch: string; readonly startCommit: string; readonly dirty: boolean }
 
 const diffLimit = 200_000;
@@ -32,7 +32,9 @@ export const parseRoomWakeChange = (value: unknown): RoomWakeChangeV1 | undefine
   const audience = typeof item.audience === "string" && (item.audience === "teammates" || item.audience === "own" || (item.audience.startsWith("account:") && accountIdPattern.test(item.audience.slice(8)))) ? item.audience : undefined;
   if ((keys === "agentKey,audience,finish,work" || (keys === "agentKey,audience,confirmed,finish,work" && typeof item.confirmed === "boolean")) && agentKey !== undefined && audience !== undefined && isWork(item.work) && isFinish(item.finish)) return { agentKey, audience, work: item.work, finish: item.finish, ...(item.confirmed === true ? { confirmed: true } : {}) };
   if (keys === "agentKey,audience,remove" && agentKey !== undefined && audience?.startsWith("account:") && item.remove === true) return { agentKey, audience, remove: true };
-  if (keys === "landingId,undo" && typeof item.landingId === "string" && /^[a-f0-9-]{36}$/.test(item.landingId) && item.undo === true) return { landingId: item.landingId, undo: true };
+  const landingId = typeof item.landingId === "string" && /^[a-f0-9-]{36}$/.test(item.landingId) ? item.landingId : undefined;
+  if (keys === "landingId,undo" && landingId !== undefined && item.undo === true) return { landingId, undo: true };
+  if (keys === "landingId,seen" && landingId !== undefined && item.seen === true) return { landingId, seen: true };
   return undefined;
 };
 

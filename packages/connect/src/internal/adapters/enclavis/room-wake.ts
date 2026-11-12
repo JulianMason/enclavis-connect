@@ -229,7 +229,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       link = linkOf(plan.projectId);
       if (link === undefined) return settle(wake, "refused", `${plan.displayName} is not linked to a folder on this Mac. Link it in Enclavis Connect, then ask again.`);
     }
-    const level = resolveLevels(levelsOf(agentKey), worksOf(agentKey), object(plan) && (plan.mode === "act" || plan.mode === "propose") ? plan.mode : undefined, accountId);
+    const level = resolveLevels(levelsOf(agentKey), worksOf(agentKey), object(plan) && (plan.mode === "act" || plan.mode === "propose") ? plan.mode : undefined, accountId, own);
     // Own requests that should wait are worked on in Connect's copy, like a teammate's, so nothing reaches the folder first.
     const mode = level.work === "read" ? "ask" : level.own && level.finish !== "ask" ? "act" : "propose";
     const controller = new AbortController(); running.set(agentKey, controller); runningWakes.set(wakeId, controller);
@@ -297,7 +297,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       const landing: EnclavisRoomWakeLandingV1 = { landingId: randomUUID(), wakeId, agentKey, projectId: link.projectId, projectName: link.name, requestedBy: wake.requestedBy ?? "", ...(accountId === undefined ? {} : { accountId }), own: level.own, work: level.work, finish: level.finish, result: landed.mergeCommit === undefined ? "branch" : "merged", branch: checkout.branch, ...(landed.into === undefined ? {} : { into: landed.into }), ...(landed.mergeCommit === undefined ? {} : { mergeCommit: landed.mergeCommit }), resultCommit, ...(landed.fellBack === undefined ? {} : { fellBack: landed.fellBack }), at: new Date().toISOString() };
       state.landings = [...state.landings, landing].slice(-keptWakes); save();
       console.error(JSON.stringify({ event: "room_wake_landed", landingId: landing.landingId, wakeId, agentKey, projectId: link.projectId, requestedBy: landing.requestedBy, accountId: accountId ?? null, own: level.own, work: level.work, finish: level.finish, result: landing.result, branch: landing.branch, into: landing.into ?? null, fellBack: landing.fellBack ?? null }));
-      send(landing.result === "merged" ? `\n\nMerged into ${landing.into} in ${link.name} automatically.` : `\n\nAdded branch ${landing.branch} to ${link.name} automatically. ${landing.fellBack === undefined ? "Nothing was merged." : `It was not merged because ${landing.fellBack}.`}`);
+      send(landing.result === "merged" ? `\n\nMerged the change into ${landing.into} in ${link.name} automatically.` : `\n\nAdded the change to ${link.name} as a new branch automatically. ${landing.fellBack === undefined ? "Nothing was merged." : `It was not merged because ${landing.fellBack}.`}`);
     }
     await outputs;
     await settle(wake, "completed", undefined, done.settle);
@@ -356,6 +356,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
           if (typeof next === "string") return next;
           state.levels = { ...state.levels, [change.agentKey]: next };
         }
+      } else if ("seen" in change) {
+        state.landings = state.landings.map((item) => item.landingId === change.landingId ? { ...item, seen: true } : item);
       } else if ("landingId" in change) {
         const landing = state.landings.find((item) => item.landingId === change.landingId);
         if (landing === undefined || landing.undone !== undefined) return "That change was already undone or is no longer listed.";
