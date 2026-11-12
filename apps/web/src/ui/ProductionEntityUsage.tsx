@@ -26,6 +26,7 @@ const belongsTo = (thing: Thing, call: UsageCallV1): boolean => {
 export function ProductionEntityUsage({ thing, usage }: { readonly thing: Thing; readonly usage: UsageSnapshotV1 }) {
   const [windowKey, setWindowKey] = useState<keyof UsageSnapshotV1["windows"]>("days30");
   const calls = useMemo(() => usage.windows[windowKey].calls.filter((call) => belongsTo(thing, call)), [thing, usage, windowKey]);
+  const spend = amount(calls, (call) => call.costUsd, true);
   if (thing.usageControl === undefined) return <p className="a-none flat">Connect cannot match calls to this item, so it shows no usage here.</p>;
   if (thing.usageControl.kind === "connection") return <p className="a-none flat">This connection makes no model calls. Activity lists each call an agent made to it.</p>;
   return <section aria-label={`${thing.name} usage`}>
@@ -36,7 +37,7 @@ export function ProductionEntityUsage({ thing, usage }: { readonly thing: Thing;
       <div className="reads">
         <Read label="Calls" value={calls.length.toLocaleString("en-GB")} under={`${calls.filter((call) => call.lifecycle === "failed" || call.lifecycle === "effect_unknown").length} failed or unclear`} />
         <Read label="Tokens" value={amount(calls, (call) => call.tokens.total)} under="Counted for each call" />
-        <Read label="Spend" value={amount(calls, (call) => call.costUsd, true)} under="As the provider reports it" />
+        <Read label="Spend" value={spend} under={spend === "Not reported" ? "No provider sent a price" : "As the provider reports it"} />
       </div>
       <p className="a-sub">Recent calls</p>
       <ul className="rows activity">{calls.slice(-20).reverse().map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul>
