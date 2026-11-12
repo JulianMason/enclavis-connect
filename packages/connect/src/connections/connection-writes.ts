@@ -106,7 +106,7 @@ export interface ConnectionWrite {
   /** Names the credential that is about to exist. Everything after this is recoverable. */
   stage(at: string): void;
   /** Asks the upstream, with the material as it was stored. */
-  verify(secret: string | undefined, accountId?: string): Promise<boolean>;
+  verify(secret: string | undefined, accountId?: string): Promise<boolean | "credential_rejected">;
   settle(at: string): void;
   /** Removes the unfinished write. */
   discard(): void;
@@ -158,6 +158,7 @@ const modelWrite = (draft: Extract<ConnectionDraft, { kind: "add_model" }>, opti
     verify: async (secret, accountId) => {
       const listed = await options.models.listModels(draft.endpoint, secret, { credentialKind: options.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile });
       if (listed === undefined) return false;
+      if (listed === "credential_rejected") return listed;
       // An endpoint that serves nothing is not a connection the owner can use,
       // and Connect would tell them their agents can use it.
       if (listed.length === 0) return false;

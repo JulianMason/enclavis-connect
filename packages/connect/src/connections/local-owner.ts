@@ -498,7 +498,8 @@ export const createLocalConnections = ({
           : { kind: "add_tool_source", protocol: staged.protocol as Exclude<typeof staged.protocol, "executable">, source: staged.source, label: staged.label };
       const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, artifacts, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel, ...(draft.kind === "add_model" && "provider" in staged ? { subscriptionProfile: staged.subscriptionProfile, wireProfile: staged.wireProfile } : {}) });
       const credential = await readConnectionCredential(credentials, staged);
-      if (credential.secret === undefined || !await write.verify(credential.secret, credential.accountId)) return rejectedResult(planId, "verification_failed");
+      const verified = credential.secret !== undefined && await write.verify(credential.secret, credential.accountId);
+      if (verified !== true) return rejectedResult(planId, verified === "credential_rejected" ? verified : "verification_failed");
       write.settle(at.toISOString());
       pending.delete(planId);
       const applied = write.appliedState(state);
@@ -574,7 +575,9 @@ export const createLocalConnections = ({
       // The upstream is asked, with the material as it was stored, before
       // the owner is told their agents can use it.
       const credential = await readConnectionCredential(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel: undefined });
-      if ((locator === undefined || credential.secret !== undefined) && await write.verify(credential.secret, credential.accountId)) {
+      const verified = (locator === undefined || credential.secret !== undefined) && await write.verify(credential.secret, credential.accountId);
+      if (verified === "credential_rejected") failure = verified;
+      if (verified === true) {
         // A pinned model is the Desktop's one-step "connect and use this
         // model" flow.  Settling it without its route leaves a verified model
         // visible to the owner but impossible for an attached agent to call.

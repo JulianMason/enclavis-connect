@@ -575,7 +575,7 @@ export interface RejectedAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly 
 export interface ExpiredAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
 export type AgentPlanV1 = ReadyAgentPlanV1 | RejectedAgentPlanV1 | ExpiredAgentPlanV1;
 
-export type ResultRejectReasonV1 = "invalid_confirmation" | "owner_denied" | "plan_expired" | "generation_conflict" | "verification_failed" | "apply_failed" | "unsupported_in_c0";
+export type ResultRejectReasonV1 = "invalid_confirmation" | "owner_denied" | "plan_expired" | "generation_conflict" | "verification_failed" | "credential_rejected" | "apply_failed" | "unsupported_in_c0";
 export interface AppliedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly currentStateDigest: string }
 /** The owner confirmed a connection change; a system browser must now finish its OAuth challenge. */
 export interface AuthorizationPendingConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "authorization_pending"; readonly planId: string; readonly planDigest: string; readonly operationId: string; readonly authorizationUrl: string; readonly expiresAt: string }

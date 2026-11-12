@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 
 import type { PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
+import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import { WarnNote } from "../ui/Note";
 import { Sheet } from "../ui/Sheet";
@@ -16,7 +17,7 @@ type Pending = { readonly label: string; readonly actionId: string; readonly pla
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
-  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId }
+  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
@@ -124,6 +125,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
   const [protocol, setProtocol] = useState<ToolProtocolV1>(intent.kind === "add_tool_source" && intent.protocol ? intent.protocol : "mcp");
   const [source, setSource] = useState(intent.kind === "add_tool_source" ? intent.source ?? "" : "");
   const [secret, setSecret] = useState("");
+  const [way, setWay] = useState<"plan" | "key">(intent.kind === "add_model" && intent.signIn ? "plan" : "key");
   const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
   const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});
   const [accessLimits, setAccessLimits] = useState<Record<string, Limit>>({});
@@ -148,7 +150,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     } else {
       setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
     }
-    setSecret("");
+    setSecret(""); setWay(intent.kind === "add_model" && intent.signIn ? "plan" : "key");
   }, [intent]);
 
   const close = () => { setSecret(""); onClose(); };
@@ -167,9 +169,16 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     setContinuation(outcome.detail ?? null);
     setMessage(outcome.message ?? "Connect is waiting for another step.");
   };
+  const signIn = intent.kind === "add_model" && intent.signIn && way === "plan" ? OAUTH_SUBSCRIPTIONS[intent.signIn.profile] : undefined;
   const draft = useMemo(() => {
     const credential = secret ? { kind: "api_key" as const, value: secret } : { kind: "none" as const };
-    if (intent.kind === "add_model") return { actionId: "connections.add", label: "model provider", input: { kind: "add_model", authorityId, provider: provider.trim(), endpoint: endpoint.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential } };
+    if (intent.kind === "add_model") {
+      const named = label.trim() ? { label: label.trim() } : {};
+      if (signIn === undefined) return { actionId: "connections.add", label: "model provider", input: { kind: "add_model", authorityId, provider: provider.trim(), endpoint: endpoint.trim(), ...named, ...(intent.wireProfile ? { wireProfile: intent.wireProfile } : {}), credential } };
+      // The callback that finishes a plan sign in listens on this Mac, so the connection stays here.
+      const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters };
+      return { actionId: "connections.add", label: "model provider", input: { kind: "add_model", authorityId: "local", provider: signIn.provider, endpoint: signIn.modelEndpoint, ...named, credential: oauth } };
+    }
     if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential } };
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
     if (intent.kind === "select_model") return { actionId: "connections.select_model", label: intent.label, input: { kind: "select_model", authorityId: intent.authorityId, connectionId: intent.connectionId, modelKey: intent.modelKey } };
@@ -189,8 +198,8 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
       return { actionId: "packages.install", label: intent.label, input };
     }
     return null;
-  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, protocol, provider, secret, source]);
-  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
+  }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, protocol, provider, secret, signIn, source]);
+  const valid = intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async () => {
     if (!draft) return;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -198,7 +207,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     const value = record(plan);
     if (!value) return;
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
-      setMessage(typeof value.reason === "string" ? plain(value.reason) : "Connect could not get this change ready. Try again.");
+      setMessage(intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? plain(value.reason) : "Connect could not get this change ready. Try again.");
       return;
     }
     setPending({ label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan });
@@ -263,9 +272,12 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
         <ul className="lines">{summary.map((line) => <li key={line}>{line}</li>)}</ul>
         <div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide("approve")}>Approve</button><button className="pill" type="button" disabled={busy} onClick={() => void decide("deny")}>Cancel</button></div>
       </section> : <form className="scroll" onSubmit={submit}>
-        {intent.kind === "add_model" ? <>
-          <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
-          <Box id="cer-endpoint" label="Address"><input id="cer-endpoint" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://api.example.com/v1" autoComplete="url" spellCheck={false} /></Box>
+        {intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
+          {intent.signIn ? select("cer-way", "How to connect", way, (value) => setWay(value as "plan" | "key"), [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "Use an API key"]]) : null}
+          {signIn ? say(`Connect opens ${new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
+            <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
+            <Box id="cer-endpoint" label="Address"><input id="cer-endpoint" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://api.example.com/v1" autoComplete="url" spellCheck={false} /></Box>
+          </>}
           <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
         </> : intent.kind === "add_tool_source" ? <>
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
@@ -300,7 +312,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")
           : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} after you check it.`)
           : note(intent.unavailableReason, `Connect will ${intent.command} ${intent.label} after you check it.`)}
-        {intent.kind === "add_model" || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>
+        {(intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>
           {select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]])}
           <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Agents never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}

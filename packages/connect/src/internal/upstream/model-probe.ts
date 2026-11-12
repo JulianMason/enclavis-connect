@@ -14,8 +14,8 @@ import { mayCarryCredential, sendOutbound } from "./http-request.js";
  * proves the connection is also the catalogue the owner then sees.
  */
 export interface UpstreamProbe {
-  /** The models the endpoint serves, or nothing when it did not answer as one. */
-  listModels(endpoint: string, secret: string | undefined, identity?: ModelProbeIdentity): Promise<readonly string[] | undefined>;
+  /** The models the endpoint serves, a refusal of the credential, or nothing when it did not answer as one. */
+  listModels(endpoint: string, secret: string | undefined, identity?: ModelProbeIdentity): Promise<readonly string[] | "credential_rejected" | undefined>;
 }
 
 export interface ModelProbeIdentity {
@@ -26,10 +26,10 @@ export interface ModelProbeIdentity {
 }
 
 const probeTimeoutMs = 8_000;
-const maximumProbeBytes = 256 * 1024;
+// OpenRouter's public list alone is about 850 KB for under 500 models.
+const maximumProbeBytes = 2 * 1024 * 1024;
 const maximumModelKeyLength = 256;
 const maximumModels = 512;
-const maximumCodexProbeBytes = 512 * 1024;
 const codexClientVersion = "0.146.0";
 export const codexUserAgent = "codex-tui/0.146.0 (Mac OS 26.5.0; arm64) iTerm.app/3.6.10 (codex-tui; 0.146.0)";
 export const claudeOAuthIdentity = { "anthropic-dangerous-direct-browser-access": "true", "x-app": "cli", "x-stainless-retry-count": "0", "x-stainless-runtime": "node", "x-stainless-lang": "js", "x-stainless-package-version": "0.94.0", "x-stainless-runtime-version": "v26.3.0", "x-stainless-os": "MacOS", "x-stainless-arch": "arm64", "x-stainless-timeout": "600", "user-agent": "claude-cli/2.1.220 (external, cli)" } as const;
@@ -124,10 +124,13 @@ export const createHttpUpstreamProbe = (): UpstreamProbe => ({
         method: "GET",
         headers: Object.fromEntries(headers),
         timeoutMs: probeTimeoutMs,
-        maximumBytes: subscription === "codex" ? maximumCodexProbeBytes : maximumProbeBytes,
+        maximumBytes: maximumProbeBytes,
       });
       // A redirect is a refusal here, not something to follow: it would send the
       // owner's key to an address they never approved.
+      // A bodiless list read that is refused while it carries a credential was
+      // refused for that credential: Gemini and xAI answer 400, the rest 401 or 403.
+      if (secret !== undefined && [400, 401, 403].includes(response.status)) return "credential_rejected";
       if (response.status < 200 || response.status > 299) return undefined;
       // A list that carries the owner's key would be stored, and then shown to
       // an agent as a model name. An upstream that answers this way is not one
