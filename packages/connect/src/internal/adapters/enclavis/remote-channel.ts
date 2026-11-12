@@ -7,7 +7,7 @@ import type { EnclavisAccountSession } from "./account-session.js";
 export type RemoteChannelStateV1 = "idle" | "connecting" | "handshaking" | "replaying" | "ready" | "refreshing_auth" | "reauth_required" | "reconnecting" | "draining" | "closed";
 export interface RemoteChannelSnapshotV1 { readonly schema: "RemoteChannelSnapshotV1"; readonly poolId: string; readonly state: RemoteChannelStateV1; readonly socketGeneration: number; readonly registrations: number; readonly reconnects: number; readonly registrationReplayCycles: number; readonly acknowledgedRegistrations: number; readonly refusal?: RemoteRegistrationRefusalV1; readonly queue: { readonly ordinaryDepth: number; readonly priorityDepth: number; readonly inflight: number; readonly ordinaryHighWaterMark: number; readonly priorityHighWaterMark: number; readonly inflightHighWaterMark: number; readonly completedRequests: number }; readonly stream: { readonly replayCycles: number; readonly replayedFrames: number; readonly deliveredSequenceTotal: number; readonly deliveredEvents: number; readonly deliveredTerminals: number; readonly contiguousFrames: number; readonly observedSequenceGaps: number; readonly digestChain: string }; readonly roundTripMs?: number }
 /** Enclavis answered a registration with a refusal. Connect keeps it out until sign in changes or the owner asks again. */
-export interface RemoteRegistrationRefusalV1 { readonly code: string; readonly registrations: number }
+export interface RemoteRegistrationRefusalV1 { readonly code: string; readonly registrations: number; readonly attachmentIds: readonly string[] }
 export interface RemoteStreamResultV1 { readonly streamId: string; readonly terminal: JsonV1 }
 type Waiter = { readonly generation: number; readonly resolve: (value: JsonV1) => void; readonly reject: (error: Error) => void; readonly timer: NodeJS.Timeout };
 type Stream = { generation: number; readonly streamId: string; readonly cancelKind: "invocation.cancel" | "artifact.cancel"; lastSequence: number; readonly digests: Map<number, string>; readonly onEvent: (value: JsonV1) => void; readonly resolve: (value: RemoteStreamResultV1) => void; readonly reject: (error: Error) => void };
@@ -21,6 +21,8 @@ export interface RemoteChannel {
   stream(kind: "invocation.start" | "stream.replay" | "artifact.open", payload: JsonV1, onEvent: (value: JsonV1) => void, signal?: AbortSignal): Promise<RemoteStreamResultV1>;
   /** Declares refused registrations again, once, because the owner asked. */
   retryRefused(): Promise<void>;
+  /** The registrations Enclavis refused with this code, as they were declared. */
+  refusedRegistrations(code: string): readonly RemoteAuthorityRegistrationV1[];
   signOut(): Promise<void>;
   close(): Promise<void>;
   /** True when the current socket's handshake negotiated this optional capability. */
@@ -95,6 +97,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   const refused = new Map<string, string>();
   let refusedSession = "";
   let retryAt = 0;
+  let retrying: Promise<void> | undefined;
   let roomWake: RoomWakeChannelHandlerV1 | undefined;
   let capabilityTier = 0;
   let capabilityRetryAt = 0;
@@ -105,7 +108,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     priorityHighWaterMark = Math.max(priorityHighWaterMark, priority.length);
     inflightHighWaterMark = Math.max(inflightHighWaterMark, waiters.size + streams.size);
   };
-  const snapshot = (): RemoteChannelSnapshotV1 => ({ schema: "RemoteChannelSnapshotV1", poolId, state, socketGeneration: generation, registrations: registrations.size, reconnects, registrationReplayCycles, acknowledgedRegistrations, ...(refused.size === 0 ? {} : { refusal: { code: [...refused.values()][0]!, registrations: refused.size } }), queue: { ordinaryDepth: ordinary.length, priorityDepth: priority.length, inflight: waiters.size + streams.size, ordinaryHighWaterMark, priorityHighWaterMark, inflightHighWaterMark, completedRequests }, stream: { replayCycles: streamReplayCycles, replayedFrames: replayedStreamFrames, deliveredSequenceTotal, deliveredEvents: deliveredStreamEvents, deliveredTerminals: deliveredStreamTerminals, contiguousFrames: contiguousStreamFrames, observedSequenceGaps: observedStreamGaps, digestChain: streamDigestChain }, ...(roundTripMs === undefined ? {} : { roundTripMs }) });
+  const snapshot = (): RemoteChannelSnapshotV1 => ({ schema: "RemoteChannelSnapshotV1", poolId, state, socketGeneration: generation, registrations: registrations.size, reconnects, registrationReplayCycles, acknowledgedRegistrations, ...(refused.size === 0 ? {} : { refusal: { code: [...refused.values()][0]!, registrations: refused.size, attachmentIds: [...new Set([...refused.keys()].flatMap((key) => registrations.get(key)?.attachmentId ?? []))] } }), queue: { ordinaryDepth: ordinary.length, priorityDepth: priority.length, inflight: waiters.size + streams.size, ordinaryHighWaterMark, priorityHighWaterMark, inflightHighWaterMark, completedRequests }, stream: { replayCycles: streamReplayCycles, replayedFrames: replayedStreamFrames, deliveredSequenceTotal, deliveredEvents: deliveredStreamEvents, deliveredTerminals: deliveredStreamTerminals, contiguousFrames: contiguousStreamFrames, observedSequenceGaps: observedStreamGaps, digestChain: streamDigestChain }, ...(roundTripMs === undefined ? {} : { roundTripMs }) });
   const rejectGeneration = (actorGeneration: number, error: Error, preserveStreams = false): void => {
     for (const [id, waiter] of waiters) if (waiter.generation === actorGeneration) { waiters.delete(id); clearTimeout(waiter.timer); waiter.reject(error); }
     if (!preserveStreams) for (const [id, stream] of streams) if (stream.generation === actorGeneration) { streams.delete(id); stream.reject(error); }
@@ -148,7 +151,11 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   };
   /** True when Enclavis declared it; false when Enclavis refused it. Any other failure throws. */
   const declareOrRefuse = async (key: string, registration: RemoteAuthorityRegistrationV1): Promise<boolean> => {
-    try { await declareRegistration(registration); refused.delete(key); return true; }
+    try {
+      await declareRegistration(registration); refused.delete(key);
+      console.error(JSON.stringify({ event: "remote_registration_acknowledged", refused: refused.size }));
+      return true;
+    }
     catch (error) {
       if (!(error instanceof RemoteRegistrationRefusedError)) throw error;
       refused.set(key, error.message);
@@ -317,13 +324,15 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
         for (const [key, registration] of future) if (!before.has(key)) await declareOrRefuse(key, registration);
       } catch { socket?.terminate(); }
     },
-    retryRefused: async () => {
+    // Callers that overlap share one retry, so none reads the refusal as gone mid declare.
+    retryRefused: () => retrying ??= (async () => {
       if (refused.size === 0) return;
       const asked = [...refused.keys()]; refused.clear(); retryAt = 0;
       if (state !== "ready") { await ensureReady().catch(() => undefined); return; }
       try { for (const key of asked) { const registration = registrations.get(key); if (registration !== undefined) await declareOrRefuse(key, registration); } }
       catch { socket?.terminate(); }
-    },
+    })().finally(() => { retrying = undefined; }),
+    refusedRegistrations: (code) => [...refused].flatMap(([key, value]) => { const registration = registrations.get(key); return value === code && registration !== undefined ? [registration] : []; }),
     request,
     stream: async (kind, payload, onEvent, signal) => {
       await ensureReady();

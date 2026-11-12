@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createControlTransport } from "../product-control";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 
@@ -29,6 +29,18 @@ export const revealFolder = async (projectId: string): Promise<void> => {
 
 const SIGNED_IN = new Set(["ready", "reauth_required", "unavailable"]);
 const POLL_MS = 5_000;
+const ALLOW_WAIT_MS = 15 * 60_000;
+
+/** The Enclavis page where the owner allows waiting agents, or undefined for any other address. */
+const allowPage = (value: string, signInOrigin: string | undefined): string | undefined => {
+  if (signInOrigin === undefined) return undefined;
+  try {
+    const url = new URL(value);
+    const keys = [...url.searchParams.keys()];
+    if (url.origin !== signInOrigin || url.pathname !== "/connect/agents/allow" || keys.length === 0 || keys.some((key) => key !== "approval") || url.searchParams.getAll("approval").some((id) => !id) || url.username || url.password || url.hash) return undefined;
+    return url.toString();
+  } catch { return undefined; }
+};
 
 /** The account as the daemon has it now. App only refreshes after an action, so this screen
  *  keeps its own copy current while it is open, and changes go straight to the daemon so a
@@ -38,6 +50,8 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
   const transport = useMemo(() => live ? createControlTransport() : undefined, [live]);
   const [held, setHeld] = useState<{ readonly base: EnclavisAccountSnapshotV1 | undefined; readonly snapshot: EnclavisAccountSnapshotV1 } | null>(null);
   const [lost, setLost] = useState(false);
+  // After the owner opens the allow page, each poll asks Enclavis again so the line clears on its own.
+  const askedAt = useRef(0);
   const signedIn = account !== undefined && SIGNED_IN.has(account.state);
 
   useEffect(() => {
@@ -45,13 +59,19 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
     let gone = false;
     const read = async () => {
       try {
-        const snapshot = await transport.action<EnclavisAccountSnapshotV1>({ schema: "connect.control.v1", actionId: "enclavis.account", operation: "query", input: {} });
+        const asking = Date.now() - askedAt.current < ALLOW_WAIT_MS;
+        const snapshot = await transport.action<EnclavisAccountSnapshotV1>(asking
+          ? { schema: "connect.control.v1", actionId: "enclavis.retry", operation: "commit", input: {} }
+          : { schema: "connect.control.v1", actionId: "enclavis.account", operation: "query", input: {} });
+        if (asking && snapshot.channel?.state === "ready" && snapshot.channel.refusal === undefined) askedAt.current = 0;
         if (!gone) { setHeld({ base: account, snapshot }); setLost(false); }
       } catch { if (!gone) setLost(true); }
     };
+    const back = () => { if (document.visibilityState === "visible" && askedAt.current > 0) void read(); };
     void read();
     const timer = window.setInterval(() => void read(), POLL_MS);
-    return () => { gone = true; window.clearInterval(timer); };
+    window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
+    return () => { gone = true; window.clearInterval(timer); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
   }, [transport, signedIn, account]);
 
   const change = useCallback(async (input: RoomWakeChange): Promise<EnclavisAccountSnapshotV1> => {
@@ -67,6 +87,17 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
     setHeld({ base: account, snapshot });
   }, [transport, account]);
 
+  /** Asks Enclavis for every refused agent and opens the page where the owner allows them. */
+  const allow = useCallback(async (): Promise<void> => {
+    if (transport === undefined) throw new Error("Connect is not running, so nothing was asked.");
+    const result = await transport.action<{ readonly url: string | null }>({ schema: "connect.control.v1", actionId: "enclavis.allow", operation: "commit", input: {} });
+    askedAt.current = Date.now();
+    if (result.url === null) return;
+    const page = allowPage(result.url, account?.signInOrigin);
+    if (page === undefined) throw new Error("Enclavis returned an address Connect does not trust. Nothing was opened.");
+    await transport.openAuthorization(page);
+  }, [transport, account]);
+
   const current = held !== null && held.base === account && held.snapshot.state === account?.state ? held.snapshot : account;
-  return { account: current, lost: signedIn && lost, change, retry };
+  return { account: current, lost: signedIn && lost, change, retry, allow };
 }

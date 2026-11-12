@@ -1,3 +1,5 @@
+import { listed } from "../data/say";
+
 const SAID: Record<string, string> = {
   invalid_confirmation: "The confirmation did not match. Try again.",
   owner_denied: "You turned this down, so nothing changed.",
@@ -51,6 +53,9 @@ export const plain = (reason: string | undefined | null): string => {
 };
 
 /** Enclavis turned down agents from this Mac. The code stays out of sight; the words say what to do. */
-export const refusalSays = (code: string): { readonly title: string; readonly body: string } => code === "hosted_grant_required"
-  ? { title: "Enclavis did not let your agents in from this Mac", body: "Ask your Enclavis admin for agent access, then select Try again. Everything on this Mac keeps working." }
+export const refusalSays = (code: string, names: string[] = []): { readonly title: string; readonly body: string } => {
+  const them = names.length === 1 ? "it" : "them";
+  return code === "hosted_grant_required"
+  ? { title: `${names.length > 0 ? listed(names) : "Your agents"} cannot use Enclavis yet`, body: `Your Enclavis models and tools stay off for ${them} until you allow ${them} in Enclavis. Everything else on this Mac and your room answers keep working.` }
   : { title: "Enclavis turned down an agent from this Mac", body: "Select Try again. If it happens again, ask your Enclavis admin. Everything on this Mac keeps working." };
+};

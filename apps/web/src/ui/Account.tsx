@@ -43,7 +43,7 @@ type Open =
   | { readonly kind: "remove"; readonly link: RoomWakeLink }
   | { readonly kind: "review"; readonly proposalId: string }
   | { readonly kind: "discard"; readonly proposalId: string; readonly fromReview: boolean };
-type Said = { readonly where: "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean };
+type Said = { readonly where: "refusal" | "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean };
 
 export function Account({ mood, who, account: given, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake }: {
   mood: AccountMood;
@@ -58,13 +58,14 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   /** Present when the daemon is behind the page, so this screen can read and change the account itself. */
   onRoomWake?: RoomWakeCommit;
 }) {
-  const { account, lost, change, retry } = useLiveAccount(given, onRoomWake);
+  const { account, lost, change, retry, allow } = useLiveAccount(given, onRoomWake);
   const [open, setOpen] = useState<Open | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const [listing, setListing] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const [allowing, setAllowing] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
   const desktop = onDesktop();
@@ -138,7 +139,13 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   };
 
   const refusal = account?.state === "ready" ? account.channel?.refusal : undefined;
-  const refusalSaid = refusal ? refusalSays(refusal.code) : undefined;
+  const refusedNames = [...new Set(world.agents.marks.filter((mark) => refusal?.attachmentIds.includes(mark.agentControl?.attachmentId ?? "")).map((mark) => mark.name))];
+  const refusalSaid = refusal ? refusalSays(refusal.code, refusedNames) : undefined;
+  const allowNow = async () => {
+    setAllowing(true); setSaid(null);
+    try { await allow(); setSaid({ where: "refusal", text: "Your browser is open on Enclavis. Allow it there and this clears on its own." }); }
+    catch (error) { setSaid({ where: "refusal", text: failed(error), warn: true }); } finally { setAllowing(false); }
+  };
   const tryAgain = async () => {
     setRetrying(true); setSaid(null);
     try { await retry(); } catch (error) { setSaid({ where: "agents", text: failed(error), warn: true }); } finally { setRetrying(false); }
@@ -175,9 +182,11 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
       {inn && !well ? <p className="acct-note warn">{ICONS["fresh"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span></p> : null}
       {inn && refusalSaid ? (
         <p className="acct-note warn" role="status">{ICONS["fresh"]}<span><strong>{refusalSaid.title}.</strong> {refusalSaid.body}</span>
+          {live && refusal?.code === "hosted_grant_required" ? <button type="button" className="field-act" disabled={allowing} onClick={() => void allowNow()}>{allowing ? "Opening" : "Allow in Enclavis"}</button> : null}
           {live ? <button type="button" className="field-act" disabled={retrying} onClick={() => void tryAgain()}>{retrying ? "Trying" : "Try again"}</button> : null}
         </p>
       ) : null}
+      {inn && refusalSaid ? noteAt("refusal") : null}
       {inn && lost ? <p className="acct-note warn" role="alert">{ICONS["fresh"]}<span>Connect is not answering. What you see may be out of date.</span></p> : null}
 
       <div className="scroll">

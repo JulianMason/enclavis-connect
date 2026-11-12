@@ -337,7 +337,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const proposals = product.enclavisAccount.roomWake?.proposals.length ?? 0;
   if (proposals > 0) add("room-wake-proposals", proposals === 1 ? "A teammate proposed a change" : `Teammates proposed ${proposals} changes`, "Open your Enclavis Account to look at the changes and decide.", "Waiting", "account");
   const refusal = product.enclavisAccount.state === "ready" ? product.enclavisAccount.channel?.refusal : undefined;
-  if (refusal) { const says = refusalSays(refusal.code); add("enclavis-refused", says.title, says.body, "Degraded", "account"); }
+  if (refusal) { const says = refusalSays(refusal.code, product.agentAccess.agents.filter((item) => refusal.attachmentIds.includes(item.attachmentId ?? "")).map((item) => item.displayName)); add("enclavis-refused", says.title, says.body, "Degraded", "account"); }
   if (product.enclavisAccount.state === "unavailable") add("enclavis-unavailable", "Your Enclavis account is not answering", "Your Enclavis models and tools are off until it answers. Connect keeps trying.", "Degraded", "account");
   if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available" || product.workbench.reason === "herdr_integration_unavailable")) {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : product.workbench.reason === "herdr_integration_unavailable" ? "repair" as const : "update" as const;
