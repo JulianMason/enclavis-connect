@@ -154,7 +154,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
       else if (verb === "levels") {
         const agent = wake.agents.find((item) => item.agentKey === first);
         const line = (who: string, levels: { readonly work: string; readonly finish: string }) => `${who}: while it works ${levels.work}, when it finishes ${levels.finish}`;
-        process.stdout.write(agent === undefined ? "That agent is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this agent can use: ${agent.works.join(", ")}\n`);
+        process.stdout.write(agent === undefined ? "That agent is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this agent can use for teammates: ${agent.works.join(", ")}\nLevels this agent can use for my own requests: ${agent.ownWorks.join(", ")}\n`);
       } else if (verb === "proposals") process.stdout.write(wake.proposals.length === 0 ? "No proposals are waiting.\n" : wake.proposals.map((proposal) => `Proposal ${proposal.proposalId} in ${proposal.projectName} from ${proposal.requestedBy || "a teammate"} on branch ${proposal.branch}\nChanged files: ${proposal.files.join(", ")}\n\n${proposal.diff}\n`).join("\n"));
       else process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
     } catch (error) {
