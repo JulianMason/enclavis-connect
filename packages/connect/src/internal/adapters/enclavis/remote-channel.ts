@@ -23,6 +23,8 @@ export interface RemoteChannel {
   retryRefused(): Promise<void>;
   /** The registrations Enclavis refused with this code, as they were declared. */
   refusedRegistrations(code: string): readonly RemoteAuthorityRegistrationV1[];
+  /** Enclavis refused a call this agent made: it is taken out and waits, as if its declaration had been refused. */
+  refuse(attachmentId: string, code: string): void;
   signOut(): Promise<void>;
   close(): Promise<void>;
   /** True when the current socket's handshake negotiated this optional capability. */
@@ -333,6 +335,14 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       catch { socket?.terminate(); }
     })().finally(() => { retrying = undefined; }),
     refusedRegistrations: (code) => [...refused].flatMap(([key, value]) => { const registration = registrations.get(key); return value === code && registration !== undefined ? [registration] : []; }),
+    refuse: (attachmentId, code) => {
+      for (const [key, registration] of registrations) {
+        if (registration.attachmentId !== attachmentId || refused.has(key)) continue;
+        refused.set(key, code);
+        console.error(JSON.stringify({ event: "remote_registration_refused", code, refused: refused.size }));
+        if (state === "ready") void exchangeReady("registration.undeclare", registration as unknown as JsonV1, requestTimeoutMs, true).catch(() => undefined);
+      }
+    },
     request,
     stream: async (kind, payload, onEvent, signal) => {
       await ensureReady();

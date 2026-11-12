@@ -40,6 +40,14 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
   let roomWake: RoomWakeOwner | undefined;
   const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
+  // Signing in again declares this Mac's agents for the new account without a restart.
+  account.onSignedIn(() => void synchronizeRegistrations().catch(() => undefined));
+  // A call Enclavis refuses because the owner has not allowed this agent, or stopped it, puts the agent back to waiting.
+  const refusedCall = (attachmentId: unknown, terminal: JsonV1): void => {
+    if (typeof attachmentId !== "string" || !object(terminal)) return;
+    let error: unknown; try { error = typeof terminal.bodyBase64 === "string" ? (JSON.parse(Buffer.from(terminal.bodyBase64, "base64").toString("utf8")) as { error?: unknown } | null)?.error : undefined; } catch { error = undefined; }
+    if (terminal.code === "hosted_grant_required" || terminal.status === 403 && error === "hosted_grant_required") channel.refuse(attachmentId, "hosted_grant_required");
+  };
   const remote = async <Result>(kind: Parameters<RemoteChannel["request"]>[0], payload: JsonV1): Promise<Result> => {
     await synchronizeRegistrations();
     return channel.request(kind, payload, undefined, kind === "invocation.cancel" || kind === "artifact.cancel").then((value) => value as unknown as Result);
@@ -55,7 +63,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     describe: (address: ResourceAddressV1, revision: number, attachmentId?: string): Promise<ResourceDescriptionV1> => remote("catalogue.describe", { schema: "RemoteCatalogueDescribeV1", address: address as unknown as JsonV1, revision, ...(attachmentId === undefined ? {} : { attachmentId }) }),
     explainPolicy: (query) => remote("catalogue.describe", { schema: "RemotePolicyExplanationRequestV1", ...query as unknown as Record<string, JsonV1> }),
     invoke: async (request: InvocationRequestV1): Promise<InvocationOutcomeV1> => {
-      try { await synchronizeRegistrations(); const result = await channel.stream("invocation.start", request as unknown as JsonV1, () => undefined); return result.terminal as unknown as InvocationOutcomeV1; }
+      try { await synchronizeRegistrations(); const result = await channel.stream("invocation.start", request as unknown as JsonV1, () => undefined); refusedCall(request.attachmentId, result.terminal); return result.terminal as unknown as InvocationOutcomeV1; }
       catch (error) {
         try { return await remote<InvocationOutcomeV1>("invocation.reconcile", { schema: "RemoteInvocationReconcileRequestV1", request: request as unknown as JsonV1 }); }
         catch { return failure(error instanceof Error ? error.message : "Enclavis invocation failed"); }
@@ -94,7 +102,10 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     },
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
     streamModel: async (payload, onEvent, signal) => {
-      try { await synchronizeRegistrations(); return (await channel.stream("invocation.start", payload, onEvent, signal)).terminal; }
+      try {
+        await synchronizeRegistrations(); const { terminal } = await channel.stream("invocation.start", payload, onEvent, signal);
+        refusedCall(object(payload) && object(payload.identity) ? payload.identity.attachmentId : undefined, terminal); return terminal;
+      }
       catch (error) {
         if (signal?.aborted === true) throw error;
         return remote("invocation.reconcile", { schema: "RemoteInvocationReconcileRequestV1", request: payload });
