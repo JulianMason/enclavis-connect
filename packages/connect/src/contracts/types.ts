@@ -1,7 +1,11 @@
 import type { PackageRecoveryChoiceV1, PackageSnapshotV1 } from "./package-types.js";
+import type { EnclavisAccountSnapshotV1 } from "./enclavis-account-types.js";
+import type { WorkbenchSnapshotV1 } from "./workbench-types.js";
 
 export * from "./package-types.js";
 export type * from "./tool-call-types.js";
+export type * from "./workbench-types.js";
+export type * from "./enclavis-account-types.js";
 export type AuthorityIdV1 = "local" | "enclavis";
 export type ResourceKindV1 = "model" | "tool";
 export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "Packages" | "HostComposition";
@@ -699,63 +703,6 @@ export interface ProductDaemonDiagnosticsV1 {
 export type ProductDaemonV1 =
   | { readonly status: "healthy"; readonly mode: "empty" | "active"; readonly socketTransport: "unix-domain"; readonly diagnostics: ProductDaemonDiagnosticsV1 }
   | { readonly status: "degraded"; readonly mode: "degraded"; readonly socketTransport: "unix-domain"; readonly reason: "owner_unavailable" | "stale_projection" | "recovery"; readonly diagnostics: ProductDaemonDiagnosticsV1 };
-/** Workbench reports only the certified Connect × Herdr compatibility boundary. */
-export interface HerdrProvenanceV1 {
-  readonly source: "herdr";
-  /** Certified source revision for the vendor release selected by the live manifest. */
-  readonly expectedRevision: "065ef9d6a531c49fb8bee7e818ef837065b21ee9";
-  readonly update: "vendor_managed" | "direct_handoff" | "unavailable";
-}
-export interface WorkbenchUnavailableSnapshotV1 {
-  readonly schema: "WorkbenchSnapshotV1";
-  readonly status: "unavailable";
-  readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported" | "herdr_update_available" | "herdr_integration_unavailable";
-  readonly observedVersion?: string;
-  readonly targetVersion?: string;
-  readonly updateAvailable?: true;
-  readonly provenance: HerdrProvenanceV1;
-  readonly desktopOnly: true;
-}
-export interface WorkbenchUncheckedSnapshotV1 {
-  readonly schema: "WorkbenchSnapshotV1";
-  readonly status: "unchecked";
-  readonly reason: "open_to_check";
-  readonly provenance: HerdrProvenanceV1;
-  readonly desktopOnly: true;
-}
-export interface WorkbenchReadySnapshotV1 {
-  readonly schema: "WorkbenchSnapshotV1";
-  readonly status: "ready";
-  readonly desktopOnly: true;
-  readonly compatibleAgentIds: readonly string[];
-  readonly observedVersion?: string;
-  readonly targetVersion?: string;
-  readonly updateAvailable?: true;
-  readonly provenance: HerdrProvenanceV1;
-}
-export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUncheckedSnapshotV1 | WorkbenchReadySnapshotV1;
-export type WorkbenchUpdatePlanV1 = {
-  readonly schema: "WorkbenchUpdatePlanV1";
-  readonly status: "ready";
-  readonly operation: "install" | "update" | "repair";
-  readonly planId: string;
-  readonly planDigest: string;
-  readonly expiresAt: string;
-  readonly targetPath: string;
-  readonly observedPath?: string;
-  readonly observedVersion?: string;
-  readonly observedDigest?: string;
-  readonly targetVersion: string;
-  readonly targetDigest: string;
-  readonly targetUrl: string;
-  readonly strategy: "direct_install" | "direct_handoff" | "homebrew" | "integration_repair";
-  readonly provenance: HerdrProvenanceV1;
-  readonly integration?: { readonly agentId: "opencode"; readonly attachmentGeneration: number; readonly configPathDigest: string };
-  readonly command?: readonly string[];
-} | { readonly schema: "WorkbenchUpdatePlanV1"; readonly status: "unavailable"; readonly reason: string };
-export type WorkbenchUpdateResultV1 =
-  | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "settled"; readonly version: string; readonly digest: string }
-  | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "pending" | "failed"; readonly reason: string };
 /** Provider-safe Channel binding and delivery state. Message bodies and transport credentials never enter this contract. */
 export interface ChannelDeliverySummaryV1 {
   readonly deliveryId: string;
@@ -785,48 +732,6 @@ export interface ChannelDeliverySummaryV1 {
 export interface EmptyChannelDeliverySnapshotV1 { readonly schema: "ChannelDeliverySnapshotV1"; readonly status: "empty"; readonly deliveries: readonly [] }
 export interface AvailableChannelDeliverySnapshotV1 { readonly schema: "ChannelDeliverySnapshotV1"; readonly status: "ready" | "degraded"; readonly deliveries: readonly ChannelDeliverySummaryV1[] }
 export type ChannelDeliverySnapshotV1 = EmptyChannelDeliverySnapshotV1 | AvailableChannelDeliverySnapshotV1;
-export type EnclavisAccountStateV1 = "signed_out" | "authorizing" | "ready" | "reauth_required" | "unavailable";
-/** Opaque, bounded stream progress that can be compared across account snapshots without exposing stream identities or payloads. */
-export interface EnclavisRemoteChannelStreamEvidenceV1 { readonly replayCycles: number; readonly replayedFrames: number; readonly deliveredSequenceTotal: number; readonly deliveredEvents: number; readonly deliveredTerminals: number; readonly contiguousFrames: number; readonly observedSequenceGaps: number; readonly digestChain: string }
-/** Bounded work counters for proving that ordinary requests continue during a remote stream. */
-export interface EnclavisRemoteChannelQueueEvidenceV1 { readonly ordinaryDepth: number; readonly priorityDepth: number; readonly inflight: number; readonly ordinaryHighWaterMark: number; readonly priorityHighWaterMark: number; readonly inflightHighWaterMark: number; readonly completedRequests: number }
-/** Per-daemon transport evidence. poolId is random, opaque, and does not identify an account, attachment, or stream. */
-export interface EnclavisRemoteChannelEvidenceV1 { readonly poolId: string; readonly state: string; readonly socketGeneration: number; readonly registrations: number; readonly reconnects: number; readonly registrationReplayCycles: number; readonly acknowledgedRegistrations: number; readonly refusal?: { readonly code: string; readonly registrations: number; readonly attachmentIds: readonly string[] }; readonly queue: EnclavisRemoteChannelQueueEvidenceV1; readonly stream: EnclavisRemoteChannelStreamEvidenceV1; readonly roundTripMs?: number }
-export type EnclavisAccountFactProvenanceV1 = "canonical_account_grant" | "canonical_account_response";
-export type EnclavisAccountFactV1<Value> =
-  | { readonly status: "available"; readonly value: Value; readonly provenance: EnclavisAccountFactProvenanceV1 }
-  | { readonly status: "unavailable"; readonly reason: "not_stored" | "not_verified" | "malformed"; readonly provenance: EnclavisAccountFactProvenanceV1 };
-/** Profile facts are deliberately typed as unavailable when the native grant does not carry them. */
-export interface EnclavisAccountProfileV1 {
-  readonly displayName: EnclavisAccountFactV1<string>;
-  readonly email: EnclavisAccountFactV1<string>;
-  readonly avatarUrl: EnclavisAccountFactV1<string>;
-  readonly workspaceIds: EnclavisAccountFactV1<readonly string[]>;
-}
-/** Exact, secret-safe resources currently owned by the Enclavis connection projection. */
-export interface EnclavisHostedModelImpactV1 { readonly connectionId: string; readonly label: string; readonly modelKey?: string; readonly enabled: boolean; readonly generation: number }
-export interface EnclavisHostedToolImpactV1 { readonly connectionId: string; readonly label: string; readonly protocol: ToolProtocolV1; readonly enabled: boolean; readonly generation: number }
-export interface EnclavisHostedConnectionImpactV1 { readonly connectionId: string; readonly label: string }
-export interface EnclavisHostedImpactV1 {
-  readonly connectionIds: readonly string[];
-  readonly connections: readonly EnclavisHostedConnectionImpactV1[];
-  readonly models: readonly EnclavisHostedModelImpactV1[];
-  readonly toolSources: readonly EnclavisHostedToolImpactV1[];
-}
-export interface EnclavisAccountSnapshotV1 { readonly schema: "EnclavisAccountSnapshotV1"; readonly state: EnclavisAccountStateV1; readonly deployment?: string; readonly signInOrigin?: string; readonly principal?: string; readonly displayName?: string; readonly profile?: EnclavisAccountProfileV1; readonly hostedImpact?: EnclavisHostedImpactV1; readonly sessionGeneration: number; readonly accessTokenRefreshes: number; readonly channel?: EnclavisRemoteChannelEvidenceV1; readonly roomWake?: EnclavisRoomWakeSnapshotV1; readonly reason?: string }
-export interface EnclavisRoomWakeV1 { readonly requestedBy: string; readonly status: "claiming" | "running" | "completed" | "failed" | "refused" | "cancelled"; readonly startedAt: string; readonly endedAt?: string; readonly message?: string }
-/** What a woken agent may do while it works: read only, edit files, edit and run commands in its own copy, or full access. */
-export type EnclavisRoomWakeWorkV1 = "read" | "edit" | "run" | "full";
-/** What happens to its change when it finishes: wait for the owner, add a branch, or merge into the checked out branch. */
-export type EnclavisRoomWakeFinishV1 = "ask" | "branch" | "merge";
-export interface EnclavisRoomWakeLevelsV1 { readonly work: EnclavisRoomWakeWorkV1; readonly finish: EnclavisRoomWakeFinishV1 }
-/** A rule for one teammate, keyed by the Account id the room sent with the request. */
-export interface EnclavisRoomWakeRuleV1 extends EnclavisRoomWakeLevelsV1 { readonly accountId: string; readonly name: string }
-export interface EnclavisRoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly enabled: boolean; readonly online: boolean; readonly running: boolean; readonly folder: string; readonly allowProposals: boolean; readonly works: readonly EnclavisRoomWakeWorkV1[]; readonly teammates: EnclavisRoomWakeLevelsV1; readonly own: EnclavisRoomWakeLevelsV1; readonly rules: readonly EnclavisRoomWakeRuleV1[]; readonly lastWake?: EnclavisRoomWakeV1 }
-/** One change Connect landed without a click: who asked, the agent, the Project, the levels and what happened. */
-export interface EnclavisRoomWakeLandingV1 { readonly landingId: string; readonly wakeId: string; readonly agentKey: string; readonly projectId: string; readonly projectName: string; readonly requestedBy: string; readonly accountId?: string; readonly own: boolean; readonly work: EnclavisRoomWakeWorkV1; readonly finish: EnclavisRoomWakeFinishV1; readonly result: "branch" | "merged"; readonly branch: string; readonly into?: string; readonly mergeCommit?: string; readonly resultCommit: string; readonly fellBack?: string; readonly at: string; readonly undone?: "deleted" | "reverted" }
-export interface EnclavisRoomWakeSnapshotV1 { readonly deviceName?: string; readonly agents: readonly EnclavisRoomWakeAgentV1[]; readonly teammates: readonly { readonly accountId: string; readonly name: string }[]; readonly landings: readonly EnclavisRoomWakeLandingV1[]; readonly links: readonly { readonly projectId: string; readonly name: string; readonly folder: string }[]; readonly projects: readonly { readonly projectId: string; readonly name: string }[]; readonly proposals: readonly { readonly proposalId: string; readonly agentKey: string; readonly projectId: string; readonly projectName: string; readonly requestedBy: string; readonly branch: string; readonly startCommit: string; readonly resultCommit: string; readonly files: readonly string[]; readonly diff: string; readonly createdAt: string; readonly wakeId?: string; readonly request?: string; readonly own?: boolean }[] }
-export interface EnclavisSignInChallengeV1 { readonly schema: "EnclavisSignInChallengeV1"; readonly authorizationUrl: string; readonly expiresAt: string }
 export type UsageFactProvenanceV1 = "provider_reported" | "measured" | "estimate" | "unavailable";
 export interface UsageAmountV1 { readonly value?: number; readonly provenance: UsageFactProvenanceV1 }
 /** A redacted physical model attempt. Input, request and provider correlation ids stay in the invocation ledger. */
