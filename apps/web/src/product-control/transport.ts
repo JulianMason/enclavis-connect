@@ -199,6 +199,21 @@ const tauriTransport = (): ControlTransport => {
       try { await invoke("connect_open_authorization", { url }); return true; }
       catch { throw new ControlTransportFailure("browser_open_failed", "Connect could not open your browser."); }
     },
+    service: {
+      diagnose: async () => {
+        const value = await invoke("connect_service_state") as { cause?: unknown };
+        if (typeof value?.cause !== "string") throw new Error("invalid service diagnosis");
+        return value.cause;
+      },
+      start: async () => { await invoke("connect_lifecycle", { action: "start" }); },
+      // A service that runs but does not answer still holds its data, so Start alone refuses it.
+      restart: async () => { await invoke("connect_lifecycle", { action: "stop" }); await invoke("connect_lifecycle", { action: "start" }); },
+      openLog: async () => {
+        try { await invoke("connect_open_log"); }
+        catch (error) { throw new Error(typeof error === "string" && error.length > 0 ? error : "Console could not open the log."); }
+      },
+      relaunch: async () => { await invoke("connect_relaunch"); },
+    },
   };
 };
 
