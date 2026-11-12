@@ -71,7 +71,10 @@ const claudeWork: Record<RoomWakeWorkV1, readonly string[]> = {
   full: ["--permission-mode", "bypassPermissions"],
 };
 // Codex has no edit only mode: its workspace-write sandbox also runs commands, so edit is not offered.
-const codexWork: Partial<Record<RoomWakeWorkV1, readonly string[]>> = { read: ["--sandbox", "read-only"], run: ["--sandbox", "workspace-write"], full: ["--dangerously-bypass-approvals-and-sandbox"] };
+// Below full access Codex skips the owner's config.toml and rules files, so their writable roots and
+// allow rules cannot reach past the copy. Its sign in in CODEX_HOME still applies.
+const codexKeep = ["--ignore-user-config", "--ignore-rules"];
+const codexWork: Partial<Record<RoomWakeWorkV1, readonly string[]>> = { read: ["--sandbox", "read-only", ...codexKeep], run: ["--sandbox", "workspace-write", ...codexKeep], full: ["--dangerously-bypass-approvals-and-sandbox"] };
 // A worktree is a git repository, so codex runs there without --skip-git-repo-check.
 export const roomWakeArguments = (agentId: string, prompt: string, format: RoomWakeFormat, repo: boolean, work: RoomWakeWorkV1): readonly string[] | undefined => {
   const events = format === "events";
@@ -104,7 +107,7 @@ export const roomWakeWorks = async (agentId: string, executablePath: string): Pr
   const has = (flag: string): boolean => help.includes(flag);
   const works: [RoomWakeWorkV1, boolean][] = agentId === "claude-code"
     ? [["read", has("--restricted") && has("dontAsk")], ["edit", has("--restricted") && has("acceptEdits")], ["run", has("--restricted") && has("--settings")], ["full", has("bypassPermissions")]]
-    : agentId === "codex" ? [["read", has("read-only")], ["run", has("workspace-write")], ["full", has("--dangerously-bypass-approvals-and-sandbox")]] : [];
+    : agentId === "codex" ? [["read", has("read-only") && codexKeep.every(has)], ["run", has("workspace-write") && codexKeep.every(has)], ["full", has("--dangerously-bypass-approvals-and-sandbox")]] : [];
   return works.flatMap(([work, ok]) => ok ? [work] : []);
 };
 
