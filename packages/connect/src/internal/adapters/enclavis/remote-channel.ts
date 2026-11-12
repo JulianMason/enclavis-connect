@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import WebSocket from "ws";
-import { decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, roomWakeProjectCapabilityV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
+import { decodeRemoteAuthorityServerEnvelopeV1, encodeRemoteAuthorityClientEnvelopeV1, remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeProjectCapabilityV1, type RemoteAuthorityClientEnvelopeV1, type RemoteAuthorityRequestKindV1, type RemoteAuthorityRegistrationV1, type RemoteAuthorityServerEnvelopeV1, type RemoteAuthorityStreamEventV1 } from "@enclavis/connect-sdk/contracts";
 import type { JsonV1 } from "@enclavis/connect-sdk/contracts";
 import type { EnclavisAccountSession } from "./account-session.js";
 
@@ -36,7 +36,7 @@ const baseReconnectMs = 250;
 const maximumReconnectMs = 15_000;
 // A server that refuses an optional capability gets the next smaller set; the full set is asked
 // again on the first connect after an hour.
-const optionalCapabilityTiers: readonly (readonly string[])[] = [[roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1], [roomWakeCapabilityV1], []];
+const optionalCapabilityTiers: readonly (readonly string[])[] = [[roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1, roomWakeDeviceCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1, roomWakeProjectCapabilityV1], [roomWakeCapabilityV1, roomWakeCancelCapabilityV1], [roomWakeCapabilityV1], []];
 const optionalCapabilityRetryMs = 60 * 60_000;
 class RemoteStreamReplayUnavailableError extends Error {}
 const increment = (value: number): number => Math.min(Number.MAX_SAFE_INTEGER, value + 1);

@@ -13,6 +13,8 @@ type Address = { readonly schema?: unknown; readonly operationKey?: unknown; rea
 export const toolCallLogDefaultLimit = 50;
 export const toolCallLogMaximumLimit = 500;
 
+/** "github.createIssue" also answers to "create issue", the way the Activity page names it. */
+const words = (key: string): string => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_./:-]+/g, " ").toLowerCase();
 const terminal = new Set(["succeeded", "failed", "effect_unknown"]);
 const outcomeOf = (state: string): ToolCallOutcomeV1 =>
   state === "succeeded" || state === "failed" || state === "effect_unknown" ? state : state === "approval_pending" ? "waiting_for_approval" : "running";
@@ -44,6 +46,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
   const wanted = query.tool?.trim().toLowerCase();
   const limit = Math.min(Math.max(query.limit ?? toolCallLogDefaultLimit, 1), toolCallLogMaximumLimit);
+  const offset = Math.max(query.offset ?? 0, 0);
   const entries: ToolCallLogEntryV1[] = [];
   let matched = 0;
   for (const row of rows) {
@@ -52,9 +55,9 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     const operationKey = code ? "execute" : typeof address.operationKey === "string" ? address.operationKey : "unknown";
     const outcome = outcomeOf(row.lifecycle_state);
     if (query.failed === true && outcome !== "failed" && outcome !== "effect_unknown") continue;
-    if (wanted !== undefined && wanted.length > 0 && !operationKey.toLowerCase().includes(wanted)) continue;
+    if (wanted !== undefined && wanted.length > 0 && !operationKey.toLowerCase().includes(wanted) && !words(operationKey).includes(wanted) && !(code && "run code".includes(wanted))) continue;
     matched += 1;
-    if (entries.length >= limit) continue;
+    if (matched <= offset || entries.length >= limit) continue;
     const connectionId = typeof address.connectionId === "string" ? address.connectionId : undefined;
     const approval = approvalOf(row);
     const durationMs = duration(row);

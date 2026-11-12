@@ -1,6 +1,6 @@
 import { Liquid } from "liquid-gooey";
 
-import { homeCount, marksOf } from "../data/world";
+import { homeCount, homeMarks } from "../data/world";
 import { LENSES } from "../data/ways";
 import { MENU, menuTop, type Action } from "../flows/lifecycle";
 import type { World } from "../data/types";
@@ -180,8 +180,8 @@ export function Spine({
                    the set is full or empty, so the three read off one line
                    instead of some naming themselves inside and some out. */
                 <span className="sat-face marks">
-                  <span className={`sat-grid n${Math.min(FACE_MARKS, marksOf(world, nav.key).length)}`}>
-                    {marksOf(world, nav.key).slice(0, FACE_MARKS).map((item) => (
+                  <span className={`sat-grid n${Math.min(FACE_MARKS, homeMarks(world, nav.key).length)}`}>
+                    {homeMarks(world, nav.key).slice(0, FACE_MARKS).map((item) => (
                       /* Colour is the signal, and it says one thing: this is
                          connected and approved. Anything found but not
                          attached, or still waiting on your answer, keeps its

@@ -259,8 +259,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "packages.sources" && operation === "query") { const query = parsePackageSourceSearch(value); return query === undefined ? undefined : { kind: "package_source_search", query }; }
   if (id === "invocations.tool_calls" && operation === "query") {
     const item = object(value);
-    if (item === undefined || !exact(item, ["limit", "tool", "failed"]) || item.limit !== undefined && !(Number.isSafeInteger(item.limit) && Number(item.limit) >= 1 && Number(item.limit) <= 500) || item.tool !== undefined && !(isWireText(item.tool) && item.tool.length <= 256) || item.failed !== undefined && typeof item.failed !== "boolean") return undefined;
-    return { kind: "tool_call_log", query: { ...(item.limit === undefined ? {} : { limit: Number(item.limit) }), ...(item.tool === undefined ? {} : { tool: item.tool }), ...(item.failed === undefined ? {} : { failed: item.failed }) } };
+    if (item === undefined || !exact(item, ["limit", "offset", "tool", "failed"]) || item.limit !== undefined && !(Number.isSafeInteger(item.limit) && Number(item.limit) >= 1 && Number(item.limit) <= 500) || item.offset !== undefined && !(Number.isSafeInteger(item.offset) && Number(item.offset) >= 0) || item.tool !== undefined && !(isWireText(item.tool) && item.tool.length <= 256) || item.failed !== undefined && typeof item.failed !== "boolean") return undefined;
+    return { kind: "tool_call_log", query: { ...(item.limit === undefined ? {} : { limit: Number(item.limit) }), ...(item.offset === undefined ? {} : { offset: Number(item.offset) }), ...(item.tool === undefined ? {} : { tool: item.tool }), ...(item.failed === undefined ? {} : { failed: item.failed }) } };
   }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.usage && operation === "query") {
     const item = object(value);

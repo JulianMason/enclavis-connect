@@ -14,6 +14,7 @@ const run = promisify(execFile);
 const bundleIdentifier = "com.enclavis.connect";
 const platform = "darwin-aarch64";
 const planLifetimeMs = 10 * 60_000;
+const backupsKept = 3;
 
 export type AppUpdatePlanV1 =
   | { readonly schema: "ConnectUpdatePlanV1"; readonly status: "unavailable" | "current"; readonly reason: string; readonly installedVersion?: string }
@@ -97,6 +98,12 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     if (!existsSync(root)) return;
     for (const name of readdirSync(root)) if (!plans.has(name) && !preparing.has(name) && !busy && !existsSync(join(root, name, "connect.sqlite"))) rmSync(join(root, name), { recursive: true, force: true });
   };
+  /** After an update lands, keep the newest backups of the app and its data and let older ones go. A failed or rolled back update never reaches this. */
+  const pruneBackups = (app: string): void => {
+    const held = readdirSync(root).map((name) => join(root, name)).filter((dir) => existsSync(join(dir, app)) && existsSync(join(dir, "connect.sqlite")));
+    held.sort((a, b) => statSync(join(b, "connect.sqlite")).mtimeMs - statSync(join(a, "connect.sqlite")).mtimeMs);
+    for (const dir of held.slice(backupsKept)) rmSync(dir, { recursive: true, force: true });
+  };
   return {
     prepare: async () => {
       sweep();
@@ -153,7 +160,10 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         renameSync(config.installPath, previous);
         try { renameSync(staged, config.installPath); } catch { renameSync(previous, config.installPath); return result("failed", "Connect could not put the new version in place. The previous version is still installed."); }
         const problem = await healthProblem(config.installPath, plan.toVersion, config);
-        if (problem === undefined) return result("applied", `Connect ${plan.toVersion} is installed. Restart Connect to use it.`, { version: plan.toVersion, backup: { app: previous, database: backup } });
+        if (problem === undefined) {
+          try { pruneBackups(basename(previous)); } catch { /* an old backup left behind does no harm */ }
+          return result("applied", `Connect ${plan.toVersion} is installed. Restart Connect to use it.`, { version: plan.toVersion, backup: { app: previous, database: backup } });
+        }
         renameSync(config.installPath, join(work, "refused.app"));
         renameSync(previous, config.installPath);
         const restored = (await bundleIdentity(config.installPath))?.version;

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { roomWakeCapabilityV1, roomWakeLimitsV1, roomWakeProjectCapabilityV1, type JsonV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
+import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLimitsV1, roomWakeProjectCapabilityV1, type JsonV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
 import type { RoomWakeProcessV1, RoomWakeRunV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { RemoteChannel } from "./remote-channel.js";
@@ -30,7 +30,7 @@ const chunks = (text: string): string[] => {
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
-export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean> }): RoomWakeOwner => {
+export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined> }): RoomWakeOwner => {
   const { channel, root } = options;
   const statePath = join(root, "state.json");
   const timeoutMs = Math.min(roomWakeLimitsV1.timeoutMs, Number(process.env.ENCLAVIS_CONNECT_ROOM_WAKE_TIMEOUT_MS) || roomWakeLimitsV1.timeoutMs);
@@ -57,6 +57,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   let agents: readonly RoomWakeLocalAgentV1[] = [];
   let reported: string | undefined;
   let reportedKeys = new Set<string>();
+  let device: string | undefined;
+  let reportedDevice: string | undefined;
   let lease: (() => void) | undefined;
   let projects: { readonly projectId: string; readonly name: string }[] = [];
   let closed = false;
@@ -72,13 +74,14 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   };
   const report = (force = false): Promise<void> => queue(async () => {
     const withProjects = channel.negotiated(roomWakeProjectCapabilityV1);
-    const payload = { schema: "RoomWakeAgentsReportV1", installationIdentity: options.installationIdentity, agents: agents.slice(0, roomWakeLimitsV1.agents).map((agent) => ({ agentKey: agent.agentKey, displayName: agent.displayName.slice(0, roomWakeLimitsV1.displayName), version: agent.version.slice(0, roomWakeLimitsV1.version), canWake: enabled(agent.agentKey), ...(withProjects ? { allowProposals: state.allow[agent.agentKey] === true } : {}) })), ...(withProjects ? { projectIds: Object.keys(state.links).slice(0, 200) } : {}) };
+    const withDevice = channel.negotiated(roomWakeDeviceCapabilityV1) && device !== undefined;
+    const payload = { schema: "RoomWakeAgentsReportV1", installationIdentity: options.installationIdentity, agents: agents.slice(0, roomWakeLimitsV1.agents).map((agent) => ({ agentKey: agent.agentKey, displayName: agent.displayName.slice(0, roomWakeLimitsV1.displayName), version: agent.version.slice(0, roomWakeLimitsV1.version), canWake: enabled(agent.agentKey), ...(withProjects ? { allowProposals: state.allow[agent.agentKey] === true } : {}) })), ...(withProjects ? { projectIds: Object.keys(state.links).slice(0, 200) } : {}), ...(withDevice ? { deviceName: device } : {}) };
     const key = JSON.stringify(payload);
     if (!force && key === reported) return;
     const result = await channel.request("agents.report", payload);
     const code = refusal(result);
     if (code !== undefined) { console.error(JSON.stringify({ event: "room_wake_report_refused", code })); return; }
-    reported = key; reportedKeys = new Set(payload.agents.filter((agent) => agent.canWake).map((agent) => agent.agentKey));
+    reported = key; reportedDevice = withDevice ? device : undefined; reportedKeys = new Set(payload.agents.filter((agent) => agent.canWake).map((agent) => agent.agentKey));
   });
   const listProjects = async (): Promise<void> => {
     if (!channel.negotiated(roomWakeProjectCapabilityV1)) return;
@@ -179,12 +182,12 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   const tick = async (): Promise<void> => {
     if (closed) return;
     agents = await options.agents();
-    if (!options.accountReady() || agents.length === 0) { lease?.(); lease = undefined; reported = undefined; reportedKeys = new Set(); return; }
+    if (!options.accountReady() || agents.length === 0) { lease?.(); lease = undefined; reported = undefined; reportedDevice = undefined; reportedKeys = new Set(); return; }
     if (lease === undefined || channel.snapshot().state === "idle") { const previous = lease; lease = channel.acquireLease(); previous?.(); return; }
     if (channel.snapshot().state === "ready" && channel.negotiated(roomWakeCapabilityV1)) await report();
   };
   channel.onRoomWake({
-    ready: () => { reported = undefined; void listProjects().catch(() => undefined).then(() => report(true)).then(settleOrphans).catch(() => undefined); },
+    ready: () => { reported = undefined; void options.deviceName().catch(() => undefined).then((name) => { device = name; }).then(listProjects).catch(() => undefined).then(() => report(true)).then(settleOrphans).catch(() => undefined); },
     offer: (payload) => {
       if (closed || !object(payload) || payload.schema !== "RoomWakeOfferV1" || typeof payload.wakeId !== "string" || typeof payload.agentKey !== "string") return;
       if (recordFor(payload.wakeId) !== undefined) return;
@@ -203,7 +206,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   return {
     snapshot: () => {
       const live = options.accountReady() && channel.negotiated(roomWakeCapabilityV1);
-      return { links: Object.keys(state.links).flatMap((id) => linkOf(id) ?? []), projects, proposals: state.proposals, agents: agents.map((agent) => {
+      return { ...(live && reportedDevice !== undefined ? { deviceName: reportedDevice } : {}), links: Object.keys(state.links).flatMap((id) => linkOf(id) ?? []), projects, proposals: state.proposals, agents: agents.map((agent) => {
         const last = [...state.wakes].reverse().find((wake) => wake.agentKey === agent.agentKey && wake.status !== "skipped");
         return { agentKey: agent.agentKey, displayName: agent.displayName, enabled: enabled(agent.agentKey), online: live && reportedKeys.has(agent.agentKey), running: running.has(agent.agentKey), folder: join(root, agent.agentKey), allowProposals: state.allow[agent.agentKey] === true, ...(last === undefined ? {} : { lastWake: { requestedBy: last.requestedBy ?? "", status: last.status as EnclavisRoomWakeV1["status"], startedAt: last.startedAt, ...(last.endedAt === undefined ? {} : { endedAt: last.endedAt }), ...(last.message === undefined ? {} : { message: last.message }) } }) };
       }) };

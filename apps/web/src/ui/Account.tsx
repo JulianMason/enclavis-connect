@@ -198,6 +198,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
             <h4 className="a-head">Your agents in Enclavis rooms</h4>
             {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach this Mac right now. Your agents answer again once Connect reconnects.</span></p> : null}
             {noteAt("agents")}
+            {roomWake?.deviceName ? <p className="acct-say">Teammates see this Mac as {roomWake.deviceName}.</p> : null}
             {roomWake === undefined ? (
               <p className="acct-say" role="status">{live ? "Loading your agents." : "Your agents appear here once Connect is running."}</p>
             ) : roomWake.agents.length === 0 ? (

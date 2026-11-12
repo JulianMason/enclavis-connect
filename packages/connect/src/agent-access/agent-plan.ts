@@ -87,9 +87,11 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     const selectedToolkitId = (command.kind === "attach" || command.kind === "repair")
       ? command.toolkitId ?? live?.toolkitId ?? defaultToolkitId
       : live?.toolkitId ?? defaultToolkitId;
+    let toolkitLabel: string | undefined;
     if (command.kind !== "detach") {
       const selected = await toolkits.snapshot({ toolkitId: selectedToolkitId });
       if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== selectedToolkitId || selected.toolkits[0].lifecycleState !== "active") return { reason: "conflict" };
+      toolkitLabel = selected.toolkits[0].label;
     }
 
     const source = await adapter.readSource(installation);
@@ -199,7 +201,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface, live.generation);
       if (fragment === undefined) return { reason: "unsupported_in_c0" };
     }
-    const completedPlan = { ...shared, bytes: fragment.bytes, changes: [`Uses Toolkit ${selectedToolkitId}.`, ...fragment.redactedChanges], surface: plannedSurface };
+    const completedPlan = { ...shared, bytes: fragment.bytes, changes: [...(toolkitLabel === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
   return planned;

@@ -29,7 +29,7 @@ const supportId = (runtime: ProductProjectionRuntime): string => runtime.support
 
 const daemonDiagnostics = (runtime: ProductProjectionRuntime, connections: ProductProjectionV1["connections"], hosted: ProductProjectionV1["enclavisConnections"], agents: ProductProjectionV1["agentAccess"]): ProductDaemonDiagnosticsV1 => {
   const models = connections.models.length + hosted.models.length;
-  const connectionRows = [...connections.models, ...connections.toolSources, ...hosted.models, ...hosted.toolSources];
+  const connectionRows = [...connections.toolSources, ...hosted.toolSources];
   const healthyConnections = connectionRows.filter((row) => row.enabled && row.detail?.health !== "verification_required" && row.detail?.health !== "disconnected").length;
   return {
     startedAt: runtime.startedAt,
