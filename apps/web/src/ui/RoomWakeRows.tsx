@@ -1,6 +1,8 @@
+import type { ReactNode } from "react";
 import type { EnclavisRoomWakeAgentV1, EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { factsFor } from "../data/agents";
 import { Face } from "./Cluster";
+import { ICONS } from "./icons";
 
 export type RoomWakeLink = EnclavisRoomWakeSnapshotV1["links"][number];
 export type RoomWakeProposal = EnclavisRoomWakeSnapshotV1["proposals"][number];
@@ -33,37 +35,39 @@ const agentState = (agent: EnclavisRoomWakeAgentV1): { word: string; tone: strin
 const lastAsked = (agent: EnclavisRoomWakeAgentV1): string => agent.lastWake === undefined
   ? "Not asked from a room yet"
   : `Asked by ${agent.lastWake.requestedBy || "a teammate"}, ${ago(agent.lastWake.startedAt)}, ${OUTCOME[agent.lastWake.status]}`;
+// Below full access the agent skips its own settings, so a sign in kept only there is not seen.
+const signedOut = (agent: EnclavisRoomWakeAgentV1): string | undefined => agent.lastWake?.status !== "failed" || agent.lastWake.signedOut !== true ? undefined
+  : `Could not sign in at this level. ${agent.agentKey === "codex" ? "Sign in to Codex itself" : "Set its key in the environment Enclavis Connect starts with"}, or give it full access.`;
 
-/** Each agent this Mac can offer to rooms, with its two switches. */
-export function AgentRows({ agents, busy, onToggle }: {
+/** Each agent this Mac can offer to rooms, with its switch and what it may do. */
+export function AgentRows({ agents, busy, onToggle, levels }: {
   agents: readonly EnclavisRoomWakeAgentV1[];
   busy: string | null;
-  onToggle?: (agent: EnclavisRoomWakeAgentV1, field: "enabled" | "allowProposals") => void;
+  onToggle?: (agent: EnclavisRoomWakeAgentV1) => void;
+  levels: (agent: EnclavisRoomWakeAgentV1) => ReactNode;
 }) {
   return (
     <ul className="rows acct-agents">
       {agents.map((agent) => {
         const state = agentState(agent);
+        const signIn = signedOut(agent);
         return (
           <li key={agent.agentKey}>
             <div className="acct-agent-top">
               <span className="row-face">
                 <AgentFace name={agent.displayName} />
-                <span className="row-say"><h4>{agent.displayName}</h4><p>{lastAsked(agent)}</p></span>
+                <span className="row-say">
+                  <h4>{agent.displayName}</h4><p>{lastAsked(agent)}</p>
+                  {signIn ? <p className="acct-fell"><span className="acct-fell-mark" aria-hidden>{ICONS.warn}</span><span>{signIn}</span></p> : null}
+                </span>
               </span>
               <span className={`state${state.tone}`}>{state.word}</span>
             </div>
             <div className="acct-switch">
               <span className="acct-switch-say"><span>Answer when mentioned in rooms</span></span>
-              <button className="sw" aria-pressed={agent.enabled} aria-label={`${agent.displayName}: answer when mentioned in rooms`} disabled={!onToggle || busy === `${agent.agentKey}:enabled`} onClick={() => onToggle?.(agent, "enabled")} />
+              <button className="sw" aria-pressed={agent.enabled} aria-label={`${agent.displayName}: answer when mentioned in rooms`} disabled={!onToggle || busy === `${agent.agentKey}:enabled`} onClick={() => onToggle?.(agent)} />
             </div>
-            <div className="acct-switch">
-              <span className="acct-switch-say">
-                <span>Let teammates propose changes</span>
-                <small>{agent.allowProposals ? "What a teammate asks for waits here until you accept or discard it." : "Teammates get an answer. Nothing they ask for is kept."}</small>
-              </span>
-              <button className="sw" aria-pressed={agent.allowProposals} aria-label={`${agent.displayName}: let teammates propose changes`} disabled={!onToggle || busy === `${agent.agentKey}:allowProposals`} onClick={() => onToggle?.(agent, "allowProposals")} />
-            </div>
+            {levels(agent)}
           </li>
         );
       })}

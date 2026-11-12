@@ -1,0 +1,76 @@
+import type { RoomWakeModeV1 } from "@enclavis/connect-sdk/contracts";
+import type { EnclavisRoomWakeFinishV1, EnclavisRoomWakeLevelsV1, EnclavisRoomWakeRuleV1, EnclavisRoomWakeWorkV1 } from "../../../contracts/types.js";
+
+// The owner's levels per agent: one pair for teammates, one for their own requests and one per named
+// teammate. Only these stored settings and the Account id the room sent with the claim pick a level.
+// The room's mode can only lower it, and nothing in the request text or payload can raise it.
+
+type Work = EnclavisRoomWakeWorkV1;
+type Finish = EnclavisRoomWakeFinishV1;
+type Levels = EnclavisRoomWakeLevelsV1;
+export interface RoomWakeAgentLevelsV1 { readonly teammates: Levels; readonly own: Levels; readonly rules: Readonly<Record<string, EnclavisRoomWakeRuleV1>> }
+export const roomWakeStateVersion = 2;
+export const workOrder: readonly Work[] = ["read", "edit", "run", "full"];
+const finishes: readonly Finish[] = ["ask", "branch", "merge"];
+export const isWork = (value: unknown): value is Work => workOrder.includes(value as Work);
+export const isFinish = (value: unknown): value is Finish => finishes.includes(value as Finish);
+export const accountIdPattern = /^[A-Za-z0-9._:@-]{1,128}$/;
+
+/** What each agent did before levels existed: Claude Code edited files, Codex edited and ran inside its sandbox. */
+const usual = (agentKey: string): Work => agentKey === "codex" ? "run" : "edit";
+/** With proposals off, teammates only get answers. Own requests keep a branch, as they always did. */
+export const defaultLevels = (agentKey: string, proposals = false): RoomWakeAgentLevelsV1 => ({ teammates: { work: proposals ? usual(agentKey) : "read", finish: "ask" }, own: { work: usual(agentKey), finish: "branch" }, rules: {} });
+
+const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const levelsOf = (value: unknown, fallback: Levels): Levels => record(value) && isWork(value.work) && isFinish(value.finish) ? { work: value.work, finish: value.finish } : fallback;
+
+/** Reads the stored levels. A file from before levels keeps its proposals switch as the teammates level. */
+export const readLevels = (stored: Record<string, unknown>): Record<string, RoomWakeAgentLevelsV1> => {
+  if (stored.version !== roomWakeStateVersion || !record(stored.levels)) {
+    const allow = record(stored.allow) ? stored.allow : {};
+    return Object.fromEntries(Object.keys(allow).map((agentKey) => [agentKey, defaultLevels(agentKey, allow[agentKey] === true)]));
+  }
+  return Object.fromEntries(Object.entries(stored.levels).map(([agentKey, value]) => {
+    const base = defaultLevels(agentKey);
+    if (!record(value)) return [agentKey, base];
+    const rules = record(value.rules) ? Object.fromEntries(Object.entries(value.rules).flatMap(([accountId, rule]) => record(rule) && accountIdPattern.test(accountId) && typeof rule.name === "string" && isWork(rule.work) && isFinish(rule.finish) ? [[accountId, { accountId, name: rule.name, work: rule.work, finish: rule.finish }]] : [])) : {};
+    // A stored teammates default never reaches full access; only a named teammate can.
+    const teammates = levelsOf(value.teammates, base.teammates);
+    return [agentKey, { teammates: teammates.work === "full" ? { ...teammates, work: "run" } : teammates, own: levelsOf(value.own, base.own), rules }];
+  }));
+};
+
+/** The highest level the agent can express at or below the one asked for. */
+const fit = (work: Work, works: readonly Work[]): Work => [...workOrder].slice(0, workOrder.indexOf(work) + 1).reverse().find((level) => works.includes(level)) ?? "read";
+
+/** The level for one claimed wake, from the stored settings, the room's mode, the requester's Account id and whether that is the owner. */
+export const resolveLevels = (levels: RoomWakeAgentLevelsV1, works: readonly Work[], mode: RoomWakeModeV1 | undefined, accountId: string | undefined, own: boolean): { readonly own: boolean; readonly rule?: EnclavisRoomWakeRuleV1; readonly work: Work; readonly finish: Finish } => {
+  const rule = own || accountId === undefined ? undefined : levels.rules[accountId];
+  const picked = own ? levels.own : rule ?? levels.teammates;
+  // No Project, or a room that says ask, means nothing may change.
+  const work = mode === "act" || mode === "propose" ? picked.work : "read";
+  return { own, ...(rule === undefined ? {} : { rule }), work: fit(!own && rule === undefined && work === "full" ? "run" : work, works), finish: picked.finish };
+};
+
+/** Teammates may propose changes when any teammate level lets the agent change files. */
+export const allowsProposals = (levels: RoomWakeAgentLevelsV1): boolean => [levels.teammates, ...Object.values(levels.rules)].some((item) => item.work !== "read");
+
+/** The owner's change to one audience, or the plain reason it is refused. Full access and merging need a confirmation. */
+export const changeLevels = (current: RoomWakeAgentLevelsV1, works: readonly Work[], agentName: string, audience: string, next: Levels | null, confirmed: boolean, teammateName: (accountId: string) => string | undefined): RoomWakeAgentLevelsV1 | string => {
+  const accountId = audience.startsWith("account:") ? audience.slice("account:".length) : undefined;
+  if (accountId === undefined && audience !== "teammates" && audience !== "own") return "That is not a group Connect knows.";
+  if (next === null) {
+    if (accountId === undefined || current.rules[accountId] === undefined) return "There is no rule for that teammate.";
+    const { [accountId]: _removed, ...rules } = current.rules;
+    return { ...current, rules };
+  }
+  if (!works.includes(next.work)) return `${agentName} cannot work at that level on this Mac.`;
+  if (audience === "teammates" && next.work === "full") return "Full access is only for a teammate you name. Add a rule for that teammate instead.";
+  const name = accountId === undefined ? undefined : current.rules[accountId]?.name ?? teammateName(accountId);
+  if (accountId !== undefined && name === undefined) return "Connect only knows teammates who have asked your agents in a room.";
+  const before = accountId !== undefined ? current.rules[accountId] : audience === "own" ? current.own : current.teammates;
+  const risky = (next.work === "full" && before?.work !== "full") || (next.finish === "merge" && before?.finish !== "merge");
+  if (risky && !confirmed) return "Confirm this level first. In the command line add --yes.";
+  if (accountId !== undefined) return { ...current, rules: { ...current.rules, [accountId]: { accountId, name: name!, ...next } } };
+  return audience === "own" ? { ...current, own: next } : { ...current, teammates: next };
+};

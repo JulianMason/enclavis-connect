@@ -57,7 +57,7 @@ export interface RoomWakeProjectsV1 { readonly schema: "RoomWakeProjectsV1"; rea
 export interface RoomWakeOfferV1 { readonly schema: "RoomWakeOfferV1"; readonly wakeId: string; readonly agentKey: string }
 export interface RoomWakeCancelV1 { readonly schema: "RoomWakeCancelV1"; readonly wakeId: string }
 export interface RoomWakeClaimV1 { readonly schema: "RoomWakeClaimV1"; readonly wakeId: string }
-export interface RoomWakeJobV1 { readonly schema: "RoomWakeJobV1"; readonly wakeId: string; readonly agentKey: string; readonly prompt: string; readonly conversationId: string; readonly runId: string; readonly requestedBy: { readonly displayName: string }; readonly leaseSeconds: number; readonly project?: RoomWakeJobProjectV1 }
+export interface RoomWakeJobV1 { readonly schema: "RoomWakeJobV1"; readonly wakeId: string; readonly agentKey: string; readonly prompt: string; readonly conversationId: string; readonly runId: string; readonly requestedBy: { readonly displayName: string; readonly accountId?: string }; readonly leaseSeconds: number; readonly project?: RoomWakeJobProjectV1 }
 export interface RoomWakeOutputV1 { readonly schema: "RoomWakeOutputV1"; readonly wakeId: string; readonly seq: number; readonly text: string }
 export interface RoomWakeOutcomeV1 { readonly schema: "RoomWakeOutcomeV1"; readonly wakeId: string; readonly decision: "accepted" | "discarded"; readonly filesChanged?: number }
 export interface RoomWakeOutcomeResultV1 { readonly schema: "RoomWakeOutcomeResultV1"; readonly wakeId: string; readonly decision: "accepted" | "discarded" }

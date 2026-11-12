@@ -2,7 +2,8 @@ import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { RoomWakeModeV1, RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
-import type { EnclavisRoomWakeSnapshotV1 } from "../../../contracts/types.js";
+import type { EnclavisRoomWakeFinishV1, EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeWorkV1 } from "../../../contracts/types.js";
+import { accountIdPattern, isFinish, isWork } from "./room-wake-levels.js";
 
 // The agent never runs in the owner's folder: act gets a worktree of the linked repo, propose and
 // ask get one of a Connect owned bare clone, so ignored and uncommitted files never reach it. A
@@ -10,7 +11,8 @@ import type { EnclavisRoomWakeSnapshotV1 } from "../../../contracts/types.js";
 
 export type RoomWakeLinkV1 = EnclavisRoomWakeSnapshotV1["links"][number];
 export type RoomWakeProposalV1 = EnclavisRoomWakeSnapshotV1["proposals"][number];
-export type RoomWakeChangeV1 = { readonly agentKey: string; readonly enabled: boolean } | { readonly agentKey: string; readonly allowProposals: boolean } | { readonly projectId: string; readonly folder: string | null } | { readonly proposalId: string; readonly decision: "accept" | "discard" } | { readonly projects: "refresh" };
+export type RoomWakeChangeV1 = { readonly agentKey: string; readonly enabled: boolean } | { readonly agentKey: string; readonly allowProposals: boolean } | { readonly projectId: string; readonly folder: string | null } | { readonly proposalId: string; readonly decision: "accept" | "discard" } | { readonly projects: "refresh" }
+  | { readonly agentKey: string; readonly audience: string; readonly work: EnclavisRoomWakeWorkV1; readonly finish: EnclavisRoomWakeFinishV1; readonly confirmed?: boolean } | { readonly agentKey: string; readonly audience: string; readonly remove: true } | { readonly landingId: string; readonly undo: true } | { readonly landingId: string; readonly seen: true };
 export interface RoomWakeCheckoutV1 { readonly mode: RoomWakeModeV1; readonly repo: string; readonly worktree: string; readonly branch: string; readonly startCommit: string; readonly dirty: boolean }
 
 const diffLimit = 200_000;
@@ -27,6 +29,12 @@ export const parseRoomWakeChange = (value: unknown): RoomWakeChangeV1 | undefine
   if (keys === "folder,projectId" && roomWakeProjectId(item.projectId) && (item.folder === null || (typeof item.folder === "string" && item.folder.length > 0 && item.folder.length <= 4096))) return { projectId: item.projectId, folder: item.folder };
   if (keys === "decision,proposalId" && typeof item.proposalId === "string" && /^[a-f0-9-]{36}$/.test(item.proposalId) && (item.decision === "accept" || item.decision === "discard")) return { proposalId: item.proposalId, decision: item.decision };
   if (keys === "projects" && item.projects === "refresh") return { projects: "refresh" };
+  const audience = typeof item.audience === "string" && (item.audience === "teammates" || item.audience === "own" || (item.audience.startsWith("account:") && accountIdPattern.test(item.audience.slice(8)))) ? item.audience : undefined;
+  if ((keys === "agentKey,audience,finish,work" || (keys === "agentKey,audience,confirmed,finish,work" && typeof item.confirmed === "boolean")) && agentKey !== undefined && audience !== undefined && isWork(item.work) && isFinish(item.finish)) return { agentKey, audience, work: item.work, finish: item.finish, ...(item.confirmed === true ? { confirmed: true } : {}) };
+  if (keys === "agentKey,audience,remove" && agentKey !== undefined && audience?.startsWith("account:") && item.remove === true) return { agentKey, audience, remove: true };
+  const landingId = typeof item.landingId === "string" && /^[a-f0-9-]{36}$/.test(item.landingId) ? item.landingId : undefined;
+  if (keys === "landingId,undo" && landingId !== undefined && item.undo === true) return { landingId, undo: true };
+  if (keys === "landingId,seen" && landingId !== undefined && item.seen === true) return { landingId, seen: true };
   return undefined;
 };
 
@@ -132,6 +140,71 @@ export const decideProposal = (root: string, proposal: RoomWakeProposalV1, link:
   await quiet(git(repo, ["branch", "-D", proposal.branch]));
   await dropUnreachable(repo);
   return undefined;
+});
+
+const lastPart = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || path;
+const onBranch = async (folder: string): Promise<string> => (await git(folder, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim();
+/** Why the owner's folder cannot take a merge now, or nothing when it is clean, on a branch and not inside another git step. */
+const unready = async (folder: string): Promise<string | undefined> => {
+  if (await onBranch(folder) === "") return "the folder is not on a branch";
+  if ((await git(folder, ["status", "--porcelain", "--untracked-files=normal"])).trim().length > 0) return "the folder has changes that are not committed";
+  for (const step of ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply"]) {
+    const path = (await git(folder, ["rev-parse", "--git-path", step])).trim();
+    if (existsSync(isAbsolute(path) ? path : join(folder, path))) return "the folder is in the middle of another git step";
+  }
+  return undefined;
+};
+
+/** Lands a finished change without a click: its branch goes into the owner's folder, and with merge it is merged into the
+ * checked out branch only when the folder is clean and the merge has no conflict. Anything else keeps the branch and says why.
+ * Never pushes, never forces and never touches uncommitted work. */
+export const landChange = (root: string, link: RoomWakeLinkV1, input: { readonly branch: string; readonly fromClone: boolean; readonly merge: boolean; readonly message: string }): Promise<{ readonly into?: string; readonly mergeCommit?: string; readonly fellBack?: string } | { readonly failed: string }> => locked(async () => {
+  const { branch } = input;
+  if (input.fromClone) {
+    const repo = checkoutPath(root, link.projectId);
+    try { await git(link.folder, ["fetch", "--quiet", "--no-tags", repo, `refs/heads/${branch}:refs/heads/${branch}`]); }
+    catch (error) { return { failed: error instanceof Error ? error.message : "git failed" }; }
+    await quiet(git(repo, ["branch", "-D", branch]));
+    await dropUnreachable(repo);
+  }
+  if (!input.merge) return {};
+  const into = await onBranch(link.folder);
+  const why = await unready(link.folder);
+  if (why !== undefined) return { fellBack: why };
+  if (!await git(link.folder, ["merge-tree", "--write-tree", "--no-messages", "HEAD", branch]).then(() => true, () => false)) return { fellBack: `it does not merge cleanly into ${into}` };
+  // A merge silently replaces an ignored file at a path the change adds, so such a file stops it.
+  const base = (await git(link.folder, ["merge-base", "HEAD", branch])).trim();
+  const added = (await git(link.folder, ["diff", "--name-only", "-z", "--diff-filter=A", base, branch])).split("\0").filter(Boolean);
+  if (added.some((file) => existsSync(join(link.folder, file)))) return { fellBack: "a file it adds already exists in the folder" };
+  try { await git(link.folder, [...await identity(link), "merge", "--quiet", "--no-ff", "--no-edit", "--no-gpg-sign", "-m", input.message, branch]); }
+  catch {
+    // ponytail: the owner can edit between the checks and the merge; abort puts back the clean tree the checks saw.
+    await quiet(git(link.folder, ["merge", "--abort"]));
+    return { fellBack: `git could not merge it into ${into}` };
+  }
+  return { into, mergeCommit: (await git(link.folder, ["rev-parse", "HEAD"])).trim() };
+});
+
+/** Undoes a landing where that is honest: a branch nobody moved is deleted, and a merge is reverted only when the revert is clean. */
+export const undoLanding = (link: RoomWakeLinkV1, landing: EnclavisRoomWakeLandingV1): Promise<{ readonly undone: "deleted" | "reverted" } | { readonly refused: string }> => locked(async () => {
+  const folder = link.folder;
+  if (landing.result === "branch") {
+    const head = (await git(folder, ["rev-parse", "--verify", "--quiet", `refs/heads/${landing.branch}`]).catch(() => "")).trim();
+    if (head === "") return { undone: "deleted" };
+    if (head !== landing.resultCommit) return { refused: `Branch ${landing.branch} has new commits, so Connect left it. Delete it yourself when you are sure.` };
+    try { await git(folder, ["branch", "-D", landing.branch]); } catch (error) { return { refused: `Connect could not delete branch ${landing.branch}: ${error instanceof Error ? error.message : "git failed"}` }; }
+    return { undone: "deleted" };
+  }
+  const merge = landing.mergeCommit ?? "";
+  const how = `To undo it yourself, run git revert -m 1 ${merge.slice(0, 12)} on ${landing.into} in ${lastPart(folder)} once your work is saved.`;
+  if (await onBranch(folder) !== landing.into) return { refused: `Your folder is not on ${landing.into} now. ${how}` };
+  const why = await unready(folder);
+  if (why !== undefined) return { refused: `Connect did not undo it because ${why}. ${how}` };
+  if (!await git(folder, ["merge-base", "--is-ancestor", merge, "HEAD"]).then(() => true, () => false)) return { refused: `That merge is no longer on ${landing.into}, so there is nothing to undo.` };
+  if (!await git(folder, ["merge-tree", "--write-tree", "--no-messages", `--merge-base=${merge}`, "HEAD", `${merge}^1`]).then(() => true, () => false)) return { refused: `Undoing it now would conflict with later work on ${landing.into}. ${how}` };
+  try { await git(folder, [...await identity(link), "revert", "--no-edit", "--no-gpg-sign", "-m", "1", merge]); }
+  catch { await quiet(git(folder, ["revert", "--abort"])); return { refused: `git could not undo it. ${how}` }; }
+  return { undone: "reverted" };
 });
 
 /** After a restart nothing runs: every worktree goes, and an unfinished wake's branch goes unless it is an act branch holding a commit. */

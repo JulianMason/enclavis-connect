@@ -10,6 +10,7 @@
     "typecheck": "tsc -b --noEmit"
   },
   "dependencies": {
+    "@radix-ui/react-select": "2.4.1",
     "liquid-gooey": "0.1.0",
     "react": "19.2.8",
     "react-dom": "19.2.8"

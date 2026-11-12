@@ -45,7 +45,7 @@ export interface EnclavisAuthorityAdapter {
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
-  startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady">): void;
+  startRoomWake(options: Omit<Parameters<typeof createRoomWakeOwner>[0], "channel" | "accountReady" | "principal">): void;
   changeRoomWake(change: RoomWakeChangeV1): Promise<string | undefined>;
   close(): Promise<void>;
 }
@@ -152,7 +152,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
       await channel.stream("artifact.open", reference as unknown as JsonV1, (event) => { if (!object(event) || typeof event.contentBase64 !== "string") throw new Error("Enclavis artifact chunk is invalid"); const chunk = Buffer.from(event.contentBase64, "base64"); size += chunk.length; if (size > reference.size || size > 16 * 1024 * 1024) throw new Error("Enclavis artifact exceeded its declared bound"); chunks.push(chunk); });
       const bytes = Buffer.concat(chunks); if (bytes.length !== reference.size || createHash("sha256").update(bytes).digest("hex") !== reference.sha256) throw new Error("Enclavis artifact digest did not match its reference"); return bytes;
     },
-    startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
+    startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready", principal: () => account.snapshot().principal }); },
     changeRoomWake: async (change) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change),
     close: async () => { roomWake?.close(); await channel.close(); await account.close(); },
   };

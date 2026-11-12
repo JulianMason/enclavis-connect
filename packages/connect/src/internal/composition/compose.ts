@@ -61,7 +61,7 @@ import { createLocalAuthorityAdapter } from "../adapters/local-authority-adapter
 import { startEnclavisAccountSession } from "../adapters/enclavis/account-session.js";
 import { DEFAULT_ENCLAVIS_DEPLOYMENT, enclavisSignInOrigin, normalizeEnclavisDeployment } from "../adapters/enclavis/deployment.js";
 import { createEnclavisAuthorityAdapter, type EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
-import { roomWakeCertified, roomWakeDeviceName, runRoomWake, stopRoomWakeOrphan } from "../../agent-access/channel-wake.js";
+import { roomWakeCertified, roomWakeDeviceName, roomWakeWorks, runRoomWake, stopRoomWakeOrphan } from "../../agent-access/channel-wake.js";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import { liveAttachments } from "../persistence/attachment-store.js";
@@ -303,7 +303,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const imports = createAgentImports({ adapters, connections, packages });
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange, imports, updater, toolCalls);
-    enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: runRoomWake, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
+    enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: runRoomWake, works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     browser = startedBrowser;
     const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
     control = startedControl;

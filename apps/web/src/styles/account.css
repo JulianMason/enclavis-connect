@@ -97,3 +97,26 @@
 .acct-line.is-hunk:first-child { padding-top: 0; }
 .acct-foot { margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line); }
 .acct-note .field-act { flex: none; margin-left: auto; align-self: center; padding-left: 12px; }
+
+/* What an agent may do, one row per audience. The two choices sit in fixed
+   columns so they line up down the block and across agents. A level that
+   reaches past the copy, full access or a merge, wears the warning ink. */
+.acct-levels {
+  display: grid; grid-template-columns: minmax(0, 1fr) 12rem 12rem 4.75rem;
+  column-gap: 10px; row-gap: 8px; align-items: center;
+  padding: 14px 0 0 38px; font-size: 12.5px; color: var(--ink2);
+}
+.acct-level { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
+.acct-level-head { font-size: 11.5px; color: var(--ink3); margin-bottom: -2px; }
+.acct-level-who { min-width: 0; overflow-wrap: anywhere; }
+.acct-level-end { display: flex; justify-content: flex-end; }
+.acct-levels .sel.risky { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 50%, var(--line)); }
+.acct-level-say { grid-column: 1 / -1; margin: 2px 0 0; font-size: 11.5px; color: var(--ink3); }
+.acct-note.acct-level-say { margin: 4px 0 0; }
+.acct-level-add { grid-column: 1 / -1; justify-self: start; margin-top: 2px; }
+
+/* Done automatically: a fallback says why in a quiet line under the row. */
+.acct-older { margin: 2px 0 6px; }
+.rows .row-say p.acct-fell { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); white-space: normal; }
+.rows .acct-fell-mark { display: flex; flex: none; }
+.rows .acct-fell .icon { flex: none; width: 12px; height: 12px; margin-top: 2px; }
