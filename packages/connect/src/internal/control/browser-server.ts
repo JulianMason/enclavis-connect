@@ -158,6 +158,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
     herdr,
     productState,
     presentation,
+    database: database.database,
     status,
     usage,
     toolCalls,

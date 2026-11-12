@@ -15,6 +15,8 @@ import type { HerdrHost } from "../host/herdr-host.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import { isWireText, parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
+import type { DatabaseSync } from "node:sqlite";
+import { switchModels, type ModelSwitchV1 } from "../persistence/model-switch-store.js";
 import type { ControlStatusV1, UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 import { dispatchProductControl } from "./product-control.js";
@@ -69,6 +71,8 @@ type DispatcherParts = {
   readonly registrationsChanged?: () => Promise<void>;
   readonly imports?: AgentImports;
   readonly updater?: AppUpdater;
+  /** The owner database, for the owner's switch on each model. */
+  readonly database?: DatabaseSync;
 };
 
 const unavailable = (error: string): CommandResponse => ({ status: 503, body: JSON.stringify({ error }) });
@@ -95,9 +99,9 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database }: DispatcherParts) => {
   const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/update/prepare", "/update/apply"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply"].includes(path)) return undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if (path === "/workbench/open" && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
     if (path === "/workbench/update/prepare") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdatePrepare(herdr);
@@ -149,6 +153,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       return { status: 200, body: JSON.stringify(await usage(query)) };
     }
     if (path === "/tool-calls/query") return toolCalls === undefined ? unavailable("usage_unavailable") : { status: 200, body: JSON.stringify(await toolCalls(JSON.parse(raw) as ToolCallLogQueryV1)) };
+    if (path === "/models/switch") return database === undefined ? unavailable("models_unavailable") : switchModels(database, JSON.parse(raw) as ModelSwitchV1, new Date().toISOString());
     if (path === "/network/query") return { status: 200, body: JSON.stringify(outboundProxyStatus()) };
     if (path === "/network/apply") { const setting = (JSON.parse(raw) as { setting: OutboundProxySettingV1 | null }).setting; return { status: 200, body: JSON.stringify(setOutboundProxySetting(setting ?? undefined)) }; }
     if (path === "/update/prepare") return updater === undefined ? unavailable("updater_unavailable") : { status: 200, body: JSON.stringify(await updater.prepare()) };

@@ -557,3 +557,11 @@ export const connectInstallationTable = `CREATE TABLE connect_installation (
   singleton INTEGER NOT NULL PRIMARY KEY CHECK (singleton = 1),
   installation_identity TEXT NOT NULL CHECK (length(installation_identity) = 43)
 ) STRICT`;
+
+/** A row means the owner switched that model off. No row means on, so a refreshed list starts on and a switch outlives every refresh. */
+export const modelsSwitchedOffTable = `CREATE TABLE models_switched_off (
+  connection_id TEXT NOT NULL REFERENCES model_connections (connection_id) ON DELETE CASCADE,
+  operation_key TEXT NOT NULL CHECK (length(operation_key) BETWEEN 1 AND 256),
+  switched_at   TEXT NOT NULL,
+  PRIMARY KEY (connection_id, operation_key)
+) STRICT`;
