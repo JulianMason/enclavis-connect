@@ -127,11 +127,11 @@ export const accessSteps = (world: World, name: (v: Values) => string, mood?: Ag
       needs: "Pick at least one model, or this agent will have nothing to think with.",
       cta: "Next",
       /* Only asked when there is something to ask. One allowed model is the
-         starting model by definition, and offering a choice of one and then
+         model it uses by definition, and offering a choice of one and then
          saving "It chooses" was the flow disagreeing with its own answer. */
       then: (picked) => (picked.length > 1 ? [{
         id: "first", kind: "pick",
-        title: "Which one should it open on?",
+        title: "Which one should it use?",
         options: [
           ...asOptions(models.filter((m) => picked.includes(m.name)), "Allowed"),
           { name: "Let it choose", icon: "models", note: "No default", none: true },
@@ -167,10 +167,10 @@ export const accessSteps = (world: World, name: (v: Values) => string, mood?: Ag
           done: "Ready.",
           list: [
             "Agent found",
-            "Managed configuration written",
+            "Settings written",
             "Model access checked",
             picked.length ? "Tool access checked" : "No connections to check",
-            "Skills discovered",
+            "Skills found",
             "Ready",
           ],
           snag: (v) => agentSnagFor(
@@ -301,7 +301,7 @@ export const settleAgent = (
   const conns = marksOf(w, "connections").filter((c) => !c.idle);
   const reach = modelSummary(v.models || [], models);
   const tools = pickSummary(v.tools || [], conns, "connection");
-  /* One allowed model is the starting model. Asking would be a choice of one,
+  /* One allowed model is the one it uses. Asking would be a choice of one,
      and not asking used to save "It chooses" over an agent with nothing else
      to choose. */
   const only = (v.models || []).length === 1 ? String(v.models[0]) : null;
@@ -335,7 +335,7 @@ export const settleAgent = (
           ["Installed by", owner],
           ["Found at", at],
           ["Model access", reach, "Change"],
-          ["Starting model", first, "Change"],
+          ["Model", first, "Change"],
           ["Tool access", tools, "Change"],
           ["Skills", skillLine(w)],
           ["Config", "Written and kept by Connect"],
@@ -362,7 +362,7 @@ export const settleAgent = (
   next = setFieldIn(next, "agents", name, "Model access", reach, "Change");
   /* A not installed agent never carried this line, because it had nothing to
      open on. It gets one here, under the access that decides it. */
-  next = putFieldIn(next, "agents", name, "Starting model", first, "Change", "Model access");
+  next = putFieldIn(next, "agents", name, "Model", first, "Change", "Model access");
   next = setFieldIn(next, "agents", name, "Tool access", tools, "Change");
   next = setFieldIn(next, "agents", name, "Skills", skillLine(next));
   next = setFieldIn(next, "agents", name, "Config", "Written and kept by Connect");
