@@ -11,6 +11,7 @@ const SAID: Record<string, string> = {
   unsupported_in_c0: "This version of Connect cannot do that yet. Check for a Connect update, then try again.",
   invalid_command: "Connect could not accept this, because part of it is missing, too long or in the wrong form. Check what you entered, then try again.",
   conflict: "Something else is changing this. Wait a moment, then try again.",
+  already_connected: "This plan already has a sign in on this Mac. To use another account, open the provider in Models and choose Sign in again.",
   not_authorized: "You are not signed in to Enclavis on this Mac, so Connect cannot change Enclavis. Sign in from Account, then try again.",
   source_changed: "It changed while you were looking. Start again.",
   model_selection_required: "Choose a starting model first. Open Models and pick Use for agents on one.",

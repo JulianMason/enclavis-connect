@@ -36,7 +36,7 @@ export function ModelsBody({ world, tab, setTab, deedsOnPlace, onOpen, onAdd, on
       .filter((p) => p.name !== CUSTOM.name)
       .map((p) => {
         const mine = got.get(p.name);
-        return mine ? { ...p, ...mine, aisle: p.aisle } : { ...p, said: p.found ? `${p.note} · ${p.found} models` : p.note };
+        return mine ? { ...p, ...mine, aisle: p.aisle } : { ...p, said: p.note };
       });
     const own = places.filter((p) => !PROVIDERS.some((s) => s.name === p.name));
     return [...own, ...shop] as unknown as Option[];

@@ -324,6 +324,17 @@ export const replaceCatalogueModels = (db: DatabaseSync, connectionId: string, m
   for (const model of models) insert.run(model.connectionId, model.connectionGeneration, model.operationKey, model.label, model.description, at);
 };
 
+/** Replaces one connected upstream's list and its revision atomically, never as a prefix. */
+export const publishRefreshedModelCatalogue = (db: DatabaseSync, row: Pick<ModelConnectionRow, "connectionId" | "generation" | "revision">, models: readonly CatalogueModelRow[], revision: number, at: string): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    replaceCatalogueModels(db, row.connectionId, models, at);
+    const changed = db.prepare("UPDATE model_connections SET revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state = 'connected' AND enabled = 1").run(revision, at, row.connectionId, row.generation, row.revision).changes;
+    if (changed !== 1) throw new Error("connectd model connection changed during maintenance");
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+};
+
 /** Everything every settled upstream serves, in one list, for the catalogue projection. */
 export const listCatalogueModels = (db: DatabaseSync): readonly CatalogueModelRow[] =>
   (db.prepare(
