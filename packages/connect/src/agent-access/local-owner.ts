@@ -151,7 +151,7 @@ export const createLocalAgentAccess = ({
    * what a change left behind.
    */
   const recoverWhenIdle = async (): Promise<void> => { if (changing === 0) await serialize(recoverStaged); };
-  const { restore, recoverStaged, reconcileDetached } = createAttachmentRecovery({ database, adapters, grants, now, modelOrigin, acquisition, byId, installationFor });
+  const { restore, recoverStaged, reconcileDetached } = createAttachmentRecovery({ database, adapters, grants, now, modelOrigin, acquisition, byId, installationFor, credentials });
 
   const packageProjectionOwner = createPackageProjectionOwner({ database, byId, initialDiscovery, newId });
   const { packageProjectionTargets, preparePackageProjection, applyPackageProjection } = packageProjectionOwner;
@@ -223,6 +223,9 @@ export const createLocalAgentAccess = ({
     // since been detached or repaired. It was never rolled back, so the plan
     // that made it is answered for what it is now: a generation that is gone.
     if ((row.modelCanary === "pass" || row.modelCanary === "skipped") && (row.toolCanary === "pass" || row.toolCanary === "skipped")) return rejectedResult(planId, "generation_conflict");
+    // An external client is never test called and has no file to put back. Its
+    // released failure is a pass that could not be stored, not a rollback.
+    if (isExternalMcpAttachment(row)) return rejectedResult(planId, "apply_failed");
     return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: row.planDigest, reason: rollbackReason(row.modelCanary, row.toolCanary), restoredStateDigest: row.restoreDigest };
   };
 
