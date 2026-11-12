@@ -13,8 +13,11 @@ export type ServiceCause =
 
 export interface ServiceDiagnosisV1 { readonly schema: "ConnectServiceDiagnosisV1"; readonly cause: ServiceCause }
 
-/** `printService` gives the launchd record of the service, or nothing when it is not loaded. */
-interface DiagnoseInput { readonly data: string; readonly socket: string; readonly printService: () => Promise<string>; readonly version: string }
+/**
+ * `printService` gives the launchd record of the service, or nothing when it is not loaded.
+ * `installedIsPackaged` says whether the installed service is this app's own build.
+ */
+interface DiagnoseInput { readonly data: string; readonly socket: string; readonly printService: () => Promise<string>; readonly version: string; readonly installedIsPackaged: () => boolean }
 
 /** A process this young that does not answer yet is still starting. */
 const startingForMs = 60_000;
@@ -63,7 +66,7 @@ const startFailure = (errorLog: string): ServiceCause => {
   return "start_failed";
 };
 
-const decide = async ({ data, socket, printService, version }: DiagnoseInput): Promise<{ readonly cause: ServiceCause; readonly detail: string }> => {
+const decide = async ({ data, socket, printService, version, installedIsPackaged }: DiagnoseInput): Promise<{ readonly cause: ServiceCause; readonly detail: string }> => {
   if (existsSync(data)) {
     try { accessSync(data, fsConstants.R_OK | fsConstants.W_OK | fsConstants.X_OK); }
     catch (error) { return { cause: "data_unreadable", detail: `data folder ${(error as NodeJS.ErrnoException).code ?? "unreadable"}` }; }
@@ -79,6 +82,8 @@ const decide = async ({ data, socket, printService, version }: DiagnoseInput): P
     const detail = `pid ${pid}, age ${age === undefined ? "unknown" : `${Math.round(age / 1000)}s`}, socket ${answer.error}`;
     // Refused means this user may not use the socket. No listener on it is a service that does not answer.
     if (answer.error === "EACCES" || answer.error === "EPERM") return { cause: "socket_refused", detail };
+    // A service from another build answers, but not in this build's form.
+    if (answer.error === "invalid" && !installedIsPackaged()) return { cause: "version_mismatch", detail: `${detail}, service from another build` };
     return { cause: age !== undefined && age < startingForMs ? "starting" : "not_answering", detail };
   }
   if (state === "spawn scheduled" || signal !== undefined || exit !== undefined && exit !== "0" && exit !== "(never exited)") return { cause: "crashed", detail: `state ${state ?? "unknown"}, signal ${signal ?? "none"}, exit ${exit ?? "none"}` };

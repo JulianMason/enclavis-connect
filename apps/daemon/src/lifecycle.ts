@@ -172,6 +172,10 @@ export const launchAgentPlist = (): string => {
 };
 
 const fileSha = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
+/** Whether the installed service runs this app's own sidecar. A missing one is another build. */
+const installedIsPackaged = (): boolean => {
+  try { return fileSha(installedSidecarPath()) === fileSha(sidecarPath()); } catch { return false; }
+};
 const validateConductorSource = (): void => {
   const manifest = JSON.parse(readFileSync(conductorSourceManifestPath(), "utf8")) as Record<string, unknown>;
   if (manifest.schema !== "ConductorRuntimeManifestV1" || manifest.fileName !== "conductor-runtime.cjs" || typeof manifest.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(manifest.sha256)) throw new Error("Conductor runtime source manifest is invalid");
@@ -354,8 +358,10 @@ const start = async (): Promise<void> => {
   if (existsSync(socketPath())) {
     try { await requestStatus(socketPath()); }
     catch (error) {
-      if (ownerLockIsHeld(dataDirectory())) throw new Error(`connectd socket is unavailable while its owner lock is held: ${error instanceof Error ? error.message : String(error)}`);
-      unlinkSync(socketPath());
+      // A service from another build can hold the lock and answer in a form this build rejects.
+      // Install replaces that service; only this build's own silent service is an error here.
+      if (!ownerLockIsHeld(dataDirectory())) unlinkSync(socketPath());
+      else if (installedIsPackaged()) throw new Error(`connectd socket is unavailable while its owner lock is held: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   // A user LaunchAgent can be registered immediately after macOS login while
@@ -618,7 +624,7 @@ export const runLifecycleCommand = async (args: readonly string[]): Promise<bool
   else if (command === "open") { ensureOwnedDataDirectory(); await withLifecycleLock(openBrowser); }
   else if (command === "stop") await executeLifecycleAction("stop");
   else if (command === "version") process.stdout.write(`${runtimeVersion()}\n`);
-  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), printService: () => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true), version: runtimeVersion() }))}\n`);
+  else if (command === "diagnose") process.stdout.write(`${JSON.stringify(await diagnoseService({ data: dataDirectory(), socket: socketPath(), printService: () => launchctl(["print", `${launchDomain()}/${launchAgentLabel}`], true), version: runtimeVersion(), installedIsPackaged }))}\n`);
   else if (command === "uninstall") {
     const remove = args.includes("--remove");
     const preserve = args.includes("--preserve");
