@@ -10,6 +10,8 @@ import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
 import type { RoomWakeChangeV1 } from "./room-wake-project.js";
 
 const allowAttempts = 5;
+// After Allow, Connect asks again on its own: every 5 seconds for 10 minutes, then every minute for a day, until the agent is allowed.
+const allowFastMs = 5_000; const allowSlowMs = 60_000; const allowFastFor = 10 * 60_000; const allowWatchFor = 24 * 60 * 60_000;
 const object = (value: JsonV1): value is { readonly [key: string]: JsonV1 } => value !== null && !Array.isArray(value) && typeof value === "object";
 const failure = (message: string): InvocationOutcomeV1 => ({ schema: "InvocationResultV1", status: "failed", invocationId: createHash("sha256").update(message).digest("hex"), reason: "dispatch_failed", message });
 const inactiveConnections = (state: EnclavisAccountSnapshotV1["state"]): ConnectionSnapshotV1 => state === "signed_out" || state === "authorizing"
@@ -55,6 +57,14 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
   let roomWake: RoomWakeOwner | undefined;
   const unanswered = new Set<string>();
+  let allowWatch: NodeJS.Timeout | undefined; let shut = false;
+  const watchAllow = (since = Date.now()): void => {
+    if (allowWatch !== undefined) clearTimeout(allowWatch);
+    const elapsed = Date.now() - since;
+    if (shut || elapsed > allowWatchFor || channel.refusedRegistrations("hosted_grant_required").length === 0) { allowWatch = undefined; return; }
+    allowWatch = setTimeout(() => { void channel.retryRefused().catch(() => undefined).then(() => watchAllow(since)); }, elapsed < allowFastFor ? allowFastMs : allowSlowMs);
+    allowWatch.unref();
+  };
   const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
   // Signing in again declares this Mac's agents for the new account without a restart.
   account.onSignedIn(() => { unanswered.clear(); void synchronizeRegistrations().catch(() => undefined); });
@@ -133,6 +143,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
         if (typeof approvalId !== "string" || approvalId.length === 0 || approvalId.length > 255) throw new Error(`Enclavis did not take the request (${response.status}).`);
         page.searchParams.append("approval", approvalId);
       }
+      watchAllow();
       return page.toString();
     },
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
@@ -154,6 +165,6 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     },
     startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready", principal: () => account.snapshot().principal }); },
     changeRoomWake: async (change) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change),
-    close: async () => { roomWake?.close(); await channel.close(); await account.close(); },
+    close: async () => { shut = true; if (allowWatch !== undefined) clearTimeout(allowWatch); roomWake?.close(); await channel.close(); await account.close(); },
   };
 };

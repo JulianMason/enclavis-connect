@@ -114,6 +114,10 @@ export function FolderRows({ links, hidden, desktop, onReveal, onChange, onRemov
 export const proposalTitle = (proposal: RoomWakeProposal, agent: string, project: string): string =>
   `${proposal.requestedBy || "A teammate"} asked ${agent} to change ${project}`;
 
+// The title names the agent already, so the quote drops the mentions it opens with, as the room does.
+const askedText = (request: string, agent: string | undefined): string =>
+  (agent !== undefined && request.startsWith(`@${agent}`) ? request.slice(agent.length + 1) : request).replace(/^\s*(?:@\S+\s*)+/, "");
+
 /** Changes teammates asked for, each waiting for the owner. */
 export function ProposalCards({ proposals, agentName, hidden, busy, onReview, onAccept, onDiscard }: {
   proposals: readonly RoomWakeProposal[];
@@ -130,13 +134,14 @@ export function ProposalCards({ proposals, agentName, hidden, busy, onReview, on
         const agent = agentName(proposal.agentKey);
         const working = busy === proposal.proposalId;
         const shut = hidden(proposal);
+        const asked = askedText(proposal.request ?? "", agent);
         return (
           <li key={proposal.proposalId}>
             <span className="row-face">
               <AgentFace name={agent} />
               <span className="row-say">
                 <h4>{proposalTitle(proposal, agent ?? "your agent", shut ? "a Project you cannot open" : proposal.projectName)}</h4>
-                {!shut && proposal.request ? <p className="acct-asked" title={proposal.request}>“{proposal.request}”</p> : null}
+                {!shut && asked ? <p className="acct-asked" title={asked}>“{asked}”</p> : null}
                 <p>{plural(proposal.files.length, "file")} changed, {ago(proposal.createdAt)}</p>
               </span>
             </span>

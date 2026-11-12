@@ -13,6 +13,7 @@ import type { PackageCatalogueItem } from "./PackageList";
 import { LAYOUTS, SHADOW } from "./geometry";
 import { useInertGoo } from "./goo";
 import { Scenarios } from "./Scenarios";
+import { Unavailable, type ServiceFailure } from "./Unavailable";
 import { useResolvedTheme } from "./theme";
 
 const THEMES = ["auto", "light", "dark"] as const;
@@ -58,7 +59,7 @@ export function App() {
   const [key, setKey] = useState("");
   const [projection, setProjection] = useState<ProductControlProjection | null>(null);
   const [status, setStatus] = useState<ControlStatusV1 | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<ServiceFailure | null>(null);
   const [accountNote, setAccountNote] = useState<AccountNote | null>(null);
   const [productIntent, setProductIntent] = useState<ProductIntent | null>(null);
   const [seek, setSeek] = useState(0);
@@ -75,17 +76,17 @@ export function App() {
      owner once that has gone on too long to be true. */
   const staleSince = useRef<number | null>(null);
   const refresh = useCallback(async () => {
-    setFailure(null);
     try {
       const next = await transport.status();
       const daemon = next.product.daemon;
       staleSince.current = daemon.status === "degraded" && daemon.reason === "stale_projection" ? staleSince.current ?? Date.now() : null;
       setStatus(next);
       setProjection(projectControlStatus(next, staleSince.current === null ? 0 : Date.now() - staleSince.current));
+      setFailure(null);
     } catch (error) {
       setProjection(null);
-      // The transport's own words are written for an action that did not run, so a read that found nobody says what the window does next.
-      setFailure(error instanceof ControlTransportFailure && error.code !== "unreachable" && error.code !== "timeout" ? error.message : "It is not answering on this Mac. This window asks again every few seconds.");
+      // A new value on each failed read, so the unavailable screen reads the cause again on the same beat.
+      setFailure(error instanceof ControlTransportFailure ? { code: error.code, message: error.message } : { code: "unknown", message: "Connect could not complete that request." });
     }
   }, [transport]);
   const accountAction = useCallback(async (actionId: "enclavis.sign_in" | "enclavis.cancel_sign_in" | "enclavis.sign_out") => {
@@ -256,7 +257,7 @@ export function App() {
       <div className="shell">
         <div className="bar"><span className="brand">Enclavis Connect</span></div>
         <main className="stage">
-          <p className="lifting alone"><span>{failure ? "Connect is unavailable" : "Loading Connect…"}</span>{failure ? <><span className="lifting-why">{failure}</span><button className="add" type="button" onClick={() => void refresh()}>Try again</button></> : null}</p>
+          {failure ? <Unavailable failure={failure} transport={transport} onRetry={refresh} /> : <p className="lifting alone"><span>Loading Connect…</span></p>}
         </main>
       </div>
     );

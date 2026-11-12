@@ -29,8 +29,6 @@ export const revealFolder = async (projectId: string): Promise<void> => {
 
 const SIGNED_IN = new Set(["ready", "reauth_required", "unavailable"]);
 const POLL_MS = 5_000;
-// ponytail: ten minutes of one ask per tick covers an owner who confirms; Allow or Try again asks afresh after that.
-const ALLOW_WAIT_MS = 10 * 60_000;
 
 /** The Enclavis page where the owner allows waiting agents, or undefined for any other address. */
 const allowPage = (value: string, signInOrigin: string | undefined): string | undefined => {
@@ -51,8 +49,6 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
   const transport = useMemo(() => live ? createControlTransport() : undefined, [live]);
   const [held, setHeld] = useState<{ readonly base: EnclavisAccountSnapshotV1 | undefined; readonly snapshot: EnclavisAccountSnapshotV1 } | null>(null);
   const [lost, setLost] = useState(false);
-  // After the owner opens the allow page, each poll asks Enclavis again so the line clears on its own.
-  const askedAt = useRef(0);
   // App hands a fresh copy every few seconds; reading it through a ref keeps one timer, so one call per tick.
   const base = useRef(account);
   base.current = account;
@@ -66,15 +62,12 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
       if (reading) return;
       reading = true;
       try {
-        const asking = Date.now() - askedAt.current < ALLOW_WAIT_MS;
-        const snapshot = await transport.action<EnclavisAccountSnapshotV1>(asking
-          ? { schema: "connect.control.v1", actionId: "enclavis.retry", operation: "commit", input: {} }
-          : { schema: "connect.control.v1", actionId: "enclavis.account", operation: "query", input: {} });
-        if (asking && snapshot.channel?.state === "ready" && snapshot.channel.refusal === undefined) askedAt.current = 0;
+        // After Allow the daemon asks Enclavis again on its own, so this only reads.
+        const snapshot = await transport.action<EnclavisAccountSnapshotV1>({ schema: "connect.control.v1", actionId: "enclavis.account", operation: "query", input: {} });
         if (!gone) { setHeld({ base: base.current, snapshot }); setLost(false); }
       } catch { if (!gone) setLost(true); } finally { reading = false; }
     };
-    const back = () => { if (document.visibilityState === "visible" && askedAt.current > 0) void read(); };
+    const back = () => { if (document.visibilityState === "visible") void read(); };
     void read();
     const timer = window.setInterval(() => void read(), POLL_MS);
     window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
@@ -98,7 +91,6 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
   const allow = useCallback(async (): Promise<void> => {
     if (transport === undefined) throw new Error("Connect is not running, so nothing was asked.");
     const result = await transport.action<{ readonly url: string | null }>({ schema: "connect.control.v1", actionId: "enclavis.allow", operation: "commit", input: {} });
-    askedAt.current = Date.now();
     if (result.url === null) return;
     const page = allowPage(result.url, account?.signInOrigin);
     if (page === undefined) throw new Error("Enclavis returned an address Connect does not trust. Nothing was opened.");

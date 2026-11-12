@@ -178,11 +178,14 @@ const wakeEnvironment = async (agentId: string, work: RoomWakeWorkV1, own: boole
   return passed.length === 0 ? process.env : { ...process.env, ...Object.fromEntries(passed) };
 };
 
+// A wake without edit permission is told so before it starts, so its answer does not claim a change.
+const answerOnly = "Connect note: for this request you can read files, but you cannot change, add or delete any file. Answer in words only. If the request asks for a change, say what you would change and say that nothing was changed.";
+
 /** Streams one native headless turn in its own process group. The prompt is one argv element and no shell is involved. */
 export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly work: RoomWakeWorkV1; readonly own?: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
   const format = await formatFor(input.agentId, input.executablePath);
   const own = input.own === true;
-  const argv = roomWakeArguments(input.agentId, input.prompt, format, input.repo === true, input.work, own);
+  const argv = roomWakeArguments(input.agentId, input.work === "read" ? `${answerOnly}\n\n${input.prompt}` : input.prompt, format, input.repo === true, input.work, own);
   console.error(JSON.stringify({ event: "room_wake_argv", agentId: input.agentId, work: input.work, own, flags: argv?.slice(0, -1) ?? null }));
   if (argv === undefined) return { status: "failed", code: null };
   const env = await wakeEnvironment(input.agentId, input.work, own);

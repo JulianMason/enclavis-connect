@@ -36,4 +36,12 @@ export interface ControlTransport {
    * native destination picker; the browser uses its ordinary download path. */
   exportUsage(name: string, body: string, mediaType: "text/csv" | "application/json"): Promise<"saved" | "cancelled">;
   openAuthorization(url: string): Promise<boolean>;
+  /** Desktop only: why the service does not answer, and the ways to bring it back. */
+  readonly service?: {
+    diagnose(): Promise<string>;
+    start(): Promise<void>;
+    restart(): Promise<void>;
+    openLog(): Promise<void>;
+    relaunch(): Promise<void>;
+  };
 }
