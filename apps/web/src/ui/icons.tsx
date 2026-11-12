@@ -7,6 +7,7 @@ export const ICONS: Record<string, ReactNode> = {
   connections: <svg className="icon" viewBox="0 0 24 24"><circle cx="7.5" cy="7.5" r="3.2" /><circle cx="16.5" cy="16.5" r="3.2" /><path d="M9.8 9.8 L14.2 14.2" /></svg>,
   agents: <svg className="icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3.5" /><path d="M8 10.6 L10.4 13 L8 15.4" /><path d="M13.2 15.4 H16.6" /></svg>,
   usage: <svg className="icon" viewBox="0 0 24 24"><path d="M5 19 V13" /><path d="M12 19 V5.5" /><path d="M19 19 V9.5" /></svg>,
+  activity: <svg className="icon" viewBox="0 0 24 24"><path d="M4.6 6.4 H4.7" /><path d="M8.6 6.4 H19.4" /><path d="M4.6 12 H4.7" /><path d="M8.6 12 H19.4" /><path d="M4.6 17.6 H4.7" /><path d="M8.6 17.6 H15" /></svg>,
   /* One bell, upright and quiet. The count beside it is the whole of the
      alarm; a shaking bell would be a control shouting at somebody who has
      already read it. */

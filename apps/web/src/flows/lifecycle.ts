@@ -219,7 +219,7 @@ export const menuFor = (health: Health, signed: SignedState, who?: string): Acti
     ? { label: "Start Connect", icon: "power", start: true, host: true }
     : { label: "Stop Connect", icon: "power", run: "Stop Connect", host: true },
   { label: "Restart Connect", icon: "restart", run: "Restart Connect", host: true },
-  { label: "Usage", icon: "usage", go: "usage" },
+  { label: "Activity", icon: "activity", go: "activity" },
   { label: "Diagnostics", icon: "doctor", go: "diagnostics" },
   { label: "Remove Connect", icon: "bin", run: "Remove Connect", host: true, danger: true },
 ];

@@ -50,6 +50,7 @@ import { useHold } from "./nav";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage } from "./ProductionUsage";
+import { Activity, type ToolCallReader } from "./Activity";
 import type { ProductIntent } from "../product-control";
 import type { EnclavisAccountSnapshotV1, UsageRangeV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { useProductionIntents } from "./useProductionIntents";
@@ -58,7 +59,7 @@ const TABS: { key: SectionKey; label: string }[] = [
   { key: "skills", label: "Skills" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -75,6 +76,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   usageSnapshot?: UsageSnapshotV1;
   onUsageRange?: (from: string, to: string) => Promise<UsageRangeV1>;
   onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled">;
+  onToolCalls?: ToolCallReader;
   packageSources?: readonly PackageCatalogueItem[];
   packageSourceFailure?: string | null;
   accountNote?: string | null;
@@ -110,9 +112,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const usage = open === "usage";
   const account = open === "account";
   const doctor = open === "diagnostics";
+  const activity = open === "activity";
   const worries = open === "attention";
   const wants = orderWants([...askAttends(world), ...worriesOf(stage), ...accountWorry(mood, world)]);
-  const loose = usage || account || doctor || worries;
+  const loose = usage || account || doctor || worries || activity;
   const index = NAV.findIndex((n) => n.key === open);
   const section = sectionOf(open);
   const body = world[section.key];
@@ -490,6 +493,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onExport={() => readOnly ? onDiagnosticsExport?.() : start(doctorFlow(stage.doctorFail))}
             onAct={recover}
           />
+        ) : activity ? (
+          <Activity read={onToolCalls} />
         ) : usage ? (
           usageSnapshot ? <ProductionUsage usage={usageSnapshot} stopped={stage.health === "Stopped"} offline={!!stage.offline} onRange={onUsageRange} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}

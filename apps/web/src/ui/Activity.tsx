@@ -1,0 +1,121 @@
+import { useEffect, useState } from "react";
+
+import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
+import { clock, dayName, secs } from "../data/say";
+import { plain } from "../product-control/plain";
+import { toolWords } from "../product-control/tool-words";
+import { AgentFace } from "./RoomWakeRows";
+
+export type ToolCallReader = (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
+type Entry = ToolCallLogEntryV1;
+
+const OUTCOME: Record<Entry["outcome"], { word: string; tone: string }> = {
+  succeeded: { word: "Done", tone: "" },
+  failed: { word: "Failed", tone: " warn" },
+  waiting_for_approval: { word: "Waiting for you", tone: " warn" },
+  running: { word: "Running", tone: " idle" },
+  effect_unknown: { word: "Result unknown", tone: " warn" },
+};
+const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
+  pending: "Waiting for your approval", approved: "Approved by you", denied: "Denied by you", not_answered: "Not answered",
+};
+const SHOWN = 500;
+
+const toolName = (entry: Entry): string => entry.tool.kind === "code" ? "Run code" : toolWords(entry.tool.operationKey);
+const when = (iso: string): string => {
+  const at = Date.parse(iso);
+  return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${dayName(at)}, ${clock(at)}`;
+};
+const about = (entry: Entry, kid?: boolean): string => [
+  kid ? undefined : entry.agent.label,
+  entry.account?.label,
+  entry.approval ? APPROVAL[entry.approval.status] : undefined,
+].filter(Boolean).join(" · ");
+
+/** Calls made from inside code sit under the code that made them, oldest first. */
+const nest = (entries: readonly Entry[]): { entry: Entry; kids: Entry[] }[] => {
+  const ids = new Set(entries.map((entry) => entry.invocationId));
+  const kids = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    if (entry.parentInvocationId && ids.has(entry.parentInvocationId)) kids.set(entry.parentInvocationId, [entry, ...(kids.get(entry.parentInvocationId) ?? [])]);
+  }
+  return entries.filter((entry) => !entry.parentInvocationId || !ids.has(entry.parentInvocationId)).map((entry) => ({ entry, kids: kids.get(entry.invocationId) ?? [] }));
+};
+
+const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
+  const outcome = OUTCOME[entry.outcome];
+  return (
+    <li className={kid ? "kid" : undefined}>
+      <span className="row-face">
+        {kid ? null : <AgentFace name={entry.agent.label} />}
+        <span className="named">
+          <h4>{toolName(entry)}</h4>
+          <span className="s">{about(entry, kid) || "Called by the code above"}</span>
+          {entry.failure ? <span className="s">{plain(entry.failure.reason)}</span> : null}
+        </span>
+      </span>
+      <span className="end">
+        <span className={`state${outcome.tone}`}>{outcome.word}</span>
+        <span className="s num">{when(entry.occurredAt)}{entry.durationMs === undefined ? "" : ` · ${secs(entry.durationMs)}`}</span>
+      </span>
+    </li>
+  );
+};
+
+/** Every tool call your agents made through Connect: who, what, through which
+ *  account, and how it ended. What was asked and what came back are not kept. */
+export function Activity({ read }: { read?: ToolCallReader }) {
+  const [failed, setFailed] = useState(false);
+  const [text, setText] = useState("");
+  const [log, setLog] = useState<ToolCallLogV1 | null>(null);
+  const [lost, setLost] = useState(false);
+
+  useEffect(() => {
+    if (!read) return;
+    let live = true;
+    const load = () => read({ limit: SHOWN, ...(failed ? { failed: true } : {}) }).then(
+      (got) => { if (live) { setLog(got); setLost(false); } },
+      () => { if (live) setLost(true); },
+    );
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [read, failed]);
+
+  // ponytail: the search runs over the newest 500 calls on this page; ask the daemon with query.tool if that ceiling bites.
+  const seek = text.trim().toLowerCase();
+  const entries = (log?.entries ?? []).filter((entry) => !seek || toolName(entry).toLowerCase().includes(seek) || entry.tool.operationKey.toLowerCase().includes(seek));
+  const rows = nest(entries);
+  const none = !read ? "Activity appears here once Connect is running."
+    : lost && !log ? "Connect could not read its activity. It tries again in a moment."
+      : !log ? "Reading activity."
+        : seek ? `No tool matches “${text.trim()}”.`
+          : failed ? "Nothing failed." : "No tool calls yet. When an agent uses a tool through Connect, it shows up here.";
+
+  return (
+    <div className="panel" key="activity">
+      <div className="body-top"><h3>Activity</h3></div>
+      <div className="tabs" role="tablist" aria-label="Activity">
+        {([[false, "All calls"], [true, "Failed"]] as const).map(([value, label]) => (
+          <button key={label} role="tab" aria-selected={failed === value} className={`tab${failed === value ? " on" : ""}`} onClick={() => setFailed(value)}>{label}</button>
+        ))}
+      </div>
+      <div className="hunt">
+        <input type="search" value={text} placeholder="Search by tool" aria-label="Search by tool" spellCheck={false} autoComplete="off" onChange={(event) => setText(event.target.value)} />
+      </div>
+      {lost && log ? <p className="acct-note warn" role="status">Connect is not answering. What you see may be out of date.</p> : null}
+      <div className="scroll">
+        {rows.length === 0 ? <p className="a-none" role="status">{none}</p> : (
+          <ul className="rows activity">
+            {rows.map(({ entry, kids }) => [
+              <Call key={entry.invocationId} entry={entry} />,
+              ...kids.map((kid) => <Call key={kid.invocationId} entry={kid} kid />),
+            ])}
+          </ul>
+        )}
+        {log && log.matched > SHOWN && !seek ? <p className="a-note">Showing the newest {SHOWN} of {log.matched.toLocaleString("en-GB")} calls.</p> : null}
+        <p className="a-note">Connect keeps when a tool ran, which agent ran it and how it ended. It does not keep what was asked or what came back.</p>
+      </div>
+    </div>
+  );
+}

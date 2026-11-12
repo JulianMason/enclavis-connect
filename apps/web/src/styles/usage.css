@@ -256,3 +256,12 @@
   .gauge > span, .col, .hint { transition-duration: 0.01ms !important; }
   .cal-drop, .rows.live li { animation: none !important; }
 }
+
+/* One tool call to a row: the tool and who used it on the left, how it ended
+   and when on the right. A call made by code sits under that code, indented
+   to where the face would be, so the pair reads as one piece of work. */
+.rows.activity li { align-items: flex-start; }
+.rows.activity li.kid { padding-left: 38px; border-top: 0; }
+.rows.activity .row-face { align-items: flex-start; }
+.rows.activity .end { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: none; padding-top: 2px; }
+.rows.activity .end .s { font-size: 11px; color: var(--ink3); }
