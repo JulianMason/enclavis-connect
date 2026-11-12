@@ -59,7 +59,7 @@ describe("the outbound model check", () => {
     const talkative = await upstream(() => ({ status: 200, body: JSON.stringify({ models: ["not the openai shape"] }) }));
     const probe = createHttpUpstreamProbe();
     try {
-      await expect(probe.listModels(`${refusing.origin}/v1`, "wrong-key")).resolves.toBeUndefined();
+      await expect(probe.listModels(`${refusing.origin}/v1`, "wrong-key")).resolves.toBe("credential_rejected");
       await expect(probe.listModels(`${talkative.origin}/v1`, undefined)).resolves.toBeUndefined();
     } finally { await refusing.close(); await talkative.close(); }
     // Nothing is listening on that port once both servers have closed.
@@ -77,7 +77,7 @@ describe("the outbound model check", () => {
   });
 
   it("refuses an answer larger than the check accepts", async () => {
-    const flood = JSON.stringify({ object: "list", data: [{ id: "x".repeat(512 * 1024) }] });
+    const flood = JSON.stringify({ object: "list", data: [{ id: "x".repeat(4 * 1024 * 1024) }] });
     const server = await upstream(() => ({ status: 200, body: flood }));
     try {
       await expect(createHttpUpstreamProbe().listModels(`${server.origin}/v1`, undefined)).resolves.toBeUndefined();

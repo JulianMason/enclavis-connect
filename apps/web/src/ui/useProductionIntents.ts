@@ -1,4 +1,5 @@
 import type { Option } from "../flows/types";
+import type { Place } from "../data/places";
 import type { Thing, World } from "../data/types";
 import type { AccessControl } from "../data/types";
 import type { ProductIntent } from "../product-control";
@@ -8,7 +9,16 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     if (!readOnly || !onProductIntent) return false;
     onProductIntent(key === "models" ? { kind: "add_model" } : { kind: "add_tool_source" }); return true;
   };
-  const modelIntent = (option: Option): ProductIntent => ({ kind: "add_model", provider: option.name, ...(typeof option.address === "string" ? { endpoint: option.address } : {}), label: option.name });
+  const modelIntent = (option: Option): ProductIntent => {
+    const place = option as Option & Pick<Place, "address" | "wire" | "signIn" | "plan" | "unavailable">;
+    return {
+      kind: "add_model", provider: option.name, label: option.name,
+      ...(place.address ? { endpoint: place.address } : {}),
+      ...(place.wire ? { wireProfile: place.wire } : {}),
+      ...(place.signIn && place.plan ? { signIn: { profile: place.signIn, plan: place.plan } } : {}),
+      ...(place.unavailable ? { unavailableReason: place.unavailable } : {}),
+    };
+  };
   const toolIntent = (option: Option): ProductIntent => {
     if (option.manual === true) return { kind: "add_tool_source" };
     const protocol = option.kind === "MCP over HTTP" ? "mcp" : option.kind === "OpenAPI 3.0" || option.kind === "OpenAPI 3.1" ? "openapi" : option.kind === "GraphQL" ? "graphql" : option.kind === "Google Discovery" ? "discovery" : undefined;

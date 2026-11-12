@@ -6,6 +6,7 @@ const SAID: Record<string, string> = {
   plan_expired: "This change waited too long. Start it again.",
   generation_conflict: "Something changed while you were looking. Start again.",
   verification_failed: "Connect could not reach it. Check the address and that it is running, then try again.",
+  credential_rejected: "The provider did not accept that key or sign in. Check it, then try again.",
   apply_failed: "Connect could not save the change. Try again.",
   unsupported_in_c0: "This Mac cannot do that yet.",
   invalid_command: "Connect did not understand that request.",
