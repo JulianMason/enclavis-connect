@@ -60,28 +60,29 @@ export const wakeCurrentCertifiedAgent = (input: Parameters<typeof wakeCertified
 type RoomWakeFormat = "text" | "events";
 export type RoomWakeWorkV1 = EnclavisRoomWakeWorkV1;
 // Read only offers no tool that writes. Edit offers the file tools only. Edit and run adds commands
-// inside the operating system sandbox, which keeps their writes in the working directory. Below full
-// access, --restricted ignores the owner's settings files, so their allow rules cannot reach past the
-// copy, and it confines the file tools to the working directory. Full access skips every check.
+// inside the operating system sandbox, which keeps their writes in the working directory. Full access
+// skips every check. These flags are where every wake starts.
 const claudeSandbox = JSON.stringify({ sandbox: { enabled: true, autoAllowBashIfSandboxed: true, allowUnsandboxedCommands: false } });
 const claudeFiles = "Read,Grep,Glob,Edit,Write,NotebookEdit";
 const claudeWork: Record<RoomWakeWorkV1, readonly string[]> = {
-  read: ["--restricted", "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"],
-  edit: ["--restricted", "--permission-mode", "acceptEdits", "--tools", claudeFiles],
-  run: ["--restricted", "--permission-mode", "acceptEdits", "--tools", `${claudeFiles},Bash`, "--allowedTools", "Bash", "--settings", claudeSandbox],
+  read: ["--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob"],
+  edit: ["--permission-mode", "acceptEdits", "--tools", claudeFiles],
+  run: ["--permission-mode", "acceptEdits", "--tools", `${claudeFiles},Bash`, "--allowedTools", "Bash", "--settings", claudeSandbox],
   full: ["--permission-mode", "bypassPermissions"],
 };
 // Codex has no edit only mode: its workspace-write sandbox also runs commands, so edit is not offered.
-// Below full access Codex skips the owner's config.toml and rules files, so their writable roots and
-// allow rules cannot reach past the copy. Its sign in in CODEX_HOME still applies.
+const codexWork: Partial<Record<RoomWakeWorkV1, readonly string[]>> = { read: ["--sandbox", "read-only"], run: ["--sandbox", "workspace-write"], full: ["--dangerously-bypass-approvals-and-sandbox"] };
+// A teammate's request below full access runs without the owner's own config: Claude Code skips its
+// settings files and Codex its config.toml and rules, so their allow rules and writable roots cannot
+// reach past the copy. The sign in stays. The owner's own requests run with all of the owner's config.
 const codexKeep = ["--ignore-user-config", "--ignore-rules"];
-const codexWork: Partial<Record<RoomWakeWorkV1, readonly string[]>> = { read: ["--sandbox", "read-only", ...codexKeep], run: ["--sandbox", "workspace-write", ...codexKeep], full: ["--dangerously-bypass-approvals-and-sandbox"] };
+const keepOut = (agentId: string, work: RoomWakeWorkV1, own: boolean): readonly string[] => own || work === "full" ? [] : agentId === "claude-code" ? ["--restricted"] : codexKeep;
 // A worktree is a git repository, so codex runs there without --skip-git-repo-check.
-export const roomWakeArguments = (agentId: string, prompt: string, format: RoomWakeFormat, repo: boolean, work: RoomWakeWorkV1): readonly string[] | undefined => {
+export const roomWakeArguments = (agentId: string, prompt: string, format: RoomWakeFormat, repo: boolean, work: RoomWakeWorkV1, own = false): readonly string[] | undefined => {
   const events = format === "events";
-  if (agentId === "claude-code") return ["-p", ...claudeWork[work], "--output-format", ...(events ? ["stream-json", "--verbose", "--include-partial-messages"] : ["text"]), "--", prompt];
+  if (agentId === "claude-code") return ["-p", ...keepOut(agentId, work, own), ...claudeWork[work], "--output-format", ...(events ? ["stream-json", "--verbose", "--include-partial-messages"] : ["text"]), "--", prompt];
   const codex = codexWork[work];
-  if (agentId === "codex" && codex !== undefined) return ["exec", ...(repo ? [] : ["--skip-git-repo-check"]), ...codex, "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
+  if (agentId === "codex" && codex !== undefined) return ["exec", ...(repo ? [] : ["--skip-git-repo-check"]), ...codex, ...keepOut(agentId, work, own), "--color", "never", ...(events ? ["--json"] : []), "--", prompt];
   return undefined;
 };
 
@@ -102,14 +103,17 @@ const formatFor = async (agentId: string, executablePath: string): Promise<RoomW
   if (agentId === "claude-code") return help.includes("--include-partial-messages") && help.includes("stream-json") ? "events" : "text";
   return agentId === "codex" && /^\s*--json\b/m.test(help) ? "events" : "text";
 };
-/** The levels this installed CLI can express, read from its own help. A level whose flag is missing is not offered. */
-export const roomWakeWorks = async (agentId: string, executablePath: string): Promise<readonly RoomWakeWorkV1[]> => {
+export interface RoomWakeWorksV1 { readonly teammates: readonly RoomWakeWorkV1[]; readonly own: readonly RoomWakeWorkV1[] }
+/** The levels this installed CLI can express, read from its own help. A level whose flag is missing is not offered.
+ * Teammates also need the flags that keep the owner's config out, below full access. */
+export const roomWakeWorks = async (agentId: string, executablePath: string): Promise<RoomWakeWorksV1> => {
   const help = await helpFor(agentId, executablePath);
   const has = (flag: string): boolean => help.includes(flag);
   const works: [RoomWakeWorkV1, boolean][] = agentId === "claude-code"
-    ? [["read", has("--restricted") && has("dontAsk")], ["edit", has("--restricted") && has("acceptEdits")], ["run", has("--restricted") && has("--settings")], ["full", has("bypassPermissions")]]
-    : agentId === "codex" ? [["read", has("read-only") && codexKeep.every(has)], ["run", has("workspace-write") && codexKeep.every(has)], ["full", has("--dangerously-bypass-approvals-and-sandbox")]] : [];
-  return works.flatMap(([work, ok]) => ok ? [work] : []);
+    ? [["read", has("dontAsk")], ["edit", has("acceptEdits")], ["run", has("--settings")], ["full", has("bypassPermissions")]]
+    : agentId === "codex" ? [["read", has("read-only")], ["run", has("workspace-write")], ["full", has("--dangerously-bypass-approvals-and-sandbox")]] : [];
+  const own = works.flatMap(([work, ok]) => ok ? [work] : []);
+  return { own, teammates: own.filter((work) => keepOut(agentId, work, false).every(has)) };
 };
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -160,13 +164,13 @@ export const roomWakeDeviceName = async (): Promise<string | undefined> => {
 
 export type RoomWakeRunV1 = { readonly status: "completed" } | { readonly status: "failed"; readonly code: number | null } | { readonly status: "timed_out" | "stopped" | "signed_out" };
 
-// Below full access --restricted skips the owner's settings files, and with them a sign in kept in their
-// env block. Only these sign in, provider and model names pass from that block into the process, and
+// A teammate's request below full access skips the owner's settings files, and with them a sign in kept in
+// their env block. Only these sign in, provider and model names pass from that block into the process, and
 // only when the environment Connect starts with does not set them. Nothing here names a file, a command
 // or a rule, so the pass cannot widen what the agent may touch. apiKeyHelper is not read: it runs a command.
 const claudeAuthNames = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_VERTEX_PROJECT_ID", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE", "AWS_REGION", "AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "CLOUD_ML_REGION"]);
-const wakeEnvironment = async (agentId: string, work: RoomWakeWorkV1): Promise<NodeJS.ProcessEnv> => {
-  if (agentId !== "claude-code" || work === "full") return process.env;
+const wakeEnvironment = async (agentId: string, work: RoomWakeWorkV1, own: boolean): Promise<NodeJS.ProcessEnv> => {
+  if (agentId !== "claude-code" || keepOut(agentId, work, own).length === 0) return process.env;
   let settings: unknown;
   try { settings = JSON.parse(await readFile(join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json"), "utf8")); } catch { return process.env; }
   if (!record(settings) || !record(settings.env)) return process.env;
@@ -175,12 +179,13 @@ const wakeEnvironment = async (agentId: string, work: RoomWakeWorkV1): Promise<N
 };
 
 /** Streams one native headless turn in its own process group. The prompt is one argv element and no shell is involved. */
-export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly work: RoomWakeWorkV1; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
+export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly work: RoomWakeWorkV1; readonly own?: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
   const format = await formatFor(input.agentId, input.executablePath);
-  const argv = roomWakeArguments(input.agentId, input.prompt, format, input.repo === true, input.work);
-  console.error(JSON.stringify({ event: "room_wake_argv", agentId: input.agentId, work: input.work, flags: argv?.slice(0, -1) ?? null }));
+  const own = input.own === true;
+  const argv = roomWakeArguments(input.agentId, input.prompt, format, input.repo === true, input.work, own);
+  console.error(JSON.stringify({ event: "room_wake_argv", agentId: input.agentId, work: input.work, own, flags: argv?.slice(0, -1) ?? null }));
   if (argv === undefined) return { status: "failed", code: null };
-  const env = await wakeEnvironment(input.agentId, input.work);
+  const env = await wakeEnvironment(input.agentId, input.work, own);
   return new Promise((resolve) => {
     const child = spawn(input.executablePath, argv, { cwd: input.cwd, env, stdio: ["ignore", "pipe", "ignore"], detached: true });
     const stdout = new StringDecoder("utf8");
