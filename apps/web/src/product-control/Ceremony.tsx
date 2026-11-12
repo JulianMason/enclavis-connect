@@ -20,7 +20,7 @@ export type ProductIntent =
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "select_model"; readonly authorityId: AuthorityId; readonly connectionId: string; readonly connectionGeneration: number; readonly modelKey: string; readonly label: string }
-  | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
+  | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
   | { readonly kind: "access_change"; readonly access: AccessControl }
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
@@ -97,7 +97,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "reauthorize": return `Sign in to ${intent.label} again`;
     case "disconnect": return `Disconnect ${intent.label}`;
     case "select_model": return `Use ${intent.label} for agents`;
-    case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
+    case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Agent access"}`;
     case "resume_approval": return "An agent is asking";
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Workbench";
@@ -275,7 +275,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say("Agents stop using this connection, and Connect deletes its saved sign in. You can add it again later.")
           : intent.kind === "select_model" ? say("Attached agents start with this model. They can still pick another one.")
-          : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this agent your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this agent. The agent stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this agent." : "Connect adds its settings to this agent so it can use your models and tools.")
+          : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this agent your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this agent. The agent stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this agent." : intent.command === "repair" ? "Connect puts its settings in this agent back the way it wrote them." : "Connect adds its settings to this agent so it can use your models and tools.")
           : intent.kind === "access_change" ? <>
             {say(`Choose which ${intent.access.kind === "agent" ? "connections this agent can use" : "agents can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
             <ul className="rows">{intent.access.targets.map((target) => {

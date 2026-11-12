@@ -241,7 +241,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     fresh: item.updateAvailable,
     drift: item.needsRepair,
     idle: !item.attached,
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, supported: item.supported !== false, workbenchEligible },
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible },
     ...(item.attachmentId === undefined ? {} : { usageControl: { kind: "agent" as const, attachmentId: item.attachmentId } }),
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
