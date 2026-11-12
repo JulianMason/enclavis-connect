@@ -1,16 +1,5 @@
 /* ---------------- a flow: one question at a time ---------------- */
 
-/* The heading takes focus when a step arrives, so a screen reader says the
-   new question rather than leaving the reader on a button that has gone. It
-   is a landing place and not a control, so it wears the product's own quiet
-   ring instead of the browser's bright blue one, which read as an error on a
-   line nobody had typed in. */
-.body-top h3[tabindex]:focus {
-  outline: none;
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
-  border-radius: 8px;
-}
-
 /* The question sits under the title in plain words and never runs wide. */
 .ask { margin: -4px 0 16px; max-width: 46ch; font-size: 13.5px; color: var(--ink2); letter-spacing: -0.005em; }
 
