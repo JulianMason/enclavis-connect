@@ -374,6 +374,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   useEffect(() => {
     if (!flow) { returnFocus.current?.focus(); returnFocus.current = null; }
   }, [flow]);
+  const sectionTop = useRef<HTMLHeadingElement>(null);
+  // The home button that opened a list is hidden or gone once it opens, so the list heading takes the focus.
+  useEffect(() => {
+    const at = document.activeElement;
+    if (at === null || at === document.body || at.closest("[inert]")) sectionTop.current?.focus();
+  }, [open, detail]);
   const stepBack = () => { if (flow) outFlow(); else back(); };
   const stepOn = () => { if (!flow) ahead(); };
   const canBack = !!flow || past.length > 0;
@@ -537,7 +543,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : (
           <div className="panel" key={`l:${section.key}`}>
             <div className="body-top">
-              <h3>{section.key === "connections" || section.key === "models" || section.key === "agents"
+              <h3 ref={sectionTop} tabIndex={-1}>{section.key === "connections" || section.key === "models" || section.key === "agents"
                 ? section.label
                 : <>{section.label}<span className="count num">{countOf(world, section.key)}</span></>}</h3>
               {section.key === "connections" || section.key === "models"
