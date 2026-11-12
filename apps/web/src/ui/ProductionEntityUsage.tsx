@@ -16,7 +16,7 @@ const belongsTo = (thing: Thing, call: UsageCallV1): boolean => {
   const selector = thing.usageControl;
   if (selector === undefined || selector.kind === "connection") return false;
   if (selector.kind === "provider") return selector.connectionIds.includes(call.connection.connectionId);
-  if (selector.kind === "agent") return selector.attachmentId === call.agent.attachmentId;
+  if (selector.kind === "agent") return selector.label === call.agent.label;
   return selector.connectionId === call.connection.connectionId
     && selector.connectionGeneration === call.connection.generation
     && selector.operationKey === call.model.upstreamModelId;

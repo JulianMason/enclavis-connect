@@ -105,7 +105,7 @@ export interface Thing {
   usageControl?:
     | { kind: "provider"; connectionIds: readonly string[] }
     | { kind: "model"; connectionId: string; connectionGeneration: number; operationKey: string }
-    | { kind: "agent"; attachmentId: string }
+    | { kind: "agent"; label: string }
     | { kind: "connection"; connectionId: string };
   /** Opaque Package identity retained so management actions use the Packages
    * owner rather than the prototype flow state. */
