@@ -144,7 +144,7 @@ const targetFor = (source: ControlStatusV1["product"]["connections"]["toolSource
     ...(operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? { sourceFloor: operation.sourceMinimum } : {}),
     policy: toolkit === undefined ? "block" as const : effectiveAction(actionFor(toolkit, source.authorityId, source.connectionId, operation.operationKey), operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? operation.sourceMinimum : undefined),
   }));
-  const disabledReason = !source.enabled ? "This connection is disabled." : source.detail === undefined ? "Actions are unavailable until Connect refreshes this connection." : operations.length === 0 ? "This connection has no available actions." : toolkit === undefined ? "This agent has no active access policy." : undefined;
+  const disabledReason = !source.enabled ? "This connection is turned off. Turn it on in Connections to set its access." : source.detail === undefined ? "Connect is still reading this connection. Wait a moment, then open this again." : operations.length === 0 ? "This connection has no actions an agent can use, so there is nothing to set." : toolkit === undefined ? "This agent has no access rules yet, so they cannot change here. Open the agent page to set them up." : undefined;
   return {
     connectionId: source.connectionId,
     ...(agentId === undefined ? {} : { agentId }),

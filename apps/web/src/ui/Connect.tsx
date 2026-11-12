@@ -56,6 +56,7 @@ import { Activity, type ToolCallReader } from "./Activity";
 import type { ProductIntent } from "../product-control";
 import type { EnclavisAccountSnapshotV1, UsageRangeV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { useProductionIntents } from "./useProductionIntents";
+import { inApp } from "../product-control/plain";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
   { key: "skills", label: "Skills" },
@@ -256,13 +257,13 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             : installPackageFlow(world);
   const menuActions = menuFor(stage.health, signed, stage.who).filter((action) => !readOnly || action.run !== "Remove Connect");
   const actions = readOnly && !desktop
-    ? menuActions.map((action) => action.host ? { ...action, off: "Available in Connect Desktop." } : action)
+    ? menuActions.map((action) => action.host ? { ...action, off: "These need the Connect app." } : action)
     : limitTo(menuActions, !readOnly && !!stage.limited);
   const onAttend = (item: Attend) => {
     if (readOnly && item.controlApproval) { onProductIntent?.({ kind: "resume_approval", ...item.controlApproval }); return; }
     if (readOnly && item.controlSignIn) { onProductIntent?.({ kind: "finish_sign_in", ...item.controlSignIn }); return; }
-    if (readOnly && item.controlAction === "restart_connect") { onProductIntent?.({ kind: "lifecycle", action: "restart", ...(!desktop ? { unavailableReason: "Open Connect on your Mac to do this." } : {}) }); return; }
-    if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion } : { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion, unavailableReason: "Installing or updating the Workbench needs Connect Desktop." }); return; }
+    if (readOnly && item.controlAction === "restart_connect") { onProductIntent?.({ kind: "lifecycle", action: "restart", ...(!desktop ? { unavailableReason: inApp("This page cannot restart Connect, because the page itself runs through Connect.") } : {}) }); return; }
+    if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion } : { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion, unavailableReason: inApp("This page cannot install or update the Workbench, because that changes programs on this Mac.") }); return; }
     const ask = askById(world, item.id);
     if (ask) { start(approveFlow(world, ask)); return; }
     if (item.to?.open === "update") { start(updateFlow(stage)); return; }
@@ -323,18 +324,18 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     : deedsForOption(hands, o);
   const forGroup = (head: string, rows: Thing[]) => readOnly ? [] : deedsForGroup(hands, head, rows);
   const runAction = (action: Action) => {
-    if (action.off) return;
+    if (action.off && !readOnly) return;
     if (action.go) { openList(action.go); return; }
     if (action.update) {
       setMenu(false);
-      if (readOnly) onProductIntent?.({ kind: "product_update", ...(!desktop ? { unavailableReason: "Open Connect on your Mac to update it." } : {}) });
+      if (readOnly) onProductIntent?.({ kind: "product_update", ...(!desktop ? { unavailableReason: inApp("This page cannot update Connect, because an update replaces the Connect app on this Mac.") } : {}) });
       else start(updateFlow(stage));
       return;
     }
     if (readOnly && (action.start || action.run === "Stop Connect" || action.run === "Restart Connect")) {
       const lifecycle = action.start ? "start" : action.run === "Stop Connect" ? "stop" : "restart";
       setMenu(false);
-      onProductIntent?.({ kind: "lifecycle", action: lifecycle, ...(!desktop ? { unavailableReason: "Open Connect on your Mac to do this." } : {}) });
+      onProductIntent?.({ kind: "lifecycle", action: lifecycle, ...(!desktop ? { unavailableReason: inApp(`This page cannot ${lifecycle} Connect, because the page itself runs through Connect.`) } : {}) });
       return;
     }
     if (action.start) { setMenu(false); onStart(); return; }
@@ -596,7 +597,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 <SkillList
                   world={world}
                   available={readOnly ? [] : undefined}
-                  onImport={readOnly ? () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: "Importing a Skill folder needs Connect Desktop." }) : undefined}
+                  onImport={readOnly ? () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: inApp("This page cannot import a Skill folder, because a web page cannot open folders on this Mac.") }) : undefined}
                   onSkill={(name) => openThing("skills", name)}
                   onDeed={(row) => {
                     if (readOnly && row.packageControl) {

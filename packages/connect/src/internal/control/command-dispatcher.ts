@@ -122,7 +122,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/enclavis/sign-in") {
       if (enclavis === undefined) return unavailable("enclavis_unavailable");
       try { return { status: 200, body: JSON.stringify(await enclavis.beginSignIn()) }; }
-      catch (error) { if (error instanceof EnclavisSigningOutError) return { status: 409, body: JSON.stringify({ error: "enclavis_signing_out" }) }; throw error; }
+      catch (error) { if (error instanceof EnclavisSigningOutError) return { status: 409, body: JSON.stringify({ error: "enclavis_signing_out" }) }; console.error(`Enclavis sign in failed: ${error instanceof Error ? error.message : String(error)}`); return { status: 502, body: JSON.stringify({ error: "enclavis_unreachable" }) }; }
     }
     if (path === "/enclavis/room-wake") {
       if (enclavis === undefined) return unavailable("enclavis_unavailable");
