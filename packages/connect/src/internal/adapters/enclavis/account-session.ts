@@ -21,6 +21,8 @@ export interface EnclavisAccountSession {
   beginSignIn(): Promise<EnclavisSignInChallengeV1>;
   accessToken(forceRefresh?: boolean): Promise<string | undefined>;
   signOut(): Promise<void>;
+  /** Called each time a sign in completes. */
+  onSignedIn(listener: () => void): void;
   close(): Promise<void>;
 }
 
@@ -97,6 +99,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
   let accessTokenRefreshes = 0;
   let origin = "";
   let displayName: string | undefined;
+  let signedIn = (): void => undefined;
   // The account's own name or email from its profile; an internal id is never a label.
   const loadDisplayName = (token: string, principal: string): void => {
     void send(`${deployment}/v1/auth/me`, undefined, token).then((me) => {
@@ -139,6 +142,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       if (voided) { response.writeHead(400, headers); response.end("<p>This Enclavis sign in is no longer valid. Return to Connect and start again.</p>"); return; }
       if (token === undefined) { response.writeHead(502, headers); response.end(reason === "credential_store_failed" ? "<p>Enclavis could not store sign in securely. Return to Connect and try again.</p>" : "<p>Enclavis could not complete sign in. Return to Connect and try again.</p>"); return; }
       response.writeHead(200, headers); response.end("<p>Enclavis sign in completed. You can close this window.</p>");
+      signedIn();
     })().catch(() => { response.writeHead(500, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }); response.end("Enclavis callback failed."); });
   });
   await new Promise<void>((resolve, reject) => { server.once("error", reject); server.listen({ host: "127.0.0.1", port: 0 }, resolve); });
@@ -253,6 +257,7 @@ export const startEnclavisAccountSession = async (credentials: CredentialStore, 
       }).then(() => undefined).finally(() => { signOutFlight = undefined; });
       return signOutFlight = flight;
     },
+    onSignedIn: (listener) => { signedIn = listener; },
     close: () => closeServer(server),
   };
 };

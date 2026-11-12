@@ -29,7 +29,8 @@ export const revealFolder = async (projectId: string): Promise<void> => {
 
 const SIGNED_IN = new Set(["ready", "reauth_required", "unavailable"]);
 const POLL_MS = 5_000;
-const ALLOW_WAIT_MS = 15 * 60_000;
+// ponytail: ten minutes of one ask per tick covers an owner who confirms; Allow or Try again asks afresh after that.
+const ALLOW_WAIT_MS = 10 * 60_000;
 
 /** The Enclavis page where the owner allows waiting agents, or undefined for any other address. */
 const allowPage = (value: string, signInOrigin: string | undefined): string | undefined => {
@@ -52,27 +53,33 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
   const [lost, setLost] = useState(false);
   // After the owner opens the allow page, each poll asks Enclavis again so the line clears on its own.
   const askedAt = useRef(0);
+  // App hands a fresh copy every few seconds; reading it through a ref keeps one timer, so one call per tick.
+  const base = useRef(account);
+  base.current = account;
   const signedIn = account !== undefined && SIGNED_IN.has(account.state);
 
   useEffect(() => {
     if (transport === undefined || !signedIn) return;
     let gone = false;
+    let reading = false;
     const read = async () => {
+      if (reading) return;
+      reading = true;
       try {
         const asking = Date.now() - askedAt.current < ALLOW_WAIT_MS;
         const snapshot = await transport.action<EnclavisAccountSnapshotV1>(asking
           ? { schema: "connect.control.v1", actionId: "enclavis.retry", operation: "commit", input: {} }
           : { schema: "connect.control.v1", actionId: "enclavis.account", operation: "query", input: {} });
         if (asking && snapshot.channel?.state === "ready" && snapshot.channel.refusal === undefined) askedAt.current = 0;
-        if (!gone) { setHeld({ base: account, snapshot }); setLost(false); }
-      } catch { if (!gone) setLost(true); }
+        if (!gone) { setHeld({ base: base.current, snapshot }); setLost(false); }
+      } catch { if (!gone) setLost(true); } finally { reading = false; }
     };
     const back = () => { if (document.visibilityState === "visible" && askedAt.current > 0) void read(); };
     void read();
     const timer = window.setInterval(() => void read(), POLL_MS);
     window.addEventListener("focus", back); document.addEventListener("visibilitychange", back);
     return () => { gone = true; window.clearInterval(timer); window.removeEventListener("focus", back); document.removeEventListener("visibilitychange", back); };
-  }, [transport, signedIn, account]);
+  }, [transport, signedIn]);
 
   const change = useCallback(async (input: RoomWakeChange): Promise<EnclavisAccountSnapshotV1> => {
     if (commit === undefined) throw new Error("Connect is not running, so nothing was changed.");
