@@ -1,24 +1,71 @@
-# Installing an Enclavis Connect website release
+# Installing Enclavis Connect
 
-The current release is an unsigned developer preview: an ad hoc signed macOS arm64 DMG. A signed and notarized download is coming. This preview has no Apple Developer ID signature, no notarization, no App Store distribution and no separate updater service.
+Enclavis Connect runs on a Mac with Apple silicon and macOS 14 or later. You download it from the Enclavis website as a disk image (a DMG file).
 
-## DMG
+Enclavis signs Connect with its own certificate. Apple does not sign or notarize it. So the first time you open Connect, your Mac stops it and you must allow it once in System Settings. After that it opens normally.
 
-1. Download the exact `Enclavis-Connect-<version>-macos-arm64.dmg` and `checksums-sha256.txt` files from the GitHub website release.
-2. Verify the DMG SHA-256 against the checksum file before opening it.
-3. Open the DMG and drag Enclavis Connect to Applications. Because this is an ad-hoc download, right-click the app in Finder and choose **Open**, then choose **Open** again in the Gatekeeper dialog.
+## 1. Download
+
+Download `Enclavis-Connect-<version>-macos-arm64.dmg` from the Enclavis website. The download page also shows the file's SHA-256 checksum, a 64 character code.
+
+## 2. Check the file
+
+This step proves the file is the one Enclavis published.
+
+1. Open Terminal. It is in Applications, in the Utilities folder.
+2. Type `shasum -a 256` and a space. Do not press Return yet.
+3. Drag the DMG from your Downloads folder onto the Terminal window. Its path appears.
+4. Press Return. Terminal prints a long code and the file name.
+5. Compare that code with the checksum on the download page. Every character must match.
+
+If the codes do not match, delete the file. Do not open it.
+
+## 3. Install
+
+1. Double-click the DMG. A window opens with Enclavis Connect and an Applications folder.
+2. Drag Enclavis Connect onto the Applications folder.
+3. Eject the disk image. Click the eject button next to Enclavis Connect in the Finder sidebar.
+
+Always open Connect from your Applications folder. If you open it from the disk image or from Downloads, macOS runs it from a temporary read only copy, and Connect cannot update itself.
+
+## 4. Open it the first time
+
+1. Open your Applications folder and double-click Enclavis Connect.
+2. Your Mac says it cannot check the app for malicious software. Click **Done**. Do not move it to the Bin.
+3. Open System Settings and click **Privacy & Security**.
+4. Scroll down to **Security**. You see a line that says Enclavis Connect was blocked. Click **Open Anyway**.
+5. Your Mac asks again. Click **Open Anyway**, then enter your login password or use Touch ID.
+
+Connect opens. Your Mac remembers your choice, so you do this only once.
+
+If you do not see **Open Anyway**, double-click Enclavis Connect in Applications again, then go back to Privacy & Security.
+
+On macOS 14 you can also Control-click the app in Applications, choose **Open**, then click **Open** again. macOS 15 and later removed this shortcut, so use System Settings.
+
+## 5. The background service
+
+Connect runs a small background service that starts when you log in. Your Mac may show a notice that Enclavis Connect added a background item. This is expected. You can see it in System Settings, under General, then Login Items & Extensions.
+
+## Updates
+
+Use **Check for updates** in Connect. Connect downloads the update itself. Before it replaces anything, it checks that:
+
+- the file matches the update list;
+- the file is signed with the Enclavis update key that is built into your copy of Connect;
+- the new app is signed by the same certificate as the app you have;
+- the version is newer than the one you have.
+
+If any check fails, Connect refuses the update and changes nothing. Connect keeps the previous version and a copy of your data, and puts them back if the new version does not start. Your Mac does not ask you to allow an update, because Connect downloads it itself and macOS does not mark it as a download from the web.
+
+Herdr updates use Herdr's own verified release. Agents that their vendor installed open the vendor's update journey. Agents that Connect installed use Connect's verified staging, activation and rollback path. Connect never silently replaces an agent that is running.
 
 ## CLI tarball
 
-The npm package is not published yet. The preview build produces a local tarball. On macOS arm64 with Node 24.19.x, install it from a repo checkout after `pnpm run release:preview`:
+The npm package is not published yet. The release build produces a local tarball. On a Mac with Apple silicon and Node 24.19.x, install it from a repo checkout after `pnpm run release:preview`:
 
 ```sh
 npm install -g ./artifacts/enclavis-connect-<version>.tgz
 enclavis-connect
 ```
 
-The package has no postinstall action. It installs the immutable Connect daemon into Connect-owned application data when the CLI is first used.
-
-## Updates
-
-Use the in-product **Update** button. Herdr updates use Herdr's owner and verified release manifest; vendor-owned agents open the vendor's update journey and re-inspect the result; Connect-managed agents use Connect's verified staging, activation and rollback path. The preview release does not silently replace an active agent or create a second updater state machine.
+The package has no postinstall action. It installs the Connect daemon into Connect's own application data when the CLI is first used.

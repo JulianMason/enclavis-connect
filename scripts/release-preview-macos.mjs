@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -82,20 +82,44 @@ const assertReleaseSourceContract = () => {
   if (packageManifest.publishConfig.access !== "public") throw new Error("npm package publishConfig must allow public publication");
 };
 const digestInventory = (inventory) => hash(JSON.stringify({ schema: inventory.schema, platform: inventory.platform, source_commit: inventory.source_commit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, resource_profile_sha256: inventory.resource_profile_sha256, artifacts: inventory.artifacts, sdk_package: inventory.sdk_package, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, conductor_runtime_sha256: inventory.conductor_runtime_sha256, conductor_manifest_sha256: inventory.conductor_manifest_sha256, ui_build_sha256: inventory.ui_build_sha256, sizes: inventory.sizes }));
-const prepareProductionConfig = () => {
-  const required = ["ENCLAVIS_DEVELOPER_IDENTITY", "ENCLAVIS_NOTARY_PROFILE", "ENCLAVIS_UPDATER_PRIVATE_KEY", "ENCLAVIS_UPDATER_PUBLIC_KEY", "ENCLAVIS_UPDATER_ENDPOINT", "ENCLAVIS_UPDATER_MANIFEST_URL", "ENCLAVIS_DEVELOPER_TEAM_ID"];
+// Without an Apple Developer ID, a production release is signed by one stable
+// self signed identity that the owner keeps in a keychain outside this repo.
+// The same signer on every release gives the app the same designated
+// requirement, which the in app updater checks before it swaps an update in.
+const assertProductionInputs = () => {
+  const required = ["ENCLAVIS_SIGNING_IDENTITY", "ENCLAVIS_SIGNING_KEYCHAIN", "ENCLAVIS_UPDATER_PRIVATE_KEY", "ENCLAVIS_UPDATER_PUBLIC_KEY", "ENCLAVIS_UPDATER_ENDPOINT", "ENCLAVIS_UPDATER_MANIFEST_URL"];
   const missing = required.filter((name) => !process.env[name]);
   if (missing.length) throw new Error(`production release is fail-closed until real publication inputs are supplied: ${missing.join(", ")}`);
   if (!existsSync(process.env.ENCLAVIS_UPDATER_PRIVATE_KEY)) throw new Error("production release updater private-key path does not exist");
-  const configuration = JSON.parse(readFileSync(join(root, "apps/desktop/src-tauri/tauri.conf.json"), "utf8"));
-  configuration.bundle.macOS.signingIdentity = process.env.ENCLAVIS_DEVELOPER_IDENTITY;
-  configuration.bundle.createUpdaterArtifacts = false;
-  const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-c5-tauri-"));
-  const configurationPath = join(directory, "tauri.conf.json");
-  writeFileSync(configurationPath, `${JSON.stringify(configuration, null, 2)}\n`, { mode: 0o600 });
-  process.env.ENCLAVIS_TAURI_CONFIG = configurationPath;
+  if (!existsSync(process.env.ENCLAVIS_SIGNING_KEYCHAIN)) throw new Error("production release signing keychain path does not exist");
 };
-if (production) prepareProductionConfig();
+/** Sign inside out with the stable identity. codesign finds an identity only through the user keychain search list, so a throwaway HOME lists the signing keychain alone and the owner's own list is never changed. The keychain must already be unlocked. */
+const signWithStableIdentity = () => {
+  const identity = process.env.ENCLAVIS_SIGNING_IDENTITY;
+  const keychain = realpathSync(process.env.ENCLAVIS_SIGNING_KEYCHAIN);
+  const home = mkdtempSync(join(tmpdir(), "enclavis-connect-signing-home-"));
+  try {
+    const env = { HOME: home };
+    run("security", ["list-keychains", "-d", "user", "-s", keychain], { env });
+    const searched = execFileSync("security", ["list-keychains", "-d", "user"], { encoding: "utf8", env: { ...process.env, ...env } });
+    if (!searched.includes(keychain)) throw new Error("the signing keychain could not be put on the signing search list");
+    const sign = (path, extra) => run("codesign", ["--force", "--options", "runtime", "--timestamp=none", "--keychain", keychain, "--sign", identity, ...extra, path], { env });
+    sign(appSidecar, ["--identifier", "com.enclavis.connect.connectd"]);
+    sign(app, ["--entitlements", join(root, "apps/desktop/src-tauri/entitlements.plist")]);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+  run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
+};
+/** The DMG holds the app and a link to Applications, so a person can drag one onto the other. */
+const rebuildDmg = () => {
+  const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-dmg-"));
+  try {
+    run("ditto", [app, join(staging, "Enclavis Connect.app")]);
+    symlinkSync("/Applications", join(staging, "Applications"));
+    rmSync(dmg, { force: true });
+    run("hdiutil", ["create", "-volname", "Enclavis Connect", "-srcfolder", staging, "-ov", "-format", "UDZO", dmg]);
+  } finally { rmSync(staging, { recursive: true, force: true }); }
+};
+if (production) assertProductionInputs();
 if (execFileSync(process.execPath, ["--version"], { encoding: "utf8" }).trim() !== "v24.19.0") throw new Error("C0 preview packaging requires the pinned Node v24.19.0 executable");
 assertReleaseSourceContract();
 assertCleanTrackedTree(root, "before generation");
@@ -120,12 +144,8 @@ if (!existsSync(appSidecar) || !existsSync(dmg)) throw new Error("Tauri preview 
 const webFiles = webUiFiles(join(root, "apps/web/dist"));
 assertPrivatePathsAbsent();
 if (production) {
-  run("codesign", ["--deep", "--force", "--options", "runtime", "--timestamp", "--entitlements", join(root, "apps/desktop/src-tauri/entitlements.plist"), "--sign", process.env.ENCLAVIS_DEVELOPER_IDENTITY, app]);
-  rmSync(dmg, { force: true });
-  run("hdiutil", ["create", "-volname", "Enclavis Connect", "-srcfolder", app, "-ov", "-format", "UDZO", dmg]);
-  run("xcrun", ["notarytool", "submit", dmg, "--keychain-profile", process.env.ENCLAVIS_NOTARY_PROFILE, "--wait"]);
-  run("xcrun", ["stapler", "staple", dmg]);
-  run("spctl", ["--assess", "--type", "open", "--verbose=4", app]);
+  signWithStableIdentity();
+  rebuildDmg();
 }
 copyFileSync(appSidecar, canonicalSidecar);
 copyFileSync(appSidecar, join(root, "packages/connect/dist/runtime/connectd-macos-arm64"));
@@ -141,14 +161,16 @@ const previewDmg = join(artifacts, `Enclavis-Connect-${version}-macos-arm64.dmg`
 copyFileSync(dmg, previewDmg);
 const signature = spawnSync("codesign", ["-dv", "--verbose=4", app], { encoding: "utf8" });
 const signatureText = `${signature.stdout ?? ""}\n${signature.stderr ?? ""}`;
+const designatedRequirement = /^designated => (.+)$/m.exec(spawnSync("codesign", ["-d", "-r-", app], { encoding: "utf8" }).stdout ?? "")?.[1]?.trim();
 if (production) {
-  if (signature.status !== 0 || !/Authority=Developer ID Application:/.test(signatureText)) throw new Error("production app is not signed by the requested Developer ID Application identity");
+  const authority = /^Authority=(.+)$/m.exec(signatureText)?.[1];
+  if (signature.status !== 0 || authority !== process.env.ENCLAVIS_SIGNING_IDENTITY || !/certificate leaf = H"[0-9a-f]{40}"/.test(designatedRequirement ?? "")) throw new Error("production app is not signed by the requested stable signing identity");
 } else if (signature.status !== 0 || !/Signature=adhoc/.test(signatureText) || !/flags=.*adhoc/.test(signatureText)) throw new Error("preview app is not ad-hoc signed");
 assertCleanTrackedTree(root, "before inventory generation");
 const sourceCommit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: root, encoding: "utf8" }).trim();
 const inventory = {
   schema: "ReleaseArtifactInventoryV3", platform: "darwin-arm64", source_commit: sourceCommit,
-  release_status: production ? "Public Release — signed and notarized" : "Developer Preview — not notarized", signing: production ? "Developer ID Application" : "ad-hoc", notarization: production ? "stapled" : "not_run",
+  release_status: production ? "Public Release: self signed, not notarized" : "Developer Preview — not notarized", signing: production ? "self signed identity" : "ad-hoc", notarization: "not_run",
   resource_profile_sha256: fileHash(resourceProfilePath),
   artifacts: [
     { name: "Enclavis Connect macOS arm64 DMG", relative_path: `artifacts/${previewDmg.split("/").at(-1)}`, sha256: fileHash(previewDmg) },
@@ -172,7 +194,7 @@ const inventory = {
 };
 inventory.artifact_set_sha256 = digestInventory(inventory);
 writeFileSync(join(artifacts, "release-inventory.json"), `${JSON.stringify(inventory, null, 2)}\n`);
-const distribution = production ? "Apple-signed publication" : "unsigned/ad-hoc web download";
+const distribution = production ? "self signed web download" : "unsigned/ad-hoc web download";
 writeFileSync(join(artifacts, "preview-release-status.json"), `${JSON.stringify({ schema: "PreviewReleaseStatusV1", status: inventory.release_status, distribution, signing: inventory.signing, notarization: inventory.notarization, app_sha256: fileHash(app), dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), sdk_sha256: fileHash(sdk), daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, artifact_set_sha256: inventory.artifact_set_sha256 }, null, 2)}\n`);
 writeFileSync(checksums, `${fileHash(previewDmg)}  ${previewDmg.split("/").at(-1)}\n${fileHash(npm)}  ${npm.split("/").at(-1)}\n${fileHash(sdk)}  ${sdk.split("/").at(-1)}\n`);
 writeFileSync(provenance, `${JSON.stringify({ schema: "ConnectReleaseProvenanceV1", release_line: version, source_commit: sourceCommit, distribution, signing: inventory.signing, notarization: inventory.notarization, artifacts: { dmg_sha256: fileHash(previewDmg), npm_sha256: fileHash(npm), sdk_sha256: fileHash(sdk) }, checksums_sha256: fileHash(checksums), source_provenance_sha256: fileHash(join(root, "docs/source/provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), generated_by: "scripts/release-preview-macos.mjs" }, null, 2)}\n`);
@@ -186,7 +208,7 @@ if (production) {
   writeFileSync(join(artifacts, "release-provenance.json"), `${JSON.stringify(provenance, null, 2)}\n`);
   const updater = { schema: "ConnectUpdaterManifestV1", version, public_key: process.env.ENCLAVIS_UPDATER_PUBLIC_KEY, platforms: { "darwin-aarch64": { url: process.env.ENCLAVIS_UPDATER_ENDPOINT, signature: readFileSync(updaterSignaturePath, "utf8").trim(), artifact_sha256: fileHash(previewDmg) } } };
   writeFileSync(join(artifacts, "latest.json"), `${JSON.stringify(updater, null, 2)}\n`);
-  const c5Inventory = { schema: "ReleaseArtifactInventoryV1", release_line: version, platform: "darwin-arm64", source_commit: sourceCommit, release_status: "Public Release — signed and notarized", signing: "Developer ID Application", notarization: "stapled", artifacts: inventory.artifacts, sdk_package: inventory.sdk_package, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sbom_sha256: fileHash(join(artifacts, "sbom.json")), provenance_sha256: fileHash(join(artifacts, "release-provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), updater: { status: "signed", endpoint: process.env.ENCLAVIS_UPDATER_ENDPOINT, public_key_sha256: hash(process.env.ENCLAVIS_UPDATER_PUBLIC_KEY), relative_path: `artifacts/${updaterSignaturePath.split("/").at(-1)}`, artifact_sha256: fileHash(previewDmg), updater_sha256: fileHash(updaterSignaturePath) }, update_policy: { path: "docs/release/update-policy.json", sha256: fileHash(join(root, "docs/release/update-policy.json")) }, compatibility_matrix: { path: "docs/release/compatibility-matrix.json", sha256: fileHash(join(root, "docs/release/compatibility-matrix.json")) }, telemetry_defaults: { path: "docs/release/telemetry-defaults.json", sha256: fileHash(join(root, "docs/release/telemetry-defaults.json")) } };
+  const c5Inventory = { schema: "ReleaseArtifactInventoryV1", release_line: version, platform: "darwin-arm64", source_commit: sourceCommit, release_status: inventory.release_status, signing: inventory.signing, notarization: inventory.notarization, designated_requirement: designatedRequirement, artifacts: inventory.artifacts, sdk_package: inventory.sdk_package, app_executable_sha256: inventory.app_executable_sha256, daemon_sidecar_sha256: inventory.daemon_sidecar_sha256, ui_build_sha256: inventory.ui_build_sha256, sbom_sha256: fileHash(join(artifacts, "sbom.json")), provenance_sha256: fileHash(join(artifacts, "release-provenance.json")), license_inventory_sha256: fileHash(join(root, "docs/source/tauri-rust-license-inventory.json")), updater: { status: "signed", endpoint: process.env.ENCLAVIS_UPDATER_ENDPOINT, public_key_sha256: hash(process.env.ENCLAVIS_UPDATER_PUBLIC_KEY), relative_path: `artifacts/${updaterSignaturePath.split("/").at(-1)}`, artifact_sha256: fileHash(previewDmg), updater_sha256: fileHash(updaterSignaturePath) }, update_policy: { path: "docs/release/update-policy.json", sha256: fileHash(join(root, "docs/release/update-policy.json")) }, compatibility_matrix: { path: "docs/release/compatibility-matrix.json", sha256: fileHash(join(root, "docs/release/compatibility-matrix.json")) }, telemetry_defaults: { path: "docs/release/telemetry-defaults.json", sha256: fileHash(join(root, "docs/release/telemetry-defaults.json")) } };
   c5Inventory.artifact_set_sha256 = hash(JSON.stringify(c5Inventory));
   writeFileSync(join(artifacts, "c5-release-inventory.json"), `${JSON.stringify(c5Inventory, null, 2)}\n`);
   writeFileSync(join(artifacts, "c5-release-status.json"), `${JSON.stringify({ schema: "C5ReleaseStatusV1", status: c5Inventory.release_status, signing: c5Inventory.signing, notarization: c5Inventory.notarization, artifact_set_sha256: c5Inventory.artifact_set_sha256 }, null, 2)}\n`);

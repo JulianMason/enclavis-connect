@@ -2,6 +2,8 @@
 
 Status: accepted for C0; Developer ID signing and notarization remain a later C5 release upgrade.
 
+Status note, 2026-11-12: the owner chose not to use an Apple Developer ID or notarization. Connect ships as a website download. The public release is signed with one stable self signed identity that the owner keeps outside the repo (`scripts/release-preview-macos.mjs`, production mode). The in app updater requires each update to satisfy the installed app's designated requirement, so only that identity can update an installed Connect. Gatekeeper still blocks the first open, and the person allows it once in System Settings (`docs/release/install.md`). The references below to Developer ID and notarization as C5 work are superseded by this note.
+
 ## Context
 
 C0 needs one per-user `connectd` with no separately installed Node.js runtime. The candidate must self-contain its SQLite and credential adapter path, start under two seconds on the oldest supported Mac, and be usable as a locally installed ad-hoc preview. Desktop must not retain a second daemon implementation.
