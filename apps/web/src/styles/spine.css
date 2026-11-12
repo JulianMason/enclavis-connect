@@ -294,6 +294,36 @@ button.row-face {
 .deed-list button:hover { background: var(--chip); }
 .deed-list button.bad { color: var(--bad, var(--warn)); }
 
+/* The one select: a field that opens a list hung on the window like the
+   menu above, so a scroller never cuts it off. Sized by its holder. */
+.sel {
+  display: inline-flex; align-items: center; justify-content: space-between; gap: 6px;
+  width: 100%; height: 30px; padding: 0 6px 0 9px;
+  border-radius: 8px; border: 1px solid var(--line);
+  background: var(--chip); color: var(--ink);
+  font: inherit; font-size: 12px; text-align: left; cursor: pointer;
+  transition: border-color 0.2s var(--ease);
+}
+.sel > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel:focus-visible, .sel[data-state="open"] { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.sel:disabled { color: var(--ink3); cursor: default; }
+.sel-icon { display: inline-flex; flex: none; color: var(--ink3); }
+.sel-icon .icon { width: 14px; height: 14px; }
+.sel-list {
+  z-index: 70; min-width: var(--radix-select-trigger-width);
+  max-height: var(--radix-select-content-available-height);
+  padding: 5px; border-radius: 11px; border: 1px solid var(--line);
+  background: var(--bg); box-shadow: var(--win-shadow);
+  animation: rise 0.2s var(--ease) both;
+}
+.sel-item {
+  padding: 7px 10px; border-radius: 7px;
+  font-size: 12.5px; color: var(--ink2); cursor: pointer; outline: none; user-select: none;
+}
+.sel-item[data-highlighted] { background: var(--chip); color: var(--ink); }
+.sel-item[data-state="checked"] { color: var(--ink); font-weight: 500; }
+@media (prefers-reduced-motion: reduce) { .sel-list { animation: none; } }
+
 /* Browsing by shelf. The whole run of shelves is the one thing that scrolls;
    a shelf inside it does not, because six rows that scroll are six rows you
    have to work at to read. */
