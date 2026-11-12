@@ -24,6 +24,8 @@ const keepAliveMs = 30_000;
 const keptWakes = 200;
 const outcomeAttempts = 20;
 const outcomeMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
+// Below full access the agent skips the owner's settings, so a sign in kept only there is not seen.
+const signedOutSay = (agentKey: string, name: string): string => `${name} could not sign in at this level on this Mac. The owner can ${agentKey === "codex" ? "sign in to Codex itself" : "set the key in the environment Enclavis Connect starts with"}, or give it full access.`;
 const chunks = (text: string): string[] => {
   const parts: string[] = [];
   for (let start = 0; start < text.length;) {
@@ -272,11 +274,13 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     clearInterval(flusher); flush(true); await outputs;
     running.delete(agentKey); runningWakes.delete(wakeId);
     if (closed) return;
+    if (result.status === "signed_out") wake = { ...wake, signedOut: true };
     const [status, message]: ["completed" | "failed" | "cancelled", string?] = cancelled.delete(wakeId) ? ["cancelled", "Stopped from the room."]
       : sendFailure !== undefined ? ["failed", `${name} lost its link to the room before it finished. Ask again.`]
       : overflow ? ["failed", `${name} wrote more than a room message can hold and was stopped.`]
       : result.status === "timed_out" ? ["failed", `${name} did not finish within ${timeoutMs < 90_000 ? `${Math.round(timeoutMs / 1000)} seconds` : `${Math.round(timeoutMs / 60_000)} minutes`} and was stopped.`]
       : result.status === "stopped" ? ["failed", `${name} was stopped on this Mac.`]
+      : result.status === "signed_out" ? ["failed", signedOutSay(agentKey, name)]
       : result.status === "failed" ? ["failed", `${name} stopped with an error${result.code === null ? "" : ` (exit code ${result.code})`}.`]
       : total === 0 ? ["failed", `${name} finished without an answer.`] : ["completed"];
     const asked = job.prompt.split("\n").map((line) => line.trim()).find((line) => line.length > 0) ?? "";
@@ -337,7 +341,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       return { ...(live && reportedDevice !== undefined ? { deviceName: reportedDevice } : {}), links: Object.keys(state.links).flatMap((id) => linkOf(id) ?? []), projects, proposals: state.proposals, teammates: teammates(), landings: state.landings, agents: agents.map((agent) => {
         const levels = levelsOf(agent.agentKey);
         const last = [...state.wakes].reverse().find((wake) => wake.agentKey === agent.agentKey && wake.status !== "skipped");
-        return { agentKey: agent.agentKey, displayName: agent.displayName, enabled: enabled(agent.agentKey), online: live && reportedKeys.has(agent.agentKey), running: running.has(agent.agentKey), folder: join(root, agent.agentKey), allowProposals: allowsProposals(levels), works: worksOf(agent.agentKey), teammates: levels.teammates, own: levels.own, rules: Object.values(levels.rules), ...(last === undefined ? {} : { lastWake: { requestedBy: last.requestedBy ?? "", status: last.status as EnclavisRoomWakeV1["status"], startedAt: last.startedAt, ...(last.endedAt === undefined ? {} : { endedAt: last.endedAt }), ...(last.message === undefined ? {} : { message: last.message }) } }) };
+        return { agentKey: agent.agentKey, displayName: agent.displayName, enabled: enabled(agent.agentKey), online: live && reportedKeys.has(agent.agentKey), running: running.has(agent.agentKey), folder: join(root, agent.agentKey), allowProposals: allowsProposals(levels), works: worksOf(agent.agentKey), teammates: levels.teammates, own: levels.own, rules: Object.values(levels.rules), ...(last === undefined ? {} : { lastWake: { requestedBy: last.requestedBy ?? "", status: last.status as EnclavisRoomWakeV1["status"], startedAt: last.startedAt, ...(last.endedAt === undefined ? {} : { endedAt: last.endedAt }), ...(last.message === undefined ? {} : { message: last.message }), ...(last.signedOut === true ? { signedOut: true } : {}) } }) };
       }) };
     },
     change: async (change) => {

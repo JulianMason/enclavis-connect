@@ -1,6 +1,7 @@
 import { execFile, spawn } from "node:child_process";
-import { hostname } from "node:os";
-import { basename } from "node:path";
+import { readFile } from "node:fs/promises";
+import { homedir, hostname } from "node:os";
+import { basename, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { DatabaseSync } from "node:sqlite";
 import type { GrantRegister } from "../internal/agents/grants.js";
@@ -112,8 +113,9 @@ export const roomWakeWorks = async (agentId: string, executablePath: string): Pr
 };
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-/** Reads one JSON event line and returns only the assistant text it carries. */
-const eventText = (agentId: string, line: string, streamed: { value: boolean; gap?: boolean }): string => {
+type Streamed = { value: boolean; gap?: boolean; signedOut?: boolean };
+/** Reads one JSON event line and returns only the assistant text it carries. An error result never becomes the answer. */
+const eventText = (agentId: string, line: string, streamed: Streamed): string => {
   let event: unknown;
   try { event = JSON.parse(line); } catch { return ""; }
   if (!record(event)) return "";
@@ -122,9 +124,12 @@ const eventText = (agentId: string, line: string, streamed: { value: boolean; ga
     // A later text block, such as the reply after a tool call, starts a new paragraph.
     if (inner?.type === "content_block_start" && record(inner.content_block) && inner.content_block.type === "text" && streamed.value) { streamed.gap = true; return ""; }
     if (inner?.type === "content_block_delta" && record(inner.delta) && inner.delta.type === "text_delta" && typeof inner.delta.text === "string" && inner.delta.text.length > 0) { const text = streamed.gap === true ? `\n\n${inner.delta.text}` : inner.delta.text; streamed.value = true; streamed.gap = false; return text; }
-    if (event.type === "result" && !streamed.value && typeof event.result === "string") return event.result;
+    if (event.type === "assistant" && event.error === "authentication_failed") streamed.signedOut = true;
+    if (event.type === "result" && event.is_error !== true && !streamed.value && typeof event.result === "string") return event.result;
     return "";
   }
+  const failure = event.type === "turn.failed" && record(event.error) ? event.error.message : event.type === "error" ? event.message : undefined;
+  if (typeof failure === "string" && /\b401\b|unauthorized/i.test(failure)) streamed.signedOut = true;
   const item = event.type === "item.completed" && record(event.item) ? event.item : undefined;
   if (item?.type === "agent_message" && typeof item.text === "string") { const text = streamed.value ? `\n\n${item.text}` : item.text; streamed.value = true; return text; }
   return "";
@@ -153,7 +158,21 @@ export const roomWakeDeviceName = async (): Promise<string | undefined> => {
   return tidy(named) || tidy(hostname().replace(/\.local$/i, "")) || undefined;
 };
 
-export type RoomWakeRunV1 = { readonly status: "completed" } | { readonly status: "failed"; readonly code: number | null } | { readonly status: "timed_out" | "stopped" };
+export type RoomWakeRunV1 = { readonly status: "completed" } | { readonly status: "failed"; readonly code: number | null } | { readonly status: "timed_out" | "stopped" | "signed_out" };
+
+// Below full access --restricted skips the owner's settings files, and with them a sign in kept in their
+// env block. Only these sign in, provider and model names pass from that block into the process, and
+// only when the environment Connect starts with does not set them. Nothing here names a file, a command
+// or a rule, so the pass cannot widen what the agent may touch. apiKeyHelper is not read: it runs a command.
+const claudeAuthNames = new Set(["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_BEDROCK_BASE_URL", "ANTHROPIC_VERTEX_BASE_URL", "ANTHROPIC_VERTEX_PROJECT_ID", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_BASE_URL", "ANTHROPIC_FOUNDRY_RESOURCE", "AWS_REGION", "AWS_PROFILE", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_BEARER_TOKEN_BEDROCK", "CLOUD_ML_REGION"]);
+const wakeEnvironment = async (agentId: string, work: RoomWakeWorkV1): Promise<NodeJS.ProcessEnv> => {
+  if (agentId !== "claude-code" || work === "full") return process.env;
+  let settings: unknown;
+  try { settings = JSON.parse(await readFile(join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "settings.json"), "utf8")); } catch { return process.env; }
+  if (!record(settings) || !record(settings.env)) return process.env;
+  const passed = Object.entries(settings.env).flatMap(([name, value]) => claudeAuthNames.has(name) && typeof value === "string" && process.env[name] === undefined ? [[name, value] as const] : []);
+  return passed.length === 0 ? process.env : { ...process.env, ...Object.fromEntries(passed) };
+};
 
 /** Streams one native headless turn in its own process group. The prompt is one argv element and no shell is involved. */
 export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly work: RoomWakeWorkV1; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
@@ -161,10 +180,11 @@ export const runRoomWake = async (input: { readonly agentId: string; readonly ex
   const argv = roomWakeArguments(input.agentId, input.prompt, format, input.repo === true, input.work);
   console.error(JSON.stringify({ event: "room_wake_argv", agentId: input.agentId, work: input.work, flags: argv?.slice(0, -1) ?? null }));
   if (argv === undefined) return { status: "failed", code: null };
+  const env = await wakeEnvironment(input.agentId, input.work);
   return new Promise((resolve) => {
-    const child = spawn(input.executablePath, argv, { cwd: input.cwd, env: process.env, stdio: ["ignore", "pipe", "ignore"], detached: true });
+    const child = spawn(input.executablePath, argv, { cwd: input.cwd, env, stdio: ["ignore", "pipe", "ignore"], detached: true });
     const stdout = new StringDecoder("utf8");
-    const streamed = { value: false };
+    const streamed: Streamed = { value: false };
     let line = "";
     const receive = (text: string, end = false): void => {
       if (format === "text") { if (text.length > 0) input.onOutput(text); return; }
@@ -190,6 +210,7 @@ export const runRoomWake = async (input: { readonly agentId: string; readonly ex
       // Nothing the turn started outlives it.
       if (child.pid !== undefined) killGroup(child.pid, "SIGKILL");
       if (ending !== undefined) resolve({ status: ending });
+      else if (streamed.signedOut === true) resolve({ status: "signed_out" });
       else if (code === 0) resolve({ status: "completed" });
       else resolve({ status: "failed", code });
     };
