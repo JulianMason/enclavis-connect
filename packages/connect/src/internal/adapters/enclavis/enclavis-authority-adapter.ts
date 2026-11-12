@@ -13,6 +13,9 @@ const failure = (message: string): InvocationOutcomeV1 => ({ schema: "Invocation
 const inactiveConnections = (state: EnclavisAccountSnapshotV1["state"]): ConnectionSnapshotV1 => state === "signed_out" || state === "authorizing"
   ? { schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "empty", models: [], toolSources: [], generation: 0 }
   : { schema: "ConnectionSnapshotV1", authorityId: "enclavis", status: "degraded", models: [], toolSources: [], generation: 0, degradation: "source_unavailable" };
+const inactivePage = (state: EnclavisAccountSnapshotV1["state"]): SearchPageV1 => state === "signed_out" || state === "authorizing"
+  ? { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 }
+  : { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: 0, degradation: "authority_unavailable" };
 
 export interface EnclavisAuthorityAdapter {
   readonly connections: Connections;
@@ -20,6 +23,7 @@ export interface EnclavisAuthorityAdapter {
   accountSnapshot(): EnclavisAccountSnapshotV1;
   beginSignIn(): Promise<EnclavisSignInChallengeV1>;
   signOut(): Promise<void>;
+  retryRefused(): Promise<void>;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
@@ -38,12 +42,13 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     return channel.request(kind, payload, undefined, kind === "invocation.cancel" || kind === "artifact.cancel").then((value) => value as unknown as Result);
   };
   const connections: Connections = {
-    snapshot: async () => { const state = account.snapshot().state; return state !== "ready" ? inactiveConnections(state) : remote<ConnectionSnapshotV1>("connections.snapshot", { schema: "ConnectionQueryV1", authorityId: "enclavis" }); },
+    // Shared reads degrade instead of throwing, so an Enclavis outage never reads as a local one.
+    snapshot: async () => { const state = account.snapshot().state; return state !== "ready" ? inactiveConnections(state) : remote<ConnectionSnapshotV1>("connections.snapshot", { schema: "ConnectionQueryV1", authorityId: "enclavis" }).catch(() => inactiveConnections("unavailable")); },
     prepare: (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => remote("connections.command", { schema: "RemoteConnectionCommandV1", operation: "prepare", command: command as unknown as JsonV1 }),
     apply: (planId: string, confirmation: OwnerConfirmationV1): Promise<ConnectionResultV1> => remote("connections.command", { schema: "RemoteConnectionCommandV1", operation: "apply", planId, confirmation: confirmation as unknown as JsonV1 }),
   };
   const catalogue: Catalogue = {
-    search: (query: SearchQueryV1): Promise<SearchPageV1> => { const state = account.snapshot().state; return state !== "ready" ? Promise.resolve(state === "signed_out" || state === "authorizing" ? { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 } : { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: 0, degradation: "authority_unavailable" }) : remote("catalogue.search", query as unknown as JsonV1); },
+    search: async (query: SearchQueryV1): Promise<SearchPageV1> => { const state = account.snapshot().state; return state !== "ready" ? inactivePage(state) : remote<SearchPageV1>("catalogue.search", query as unknown as JsonV1).catch(() => inactivePage("unavailable")); },
     describe: (address: ResourceAddressV1, revision: number, attachmentId?: string): Promise<ResourceDescriptionV1> => remote("catalogue.describe", { schema: "RemoteCatalogueDescribeV1", address: address as unknown as JsonV1, revision, ...(attachmentId === undefined ? {} : { attachmentId }) }),
     explainPolicy: (query) => remote("catalogue.describe", { schema: "RemotePolicyExplanationRequestV1", ...query as unknown as Record<string, JsonV1> }),
     invoke: async (request: InvocationRequestV1): Promise<InvocationOutcomeV1> => {
@@ -63,9 +68,10 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   return {
     connections,
     catalogue,
-    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
+    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
     beginSignIn: () => account.beginSignIn(),
     signOut: () => channel.signOut(),
+    retryRefused: () => channel.retryRefused(),
     replaceRegistrations: async (registrations) => { desiredRegistrations = [...registrations]; await synchronizeRegistrations(); },
     streamModel: async (payload, onEvent, signal) => {
       try { await synchronizeRegistrations(); return (await channel.stream("invocation.start", payload, onEvent, signal)).terminal; }

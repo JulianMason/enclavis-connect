@@ -130,6 +130,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       const refused = change === undefined ? "That change is not one Connect understands." : await enclavis.changeRoomWake(change);
       return refused === undefined ? { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) } : { status: 422, body: JSON.stringify({ error: "room_wake_refused", message: refused }) };
     }
+    if (path === "/enclavis/retry") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.retryRefused(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);

@@ -51,6 +51,10 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
     return revision;
   };
   const setFor = (requested: number): RevisionSet | undefined => revisions.get(requested);
+  // An empty page says revision 0 by contract, which is no news about the authority. Keeping the
+  // last real revision lets a models page and a tools page of one catalogue share a composite.
+  const known = { local: 0, enclavis: 0 };
+  const revisionOf = (page: SearchPageV1, authority: keyof typeof known): number => page.status === "empty" ? known[authority] : (known[authority] = page.authorityRevision);
   const ownerForAddress = (address: ResourceAddressV1): Catalogue => address.authorityId === "enclavis" ? enclavis : local;
   const track = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => { if (outcome.status === "continuation" || outcome.status === "completed" || outcome.status === "effect_unknown" || outcome.status === "failed") remoteInvocations.add(outcome.invocationId); return outcome.status === "continuation" ? { ...outcome, authorityId: "enclavis" } : outcome.status === "completed" && outcome.output.kind === "artifact" ? { ...outcome, output: { ...outcome.output, authorityId: "enclavis" } } : outcome; };
   const useRemote = (request: { readonly authorityId?: string; readonly invocationId?: string }): boolean => request.authorityId === "enclavis" || request.invocationId !== undefined && remoteInvocations.has(request.invocationId);
@@ -59,12 +63,12 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
       const supplied = query.cursor === undefined ? undefined : decode(query.cursor); const baseQuery = supplied?.query ?? Object.fromEntries(Object.entries(query).filter(([name]) => name !== "cursor"));
       if (query.cursor !== undefined && supplied === undefined) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       const [localPage, remotePage] = await Promise.all([collect(local, baseQuery), collect(enclavis, baseQuery)]);
-      const composite = remember(localPage.authorityRevision, remotePage.authorityRevision); const set = setFor(composite)!;
+      const composite = remember(revisionOf(localPage, "local"), revisionOf(remotePage, "enclavis")); const set = setFor(composite)!;
       if (supplied !== undefined && (supplied.revision !== composite || supplied.digest !== set.digest)) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: composite };
       const items = ordered([...localPage.items, ...remotePage.items]); const offset = supplied?.offset ?? 0; const page = items.slice(offset, offset + pageSize); const nextOffset = offset + page.length; const nextCursor = nextOffset < items.length ? encode({ schema: "FederatedSearchCursorV1", revision: composite, digest: set.digest, offset: nextOffset, query: baseQuery }) : null;
       if (items.length === 0 && localPage.status === "empty" && remotePage.status === "empty") return { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
       const degraded = localPage.status === "degraded" || remotePage.status === "degraded";
-      return degraded ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: composite, degradation: remotePage.status === "degraded" ? remotePage.degradation : localPage.status === "degraded" ? localPage.degradation : "partial_catalogue" } : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: composite };
+      return degraded ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: composite, degradation: localPage.status === "degraded" ? localPage.degradation : remotePage.status === "degraded" ? remotePage.degradation : "partial_catalogue" } : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: composite };
     },
     describe: async (address, requestedRevision, attachmentId) => { const set = setFor(requestedRevision); if (set === undefined) return { schema: "ResourceDescriptionV1", status: "not_found", address, reason: "stale_revision" }; return ownerForAddress(address).describe(address, address.authorityId === "enclavis" ? set.enclavis : set.local, attachmentId); },
     explainPolicy: async (query) => { const set = setFor(query.catalogueRevision); if (set === undefined) return { schema: "PolicyExplanationV1", status: "failed", agentId: query.agentId, catalogueRevision: query.catalogueRevision, address: query.address, reason: "stale_catalogue", message: "The federated catalogue changed" }; return ownerForAddress(query.address).explainPolicy({ ...query, catalogueRevision: query.address.authorityId === "enclavis" ? set.enclavis : set.local }); },

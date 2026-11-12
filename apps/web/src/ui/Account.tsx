@@ -6,6 +6,7 @@ import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeCha
 import { ChangesSheet, Confirm, FolderSheet } from "./AccountSheets";
 import { AgentRows, FolderRows, initials, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
+import { refusalSays } from "../product-control/plain";
 
 /* The Enclavis Account, which Connect does not need. Everything on the canvas
  * works with no account at all. Signing in adds models Enclavis hosts,
@@ -34,6 +35,7 @@ const stateOf = (mood: AccountMood, channel?: string): { word: string; tone: str
   mood === "reauth" ? { word: "Expired", tone: " warn" }
     : mood === "hosted-down" ? { word: "Unreachable", tone: " warn" }
       : QUIET.has(channel) ? { word: "Connected", tone: "" }
+        : channel === "reconnecting" ? { word: "Reconnecting", tone: " idle" }
         : CONNECTING.has(channel) ? { word: "Connecting", tone: " idle" } : { word: "Offline", tone: " warn" };
 
 type Open =
@@ -56,12 +58,13 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   /** Present when the daemon is behind the page, so this screen can read and change the account itself. */
   onRoomWake?: RoomWakeCommit;
 }) {
-  const { account, lost, change } = useLiveAccount(given, onRoomWake);
+  const { account, lost, change, retry } = useLiveAccount(given, onRoomWake);
   const [open, setOpen] = useState<Open | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
   const [listing, setListing] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const opener = useRef<HTMLElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
   const desktop = onDesktop();
@@ -134,6 +137,13 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
       : { where: "waiting", text: `Discarded the change ${item.requestedBy || "a teammate"} proposed to ${item.projectName}.` });
   };
 
+  const refusal = account?.state === "ready" ? account.channel?.refusal : undefined;
+  const refusalSaid = refusal ? refusalSays(refusal.code) : undefined;
+  const tryAgain = async () => {
+    setRetrying(true); setSaid(null);
+    try { await retry(); } catch (error) { setSaid({ where: "agents", text: failed(error), warn: true }); } finally { setRetrying(false); }
+  };
+
   const noteAt = (where: Said["where"]) => said?.where === where
     ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS["fresh"]}<span>{said.text}</span></p>
     : null;
@@ -163,6 +173,11 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
       {note ? <p className="acct-note warn">{ICONS["fresh"]}<span>{note}</span></p> : null}
       {ended ? <p className="acct-note">{ICONS["fresh"]}<span><strong>{ended.say}.</strong> {ended.why}</span></p> : null}
       {inn && !well ? <p className="acct-note warn">{ICONS["fresh"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span></p> : null}
+      {inn && refusalSaid ? (
+        <p className="acct-note warn" role="status">{ICONS["fresh"]}<span><strong>{refusalSaid.title}.</strong> {refusalSaid.body}</span>
+          {live ? <button type="button" className="field-act" disabled={retrying} onClick={() => void tryAgain()}>{retrying ? "Trying" : "Try again"}</button> : null}
+        </p>
+      ) : null}
       {inn && lost ? <p className="acct-note warn" role="alert">{ICONS["fresh"]}<span>Connect is not answering. What you see may be out of date.</span></p> : null}
 
       <div className="scroll">
