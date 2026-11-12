@@ -1,4 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
+
+import { clock, dayName, money, secs } from "../data/say";
+import { Read } from "./charts";
 import type { UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../../../packages/connect/src/contracts/types";
 
 const number = (value: number | undefined): string => value === undefined ? "Unavailable" : value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
@@ -38,15 +41,30 @@ const percentile = (values: readonly number[], position: number): number | undef
 };
 const durationHours = (window: UsageWindowV1): number => Math.max(1 / 60, (Date.parse(window.to) - Date.parse(window.from)) / 3_600_000);
 const SOURCE: Record<UsageAmountV1["provenance"], string> = { provider_reported: "Reported by the provider", measured: "Measured", estimate: "Estimated", unavailable: "Not reported" };
-const STATE: Record<UsageCallV1["lifecycle"], string> = { in_flight: "Running", succeeded: "Done", failed: "Failed", effect_unknown: "Unclear" };
-const when = (at: string): string => new Date(at).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const STATE: Record<UsageCallV1["lifecycle"], { word: string; tone: string }> = { in_flight: { word: "Running", tone: " idle" }, succeeded: { word: "Done", tone: "" }, failed: { word: "Failed", tone: " warn" }, effect_unknown: { word: "Result unknown", tone: " warn" } };
+const WINDOWS = [["today", "Today"], ["days7", "7 days"], ["days30", "30 days"]] as const;
+const cost = (amount: UsageAmountV1): string => amount.value === undefined ? "Not reported" : money(amount.value);
+const took = (value: number | undefined): string => value === undefined ? "None yet" : secs(value);
+const when = (iso: string): string => {
+  const at = Date.parse(iso);
+  return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${dayName(at)}, ${clock(at)}`;
+};
 const matches = (kind: "agent" | "model" | "connection", key: string, call: UsageCallV1): boolean => kind === "agent" ? call.agent.attachmentId === key : kind === "model" ? call.model.upstreamModelId === key : call.connection.connectionId === key;
 type BreakdownSelection = { readonly kind: "agent" | "model" | "connection"; readonly item: UsageBreakdownV1 };
 type WindowKey = keyof UsageSnapshotV1["windows"] | "custom";
 
+/** One model call: which model, for whom, how it ended and when. */
+export const UsageCallRow = ({ call }: { readonly call: UsageCallV1 }) => <li>
+  <span className="row-face"><span className="named"><h4>{call.model.upstreamModelId}</h4><span className="s">{call.agent.label} · {call.connection.label}</span></span></span>
+  <span className="end"><span className={`state${STATE[call.lifecycle].tone}`}>{STATE[call.lifecycle].word}</span><span className="s num">{when(call.occurredAt)} · {number(call.tokens.total.value)} tokens</span></span>
+</li>;
+
 const BreakdownRows = ({ title, kind, items, onSelect }: { readonly title: string; readonly kind: BreakdownSelection["kind"]; readonly items: readonly UsageBreakdownV1[]; readonly onSelect: (selection: BreakdownSelection) => void }) => <>
   <p className="a-sub">{title}</p>
-  <ul className="rows">{items.length === 0 ? <li><span className="note">Nothing in this window.</span></li> : items.map((item) => <li key={item.key} className="go"><button type="button" className="row-face" onClick={() => onSelect({ kind, item })}><span><h4>{item.label}</h4><span className="note">{item.calls.toLocaleString("en-GB")} calls · {number(item.totalTokens.value)} tokens · {item.failed} failed</span></span></button><span className="state">{number(item.costUsd.value)} USD</span></li>)}</ul>
+  {items.length === 0 ? <p className="a-none">Nothing in this window.</p> : <ul className="rows activity">{items.map((item) => <li key={item.key} className="go"><button type="button" className="go-btn" onClick={() => onSelect({ kind, item })}>
+    <span className="row-face"><span className="named"><h4>{item.label}</h4><span className="s">{item.calls.toLocaleString("en-GB")} calls · {number(item.totalTokens.value)} tokens{item.failed ? ` · ${item.failed} failed` : ""}</span></span></span>
+    <span className="end"><span className="s num">{cost(item.costUsd)}</span></span>
+  </button></li>)}</ul>}
 </>;
 
 /** Production usage reads the canonical invocation ledger projection. Custom
@@ -61,23 +79,16 @@ export function ProductionUsage({ usage, stopped, offline, onRange, onExport }: 
   const [rangeError, setRangeError] = useState<string | null>(null);
   const [selection, setSelection] = useState<BreakdownSelection | null>(null);
   const [exportState, setExportState] = useState<string | null>(null);
-  const selected = key === "custom" && custom ? custom : usage.windows[key === "custom" ? "today" : key];
-  useEffect(() => setExportState(null), [selected.from, selected.to]);
-  const stamp = useMemo(() => `${selected.from.slice(0, 10)}-${selected.to.slice(0, 10)}`, [selected.from, selected.to]);
-  const active = useMemo(() => selected.calls.filter((call) => call.lifecycle === "in_flight"), [selected]);
-  const activeAgents = new Set(active.map((call) => call.agent.attachmentId)).size;
-  const ttft = selected.calls.flatMap((call) => call.timeToFirstTokenMs.value === undefined ? [] : [call.timeToFirstTokenMs.value]);
-  const latency = selected.calls.flatMap((call) => call.latencyMs.value === undefined ? [] : [call.latencyMs.value]);
-  const failures = selected.totals.failed + selected.totals.effectUnknown;
-  const failureRate = selected.totals.calls === 0 ? 0 : failures / selected.totals.calls * 100;
-  const burnRate = selected.totals.totalTokens.value === undefined ? undefined : selected.totals.totalTokens.value / durationHours(selected);
-  const detailCalls = selection ? selected.calls.filter((call) => matches(selection.kind, selection.item.key, call)) : [];
-  const exportWindow = async (format: "csv" | "json") => {
+  const selected = key === "custom" ? custom : usage.windows[key];
+  useEffect(() => setExportState(null), [selected?.from, selected?.to]);
+  const active = useMemo(() => selected?.calls.filter((call) => call.lifecycle === "in_flight") ?? [], [selected]);
+  const pick = (next: WindowKey) => { setKey(next); setSelection(null); };
+  const exportWindow = async (window: UsageWindowV1, format: "csv" | "json") => {
     if (!onExport) return;
     setExportState("Saving…");
-    const body = format === "csv" ? csv(selected) : JSON.stringify({ schema: "UsageExportV1", window: { from: selected.from, to: selected.to }, calls: selected.calls.map(exportCall) }, null, 2);
+    const body = format === "csv" ? csv(window) : JSON.stringify({ schema: "UsageExportV1", window: { from: window.from, to: window.to }, calls: window.calls.map(exportCall) }, null, 2);
     try {
-      const result = await onExport(`connect-usage-${stamp}.${format}`, body, format === "csv" ? "text/csv" : "application/json");
+      const result = await onExport(`connect-usage-${window.from.slice(0, 10)}-${window.to.slice(0, 10)}.${format}`, body, format === "csv" ? "text/csv" : "application/json");
       setExportState(result === "saved" ? "Saved to Downloads." : "Export cancelled.");
     } catch (error) { setExportState(error instanceof Error ? error.message : "Connect could not save that export."); }
   };
@@ -87,26 +98,62 @@ export function ProductionUsage({ usage, stopped, offline, onRange, onExport }: 
     const through = new Date(`${to}T00:00:00`); through.setDate(through.getDate() + 1);
     if (!Number.isFinite(fromDate.getTime()) || !Number.isFinite(through.getTime()) || fromDate >= through) { setRangeError("Choose an end date on or after the start date."); return; }
     setLoading(true); setRangeError(null); setSelection(null);
-    try { const result = await onRange(fromDate.toISOString(), through.toISOString()); setCustom(result.window); setKey("custom"); }
+    try { const result = await onRange(fromDate.toISOString(), through.toISOString()); setCustom(result.window); }
     catch (error) { setRangeError(error instanceof Error ? error.message : "Connect could not read that usage window."); }
     finally { setLoading(false); }
   };
 
-  if (usage.status === "empty") return <div className="panel"><div className="body-top"><h3>Usage</h3></div><p className="a-none">No model calls yet.</p><p className="a-note">Add a model, then attach an agent to it. Every call the agent makes shows here, with its tokens, time and cost.</p></div>;
-  return <div className="panel"><div className="body-top"><h3>Usage</h3><span className="note">{usage.status === "degraded" ? "Some calls could not be read" : "Every model call made through Connect"}</span></div>
-    {stopped ? <p className="a-note">Connect is stopped. These are the last recorded calls.</p> : offline ? <p className="a-note">This Mac is offline. Provider limits cannot be checked.</p> : null}
-    <div className="tabs" role="tablist" aria-label="Usage window">{(["today", "days7", "days30"] as const).map((item) => <button key={item} role="tab" aria-selected={key === item} onClick={() => { setKey(item); setSelection(null); }}>{item === "today" ? "Today" : item === "days7" ? "7 days" : "30 days"}</button>)}<button role="tab" aria-selected={key === "custom"} onClick={() => { if (custom) setKey("custom"); }}>Custom</button></div>
-    <div className="body-top"><p><label>From <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} /></label> <label>To <input type="date" value={to} onChange={(event) => setTo(event.target.value)} /></label></p><button className="add quiet" type="button" disabled={loading || !onRange} onClick={() => void loadCustom()}>{loading ? "Reading…" : "Use range"}</button></div>
-    {rangeError ? <p className="acct-note warn">{rangeError}</p> : null}
-    <div className="reads"><div><small>Spend</small><strong>{number(selected.totals.costUsd.value)} USD</strong><span>{SOURCE[selected.totals.costUsd.provenance]}</span></div><div><small>Tokens</small><strong>{number(selected.totals.totalTokens.value)}</strong><span>{number(burnRate)} per hour</span></div><div><small>Calls</small><strong>{selected.totals.calls.toLocaleString("en-GB")}</strong><span>{failures} failed or uncertain</span></div><div><small>Working now</small><strong>{activeAgents.toLocaleString("en-GB")}</strong><span>{active.length} active calls</span></div></div>
-    {active.length ? <><p className="a-sub">Working now</p><ul className="rows">{active.map((call) => <li key={`${call.invocationId}:${call.attempt}`}><h4>{call.agent.label}</h4><span className="note">{call.model.upstreamModelId} · {call.connection.label}</span><span className="state">{number(call.tokens.total.value)} tokens</span></li>)}</ul></> : <p className="a-note">No agents are working right now.</p>}
-    <div className="reads"><div><small>First reply, typical</small><strong>{number(percentile(ttft, 0.5))} ms</strong><span>measured</span></div><div><small>First reply, slowest</small><strong>{number(percentile(ttft, 0.95))} ms</strong><span>1 call in 20 is slower</span></div><div><small>Full reply, typical</small><strong>{number(percentile(latency, 0.5))} ms</strong><span>measured</span></div><div><small>Failure rate</small><strong>{number(failureRate)}%</strong><span>{failures} calls</span></div></div>
-    <div className="body-top"><p className="a-sub">Export this window</p><span><button className="add quiet" disabled={!onExport || exportState === "Saving…"} onClick={() => void exportWindow("csv")}>CSV</button><button className="add quiet" disabled={!onExport || exportState === "Saving…"} onClick={() => void exportWindow("json")}>JSON</button></span></div>
+  if (usage.status === "empty") return <div className="panel" key="usage"><div className="body-top"><h3>Usage</h3></div><div className="scroll"><p className="a-none">No model calls yet.</p><p className="a-note">Add a model, then attach an agent to it. Every call the agent makes shows here, with its tokens, time and cost.</p></div></div>;
+  const ttft = selected?.calls.flatMap((call) => call.timeToFirstTokenMs.value === undefined ? [] : [call.timeToFirstTokenMs.value]) ?? [];
+  const latency = selected?.calls.flatMap((call) => call.latencyMs.value === undefined ? [] : [call.latencyMs.value]) ?? [];
+  const failures = selected ? selected.totals.failed + selected.totals.effectUnknown : 0;
+  const burnRate = selected?.totals.totalTokens.value === undefined ? undefined : selected.totals.totalTokens.value / durationHours(selected);
+  const detailCalls = selection && selected ? selected.calls.filter((call) => matches(selection.kind, selection.item.key, call)) : [];
+  return <div className="panel" key="usage">
+    <div className="body-top"><h3>Usage</h3>{selected && onExport ? <span><button className="add quiet" type="button" disabled={exportState === "Saving…"} onClick={() => void exportWindow(selected, "csv")}>Export CSV</button><button className="add quiet" type="button" disabled={exportState === "Saving…"} onClick={() => void exportWindow(selected, "json")}>Export JSON</button></span> : null}</div>
+    <div className="tabs" role="tablist" aria-label="Usage window">
+      {WINDOWS.map(([item, label]) => <button key={item} type="button" role="tab" aria-selected={key === item} className={`tab${key === item ? " on" : ""}`} onClick={() => pick(item)}>{label}</button>)}
+      <button type="button" role="tab" aria-selected={key === "custom"} className={`tab${key === "custom" ? " on" : ""}`} onClick={() => pick("custom")}>Custom</button>
+    </div>
+    {key === "custom" ? <div className="hunt"><input type="date" aria-label="From" value={from} onChange={(event) => setFrom(event.target.value)} /><input type="date" aria-label="To" value={to} onChange={(event) => setTo(event.target.value)} /><button className="add quiet" type="button" disabled={loading || !onRange} onClick={() => void loadCustom()}>{loading ? "Reading…" : "Show these days"}</button></div> : null}
+    {rangeError ? <p className="acct-note warn" role="status">{rangeError}</p> : null}
     {exportState ? <p className="a-note" role="status">{exportState}</p> : null}
-    <p className="a-note">Exports hold counts, times and costs. They never hold prompts or keys.</p>
-    <BreakdownRows title="By agent" kind="agent" items={selected.byAgent} onSelect={setSelection} /><BreakdownRows title="By model" kind="model" items={selected.byModel} onSelect={setSelection} /><BreakdownRows title="By connection" kind="connection" items={selected.byConnection} onSelect={setSelection} />
-    {selection ? <section><div className="body-top"><p className="a-sub">{selection.item.label}</p><button type="button" className="add quiet" onClick={() => setSelection(null)}>Close detail</button></div><div className="reads"><div><small>Calls</small><strong>{selection.item.calls}</strong><span>{selection.item.succeeded} succeeded</span></div><div><small>Tokens</small><strong>{number(selection.item.totalTokens.value)}</strong><span>{SOURCE[selection.item.totalTokens.provenance]}</span></div><div><small>Cost</small><strong>{number(selection.item.costUsd.value)} USD</strong><span>{SOURCE[selection.item.costUsd.provenance]}</span></div><div><small>Failures</small><strong>{selection.item.failed + selection.item.effectUnknown}</strong><span>{selection.item.effectUnknown} uncertain</span></div></div><ul className="rows">{detailCalls.slice().reverse().map((call) => <li key={`${call.invocationId}:${call.attempt}`}><h4>{call.model.upstreamModelId}</h4><span className="note">{call.agent.label} · {call.connection.label} · {when(call.occurredAt)}</span><span className="state">{STATE[call.lifecycle]} · {number(call.latencyMs.value)} ms</span></li>)}</ul></section> : null}
-    <p className="a-sub">Provider plans and limits</p>{usage.providerLimits.length === 0 ? <p className="a-note">No provider reports its limits yet.</p> : <ul className="rows">{usage.providerLimits.map((limit) => <li key={limit.provider}><h4>{limit.provider}</h4><span className="note">Reported by the provider</span><span className="state">{number(limit.remaining.value)} remaining · reset {number(limit.resetAt.value)}</span></li>)}</ul>}
-    <p className="a-sub">Calls</p><ul className="rows">{selected.calls.slice().reverse().map((call) => <li key={`${call.invocationId}:${call.attempt}`}><h4>{call.model.upstreamModelId}</h4><span className="note">{call.agent.label} · {call.connection.label} · {when(call.occurredAt)}</span><span className="state">{STATE[call.lifecycle]} · {number(call.tokens.total.value)} tokens</span></li>)}</ul>
+    <div className="scroll">
+      {stopped ? <p className="a-note">Connect is stopped. These are the last recorded calls.</p> : offline ? <p className="a-note">This Mac is offline. Provider limits cannot be checked.</p> : usage.status === "degraded" ? <p className="a-note">Connect could not read some calls, so these totals may be low.</p> : null}
+      {!selected ? <p className="a-none">Choose the first and last day, then show them.</p> : <>
+        <div className="reads">
+          <Read label="Spend" value={cost(selected.totals.costUsd)} under={SOURCE[selected.totals.costUsd.provenance]} />
+          <Read label="Tokens" value={number(selected.totals.totalTokens.value)} under={burnRate === undefined ? "Not reported" : `${number(Math.round(burnRate))} an hour`} />
+          <Read label="Calls" value={selected.totals.calls.toLocaleString("en-GB")} under={failures ? `${failures} failed or unclear` : "None failed"} />
+          <Read label="Running now" value={active.length.toLocaleString("en-GB")} under={active.length ? `${new Set(active.map((call) => call.agent.attachmentId)).size} agents working` : "No agent is working"} />
+        </div>
+        {active.length ? <><p className="a-sub">Running now</p><ul className="rows activity">{active.map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul></> : null}
+        <p className="a-sub">Speed and failures</p>
+        <div className="reads">
+          <Read label="First reply, typical" value={took(percentile(ttft, 0.5))} under="Half the calls are faster" />
+          <Read label="First reply, slowest" value={took(percentile(ttft, 0.95))} under="1 call in 20 is slower" />
+          <Read label="Full reply, typical" value={took(percentile(latency, 0.5))} under="Half the calls are faster" />
+          <Read label="Failure rate" value={`${number(selected.totals.calls === 0 ? 0 : failures / selected.totals.calls * 100)}%`} under={`${failures} of ${selected.totals.calls} calls`} />
+        </div>
+        <BreakdownRows title="By agent" kind="agent" items={selected.byAgent} onSelect={setSelection} />
+        <BreakdownRows title="By model" kind="model" items={selected.byModel} onSelect={setSelection} />
+        <BreakdownRows title="By connection" kind="connection" items={selected.byConnection} onSelect={setSelection} />
+        {selection ? <section aria-label={`${selection.item.label} calls`}>
+          <p className="a-note row"><span className="a-sub">{selection.item.label}</span><button type="button" onClick={() => setSelection(null)}>Close</button></p>
+          <div className="reads">
+            <Read label="Calls" value={selection.item.calls.toLocaleString("en-GB")} under={`${selection.item.succeeded} done`} />
+            <Read label="Tokens" value={number(selection.item.totalTokens.value)} under={SOURCE[selection.item.totalTokens.provenance]} />
+            <Read label="Spend" value={cost(selection.item.costUsd)} under={SOURCE[selection.item.costUsd.provenance]} />
+            <Read label="Failed" value={(selection.item.failed + selection.item.effectUnknown).toLocaleString("en-GB")} under={`${selection.item.effectUnknown} unclear`} />
+          </div>
+          <ul className="rows activity">{detailCalls.slice().reverse().map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul>
+        </section> : null}
+        <p className="a-sub">Provider plans and limits</p>
+        {usage.providerLimits.length === 0 ? <p className="a-none">No provider reports its limits yet.</p> : <ul className="rows activity">{usage.providerLimits.map((limit) => <li key={limit.provider}><span className="row-face"><span className="named"><h4>{limit.provider}</h4><span className="s">Reported by the provider</span></span></span><span className="end"><span className="s num">{number(limit.remaining.value)} left</span></span></li>)}</ul>}
+        <p className="a-sub">Calls</p>
+        {selected.calls.length === 0 ? <p className="a-none">No model calls in this window.</p> : <ul className="rows activity">{selected.calls.slice().reverse().map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul>}
+        <p className="a-note">Exports hold counts, times and costs. They never hold prompts or keys.</p>
+      </>}
+    </div>
   </div>;
 }
