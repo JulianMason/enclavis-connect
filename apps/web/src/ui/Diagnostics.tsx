@@ -91,7 +91,7 @@ export function Diagnostics({ self, trouble, limited, onExport, onAct }: {
 
         <p className="doc-line">
           <span>Connect {self.version}</span>
-          <span className="thing-meta">{limited ? "Running in a browser tab" : `Build ${self.build}`}</span>
+          {limited ? <span className="thing-meta">Running in a browser tab</span> : self.build ? <span className="thing-meta">Build {self.build}</span> : null}
         </p>
 
         <button className="a-more" aria-expanded={deep} onClick={() => setDeep(!deep)}>

@@ -174,7 +174,7 @@ export interface Self {
   health: Health;
   because: string | null;
   version: string;
-  build: string;
+  build?: string;
   parts: Part[];
   /** The technical rows, in the order somebody troubleshooting reads them. */
   rows: Array<[string, string]>;
