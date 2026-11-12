@@ -10,8 +10,12 @@ export const tokens = (n: number): string =>
 export const money = (n: number): string =>
   n >= 100 ? `$${Math.round(n).toLocaleString("en-GB")}` : n >= 0.01 ? `$${n.toFixed(2)}` : "$0";
 
-export const secs = (ms: number): string =>
-  (ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`);
+export const secs = (ms: number): string => {
+  if (ms >= 3_600_000) return soon(ms);
+  const whole = Math.round(ms / 1000);
+  if (whole >= 60) return `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, "0")}s`;
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms)}ms`;
+};
 
 export const clock = (t: number): string =>
   new Date(t).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
