@@ -175,7 +175,7 @@ export function ChangesSheet({ proposal, agent, project, busy, refused, onAccept
     <Sheet label={`Changes to ${project}`} onClose={onClose}>
       <div className="panel acct-sheet acct-changes">
         <div className="body-top"><h3>Changes to {project}</h3></div>
-        <p className="ask">{proposalTitle(proposal, agent, project)}, {ago(proposal.createdAt)}. Accept adds branch {proposal.branch} to your folder. Nothing is merged or pushed.</p>
+        <p className="ask">{proposalTitle(proposal, agent, project)}, {ago(proposal.createdAt)}. Accept adds the change to your folder as a new branch. Nothing is merged or pushed.</p>
         {refused ? <p className="acct-note warn" role="alert"><span>{refused}</span></p> : null}
         <div className="scroll" ref={body}>
           <ul className="rows acct-files">

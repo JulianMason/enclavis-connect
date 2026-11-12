@@ -44,7 +44,8 @@ type Open =
   | { readonly kind: "discard"; readonly proposalId: string; readonly fromReview: boolean };
 /** A word from the window about the last account action; only a failure is a warning. */
 export type AccountNote = { readonly text: string; readonly warn: boolean };
-type Said = { readonly where: "refusal" | "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean };
+/** `copy` is an exact name the owner may need in their own tools, offered to copy rather than read. */
+type Said = { readonly where: "refusal" | "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean; readonly copy?: string };
 
 export function Account({ mood, who, account: given, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake, onRefresh }: {
   mood: AccountMood;
@@ -66,6 +67,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Said | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
   const [listing, setListing] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [allowing, setAllowing] = useState(false);
@@ -137,7 +139,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
     }
     if (open !== null) shut();
     setSaid(accept
-      ? { where: "waiting", text: `Added branch ${item.branch} to ${item.projectName}. Nothing was merged.` }
+      ? { where: "waiting", text: `Added the change to ${item.projectName} as a new branch. Nothing was merged.`, copy: item.branch }
       : { where: "waiting", text: `Discarded the change ${item.requestedBy || "a teammate"} proposed to ${item.projectName}.` });
   };
 
@@ -157,7 +159,9 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   const askAgain = async (refresh: () => Promise<void>) => { setRetrying(true); try { await refresh(); } finally { setRetrying(false); } };
 
   const noteAt = (where: Said["where"]) => said?.where === where
-    ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS[said.warn ? "warn" : "done"]}<span>{said.text}</span></p>
+    ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS[said.warn ? "warn" : "done"]}<span>{said.text}</span>
+        {said.copy ? <button type="button" className="field-act" onClick={() => { const name = said.copy!; void navigator.clipboard?.writeText(name).then(() => setCopied(name)); }}>{copied === said.copy ? "Copied" : "Copy branch name"}</button> : null}
+      </p>
     : null;
 
   return (
