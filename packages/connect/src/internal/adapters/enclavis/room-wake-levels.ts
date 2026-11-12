@@ -43,9 +43,8 @@ export const readLevels = (stored: Record<string, unknown>): Record<string, Room
 /** The highest level the agent can express at or below the one asked for. */
 const fit = (work: Work, works: readonly Work[]): Work => [...workOrder].slice(0, workOrder.indexOf(work) + 1).reverse().find((level) => works.includes(level)) ?? "read";
 
-/** The level for one claimed wake, from the stored settings, the room's mode and the requester's Account id only. */
-export const resolveLevels = (levels: RoomWakeAgentLevelsV1, works: readonly Work[], mode: RoomWakeModeV1 | undefined, accountId: string | undefined): { readonly own: boolean; readonly rule?: EnclavisRoomWakeRuleV1; readonly work: Work; readonly finish: Finish } => {
-  const own = mode === "act";
+/** The level for one claimed wake, from the stored settings, the room's mode, the requester's Account id and whether that is the owner. */
+export const resolveLevels = (levels: RoomWakeAgentLevelsV1, works: readonly Work[], mode: RoomWakeModeV1 | undefined, accountId: string | undefined, own: boolean): { readonly own: boolean; readonly rule?: EnclavisRoomWakeRuleV1; readonly work: Work; readonly finish: Finish } => {
   const rule = own || accountId === undefined ? undefined : levels.rules[accountId];
   const picked = own ? levels.own : rule ?? levels.teammates;
   // No Project, or a room that says ask, means nothing may change.

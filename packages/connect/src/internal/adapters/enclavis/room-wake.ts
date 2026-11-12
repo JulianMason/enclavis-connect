@@ -89,7 +89,7 @@ const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
-export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<readonly RoomWakeWorkV1[]>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined> }): RoomWakeOwner => {
+export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<readonly RoomWakeWorkV1[]>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined> }): RoomWakeOwner => {
   const { channel, root } = options;
   const statePath = join(root, "state.json");
   const timeoutMs = Math.min(roomWakeLimitsV1.timeoutMs, Number(process.env.ENCLAVIS_CONNECT_ROOM_WAKE_TIMEOUT_MS) || roomWakeLimitsV1.timeoutMs);
@@ -110,8 +110,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   const levelsOf = (agentKey: string): RoomWakeAgentLevelsV1 => state.levels[agentKey] ?? defaultLevels(agentKey);
   const works = new Map<string, readonly RoomWakeWorkV1[]>();
   const worksOf = (agentKey: string): readonly RoomWakeWorkV1[] => works.get(agentKey) ?? ["read"];
-  /** Teammates Connect has seen: whoever asked with an Account id, and every named rule. */
-  const teammates = (): { readonly accountId: string; readonly name: string }[] => [...new Map([...Object.values(state.levels).flatMap((levels) => Object.values(levels.rules)).map((rule) => [rule.accountId, rule.name] as const), ...state.wakes.flatMap((wake) => wake.requesterAccount === undefined || !wake.requestedBy ? [] : [[wake.requesterAccount, wake.requestedBy] as const])])].map(([accountId, name]) => ({ accountId, name }));
+  /** Teammates Connect has seen: whoever asked with an Account id, and every named rule. The signed in owner is never one. */
+  const teammates = (): { readonly accountId: string; readonly name: string }[] => [...new Map([...Object.values(state.levels).flatMap((levels) => Object.values(levels.rules)).map((rule) => [rule.accountId, rule.name] as const), ...state.wakes.flatMap((wake) => wake.requesterAccount === undefined || !wake.requestedBy ? [] : [[wake.requesterAccount, wake.requestedBy] as const])])].flatMap(([accountId, name]) => accountId === options.principal() ? [] : [{ accountId, name }]);
   // A wake this Mac claimed and never settled is never run again; its process group is ended and it settles failed.
   const orphans = new Set(state.wakes.filter((wake) => wake.status === "claiming" || wake.status === "running").map((wake) => wake.wakeId));
   const orphansStopped = Promise.all(state.wakes.filter((wake) => orphans.has(wake.wakeId) && wake.process !== undefined).map(async (wake) => {
@@ -212,7 +212,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     if (refusal(job) !== undefined || !object(job) || job.schema !== "RoomWakeJobV1" || job.wakeId !== wakeId || typeof job.prompt !== "string" || !object(job.requestedBy)) { write({ ...wake, status: "skipped", endedAt: new Date().toISOString() }); return; }
     // The Account id comes only from the claim's requester; nothing else in the job can name a level.
     const accountId = typeof job.requestedBy.accountId === "string" && accountIdPattern.test(job.requestedBy.accountId) ? job.requestedBy.accountId : undefined;
-    const own = object(job.project) && job.project.mode === "act";
+    // Own is the room's act mode, or the signed in owner's Account id on a request with no Project.
+    const own = (object(job.project) && job.project.mode === "act") || (accountId !== undefined && accountId === options.principal());
     wake = { ...wake, requestedBy: String(job.requestedBy.displayName ?? ""), ...(accountId === undefined || own ? {} : { requesterAccount: accountId }) };
     const agent = agents.find((candidate) => candidate.agentKey === agentKey);
     const name = nameOf(agentKey);
