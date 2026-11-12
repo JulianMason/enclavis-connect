@@ -80,7 +80,7 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
       </div>
       {rows.map((row) => {
         const working = busy === `${agent.agentKey}:${row.audience}`;
-        const works = agent.works.filter((work) => row.audience !== "teammates" || work !== "full");
+        const works = row.audience === "own" ? agent.ownWorks : agent.works.filter((work) => row.audience !== "teammates" || work !== "full");
         const shown = works.includes(row.levels.work) ? works : [...works, row.levels.work];
         const reads = row.levels.work === "read";
         const label = row.named ? `Rule for ${row.who}` : row.who;
@@ -102,6 +102,7 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
         );
       })}
       <p className="acct-level-say">{teammatesSay(agent.teammates)}</p>
+      <p className="acct-level-say">Your own requests use your own {agent.displayName} settings. Requests from teammates do not.</p>
       {refused ? <p className="acct-note warn acct-level-say" role="alert">{ICONS.warn}<span>{refused}</span></p> : null}
       {run ? <button type="button" className="pill acct-level-add" onClick={(event) => { opener.current = event.currentTarget; setAdding(true); }}>Add a rule for a teammate</button> : null}
 
