@@ -771,7 +771,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               const nativeMessages = !nativeGemini && speaksMessagesOnly(targetConnection) && translatedToMessages(path);
               const native = nativeGemini || nativeMessages;
               const outboundAsked = { ...asked, model: lease.target.upstreamModelId };
-              const compatibility = codexCompatibility || needsChatCompatibility(targetConnection.provider, path, outboundAsked, targetConnection.endpoint);
+              const compatibility = codexCompatibility || !speaksMessagesOnly(targetConnection) && targetConnection.wireProfile !== "gemini_api" && needsChatCompatibility(targetConnection.provider, path, outboundAsked, targetConnection.endpoint);
               const directCodexResponses = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;
               const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(outboundAsked)), stream: true } : chatRequestToResponses(outboundAsked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(outboundAsked) : targetConnection.provider === "ollama" ? lowerOllamaAdditionalTools(outboundAsked) : outboundAsked;
               let nativeRequest: WireObject | undefined;
