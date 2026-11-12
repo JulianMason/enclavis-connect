@@ -44,7 +44,9 @@ const PACKAGE_STATES: Record<string, string> = { enabled: "Ready", disabled: "Of
 const packageState = (state: string): string => PACKAGE_STATES[state] ?? plain(state).replace(/\.$/, "");
 /* A connection that is not answering is said as that, with where to look.
    Otherwise "catching up" is true for a short while only. After that the owner
-   is told how long it has been and is offered the restart that checks every part again. */
+   is told how long it has been and is offered the restart that checks every part again.
+   A stale tool list comes from a connection that is not ready, so the
+   connections card or that restart card already says it truly. */
 const stuckAfterMs = 2 * 60_000;
 type Product = ControlStatusV1["product"];
 const connectionsSay = (product: Product): string | undefined => product.daemon.status === "degraded" && product.daemon.reason === "stale_projection" && product.connections.status === "degraded" ? `${plain(product.connections.degradation)} Open Connections to see which one.` : undefined;
@@ -327,7 +329,8 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
   else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", plain(product.connections.degradation), "Degraded", "connections");
-  if (product.catalogue.status === "degraded") add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
+  const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
+  if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
   if (product.enclavisAccount.state === "reauth_required") add("enclavis-reauth", "Sign in to Enclavis again", "Your Enclavis models and tools stay off until you sign in again.", "Waiting", "account");
   const proposals = product.enclavisAccount.roomWake?.proposals.length ?? 0;
