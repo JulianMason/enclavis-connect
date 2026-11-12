@@ -83,13 +83,15 @@ const formatFor = (agentId: string, executablePath: string): Promise<RoomWakeFor
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 /** Reads one JSON event line and returns only the assistant text it carries. */
-const eventText = (agentId: string, line: string, streamed: { value: boolean }): string => {
+const eventText = (agentId: string, line: string, streamed: { value: boolean; gap?: boolean }): string => {
   let event: unknown;
   try { event = JSON.parse(line); } catch { return ""; }
   if (!record(event)) return "";
   if (agentId === "claude-code") {
     const inner = event.type === "stream_event" && record(event.event) ? event.event : undefined;
-    if (inner?.type === "content_block_delta" && record(inner.delta) && inner.delta.type === "text_delta" && typeof inner.delta.text === "string") { streamed.value = true; return inner.delta.text; }
+    // A later text block, such as the reply after a tool call, starts a new paragraph.
+    if (inner?.type === "content_block_start" && record(inner.content_block) && inner.content_block.type === "text" && streamed.value) { streamed.gap = true; return ""; }
+    if (inner?.type === "content_block_delta" && record(inner.delta) && inner.delta.type === "text_delta" && typeof inner.delta.text === "string" && inner.delta.text.length > 0) { const text = streamed.gap === true ? `\n\n${inner.delta.text}` : inner.delta.text; streamed.value = true; streamed.gap = false; return text; }
     if (event.type === "result" && !streamed.value && typeof event.result === "string") return event.result;
     return "";
   }

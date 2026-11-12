@@ -210,6 +210,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
             {roomWake && (roomWake.proposals.length > 0 || said?.where === "waiting") ? <>
               <h4 className="a-head">Waiting for you</h4>
               {noteAt("waiting")}
+              {roomWake.proposals.length > 0 ? <p className="acct-say">Accept adds the change to your folder as a new branch. Nothing is merged or pushed.</p> : null}
               <ProposalCards
                 proposals={roomWake.proposals} agentName={agentName} busy={busy}
                 hidden={(item) => hiddenId(item.projectId, item.projectName)}

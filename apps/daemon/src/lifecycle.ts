@@ -130,6 +130,10 @@ export const launchAgentPlist = (): string => {
   const piAgentDir = testAgentHome("PI_CODING_AGENT_DIR");
   const openCodeConfig = testAgentHome("OPENCODE_CONFIG");
   const kiloHome = testAgentHome("KILO_HOME");
+  // A test agent keeps the keychain service it was started with. Without it the daemon would pick
+  // a different service from its data directory and lose the account it signed in with.
+  const keychainService = launchAgentLabel === productionLaunchAgentLabel ? undefined : process.env.ENCLAVIS_CONNECT_KEYCHAIN_SERVICE?.trim() || undefined;
+  if (keychainService === "com.enclavis.connect") throw new Error("a test launch agent must not use the owner's keychain service");
   const herdrInputs = (["HERDR_SOCKET_PATH", "HERDR_CONFIG_PATH", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"] as const).map((name) => {
     const value = testHerdrPath(name);
     return value === undefined ? "" : `<key>${name}</key><string>${xml(value)}</string>`;
@@ -153,7 +157,7 @@ export const launchAgentPlist = (): string => {
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
 <key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
-<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_LAUNCH_LABEL</key><string>${xml(launchAgentLabel)}</string><key>ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR</key><string>${xml(runtimeDirectory())}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${runtimeInputs}${herdrInputs}${testHerdrInputs}${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}${kiloHome === undefined ? "" : `<key>KILO_HOME</key><string>${xml(kiloHome)}</string>`}</dict>
+<key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_LAUNCH_LABEL</key><string>${xml(launchAgentLabel)}</string><key>ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR</key><string>${xml(runtimeDirectory())}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${runtimeInputs}${herdrInputs}${testHerdrInputs}${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}${kiloHome === undefined ? "" : `<key>KILO_HOME</key><string>${xml(kiloHome)}</string>`}${keychainService === undefined ? "" : `<key>ENCLAVIS_CONNECT_KEYCHAIN_SERVICE</key><string>${xml(keychainService)}</string>`}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
 <key>ThrottleInterval</key><integer>10</integer>
