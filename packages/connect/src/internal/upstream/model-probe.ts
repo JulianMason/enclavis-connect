@@ -30,8 +30,25 @@ const probeTimeoutMs = 8_000;
 const maximumProbeBytes = 2 * 1024 * 1024;
 const maximumModelKeyLength = 256;
 const maximumModels = 512;
-const codexClientVersion = "0.146.0";
-export const codexUserAgent = "codex-tui/0.146.0 (Mac OS 26.5.0; arm64) iTerm.app/3.6.10 (codex-tui; 0.146.0)";
+// The ChatGPT plan list answers by client version and leaves out every model
+// newer than the version asked with, exactly as it does for the official Codex
+// client (openai/codex models-manager: GET {base}/models?client_version=<own
+// version>). So the version is read from where that client is published, at
+// most hourly, and the last one read stays in use when the registry is away.
+const codexReleaseUrl = "https://registry.npmjs.org/@openai/codex/latest";
+const codexReleaseRecheckMs = 60 * 60 * 1000;
+let codexClientVersion = "0.146.0";
+let codexReleaseReadAt = Number.NEGATIVE_INFINITY;
+const refreshCodexClientVersion = async (releaseUrl: string): Promise<string> => {
+  if (Date.now() - codexReleaseReadAt < codexReleaseRecheckMs) return codexClientVersion;
+  try {
+    const response = await sendOutbound({ url: releaseUrl, method: "GET", headers: { accept: "application/json" }, timeoutMs: 3_000, maximumBytes: 64 * 1024 });
+    const version = response.status === 200 ? parseWireObject(JSON.parse(response.body))?.version : undefined;
+    if (isWireText(version) && /^\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version)) { codexClientVersion = version; codexReleaseReadAt = Date.now(); }
+  } catch { /* the last version read stays in use */ }
+  return codexClientVersion;
+};
+export const codexUserAgent = (): string => `codex-tui/${codexClientVersion} (Mac OS 26.5.0; arm64) iTerm.app/3.6.10 (codex-tui; ${codexClientVersion})`;
 export const claudeOAuthIdentity = { "anthropic-dangerous-direct-browser-access": "true", "x-app": "cli", "x-stainless-retry-count": "0", "x-stainless-runtime": "node", "x-stainless-lang": "js", "x-stainless-package-version": "0.94.0", "x-stainless-runtime-version": "v26.3.0", "x-stainless-os": "MacOS", "x-stainless-arch": "arm64", "x-stainless-timeout": "600", "user-agent": "claude-cli/2.1.220 (external, cli)" } as const;
 const subscriptionKind = (identity: ModelProbeIdentity | undefined): "codex" | "claude" | undefined => identity?.credentialKind !== "api_key" ? undefined : identity.subscriptionProfile === "codex_subscription" ? "codex" : identity.subscriptionProfile === "claude_subscription" ? "claude" : undefined;
 const vertexProjectPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
@@ -92,20 +109,22 @@ const parseCodexModelKeys = (body: string): readonly string[] | undefined => {
     const models: string[] = [];
     for (const entry of value.models) {
       if (!isWireObject(entry) || !isWireText(entry.slug) || entry.slug.length === 0 || entry.slug.length > maximumModelKeyLength) return undefined;
-      models.push(entry.slug);
+      // The official client offers only `list` models; `hide` ones are internal.
+      if (entry.visibility === undefined || entry.visibility === "list") models.push(entry.slug);
     }
     return models;
   } catch { return undefined; }
 };
 
-export const createHttpUpstreamProbe = (): UpstreamProbe => ({
+export const createHttpUpstreamProbe = (codexRelease = codexReleaseUrl): UpstreamProbe => ({
   listModels: async (endpoint, secret, identity) => {
     try {
       const subscription = subscriptionKind(identity);
       const anthropicApi = identity?.wireProfile === "anthropic_api";
       const geminiApi = identity?.wireProfile === "gemini_api";
       const vertex = subscription === undefined && !geminiApi ? vertexModelGardenDiscovery(endpoint) : undefined;
-      const probeUrl = vertex?.url ?? (subscription === "codex" ? `${endpoint}/models?client_version=${codexClientVersion}` : `${endpoint}/models`);
+      // Anthropic pages its list at 20 by default; one page of up to 1000 is the whole list.
+      const probeUrl = vertex?.url ?? (subscription === "codex" ? `${endpoint}/models?client_version=${await refreshCodexClientVersion(codexRelease)}` : new URL(endpoint).hostname === "api.anthropic.com" ? `${endpoint}/models?limit=1000` : `${endpoint}/models`);
       // A key only travels where nothing in between can read it or answer in the
       // name of the upstream. Vertex has a documented catalogue route, so check
       // that exact derived destination rather than trusting the chat endpoint.
@@ -116,7 +135,7 @@ export const createHttpUpstreamProbe = (): UpstreamProbe => ({
         else if (anthropicApi) { headers.set("x-api-key", secret); headers.set("anthropic-version", "2023-06-01"); }
         else if (subscription === "claude") { headers.set("authorization", `Bearer ${secret}`); headers.set("anthropic-version", "2023-06-01"); headers.set("anthropic-beta", "oauth-2025-04-20,extended-cache-ttl-2025-04-11"); for (const [name, value] of Object.entries(claudeOAuthIdentity)) headers.set(name, value); headers.set("x-claude-code-session-id", randomUUID()); headers.set("x-client-request-id", randomUUID()); }
         else headers.set("authorization", `Bearer ${secret}`);
-        if (subscription === "codex") { headers.set("originator", "codex-tui"); headers.set("user-agent", codexUserAgent); if (identity?.accountId !== undefined) headers.set("chatgpt-account-id", identity.accountId); }
+        if (subscription === "codex") { headers.set("originator", "codex-tui"); headers.set("user-agent", codexUserAgent()); if (identity?.accountId !== undefined) headers.set("chatgpt-account-id", identity.accountId); }
       }
       if (vertex !== undefined) headers.set("x-goog-user-project", vertex.project);
       const response = await sendOutbound({

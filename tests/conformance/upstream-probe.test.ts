@@ -41,16 +41,16 @@ describe("the outbound model check", () => {
   });
 
   it("uses the subscription dialect and account binding on provider probes", async () => {
-    const server = await upstream((path) => path.includes("client_version")
-      ? { status: 200, body: JSON.stringify({ models: [{ slug: "gpt-5-codex" }] }) }
+    const server = await upstream((path) => path === "/codex-release" ? { status: 200, body: JSON.stringify({ version: "0.170.1" }) } : path.includes("client_version")
+      ? { status: 200, body: JSON.stringify({ models: [{ slug: "gpt-5-codex" }, { slug: "internal-review", visibility: "hide" }] }) }
       : { status: 200, body: modelList });
-    const probe = createHttpUpstreamProbe();
+    const probe = createHttpUpstreamProbe(`${server.origin}/codex-release`);
     try {
       await expect(probe.listModels(`${server.origin}/v1`, "codex-token", { credentialKind: "api_key", subscriptionProfile: "codex_subscription", accountId: "acct-123" })).resolves.toEqual(["gpt-5-codex"]);
-      expect(server.requests[0]).toMatchObject({ path: "/v1/models?client_version=0.146.0", authorization: "Bearer codex-token", accountId: "acct-123", originator: "codex-tui" });
-      expect(server.requests[0]?.userAgent).toContain("codex-tui/0.146.0");
+      expect(server.requests[1]).toMatchObject({ path: "/v1/models?client_version=0.170.1", authorization: "Bearer codex-token", accountId: "acct-123", originator: "codex-tui" });
+      expect(server.requests[1]?.userAgent).toContain("codex-tui/0.170.1");
       await expect(probe.listModels(`${server.origin}/v1`, "claude-token", { credentialKind: "api_key", subscriptionProfile: "claude_subscription" })).resolves.toEqual(["qwen2.5:7b-instruct"]);
-      expect(server.requests[1]).toMatchObject({ path: "/v1/models", authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20,extended-cache-ttl-2025-04-11", claudeIdentity: "true" });
+      expect(server.requests[2]).toMatchObject({ path: "/v1/models", authorization: "Bearer claude-token", anthropicVersion: "2023-06-01", anthropicBeta: "oauth-2025-04-20,extended-cache-ttl-2025-04-11", claudeIdentity: "true" });
     } finally { await server.close(); }
   });
 

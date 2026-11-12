@@ -53,7 +53,7 @@ import { createGraphqlProtocolAdapter } from "../internal/protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../internal/protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../internal/protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../internal/protocols/website.js";
-import { startToolSourceMaintenance } from "./tool-source-maintenance.js";
+import { startConnectionMaintenance } from "./model-catalogue-maintenance.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import {
   authorityDigest,
@@ -66,7 +66,7 @@ import {
   type DisconnectDraft,
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
-import { buildConnectionPlan, type PlannedChange } from "./connection-plan-builder.js";
+import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
 import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
@@ -171,7 +171,7 @@ export interface LocalConnectionsOptions {
   readonly newId?: () => string;
 }
 
-const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict"): ConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
+const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected"): ConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason });
 
 const snapshotWithPending = (snapshot: ConnectionSnapshotV1, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[]): ConnectionSnapshotV1 => pendingAuthorizations.length === 0 ? snapshot : { ...snapshot, pendingAuthorizations };
@@ -202,7 +202,7 @@ export const createLocalConnections = ({
 }: LocalConnectionsOptions): Connections & { readonly modelTargetEligibility: ModelTargetEligibilityOwnerV1 } => {
   const pending = new Map<string, PendingPlan>();
   const reauthorizationStarted = new Set<string>();
-  if (sourceRefreshMs !== undefined) startToolSourceMaintenance({ database, credentials, protocols: protocolRegistry, artifacts, now }, sourceRefreshMs);
+  if (sourceRefreshMs !== undefined) startConnectionMaintenance({ database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now }, sourceRefreshMs);
   // A refusal has no durable effect, so it is remembered only for this run. A
   // repeat after a restart is told the plan is unknown, which is the truth.
   const refused = new Map<string, ConnectionResultV1>();
@@ -520,7 +520,7 @@ export const createLocalConnections = ({
     const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, change.oauth === undefined ? "api_key" : "oauth_grant", generation) : undefined;
     const stamp = at.toISOString();
     const subscriptionProfile = change.oauth === undefined ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
-    if (subscriptionProfile === undefined) return rejectedResult(planId, "apply_failed");
+    if (subscriptionProfile === undefined) return rejectedResult(planId, "apply_failed"); if (change.oauth !== undefined && holdsSubscription(database, currentState(), subscriptionProfile)) return rejectedResult(planId, "generation_conflict");
     const revision = nextAuthorityRevision(database);
     const write = connectionWrite(change.draft, {
       database,

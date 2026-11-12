@@ -11,6 +11,7 @@ const SAID: Record<string, string> = {
   unsupported_in_c0: "This Mac cannot do that yet.",
   invalid_command: "Connect did not understand that request.",
   conflict: "Something else is changing this. Wait a moment, then try again.",
+  already_connected: "This plan already has a sign in on this Mac. To use another account, open it in Connections and choose Sign in again.",
   not_authorized: "You are not allowed to make this change.",
   source_changed: "It changed while you were looking. Start again.",
   model_selection_required: "Choose a starting model first. Open Models and pick Use for agents on one.",

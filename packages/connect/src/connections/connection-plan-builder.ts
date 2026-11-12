@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
-import { listCatalogueModels } from "../internal/persistence/model-connection-store.js";
+import { listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
 import { findLatestModelRoute, listCurrentModelRoutes, validateModelRouteDefinition } from "../internal/persistence/model-route-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
@@ -29,7 +29,7 @@ export type PlannedChange =
   | { readonly kind: "disconnect"; readonly draft: DisconnectDraft };
 
 type PlannedCommand = Extract<ConnectionCommandV1, { readonly kind: "add_model" | "add_tool_source" | "add_agentcard" | "select_model" | "disconnect" | "reauthorize" | "configure_model_route" }>;
-type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" };
+type PlannedOutcome = { readonly change: PlannedChange; readonly command: RedactedConnectionCommandV1; readonly changes: readonly string[] } | { readonly reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" };
 
 /** Keeps key-shaped input out of configuration and canonicalizes local endpoints. */
 const normalizedAddress = (endpoint: string): string | undefined => {
@@ -43,6 +43,14 @@ const normalizedAddress = (endpoint: string): string | undefined => {
   const normalized = `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}`;
   return normalized.length === 0 || normalized.length > maximumEndpointLength ? undefined : normalized;
 };
+
+/**
+ * A plan sign in is one connection. A second one for the same plan serves the
+ * same models again, so every model would show twice; signing in again on the
+ * existing connection is how the owner changes its account.
+ */
+export const holdsSubscription = (database: DatabaseSync, state: AuthorityState, profile: OAuthSubscriptionProfile | undefined): boolean =>
+  (profile === "codex_subscription" || profile === "claude_subscription") && [...state.models, ...listStagedModelConnections(database)].some((row) => row.subscriptionProfile === profile);
 
 const decoded = (value: string): string => { try { return decodeURIComponent(value); } catch { return value; } };
 const carriesSecret = (secret: string | undefined, fields: readonly string[]): boolean =>
@@ -113,6 +121,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const profile: OAuthSubscriptionProfile | undefined = command.credential.kind === "oauth" ? normalizeOAuthSubscriptionProfile(command.credential.subscriptionProfile) : undefined;
     const subscription = profile === undefined ? undefined : oauthSubscriptionDefinition(profile);
     if (label.length === 0 || label.length > maximumLabelLength || modelKey !== undefined && (modelKey.length === 0 || modelKey.length > 256) || carriesSecret(secret, [provider, endpoint, label, modelKey ?? "", command.endpoint]) || command.credential.kind === "agentcard_user_token" || command.credential.kind === "oauth" && (command.credential.deliveryAudience !== undefined || profile === undefined || (subscription !== undefined && (provider !== subscription.provider || endpoint !== subscription.modelEndpoint || command.credential.authorizationEndpoint !== subscription.authorizationEndpoint || command.credential.tokenEndpoint !== subscription.tokenEndpoint || command.credential.clientId !== subscription.publicClientId)))) return { reason: "invalid_command" };
+    if (holdsSubscription(database, state, profile)) return { reason: "already_connected" };
     return {
       change: { kind: "add", draft: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }) }, credentialKind: command.credential.kind === "oauth" ? "api_key" : command.credential.kind, secret, ...(command.credential.kind === "oauth" ? { oauth: { ...command.credential, subscriptionProfile: profile! } } : {}) },
       command: { kind: "add_model", provider, endpoint, label, ...(modelKey === undefined ? {} : { modelKey }), ...(wireProfile === "openai_compatible" ? {} : { wireProfile }), credential: command.credential.kind === "oauth" ? { kind: "oauth", provider: command.credential.provider, subscriptionProfile: profile! } : { kind: command.credential.kind as "api_key" | "none" } },
