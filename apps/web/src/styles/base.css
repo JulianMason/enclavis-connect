@@ -104,7 +104,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   border-radius: inherit;
 }
 /* The two that draw their own. A field says where focus is with its border,
-   and a heading that takes focus for a screen reader is not a target anybody
-   clicked. */
+   and a heading that takes focus after a move is not a target anybody clicked,
+   so it is underlined instead of framed. Only a keyboard move shows it. */
 .field input:focus-visible, .field select:focus-visible, .hunt input:focus-visible,
 .palette input:focus-visible, .body-top h3[tabindex]:focus-visible { outline: none; }
+.body-top h3[tabindex]:focus-visible { text-decoration: underline 2px var(--accent); text-underline-offset: 5px; }
