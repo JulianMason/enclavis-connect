@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
 import type { RoomWakeProcessV1, RoomWakeRunV1 } from "../../../agent-access/channel-wake.js";
@@ -29,6 +30,32 @@ const chunks = (text: string): string[] => {
     parts.push(text.slice(start, end)); start = end;
   }
   return parts;
+};
+// A path in prose ends at one of these. A path with a space in it is cut at the space.
+const pathEnd = "\\s'\"`<>()\\[\\]{},;";
+const real = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
+/** Keeps local paths out of room text: a Project folder becomes its name, a path under it becomes relative, and any other path under the home folder becomes its last part. */
+const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]) => {
+  const projects = new Map(folders.flatMap(([folder, name]) => [[real(folder), name], [folder, name]] as const));
+  const roots = [...new Set([...projects.keys(), real(homedir()), homedir()])].sort((left, right) => right.length - left.length);
+  const literal = roots.map((root) => root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  // A folder ends at a slash, at an end mark, or at a full stop that ends the sentence.
+  const pattern = new RegExp(`(${literal})(?=[/${pathEnd}]|[.:!?](?:[${pathEnd}]|$)|$)(/[^${pathEnd}]*)?`, "g");
+  return {
+    scrub: (text: string): string => text.replace(pattern, (_match, root: string, rest: string | undefined) => {
+      const under = rest?.slice(1) ?? "";
+      const name = projects.get(root);
+      if (name !== undefined) return under.length > 0 ? under : name;
+      return under.split("/").filter(Boolean).at(-1) ?? "the home folder";
+    }),
+    // A path can arrive split across outputs, so a tail that starts one, or a path not yet ended, waits for more text.
+    held: (text: string): number => {
+      let keep = 0;
+      for (const root of roots) for (let size = Math.min(root.length, text.length); size > keep; size -= 1) if (root.startsWith(text.slice(-size))) { keep = size; break; }
+      for (const match of text.matchAll(pattern)) if (match.index + match[0].length === text.length) keep = Math.max(keep, match[0].length);
+      return keep;
+    },
+  };
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
@@ -161,11 +188,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     }
     wake = { ...wake, status: "running", ...(checkout === undefined ? {} : { checkout }) }; write(wake);
     const cwd = checkout?.worktree ?? join(root, agentKey); mkdirSync(cwd, { recursive: true, mode: 0o700 });
-    // No local absolute path reaches the room: a path under the wake's folder becomes relative to it.
-    const local = [...new Set([realpathSync(cwd), cwd])].sort((left, right) => right.length - left.length);
-    const relative = (text: string): string => local.reduce((out, path) => out.replaceAll(`${path}/`, "").replaceAll(path, "."), text);
-    // A path can arrive split across two outputs, so a tail that could start one waits for more text.
-    const held = (text: string): number => Math.max(0, ...local.map((path) => { for (let size = Math.min(path.length, text.length); size > 0; size -= 1) if (path.startsWith(text.slice(-size))) return size; return 0; }));
+    // Every output passes here on its way to the room, so no local absolute path reaches it.
+    const paths = roomPaths([[cwd, link?.name ?? "the work folder"], ...Object.values(state.links).map((linked) => [linked.folder, linked.name] as const)]);
     let seq = 0; let total = 0; let pending = ""; let lastSent = Date.now(); let sendFailure: string | undefined; let overflow = false;
     let outputs: Promise<void> = Promise.resolve();
     const send = (text: string): void => {
@@ -178,8 +202,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       });
     };
     const flush = (final = false): void => {
-      const text = relative(pending); const keep = final ? 0 : held(text);
-      if (text.length > keep) { for (const part of chunks(text.slice(0, text.length - keep))) send(part); pending = text.slice(text.length - keep); }
+      const keep = final ? 0 : paths.held(pending);
+      if (pending.length > keep) { for (const part of chunks(paths.scrub(pending.slice(0, pending.length - keep)))) send(part); pending = pending.slice(pending.length - keep); }
       // Only new output renews the lease, so a silent agent sends an empty chunk.
       else if (Date.now() - lastSent >= keepAliveMs) send("");
     };
