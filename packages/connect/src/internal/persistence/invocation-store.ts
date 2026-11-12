@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { listCurrentModelRoutes, type ModelRouteGenerationRow } from "./model-route-store.js";
+import type { ModelRouteGenerationRow } from "./model-route-store.js";
+import { currentModelRoute } from "./model-switch-store.js";
 import { modelRouteTargetIsEligible, selectModelRouteTarget } from "../agents/model-route-selection.js";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationOutputV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
@@ -264,7 +265,7 @@ export const admitModelInvocation = (db: DatabaseSync, input: ModelInvocationAdm
   try {
     const begun = beginInvocation(db, input.identity, at);
     if (begun.status !== "accepted") { db.exec("COMMIT"); return begun; }
-    const route = listCurrentModelRoutes(db).find((candidate) => candidate.routeId === input.routeId);
+    const route = currentModelRoute(db, input.routeId, input.modelId);
     if (route === undefined || input.routeGeneration !== route.generation || route.modelId !== input.modelId) { db.exec("ROLLBACK"); return { status: "refused", reason: "stale_route" }; }
     const preferred = input.affinityKey !== undefined && route.policy.affinity?.enabled === true
       ? route.targets.find((candidate) => modelRouteTargetIsEligible(db, candidate, at, isEligible) && priorAffinityExpiry(db, input.identity.request.attachmentId, affinityDigest(input.affinityKey!, input, candidate), at) !== undefined)
@@ -314,7 +315,7 @@ export const retryModelInvocation = (db: DatabaseSync, invocationId: string, exp
     const attempts = existing === undefined ? undefined : requireLeaseAttempts(existing);
     const last = attempts?.at(-1);
     if (existing === undefined || attempts === undefined || last === undefined || last.attemptId !== expectedAttemptId || existing.lifecycle_state !== "dispatching" || last.status !== "admitted" || last.outputStarted || existing.route_id === null || existing.route_generation === null) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
-    const route = listCurrentModelRoutes(db).find((candidate) => candidate.routeId === existing.route_id);
+    const route = currentModelRoute(db, existing.route_id, last.upstreamModelId);
     if (route === undefined || route.generation !== existing.route_generation || attempts.length >= route.policy.maxPhysicalAttempts) { db.exec("ROLLBACK"); return { status: "refused", reason: "target_unavailable" }; }
     const excluded = new Set(attempts.map((attempt) => `${attempt.connectionId}\u0000${attempt.connectionGeneration}\u0000${attempt.upstreamModelId}`));
     const selected = selectModelRouteTarget(db, route, invocationId, at, excluded, isEligible);

@@ -65,7 +65,7 @@ export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalog
   const fine = mine.filter((r) => !r.warn && !waitWord(r));
   const more = catalogue === undefined
     ? PACKS.filter((p) => !held.has(p.name) && met(p.name, p.said)).map((item) => ({ id: item.name, name: item.name, description: item.said, status: "ready" as const, sub: `From ${item.who} · version ${item.version} · not on this Mac`, letters: item.letters, install: undefined }))
-    : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, letters: undefined, sub: item.status === "ready" ? "Ready to install" : item.status === "setup_required" ? "Needs setup first" : plain(item.reason ?? "unsupported_in_c0") }));
+    : catalogue.filter((item) => !held.has(item.name) && met(item.name, item.description)).map((item) => ({ ...item, letters: undefined, sub: item.status === "ready" ? "Ready to install" : item.status === "setup_required" ? "May ask you to sign in once it is added" : plain(item.reason ?? "unsupported_in_c0") }));
 
   const shelf = (title: string, list: Thing[]) => (list.length ? (
     <section className="shelf" key={title}>

@@ -25,7 +25,7 @@ import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText } from "../agents/wire-value.js";
 import { createApprovalResume } from "../../contracts/validation.js";
 import type { SurfaceCallerV1, SurfacePresentationActionV1, SurfacePresentationResultV1 } from "./surface-session-authority.js";
-import { parseOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
+import { parseOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js"; import type { ModelSwitchV1 } from "../persistence/model-switch-store.js";
 import { parsePolicyExplanationQuery, type PolicyExplanationQueryV1, type PolicyExplanationV1 } from "../../catalogue/policy-explanation.js";
 import { parseCatalogueSearchQuery, type CatalogueSearchQueryV1 } from "../../catalogue/search-query.js";
 
@@ -83,7 +83,7 @@ type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type ProductStatusV1 = { readonly kind: "product_status" };
-type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null };
+type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
 type ProductUpdateV1 = { readonly kind: "product_update" };
@@ -143,6 +143,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "mcp_apps.open", version: 1, effect: "presentation.intent", owner: "McpApps", legalOperations: ["present"], inputContract: "McpAppOpenV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
+  { actionId: "models.set_enabled", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ModelSwitchV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/models/switch" },
   { actionId: "product.network", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "OutboundProxySettingV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/network" },
   { actionId: "product.update", version: 1, effect: "owner.command", owner: "Updater", legalOperations: ["prepare", "commit"], inputContract: "ProductUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/update" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/status" },
@@ -305,6 +306,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
+  if (id === "models.set_enabled" && operation === "commit" && exact(item, ["connectionId", "enabled", "operationKey"]) && boundedId(item.connectionId) && typeof item.enabled === "boolean" && (item.operationKey === undefined || isWireText(item.operationKey) && item.operationKey.length <= 256)) return { kind: "models_switch", switch: { connectionId: item.connectionId, enabled: item.enabled, ...(item.operationKey === undefined ? {} : { operationKey: item.operationKey }) } };
   if (id === "product.network" && operation === "query" && exact(item, [])) return { kind: "network_proxy_status" };
   if (id === "product.network" && operation === "commit" && exact(item, ["setting"])) { const setting = item.setting === null ? null : parseOutboundProxySetting(item.setting); return setting === undefined ? undefined : { kind: "network_proxy_set", setting }; }
   if (id === "workbench.open" && operation === "commit" && exact(item, ["agentKind", "folderHandle"]) && boundedId(item.agentKind) && boundedId(item.folderHandle)) return { kind: "workbench_open", agentKind: item.agentKind, folderHandle: item.folderHandle };
@@ -408,6 +410,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
   if (typed.kind === "network_proxy_status" || typed.kind === "network_proxy_set") return (await execute(typed.kind === "network_proxy_status" ? "/network/query" : "/network/apply", JSON.stringify(typed.kind === "network_proxy_set" ? { setting: typed.setting } : {}))) ?? error(404, "not_found");
+  if (typed.kind === "models_switch") return (await execute("/models/switch", JSON.stringify(typed.switch))) ?? error(404, "not_found");
   if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
   if (typed.kind === "workbench_open") return (await execute("/workbench/open", JSON.stringify({ folderHandle: typed.folderHandle, agentKind: typed.agentKind }))) ?? error(404, "not_found");
   return (await execute(`${descriptor.path}/${operation === "prepare" ? "prepare" : "apply"}`, JSON.stringify(typed))) ?? error(404, "not_found");

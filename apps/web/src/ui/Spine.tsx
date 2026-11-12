@@ -108,14 +108,10 @@ export function Spine({
      same sentence in a seven line menu. */
   const off = actions.find((a) => a.off)?.off ?? null;
 
-  /* The note stands above the column, on the same left edge, so the goo holds
-     it as part of the same body. */
+  /* The note stands above the column, on the same left edge. */
   const whyStyle = () => {
-    if (!ready || !menu) return { ...trigStyle, opacity: 0 };
-    return {
-      left: MENU.left, top: menuTop(0, actions.length, box.h) - 34,
-      width: MENU.width, height: 28, borderRadius: 14, opacity: 1,
-    };
+    if (!ready || !menu) return { left: MENU.left, top: menuTop(0, actions.length, box.h) - 34, width: MENU.width, opacity: 0 };
+    return { left: MENU.left, top: menuTop(0, actions.length, box.h) - 34, width: MENU.width, opacity: 1 };
   };
 
   const actStyle = (i: number) => {
@@ -130,6 +126,7 @@ export function Spine({
      node is placed in. On a line of text those boxes sat on the baseline, 15px
      under the canvas top. A flex row puts every one of them at the corner. */
   return (
+    <>
     <Liquid
       style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none", display: "flex" }}
       blur={13} contrast={19} fill="var(--liquid)" shadow={shadow} filterPadding={56}
@@ -215,15 +212,6 @@ export function Spine({
           and screen reader users met three dead rows and no reason. The rows
           now say they are unavailable and stay reachable, and this line is what
           they point at. */}
-      {off ? (
-        <Liquid.Item morph={morph}>
-          <p
-            className="node act-why on-liquid" id={OFF_NOTE} role="note"
-            style={whyStyle()}
-          >{off}</p>
-        </Liquid.Item>
-      ) : null}
-
       {actions.map((action, i) => (
         <Liquid.Item key={action.label} morph={morph}>
           <button
@@ -264,15 +252,23 @@ export function Spine({
           onMouseLeave={() => holdFan(false)}
           onFocus={() => holdFan(true)}
           onBlur={() => holdFan(false)}
-          title="Usage"
+          aria-label="Usage" title="Usage: calls, tokens and spend"
         >{ICONS.usage}</button>
       </Liquid.Item>
 
       <Liquid.Item morph={morph}>
-        <button className="node trig on-liquid" style={trigStyle} onClick={onMenu} title="Connect itself">
-          {menu ? "×" : "⋯"}
+        <button
+          className="node trig on-liquid" style={trigStyle} onClick={onMenu}
+          aria-expanded={menu} aria-label={menu ? "Close the Connect menu" : "Connect menu"}
+          title={menu ? "Close the Connect menu" : "Connect menu: account, activity and updates"}
+        >
+          {menu ? ICONS.close : ICONS.dots}
         </button>
       </Liquid.Item>
     </Liquid>
+    {/* Plain words over the column, outside the goo. Inside it the goo
+        painted the note as one more pill, and it read as a button. */}
+    {off ? <p className="act-why" id={OFF_NOTE} role="note" style={whyStyle()}>{off}</p> : null}
+    </>
   );
 }

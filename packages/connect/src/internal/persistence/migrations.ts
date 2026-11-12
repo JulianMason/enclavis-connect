@@ -6,7 +6,7 @@ export interface MigrationStep {
   readonly version: number;
   readonly statements: readonly string[];
 }
-import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithCancellationTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable, productStateGenerationsTable, connectInstallationTable } from "./migration-schema-definitions.js";
+import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithCancellationTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable, productStateGenerationsTable, connectInstallationTable, modelsSwitchedOffTable } from "./migration-schema-definitions.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -615,9 +615,9 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     version: 61,
     statements: [],
   },
-  // One random identity names this Connect installation to Enclavis without any
-  // path or machine detail; the owner database keeps it across restarts.
+  // One random identity names this Connect installation to Enclavis, with no path or machine detail.
   { version: 62, statements: [connectInstallationTable] },
+  { version: 63, statements: [modelsSwitchedOffTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

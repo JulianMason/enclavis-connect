@@ -3,6 +3,7 @@ import { countOf, dropKeyIn, findThing, homeKeyIn, leaveWord, listOf, offerIn, r
 import { titleOf, underOf } from "../data/links";
 import { ConnectedShelf, ThingRow } from "./LinkList";
 import { ModelsBody, type ModelTab } from "./ModelsBody";
+import type { ModelSwitch } from "./ModelList";
 import { commas } from "../data/say";
 import { askAttends, askById } from "../data/asks";
 import { orderWants, worldFor, worriesOf } from "../data/stages";
@@ -62,7 +63,7 @@ const TABS: { key: SectionKey; label: string }[] = [
   { key: "skills", label: "Skills" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -87,6 +88,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   onCancelAction?: () => void;
   onSignOutAction?: () => void;
   onRoomWakeAction?: RoomWakeCommit;
+  /** Turns models on or off for agents, at once, then reads Connect again. */
+  onModelSwitch?: (changes: ModelSwitch[]) => Promise<void>;
   /** Reads everything from the daemon again. */
   onRefresh?: () => Promise<void>;
   onProductIntent?: (intent: ProductIntent) => void;
@@ -226,15 +229,11 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       },
     ];
   };
-  const { productionAdd, modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench } =
+  const { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench } =
     useProductionIntents({ world, readOnly, desktop, onProductIntent });
   const packageAction = (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => {
     const control = thing.packageControl;
     if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source });
-  };
-  const selectModel = (thing: Thing) => {
-    const control = thing.modelControl;
-    if (readOnly && control) onProductIntent?.({ kind: "select_model", authorityId: control.authorityId, connectionId: control.connectionId, connectionGeneration: control.connectionGeneration, modelKey: control.operationKey, label: thing.name });
   };
   const addPlace = (o: Option) => {
     if (readOnly) { onProductIntent?.(modelIntent(o)); return; }
@@ -465,13 +464,13 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         zoom={spine ? null : zoom} hover={hover}
         setZoom={setZoom} setHover={setHover}
         onThing={openThing} onList={openList}
+        /* Live, every Add opens its own list, where you pick what to add and
+           the way to add it by hand waits at the foot. Connect apps & data
+           lands on apps and data, whichever tab was open last. */
         onAct={(key) => {
-          if (key === "models" || key === "connections") {
-            if (productionAdd(key)) return;
-          }
-          if (key === "agents" && readOnly) { openList("agents"); return; }
-          if ((key === "skills" || key === "packages") && readOnly) { openList(key); return; }
-          start(addFlow(key));
+          if (!readOnly) { start(addFlow(key)); return; }
+          if (key === "connections") setTab("connections");
+          openList(key);
         }}
         onAttend={onAttend}
         onStart={onStart}
@@ -519,7 +518,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : activity ? (
           <Activity read={onToolCalls} />
         ) : usage ? (
-          usageSnapshot ? <ProductionUsage usage={usageSnapshot} stopped={stage.health === "Stopped"} offline={!!stage.offline} onRange={onUsageRange} onExport={onUsageExport} /> : <Usage
+          usageSnapshot ? <ProductionUsage usage={usageSnapshot} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onRange={onUsageRange} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}
             range={range} setRange={setRange}
             shadow={shadow} mood={stage.usage}
@@ -539,7 +538,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onUsage={openUsage} start={start} onConnectionIntent={connectionControl}
             onAgentAction={agentControl} onAccessIntent={accessIntent}
             onPackageAction={packageAction}
-            onSelectModel={selectModel}
+            onSwitch={onModelSwitch}
             usageSnapshot={usageSnapshot}
             onWorkbench={readOnly ? openWorkbench : undefined}
           />
@@ -560,7 +559,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             {section.key === "models" ? (
               <ModelsBody
                 world={world} tab={mTab} setTab={setMTab} deedsOnPlace={deedsOnPlace} onOpen={openSheet} onAdd={addPlace}
-                onModel={(name) => openThing("models", name)} onOffer={offerModel} onSelectModel={readOnly ? selectModel : undefined}
+                onModel={(name) => openThing("models", name)} onOffer={offerModel} onSwitch={onModelSwitch}
               />
             ) : section.key === "connections" ? (<>
               <div className="tabs" role="tablist" aria-label="Connections">
@@ -693,7 +692,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               start={start} onConnectionIntent={connectionControl}
               onAgentAction={agentControl} onAccessIntent={accessIntent}
               onPackageAction={packageAction}
-              onSelectModel={selectModel}
+              onSwitch={onModelSwitch}
               usageSnapshot={usageSnapshot}
               onWorkbench={readOnly ? openWorkbench : undefined}
             />

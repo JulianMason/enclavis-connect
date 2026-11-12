@@ -122,6 +122,8 @@ button.row-face {
 /* A list of thousands is walked by typing or by shelf, so the two stand on one
    line and the list keeps the height they would otherwise have taken. */
 .hunt { display: flex; align-items: center; gap: 8px; flex: none; margin-bottom: 8px; }
+/* A button beside the search stands as tall as the search, so the row has one height. */
+.hunt .add { height: 38px; border-radius: 19px; }
 .hunt input {
   width: 100%; max-width: 430px; height: 38px; padding: 0 14px;
   border-radius: 11px; border: 1px solid var(--line);
@@ -224,14 +226,14 @@ button.row-face {
 .rows.wide .row-face { align-items: flex-start; flex: 1; }
 .rows.wide .ava.solo { margin-top: 1px; }
 
-/* The name, and under it the one line the service says about itself. One line,
-   held to one line: a card that grows to fit its longest sentence makes every
-   card beside it grow with it. */
+/* The name, and under it what the service says about itself. Two lines, held
+   to two: one line cut most sentences off part way through a word, and a card
+   that grows to fit its longest sentence makes every card beside it grow. */
 .row-say { min-width: 0; }
 .row-say h4 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-say p {
   margin: 2px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--ink3);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
 }
 
 /* A third line, for the rows that carry a fact the sentence above cannot: who
@@ -331,7 +333,12 @@ button.row-face {
 /* Browsing by shelf. The whole run of shelves is the one thing that scrolls;
    a shelf inside it does not, because six rows that scroll are six rows you
    have to work at to read. */
-.shelves { flex: 1; min-height: 0; overflow: auto; margin-inline: -10px; padding-inline: 10px; }
+.shelves {
+  flex: 1; min-height: 0; overflow: auto; margin-inline: -10px; padding: 0 10px 28px;
+  /* The list fades out above the row pinned under it, so a card half scrolled
+     away reads as more list and not as a row under the pinned one. */
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent);
+}
 .rows.open { flex: none; overflow: visible; }
 .shelf { margin-bottom: 18px; }
 .shelf:last-child { margin-bottom: 2px; }
@@ -368,7 +375,7 @@ button.row-face {
 }
 .see-all:hover { color: var(--ink); background: var(--chip); }
 
-.rows.last { flex: none; margin-top: 2px; border-top: 1px solid var(--line); }
+.rows.last { flex: none; margin-top: 0; padding-top: 6px; border-top: 1px solid var(--line); }
 
 /* A hundred rows at a time. The bar says where in the whole thing you are
    standing, because a page number on its own says nothing about the size of

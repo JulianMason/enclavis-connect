@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ModelWireProfile, OAuthSubscriptionProfile, ToolProtocolV1 } from "../contracts/types.js";
-import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
+import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js"; import { forgetModelSwitches } from "../internal/persistence/model-switch-store.js";
 import {
   clearModelConnectionCredential,
   deleteModelConnectionByPlan,
@@ -314,7 +314,7 @@ export const disconnectWrite = (draft: DisconnectDraft, options: DisconnectWrite
   return draft.kind === "model"
     ? {
         end: (at) => atomically(options.database, () => {
-          replaceCatalogueModels(options.database, draft.row.connectionId, [], at);
+          replaceCatalogueModels(options.database, draft.row.connectionId, [], at); forgetModelSwitches(options.database, draft.row.connectionId);
           disconnectModelConnection(options.database, ended, at);
         }),
         purged: (at) => clearModelConnectionCredential(options.database, draft.row.connectionId, at),

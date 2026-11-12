@@ -8,7 +8,7 @@ import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
 import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
-import { listCurrentModelRoutes, readDefaultModelRoute } from "../persistence/model-route-store.js";
+import { readDefaultModelRoute } from "../persistence/model-route-store.js"; import { modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
@@ -734,8 +734,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
             : offeredModels.find((row) => row.connectionId === legacyRoute.connectionId && row.connectionGeneration === legacyRoute.connectionGeneration) ?? (offeredModels.length === 1 ? offeredModels[0] : undefined);
           return offered === undefined ? undefined : listModelConnections(database).find((row) => row.connectionId === offered.connectionId && row.generation === offered.connectionGeneration && row.lifecycleState === "connected" && row.enabled);
         })() : undefined;
-        const route = listCurrentModelRoutes(database).find((candidate) => candidate.modelId === model);
-        if (route === undefined && connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
+        const way = modelRouteFor(database, model); const route = way === "off" ? undefined : way;
+        if (way === "off" || route === undefined && connection === undefined) { send(response, way === "off" ? 403 : 404, way === "off" ? failure(modelSwitchedOffText, "model_disabled") : failure("No connected model of that name.", "unknown_model")); return; }
         if (model !== requestedModel) asked = { ...asked, model };
         if (counted && connection === undefined) { send(response, 404, failure("No connected model of that name.", "unknown_model")); return; }
         if (carrying >= maximumCallsAtOnce) { send(response, 503, failure("Connect is carrying as many model calls as it can. Ask again in a moment.", "too_many_calls")); return; }

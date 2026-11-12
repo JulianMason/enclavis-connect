@@ -1,11 +1,13 @@
 import type { PackageRecoveryChoiceV1, PackageSnapshotV1 } from "./package-types.js";
 import type { EnclavisAccountSnapshotV1 } from "./enclavis-account-types.js";
 import type { WorkbenchSnapshotV1 } from "./workbench-types.js";
+import type { ConnectionModelDetailV1 } from "./model-detail-types.js";
 
 export * from "./package-types.js";
 export type * from "./tool-call-types.js";
 export type * from "./workbench-types.js";
 export type * from "./enclavis-account-types.js";
+export type * from "./model-detail-types.js";
 export type AuthorityIdV1 = "local" | "enclavis";
 export type ResourceKindV1 = "model" | "tool";
 export type ConnectOwnerV1 = "Connections" | "Catalogue" | "AgentAccess" | "Packages" | "HostComposition";
@@ -167,13 +169,6 @@ export type ConnectionHealthV1 = "ready" | "disabled" | "verification_required" 
 export type ConnectionLifecycleStateV1 = "staging" | "connected" | "disabled" | "verification_required" | "disconnected";
 export type ConnectionCredentialMethodV1 = "api_key" | "oauth" | "agentcard_user_token" | "none";
 
-export interface ConnectionModelDetailV1 {
-  readonly operationKey: string;
-  readonly label: string;
-  readonly description: string;
-  readonly provenance: "canonical_catalogue";
-}
-
 export interface ConnectionToolOperationDetailV1 {
   readonly operationKey: string;
   readonly label: string;
@@ -199,6 +194,7 @@ export interface ConnectionModelDetailProjectionV1 {
   readonly modelCount: number;
   readonly models: readonly ConnectionModelDetailV1[];
   readonly subscriptionProfile?: OAuthSubscriptionProfile;
+  readonly addedAt?: string;
 }
 
 export interface ToolSourceDetailProjectionV1 {

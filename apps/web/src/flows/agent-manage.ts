@@ -244,7 +244,7 @@ export const repairFlow = (thing: Thing, mood?: AgentMood): Flow => ({
       kind: "wait", title: "Repairing",
       working: `Writing the config for ${thing.name}`,
       done: "Back the way Connect wrote it.",
-      list: ["Managed configuration written", "Model access checked", "Tool access checked", "Ready"],
+      list: ["Settings written", "Model access checked", "Tool access checked", "Ready"],
       snag: agentSnagFor(mood === "clash" ? mood : undefined, thing.name),
       cta: "Done",
     },
@@ -295,7 +295,7 @@ export const detachFlow = (thing: Thing): Flow => ({
      one says so. A page still reading "Every connection" under a detached
      agent describes a thing that is not happening. */
   end: (w) => {
-    const off = ["Model access", "Starting model", "Tool access", "Skills"].reduce(
+    const off = ["Model access", "Model", "Tool access", "Skills"].reduce(
       (world, field) => setFieldIn(world, "agents", thing.name, field, "Nothing until it is attached", null),
       setAgent(w, thing.name, {
         attach: "Detached", drift: false, warn: false, meta: "On this Mac · not attached",
@@ -362,7 +362,7 @@ export const uninstallFlow = (thing: Thing): Flow => {
           "Installed by": "Not installed yet",
           "Found at": ["Would land at", factsFor(thing.name)?.at ?? "Not known"],
           "Model access": "Nothing until it is installed",
-          "Starting model": "Nothing until it is installed",
+          "Model": "Nothing until it is installed",
           "Tool access": "Nothing until it is installed",
           Skills: "Nothing until it is installed",
           Config: "Not written yet",

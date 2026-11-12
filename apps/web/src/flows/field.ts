@@ -128,11 +128,11 @@ export const fieldFlow = (
     };
   }
 
-  if (label === "Starting model" || action === "Choose one") {
+  if (label === "Model" || action === "Choose one") {
     return {
       ...back,
       steps: [{
-        id: "model", kind: "pick", title: `Which model should ${name} open on?`,
+        id: "model", kind: "pick", title: `Which model should ${name} use?`,
         options: [
           ...asOptions(listOf(world, "models"), (m) => m.meta.split(" · ")[0] as string),
           { name: "It chooses", icon: "models", note: "No default" },

@@ -35,7 +35,9 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
   // model is that explicit choice.  A one-model connection needs no further
   // question.  More than one otherwise has no safe default: choosing an
   // arbitrary row can send an agent to a model that the owner's credential
-  // cannot use and make a good connection look broken.
+  // cannot use and make a good connection look broken. The owner now switches
+  // off each model their credential cannot use, so the list holds only models
+  // they keep on, and the first of them is a fair default nobody is asked for.
   const selected = models.filter((candidate) => connections.get(candidate.connectionId)?.modelKey === candidate.operationKey);
   // Keep the original explicit label convention for connections created
   // before model selection existed. New multi-model sources must use the
@@ -44,7 +46,7 @@ return async (withTools: boolean, requiresModel = true): Promise<ConnectSurfaceV
     const connection = connections.get(candidate.connectionId);
     return connection !== undefined && connection.modelKey === undefined && connection.label === candidate.operationKey;
   });
-  const model = routed ?? named ?? (models.length === 1 ? models[0] : undefined);
+  const model = routed ?? named ?? models[0];
   // Which model to use is the owner's question, so it is asked before anything
   // Connect can settle by itself, such as a tool list that is still loading.
   if (model === undefined && requiresModel) return models.length > 1 ? "model_selection_required" : undefined;

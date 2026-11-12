@@ -162,6 +162,7 @@ export const startControlServer = async ({
     herdr,
     productState,
     presentation: browser.presentation,
+    database: database.database,
     status: () => createControlStatus(projection, database, browser, agent, catalogue),
     usage,
     toolCalls,

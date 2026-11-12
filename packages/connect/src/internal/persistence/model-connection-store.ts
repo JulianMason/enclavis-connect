@@ -3,6 +3,7 @@ import type { ConnectionFactV1, ConnectionIdentityProjectionV1, ConnectionModelD
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
+import { isOnSql } from "./model-switch-store.js";
 
 /**
  * The typed reader and writer for `model_connections`.
@@ -31,6 +32,8 @@ export interface ModelConnectionRow {
   readonly eligibilityUntil?: string;
   /** The authority revision this row was written at. Unique and always increasing. */
   readonly revision: number;
+  /** When the owner added this connection. */
+  readonly addedAt?: string;
 }
 
 export type ModelTargetEligibilityV1 =
@@ -63,6 +66,7 @@ interface RawRow {
   readonly eligibility_reason: string | null;
   readonly eligibility_until: string | null;
   readonly revision: number;
+  readonly created_at: string;
 }
 
 const toRow = (raw: RawRow): ModelConnectionRow => ({
@@ -84,9 +88,10 @@ const toRow = (raw: RawRow): ModelConnectionRow => ({
   eligibilityReason: raw.eligibility_reason === "quota_exhausted" || raw.eligibility_reason === "cooldown" || raw.eligibility_reason === "provider_unavailable" ? raw.eligibility_reason : undefined,
   eligibilityUntil: raw.eligibility_until ?? undefined,
   revision: Number(raw.revision),
+  addedAt: raw.created_at,
 });
 
-const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, eligibility_reason, eligibility_until, revision";
+const selectColumns = "connection_id, provider, endpoint, label, model_key, enabled, generation, lifecycle_state, credential_kind, credential_locator, account_label, subscription_profile, wire_profile, plan_id, plan_digest, eligibility_reason, eligibility_until, revision, created_at";
 
 const eligibilityReason = (value: string | null): NonNullable<ModelConnectionRow["eligibilityReason"]> | undefined => value === "quota_exhausted" || value === "cooldown" || value === "provider_unavailable" ? value : undefined;
 const canonicalFuture = (value: string, at: string): boolean => {
@@ -268,13 +273,13 @@ const eligibility = (row: ModelConnectionRow): ModelEligibilityProjectionV1 => {
 
 export const listCatalogueModelsForConnection = (db: DatabaseSync, connectionId: string, generation: number): readonly CatalogueModelRow[] =>
   (db.prepare(
-    "SELECT model_catalogue.connection_id, model_catalogue.connection_generation, model_catalogue.operation_key, model_catalogue.label, model_catalogue.description"
+    `SELECT model_catalogue.connection_id, model_catalogue.connection_generation, model_catalogue.operation_key, model_catalogue.label, model_catalogue.description, ${isOnSql("model_catalogue")} AS model_on`
     + " FROM model_catalogue JOIN model_connections ON model_connections.connection_id = model_catalogue.connection_id"
     + " AND model_connections.generation = model_catalogue.connection_generation"
     + ` WHERE model_connections.${live} AND model_connections.connection_id = ? AND model_connections.generation = ?`
     + " ORDER BY model_catalogue.connection_id, model_catalogue.operation_key",
-  ).all(connectionId, generation) as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string }>)
-    .map((raw) => ({ connectionId: raw.connection_id, connectionGeneration: Number(raw.connection_generation), operationKey: raw.operation_key, label: raw.label, description: raw.description }));
+  ).all(connectionId, generation) as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string; model_on: number }>)
+    .map((raw) => ({ connectionId: raw.connection_id, connectionGeneration: Number(raw.connection_generation), operationKey: raw.operation_key, label: raw.label, description: raw.description, enabled: raw.model_on === 1 }));
 
 export const modelDetail = (row: ModelConnectionRow, catalogue: readonly CatalogueModelRow[]): ConnectionModelDetailProjectionV1 => ({
   endpoint: row.endpoint,
@@ -285,8 +290,9 @@ export const modelDetail = (row: ModelConnectionRow, catalogue: readonly Catalog
   eligibility: eligibility(row),
   identity: identityProjection(),
   modelCount: catalogue.length,
-  models: catalogue.map((model) => ({ operationKey: model.operationKey, label: model.label, description: model.description, provenance: "canonical_catalogue" as const })),
+  models: catalogue.map((model) => ({ operationKey: model.operationKey, label: model.label, description: model.description, provenance: "canonical_catalogue" as const, enabled: model.enabled !== false })),
   ...(row.subscriptionProfile === "generic_oauth" ? {} : { subscriptionProfile: row.subscriptionProfile }),
+  ...(row.addedAt === undefined ? {} : { addedAt: row.addedAt }),
 });
 
 export const modelSummary = (row: ModelConnectionRow, detail?: ConnectionModelDetailProjectionV1): ConnectionModelSummaryV1 => ({
@@ -308,6 +314,8 @@ export interface CatalogueModelRow {
   readonly operationKey: string;
   readonly label: string;
   readonly description: string;
+  /** The owner's switch, read only where a list shows switched off models too. */
+  readonly enabled?: boolean;
 }
 
 /**
@@ -341,7 +349,7 @@ export const listCatalogueModels = (db: DatabaseSync): readonly CatalogueModelRo
     "SELECT model_catalogue.connection_id, model_catalogue.connection_generation, model_catalogue.operation_key, model_catalogue.label, model_catalogue.description"
     + " FROM model_catalogue JOIN model_connections ON model_connections.connection_id = model_catalogue.connection_id"
     + " AND model_connections.generation = model_catalogue.connection_generation"
-    + ` WHERE model_connections.${live} AND model_connections.enabled = 1`
+    + ` WHERE model_connections.${live} AND model_connections.enabled = 1 AND ${isOnSql("model_catalogue")}`
     + " ORDER BY model_catalogue.connection_id, model_catalogue.operation_key",
   ).all() as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string }>)
     .map((raw) => ({

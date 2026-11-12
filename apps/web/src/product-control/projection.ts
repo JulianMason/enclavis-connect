@@ -5,6 +5,7 @@ import { agentHurt, onThisMac } from "../data/agent-state";
 import { plain, refusalSays } from "./plain";
 import { plainToolNames } from "./tool-words";
 import { PLACES } from "../data/places";
+import { dayName } from "../data/say";
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
 import type { Self } from "../data/connect";
@@ -20,9 +21,6 @@ export interface ProductControlProjection {
 }
 
 const fields = (...items: Field[]): Field[] => items;
-
-const stateFor = (status: "empty" | "ready" | "degraded"): string =>
-  status === "ready" ? "Ready" : status === "degraded" ? "Needs attention" : "Not configured";
 
 const UNKNOWN = "Not known yet";
 type Fact = { readonly status: "available"; readonly value: unknown } | { readonly status: "unavailable" } | undefined;
@@ -96,6 +94,28 @@ const modelState = (model: ControlStatusV1["product"]["connections"]["models"][n
   if (health === "disconnected") return "Disconnected";
   return "Ready";
 };
+type ModelConnection = ControlStatusV1["product"]["connections"]["models"][number];
+/* A plan sign in is named after the plan, so it wears the plan's own mark. */
+const PLANS: Record<string, { word: string; logo: string }> = {
+  claude_subscription: { word: "Claude plan", logo: "claude.svg" },
+  codex_subscription: { word: "ChatGPT plan", logo: "openai.svg" },
+};
+const signInWord = (model: ModelConnection): string => {
+  const profile = model.detail?.subscriptionProfile;
+  if (profile !== undefined) return PLANS[profile]?.word ?? "Plan";
+  return model.detail?.credentialMethod === "none" ? "No sign in needed" : credentialText(model.detail?.credentialMethod);
+};
+const providerLogo = (model: ModelConnection): string | undefined =>
+  PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())?.logo
+  ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLANS[model.detail.subscriptionProfile]?.logo);
+/* The provider's own name, as the list of providers spells it, so a sign in
+   to "ollama" and the Ollama in that list are the same thing. */
+const providerName = (model: ModelConnection): string => PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())?.name ?? model.provider;
+const addedOn = (model: ModelConnection): string | undefined => {
+  const at = Date.parse(model.detail?.addedAt ?? "");
+  return Number.isNaN(at) ? undefined : dayName(at);
+};
+const initials = (name: string): string => name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]!.toUpperCase()).join("");
 const toolState = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): string => {
   const health = source.detail?.health;
   if (health === "verification_required") return "Needs attention";
@@ -176,32 +196,58 @@ const accountMood = (state: ControlStatusV1["product"]["enclavisAccount"]["state
   }
 };
 
-const catalogueModel = (model: ResourceSummaryV1, connection: ControlStatusV1["product"]["connections"]["models"][number] | undefined): Thing => ({
+/* A model only the catalogue knows about, such as one Enclavis hosts. */
+const catalogueModel = (model: ResourceSummaryV1, connection: ModelConnection | undefined): Thing => ({
   id: `${model.address.authorityId}:${model.address.connectionId}:${model.address.connectionGeneration}:${model.address.operationKey}`,
   name: model.label,
   state: connection === undefined ? "Unavailable" : modelState(connection),
   warn: connection === undefined || modelState(connection) === "Needs attention",
-  meta: connection?.provider ?? model.sourceLabel ?? "Catalogue",
-  from: connection?.provider ?? model.sourceLabel,
+  meta: connection === undefined ? model.sourceLabel ?? "Catalogue" : providerName(connection),
+  from: connection === undefined ? model.sourceLabel : providerName(connection),
   authority: model.address.authorityId === "enclavis" ? "Enclavis" : undefined,
-  offer: connection?.modelKey === model.address.operationKey ? "all" : null,
-  modelControl: {
-    authorityId: model.address.authorityId,
-    connectionId: model.address.connectionId,
-    connectionGeneration: model.address.connectionGeneration,
-    operationKey: model.address.operationKey,
-    selected: connection?.modelKey === model.address.operationKey,
-  },
+  offer: null,
+  modelControl: { authorityId: model.address.authorityId, connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey, enabled: true, connectionIds: [model.address.connectionId] },
   usageControl: { kind: "model", connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey },
   fields: fields(
-    ["Provider", connection?.provider ?? model.sourceLabel ?? "Unavailable"],
-    ["Connection", connection?.label ?? "Not connected"],
-    ["Description", model.description],
+    ["Provider", connection === undefined ? model.sourceLabel ?? "Unavailable" : providerName(connection)],
     ["Status", connection === undefined ? "Connection unavailable" : modelState(connection)],
-    ["Starting model", connection?.modelKey === model.address.operationKey ? "Yes" : "No"],
-    ["Model name", model.address.operationKey],
   ),
 });
+
+/* One row per model a provider lists, however many of its sign ins list it.
+   The switch on the row turns the model on or off in each of them, and the
+   row is on while any of them still offers it. */
+const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
+  const byKey = new Map<string, { label: string; lists: { connection: ModelConnection; enabled: boolean }[] }>();
+  for (const connection of connections) for (const model of connection.detail?.models ?? []) {
+    const entry = byKey.get(model.operationKey) ?? { label: model.label, lists: [] };
+    entry.lists.push({ connection, enabled: model.enabled !== false });
+    byKey.set(model.operationKey, entry);
+  }
+  return [...byKey].map(([operationKey, { label, lists }]) => {
+    const enabled = lists.some((item) => item.enabled);
+    const connection = (lists.find((item) => item.enabled) ?? lists[0]!).connection;
+    const provider = providerName(connection);
+    const state = modelState(connection);
+    const authorityId = connection.authorityId === "enclavis" ? "enclavis" as const : "local" as const;
+    const logo = providerLogo(connection);
+    return {
+      id: `${authorityId}:${provider}:${operationKey}`,
+      name: label,
+      /* A model wears the mark of the provider it comes from. */
+      ...(logo ? { logo } : { letters: initials(provider) }),
+      state: enabled ? state : "Off",
+      warn: state === "Needs attention",
+      meta: provider,
+      from: provider,
+      authority: authorityId === "enclavis" ? "Enclavis" : undefined,
+      offer: null,
+      modelControl: { authorityId, connectionId: connection.connectionId, connectionGeneration: connection.generation, operationKey, enabled, connectionIds: lists.map((item) => item.connection.connectionId) },
+      usageControl: { kind: "model" as const, connectionId: connection.connectionId, connectionGeneration: connection.generation, operationKey },
+      fields: fields(["Provider", provider]),
+    } satisfies Thing;
+  });
+};
 
 const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl): Thing => ({
   name: source.label,
@@ -382,41 +428,43 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
   };
   const models = [...product.connections.models, ...product.enclavisConnections.models];
   const tools = [...product.connections.toolSources, ...product.enclavisConnections.toolSources];
-  const connectionStatus = new Map([["local", product.connections.status], ["enclavis", product.enclavisConnections.status]] as const);
-  const providers = new Map<string, { thing: Thing; connectionIds: Set<string>; modelCount: number }>();
+  /* One provider per name, however many times it was signed in to. Its page
+     lists each sign in when there is more than one. */
+  const providers = new Map<string, ModelConnection[]>();
   for (const model of models) {
-    const providerKey = `${model.authorityId}:${model.provider}`;
-    const current = providers.get(providerKey);
-    const entry = current ?? {
-      thing: {
-        name: model.provider,
-        icon: "models",
-        logo: PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())?.logo,
-        state: stateFor(connectionStatus.get(model.authorityId) ?? "empty"),
-        meta: model.authorityId === "enclavis" ? "Your Enclavis account" : "On this Mac",
-        authority: model.authorityId === "enclavis" ? "Enclavis" : undefined,
-        fields: fields(["Models", "Reading catalogue"]),
-      },
-      connectionIds: new Set<string>(),
-      modelCount: 0,
-    };
-    entry.connectionIds.add(model.connectionId);
-    providers.set(providerKey, entry);
+    const providerKey = `${model.authorityId}:${providerName(model)}`;
+    providers.set(providerKey, [...providers.get(providerKey) ?? [], model]);
   }
+  for (const connections of providers.values()) world.models.rows!.push(...providerModels(connections));
   for (const model of product.catalogue.models) {
     const connection = models.find((candidate) => candidate.authorityId === model.address.authorityId && candidate.connectionId === model.address.connectionId && candidate.generation === model.address.connectionGeneration);
+    if (connection?.detail?.models.some((listed) => listed.operationKey === model.address.operationKey)) continue;
     world.models.rows!.push(catalogueModel(model, connection));
-    if (connection !== undefined) {
-      const provider = providers.get(`${connection.authorityId}:${connection.provider}`);
-      if (provider !== undefined) provider.modelCount += 1;
-    }
   }
-  world.models.marks = [...providers.values()].map(({ thing, connectionIds, modelCount }) => ({
-    ...thing,
-    ...(connectionIds.size === 1 ? { control: { authorityId: thing.authority ? "enclavis" as const : "local" as const, connectionId: [...connectionIds][0]! } } : {}),
-    usageControl: { kind: "provider" as const, connectionIds: [...connectionIds] },
-    fields: fields(["Models", `${modelCount} discovered`], ["Connections", String(connectionIds.size)]),
-  }));
+  world.models.marks = [...providers.values()].map((connections) => {
+    const first = connections[0]!;
+    const states = connections.map(modelState);
+    const state = states.find((item) => item !== "Ready") ?? "Ready";
+    const ways = [...new Set(connections.map(signInWord))];
+    const modelKeys = new Set(connections.flatMap((item) => item.detail?.models.map((model) => model.operationKey) ?? []));
+    const modelCount = modelKeys.size || Math.max(0, ...connections.map((item) => item.detail?.modelCount ?? 0));
+    const logo = providerLogo(first);
+    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId });
+    return {
+      name: providerName(first),
+      icon: "models",
+      ...(logo ? { logo } : { letters: initials(providerName(first)) }),
+      state,
+      ...(state === "Needs attention" ? { warn: true } : {}),
+      meta: first.authorityId === "enclavis" ? "Your Enclavis account" : "Connected from this Mac",
+      authority: first.authorityId === "enclavis" ? "Enclavis" : undefined,
+      ...(connections.length === 1
+        ? { control: control(first) }
+        : { signIns: connections.map((item, index) => ({ label: item.label, way: signInWord(item), ...(addedOn(item) ? { added: addedOn(item) } : {}), state: states[index]!, control: control(item) })) }),
+      usageControl: { kind: "provider" as const, connectionIds: connections.map((item) => item.connectionId) },
+      fields: fields(["Signs in with", ways.join(" and ")], ...(connections.length === 1 && addedOn(first) ? [["Added", addedOn(first)!] as Field] : []), ["Models", modelCount.toLocaleString("en-GB"), "Show"]),
+    } satisfies Thing;
+  });
   const attachedAgents = product.agentAccess.agents.filter((item) => item.attached);
   const accessByAgent = new Map(attachedAgents.flatMap((item) => { const access = accessForAgent(item, tools, product.toolkits.toolkits); return access === undefined ? [] : [[item.agentId, access] as const]; }));
   const accessByConnection = new Map(tools.map((source) => {

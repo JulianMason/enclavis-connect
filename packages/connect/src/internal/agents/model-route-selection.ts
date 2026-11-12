@@ -1,13 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { ModelRouteGenerationRow } from "../persistence/model-route-store.js";
+import { modelIsOn } from "../persistence/model-switch-store.js";
 
 export const modelRouteTargetIsEligible = (db: DatabaseSync, target: ModelRouteTargetV1, at: string, isEligible: (target: ModelRouteTargetV1, at: string) => boolean): boolean => {
   const connection = db.prepare("SELECT model_key FROM model_connections WHERE connection_id = ? AND generation = ? AND lifecycle_state = 'connected' AND enabled = 1").get(target.connectionId, target.connectionGeneration);
   if (connection === undefined) return false;
   const modelMatches = connection.model_key === target.upstreamModelId;
   const catalogueMatches = db.prepare("SELECT operation_key FROM model_catalogue WHERE connection_id = ? AND connection_generation = ? AND operation_key = ?").get(target.connectionId, target.connectionGeneration, target.upstreamModelId) !== undefined;
-  return (modelMatches || catalogueMatches) && isEligible(target, at);
+  return (modelMatches || catalogueMatches) && modelIsOn(db, target.connectionId, target.upstreamModelId) && isEligible(target, at);
 };
 
 /** Selects from an immutable route using durable invocation count, not a mutable cursor. */

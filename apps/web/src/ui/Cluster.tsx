@@ -54,6 +54,10 @@ export function Cluster({ all, cx, top, shown, expanded, dimmed, shadow, still, 
       onMouseEnter={onEnter}
       onMouseLeave={onLeave}
       aria-hidden={shown ? undefined : true}
+      /* Hidden, the marks still sit under the name of the circle, and the
+         home layer gives every button its pointer back. Inert keeps a press
+         there for the circle and keeps the marks out of the tab order. */
+      inert={!shown}
     >
       <Liquid
         style={{ display: "flex", alignItems: "center" }}

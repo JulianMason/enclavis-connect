@@ -25,8 +25,9 @@ import { Acts } from "./Acts";
 import { ICONS } from "./icons";
 import { Face } from "./Cluster";
 import { Authority } from "./Authority";
-import { ModelList } from "./ModelList";
+import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
+import { SignIns } from "./SignIns";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { SkillCopies } from "./SkillCopies";
 import { Trail } from "./Trail";
@@ -168,7 +169,7 @@ export function ThingPanel({
   world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
-  onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onSelectModel, usageSnapshot,
+  onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onSwitch, usageSnapshot,
 }: {
   world: World;
   section: { key: SectionKey; label: string };
@@ -202,7 +203,7 @@ export function ThingPanel({
   onAccessIntent?: (access: AccessControl) => void;
   onWorkbench?: (thing: Thing) => void;
   onPackageAction?: (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => void;
-  onSelectModel?: (thing: Thing) => void;
+  onSwitch?: (changes: ModelSwitch[]) => Promise<void>;
   usageSnapshot?: UsageSnapshotV1;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
@@ -302,13 +303,7 @@ export function ThingPanel({
           {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open Workbench</button> : null}
         </div>
       ) : null}
-      {section.key === "models" && thing.modelControl && onSelectModel ? (
-        <div className="thing-do">
-          <button className="say-do" type="button" disabled={thing.modelControl.selected} onClick={() => onSelectModel(thing)}>
-            {ICONS["models"]}<span>{thing.modelControl.selected ? "Starting model" : "Use as starting model"}</span>
-          </button>
-        </div>
-      ) : null}
+      {section.key === "models" && onSwitch ? <ModelSwitchRow thing={thing} onSwitch={onSwitch} /> : null}
       <div className="scroll">
         <dl className="fields">
           {(thing.fields || []).map(([label, value, action]) => {
@@ -349,7 +344,7 @@ export function ThingPanel({
                     from every provider, which answered a question nobody
                     standing here had asked. */}
                 {shown && label === "Models"
-                  ? <div className="keys" key="kit"><ModelList world={world} from={thing.name} onModel={onModel} onOffer={onOffer} onSelectModel={onSelectModel} /></div>
+                  ? <div className="keys" key="kit"><ModelList world={world} from={thing.name} onModel={onModel} onOffer={onOffer} onSwitch={onSwitch} /></div>
                   : null}
 
                 {shown && label === "Actions"
@@ -383,6 +378,7 @@ export function ThingPanel({
               </Fragment>
             );
           })}
+          {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one) => onConnectionIntent("disconnect", one) : undefined} /> : null}
         </dl>
         {/* The failure in the service's own words, folded away. It is the only
             thing on this page a support desk can act on, and it is the one

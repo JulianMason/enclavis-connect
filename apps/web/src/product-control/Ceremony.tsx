@@ -4,6 +4,7 @@ import type { ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from 
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import { WarnNote } from "../ui/Note";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
 import { ProductUpdate } from "./ProductUpdate";
@@ -23,7 +24,6 @@ export type ProductIntent =
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
-  | { readonly kind: "select_model"; readonly authorityId: AuthorityId; readonly connectionId: string; readonly connectionGeneration: number; readonly modelKey: string; readonly label: string }
   | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string }
   | { readonly kind: "access_change"; readonly access: AccessControl }
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
@@ -101,7 +101,6 @@ const intentTitle = (intent: ProductIntent): string => {
     case "reauthorize": return `Sign in to ${intent.label} again`;
     case "finish_sign_in": return `Finish adding ${intent.label}`;
     case "disconnect": return `Remove ${intent.label}`;
-    case "select_model": return `Use ${intent.label} for agents`;
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Agent access"}`;
     case "resume_approval": return "An agent is asking";
@@ -124,7 +123,6 @@ const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS 
     case "add_model": return plan ? `Sign in with ${BRAND[plan]}` : "Connect";
     case "add_tool_source": return "Connect";
     case "reauthorize": return "Sign in again";
-    case "select_model": return `Use ${intent.label}`;
     case "access_change": return "Save";
     case "resume_approval": return "Approve";
     case "workbench_open": return "Open";
@@ -227,7 +225,6 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     }
     if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential } };
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
-    if (intent.kind === "select_model") return { actionId: "connections.select_model", label: intent.label, input: { kind: "select_model", authorityId: intent.authorityId, connectionId: intent.connectionId, modelKey: intent.modelKey } };
     if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId } };
     if (intent.kind === "access_change") return { actionId: "toolkits.configure", label: intent.access.ownerLabel, input: accessCommand(intent.access, accessSelected, accessLimits) };
     if (intent.kind === "workbench_update") return { actionId: "workbench.update", label: "Workbench", input: {} };
@@ -320,18 +317,13 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     }
     return go();
   };
-  /* Choosing a starting model is one press on its row, so it runs without a
-     sheet. A sheet appears only if Connect refuses it, to say why. */
-  const quiet = intent.kind === "select_model";
-  useEffect(() => { if (quiet) void go(); }, [intent]); // eslint-disable-line react-hooks/exhaustive-deps
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid) void primary(); };
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
   const note = (reason: string | undefined, text: string) => reason ? warn(reason) : say(text);
   const select = (id: string, text: string, value: string, set: (value: string) => void, options: readonly (readonly [string, string])[]) =>
-    <Box id={id} label={text}><select id={id} value={value} onChange={(event) => set(event.target.value)}>{options.map(([key, word]) => <option key={key} value={key}>{word}</option>)}</select></Box>;
+    <Box id={id} label={text}><Select value={value} onValueChange={set}><SelectTrigger id={id}><SelectValue /></SelectTrigger><SelectContent>{options.map(([key, word]) => <SelectItem key={key} value={key}>{word}</SelectItem>)}</SelectContent></Select></Box>;
 
-  if (quiet && !message) return null;
   if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
@@ -363,7 +355,6 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           </>}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say(`Agents stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
-          : intent.kind === "select_model" ? say("Attached agents start with this model. They can still pick another one.")
           : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this agent your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this agent. The agent stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this agent." : intent.command === "repair" ? "Connect puts its settings in this agent back the way it wrote them." : "Connect adds its settings to this agent so it can use your models and tools.")
           : intent.kind === "access_change" ? <>
             {say(`Choose which ${intent.access.kind === "agent" ? "connections this agent can use" : "agents can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
