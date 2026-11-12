@@ -261,7 +261,10 @@
    and when on the right. A call made by code sits under that code, indented
    to where the face would be, so the pair reads as one piece of work. */
 .rows.activity li { align-items: flex-start; }
-.rows.activity li.kid { padding-left: 38px; border-top: 0; }
+.rows.activity li.kid { position: relative; padding-left: 38px; padding-top: 3px; }
+.rows.activity li:has(+ li.kid) { border-bottom-color: transparent; }
+.rows.activity li.kid::before { content: ""; position: absolute; left: 12.5px; top: -6px; bottom: 11px; border-left: 1px solid var(--line); }
+.rows.activity li.kid:has(+ li.kid)::before { bottom: -6px; }
 .rows.activity .row-face { align-items: flex-start; }
 .rows.activity .end { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: none; padding-top: 2px; }
 .rows.activity .end .s { font-size: 11px; color: var(--ink3); }
