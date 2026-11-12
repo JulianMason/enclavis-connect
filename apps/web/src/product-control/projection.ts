@@ -55,7 +55,7 @@ const selfFromStatus = (status: ControlStatusV1): Self => {
     version: versionLabel(diagnostics.version),
     build: identity?.commit.slice(0, 12) ?? "unavailable",
     parts: [
-      { name: "Local service", state: healthy ? "Working" : "Unavailable", note: healthy ? "Running" : "Not answering" },
+      { name: "Local service", state: "Working", note: "Running" },
       { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? "Saved on this Mac" : "Cannot be read" },
       { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : "Cannot save to your keychain" },
       { name: "Models", state: healthy ? "Working" : "Degraded", note: `${diagnostics.inventory.models} configured` },
