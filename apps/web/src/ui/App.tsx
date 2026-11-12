@@ -83,7 +83,8 @@ export function App() {
       setProjection(projectControlStatus(next, staleSince.current === null ? 0 : Date.now() - staleSince.current));
     } catch (error) {
       setProjection(null);
-      setFailure(error instanceof Error ? error.message : "Connect is unavailable.");
+      // The transport's own words are written for an action that did not run, so a read that found nobody says what the window does next.
+      setFailure(error instanceof ControlTransportFailure && error.code !== "unreachable" && error.code !== "timeout" ? error.message : "It is not answering on this Mac. This window asks again every few seconds.");
     }
   }, [transport]);
   const accountAction = useCallback(async (actionId: "enclavis.sign_in" | "enclavis.sign_out") => {
@@ -252,8 +253,7 @@ export function App() {
       <div className="shell">
         <div className="bar"><span className="brand">Enclavis Connect</span></div>
         <main className="stage">
-          <p className="lifting"><span>{failure ? "Connect is unavailable" : "Loading Connect…"}</span>{failure ? <span className="lifting-why">{failure}</span> : null}</p>
-          {failure ? <button className="add" type="button" onClick={() => void refresh()}>Try again</button> : null}
+          <p className="lifting"><span>{failure ? "Connect is unavailable" : "Loading Connect…"}</span>{failure ? <><span className="lifting-why">{failure}</span><button className="add" type="button" onClick={() => void refresh()}>Try again</button></> : null}</p>
         </main>
       </div>
     );
