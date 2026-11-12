@@ -1,11 +1,10 @@
 import { isAbsolute } from "node:path";
 
 export interface AppUpdateConfigV1 {
-  /** True only in a build made with ENCLAVIS_RELEASE_MODE=production; the key, address and team are then fixed at build time. */
+  /** True only in a build made with ENCLAVIS_RELEASE_MODE=production; the key and address are then fixed at build time. */
   readonly releaseMode: boolean;
   readonly manifestUrl: string;
   readonly publicKey: string;
-  readonly teamId?: string;
   readonly installPath: string;
 }
 
@@ -24,14 +23,12 @@ export const appUpdateConfig = (): AppUpdateConfigResultV1 => {
   const baked = process.env.ENCLAVIS_CONNECT_RELEASE_UPDATE;
   let manifestUrl: string | undefined;
   let publicKey: string | undefined;
-  let teamId: string | undefined;
   const releaseMode = baked !== undefined;
   if (releaseMode) {
     try {
       const parsed = JSON.parse(baked) as Record<string, unknown>;
-      manifestUrl = text(parsed.manifestUrl); publicKey = text(parsed.publicKey); teamId = text(parsed.teamId);
+      manifestUrl = text(parsed.manifestUrl); publicKey = text(parsed.publicKey);
     } catch { return unavailable("This build's update settings cannot be read."); }
-    if (teamId === undefined) return unavailable("This build does not name the team that signs Connect.");
   } else {
     manifestUrl = text(process.env.ENCLAVIS_CONNECT_UPDATE_MANIFEST_URL);
     publicKey = text(process.env.ENCLAVIS_CONNECT_UPDATE_PUBLIC_KEY);
@@ -42,5 +39,7 @@ export const appUpdateConfig = (): AppUpdateConfigResultV1 => {
   if (url.protocol !== "https:" && (releaseMode || url.protocol !== "http:")) return unavailable("The update address must use HTTPS.");
   const installPath = text(process.env.ENCLAVIS_CONNECT_INSTALL_PATH);
   if (installPath === undefined || !isAbsolute(installPath) || !installPath.endsWith(".app")) return unavailable("Connect was not started from its app, so it cannot update itself. Update it the way it was installed.");
-  return { status: "ready", config: { releaseMode, manifestUrl, publicKey, ...(teamId === undefined ? {} : { teamId }), installPath } };
+  // macOS runs a downloaded app that was not moved out of its disk image or download folder from a temporary read only copy.
+  if (installPath.startsWith("/Volumes/") || installPath.includes("/AppTranslocation/")) return unavailable("Drag Enclavis Connect to your Applications folder and open it from there. Then it can update itself.");
+  return { status: "ready", config: { releaseMode, manifestUrl, publicKey, installPath } };
 };

@@ -198,8 +198,12 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
   }
   const temporary = `${destination}.tmp-${process.pid}`;
   // Preserve the signed source mode byte-for-byte; never chmod a signed
-  // resource during lifecycle installation.
-  await runOwnedCommand("cp", ["-p", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" });
+  // resource during lifecycle installation. The source is the app's own
+  // running helper, so Gatekeeper has already passed it. A web download marks
+  // every file in the app with com.apple.quarantine, and `cp -p` (even with -X)
+  // carries that mark onto the copy, where launchd would meet it as a new,
+  // unapproved download. `ditto --noextattr --noqtn` copies the bytes and mode only.
+  await runOwnedCommand("ditto", ["--noextattr", "--noqtn", source, temporary], { timeoutMs: 30_000, label: "daemon lifecycle sidecar copy", stdio: "ignore" });
   renameSync(temporary, destination);
   writeFileSync(runtimeManifestPath(), `${JSON.stringify({ schema: "ConnectRuntimeIdentityV1", version: runtimeVersion(), sha256: fileSha(destination), conductor_sha256: fileSha(installedConductorRuntimePath()) })}\n`, { mode: 0o600 });
   return true;
