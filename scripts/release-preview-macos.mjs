@@ -100,6 +100,7 @@ const signWithStableIdentity = () => {
   const home = mkdtempSync(join(tmpdir(), "enclavis-connect-signing-home-"));
   try {
     const env = { HOME: home };
+    for (const folder of ["Preferences", "Keychains"]) mkdirSync(join(home, "Library", folder), { recursive: true });
     run("security", ["list-keychains", "-d", "user", "-s", keychain], { env });
     const searched = execFileSync("security", ["list-keychains", "-d", "user"], { encoding: "utf8", env: { ...process.env, ...env } });
     if (!searched.includes(keychain)) throw new Error("the signing keychain could not be put on the signing search list");
