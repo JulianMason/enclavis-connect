@@ -18,9 +18,9 @@
 .acct-named > span { font-size: 12px; color: var(--ink3); }
 .acct-who .state { margin-left: auto; }
 
-/* What happened last time, or what is happening now. One line, with the same
-   small mark the update notice wears, because both are news rather than
-   faults. */
+/* What happened last time, or what is happening now. One line. Its mark says
+   which: a check for something done, a dot over a line for news, and the
+   warning mark for a fault. */
 .acct-note {
   display: flex; align-items: flex-start; gap: 9px;
   margin: 0 0 20px; padding: 12px 14px;
