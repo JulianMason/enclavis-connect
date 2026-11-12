@@ -43,7 +43,9 @@ const nest = (entries: readonly Entry[]): { entry: Entry; kids: Entry[] }[] => {
 };
 
 const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
-  const outcome = OUTCOME[entry.outcome];
+  // A call you denied did not fail; it never ran, and the row already says who stopped it.
+  const denied = entry.approval?.status === "denied";
+  const outcome = denied ? { word: "Not run", tone: " idle" } : OUTCOME[entry.outcome];
   return (
     <li className={kid ? "kid" : undefined}>
       <span className="row-face">
@@ -51,7 +53,7 @@ const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
         <span className="named">
           <h4>{toolName(entry)}</h4>
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
-          {entry.failure ? <span className="s">{plain(entry.failure.reason)}</span> : null}
+          {entry.failure && !denied ? <span className="s">{plain(entry.failure.reason)}</span> : null}
         </span>
       </span>
       <span className="end">
