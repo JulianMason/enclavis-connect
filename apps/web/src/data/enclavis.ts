@@ -56,7 +56,7 @@ export const hostWhy = (mood: AccountMood | undefined): string | null =>
   mood === "reauth"
     ? "Your Enclavis Account needs authenticating again. Nothing hosted will run until it is."
     : mood === "hosted-down"
-      ? "The Enclavis hosted environment is not answering. Connect is not running this work anywhere else."
+      ? "Enclavis did not answer. Nothing hosted runs until it does, and Connect does not run that work anywhere else."
       : null;
 
 /* ---------------- the hosted rows ---------------- */

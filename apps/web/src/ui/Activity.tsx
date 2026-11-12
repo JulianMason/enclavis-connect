@@ -5,6 +5,7 @@ import { clock, dayName, secs } from "../data/say";
 import { plain } from "../product-control/plain";
 import { toolWords } from "../product-control/tool-words";
 import { AgentFace } from "./RoomWakeRows";
+import { ICONS } from "./icons";
 
 export type ToolCallReader = (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
 type Entry = ToolCallLogEntryV1;
@@ -114,7 +115,7 @@ export function Activity({ read }: { read?: ToolCallReader }) {
       <div className="hunt">
         <input type="search" value={text} placeholder="Search by tool" aria-label="Search by tool" spellCheck={false} autoComplete="off" onChange={(event) => setText(event.target.value)} />
       </div>
-      {lost && log ? <p className="acct-note warn" role="status">Connect is not answering. What you see may be out of date.</p> : null}
+      {lost && log ? <p className="acct-note warn" role="status">{ICONS["warn"]}<span>Connect is not answering. What you see may be out of date.</span></p> : null}
       <div className="scroll" ref={scroll}>
         {rows.length === 0 ? <p className="a-none" role="status">{none}</p> : (
           <ul className="rows activity">

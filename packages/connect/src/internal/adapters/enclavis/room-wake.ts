@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
 import type { RoomWakeProcessV1, RoomWakeRunV1 } from "../../../agent-access/channel-wake.js";
@@ -10,7 +11,7 @@ import { commitMessage, decideProposal, finishCheckout, linkFolder, prepareCheck
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
 export interface RoomWakeOwner { snapshot(): EnclavisRoomWakeSnapshotV1; change(change: RoomWakeChangeV1): Promise<string | undefined>; close(): void }
 type WakeRecord = Omit<EnclavisRoomWakeV1, "status" | "requestedBy"> & { readonly wakeId: string; readonly agentKey: string; readonly requestedBy?: string; readonly status: EnclavisRoomWakeV1["status"] | "skipped"; readonly process?: RoomWakeProcessV1; readonly checkout?: RoomWakeCheckoutV1 };
-type Outcome = Pick<RoomWakeOutcomeV1, "wakeId" | "decision" | "filesChanged"> & { readonly attempts: number };
+type Outcome = Pick<RoomWakeOutcomeV1, "wakeId" | "decision" | "filesChanged"> & { readonly attempts: number; readonly queuedAt?: string };
 type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo: boolean; readonly edits: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal };
 
 const object = (value: JsonV1 | undefined): value is { readonly [key: string]: JsonV1 } => value !== null && value !== undefined && !Array.isArray(value) && typeof value === "object";
@@ -21,6 +22,7 @@ const flushMs = 400;
 const keepAliveMs = 30_000;
 const keptWakes = 200;
 const outcomeAttempts = 20;
+const outcomeMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
 const chunks = (text: string): string[] => {
   const parts: string[] = [];
   for (let start = 0; start < text.length;) {
@@ -29,6 +31,32 @@ const chunks = (text: string): string[] => {
     parts.push(text.slice(start, end)); start = end;
   }
   return parts;
+};
+// A path in prose ends at one of these. A path with a space in it is cut at the space.
+const pathEnd = "\\s'\"`<>()\\[\\]{},;";
+const real = (path: string): string => { try { return realpathSync(path); } catch { return path; } };
+/** Keeps local paths out of room text: a Project folder becomes its name, a path under it becomes relative, and any other path under the home folder becomes its last part. */
+const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]) => {
+  const projects = new Map(folders.flatMap(([folder, name]) => [[real(folder), name], [folder, name]] as const));
+  const roots = [...new Set([...projects.keys(), real(homedir()), homedir()])].sort((left, right) => right.length - left.length);
+  const literal = roots.map((root) => root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  // A folder ends at a slash, at an end mark, or at a full stop that ends the sentence.
+  const pattern = new RegExp(`(${literal})(?=[/${pathEnd}]|[.:!?](?:[${pathEnd}]|$)|$)(/[^${pathEnd}]*)?`, "g");
+  return {
+    scrub: (text: string): string => text.replace(pattern, (_match, root: string, rest: string | undefined) => {
+      const under = rest?.slice(1) ?? "";
+      const name = projects.get(root);
+      if (name !== undefined) return under.length > 0 ? under : name;
+      return under.split("/").filter(Boolean).at(-1) ?? "the home folder";
+    }),
+    // A path can arrive split across outputs, so a tail that starts one, or a path not yet ended, waits for more text.
+    held: (text: string): number => {
+      let keep = 0;
+      for (const root of roots) for (let size = Math.min(root.length, text.length); size > keep; size -= 1) if (root.startsWith(text.slice(-size))) { keep = size; break; }
+      for (const match of text.matchAll(pattern)) if (match.index + match[0].length === text.length) keep = Math.max(keep, match[0].length);
+      return keep;
+    },
+  };
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
@@ -42,6 +70,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     catch { return { enabled: {}, allow: {}, links: {}, proposals: [], wakes: [], outcomes: [] }; }
   })();
   const save = (): void => { mkdirSync(root, { recursive: true, mode: 0o700 }); const temporary = `${statePath}.${process.pid}.tmp`; writeFileSync(temporary, JSON.stringify(state), { mode: 0o600 }); renameSync(temporary, statePath); };
+  // A decision report saved before the age limit existed starts its 7 days now, once.
+  if (state.outcomes.some((item) => item.queuedAt === undefined)) { state.outcomes = state.outcomes.map((item) => ({ ...item, queuedAt: item.queuedAt ?? new Date().toISOString() })); save(); }
   const write = (next: WakeRecord): void => { state.wakes = [...state.wakes.filter((wake) => wake.wakeId !== next.wakeId), next].slice(-keptWakes); save(); };
   const recordFor = (wakeId: string): WakeRecord | undefined => state.wakes.find((wake) => wake.wakeId === wakeId);
   const enabled = (agentKey: string): boolean => state.enabled[agentKey] !== false;
@@ -104,7 +134,11 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   };
   // The owner's decision on a proposal goes back once per wake. It waits on disk until Enclavis answers
   // it, is sent only to a server that asked for it, and a lost connection gets at most 20 tries.
+  // A server that never asks for it would keep it forever, so it goes after 7 days.
   const sendOutcomes = (): Promise<void> => queue(async () => {
+    const expired = state.outcomes.filter((item) => !(Date.now() - Date.parse(item.queuedAt ?? "") < outcomeMaxAgeMs));
+    for (const item of expired) console.error(JSON.stringify({ event: "room_wake_outcome_expired", wakeId: item.wakeId, queuedAt: item.queuedAt }));
+    if (expired.length > 0) { state.outcomes = state.outcomes.filter((item) => !expired.includes(item)); save(); }
     for (const item of [...state.outcomes]) {
       if (closed || !channel.negotiated(roomWakeOutcomeCapabilityV1)) return;
       let answer: JsonV1 | undefined;
@@ -161,11 +195,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     }
     wake = { ...wake, status: "running", ...(checkout === undefined ? {} : { checkout }) }; write(wake);
     const cwd = checkout?.worktree ?? join(root, agentKey); mkdirSync(cwd, { recursive: true, mode: 0o700 });
-    // No local absolute path reaches the room: a path under the wake's folder becomes relative to it.
-    const local = [...new Set([realpathSync(cwd), cwd])].sort((left, right) => right.length - left.length);
-    const relative = (text: string): string => local.reduce((out, path) => out.replaceAll(`${path}/`, "").replaceAll(path, "."), text);
-    // A path can arrive split across two outputs, so a tail that could start one waits for more text.
-    const held = (text: string): number => Math.max(0, ...local.map((path) => { for (let size = Math.min(path.length, text.length); size > 0; size -= 1) if (path.startsWith(text.slice(-size))) return size; return 0; }));
+    // Every output passes here on its way to the room, so no local absolute path reaches it.
+    const paths = roomPaths([[cwd, link?.name ?? "the work folder"], ...Object.values(state.links).map((linked) => [linked.folder, linked.name] as const)]);
     let seq = 0; let total = 0; let pending = ""; let lastSent = Date.now(); let sendFailure: string | undefined; let overflow = false;
     let outputs: Promise<void> = Promise.resolve();
     const send = (text: string): void => {
@@ -178,8 +209,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       });
     };
     const flush = (final = false): void => {
-      const text = relative(pending); const keep = final ? 0 : held(text);
-      if (text.length > keep) { for (const part of chunks(text.slice(0, text.length - keep))) send(part); pending = text.slice(text.length - keep); }
+      const keep = final ? 0 : paths.held(pending);
+      if (pending.length > keep) { for (const part of chunks(paths.scrub(pending.slice(0, pending.length - keep)))) send(part); pending = pending.slice(pending.length - keep); }
       // Only new output renews the lease, so a silent agent sends an empty chunk.
       else if (Date.now() - lastSent >= keepAliveMs) send("");
     };
@@ -263,7 +294,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
         if (refused !== undefined) return refused;
         state.proposals = state.proposals.filter((candidate) => candidate.proposalId !== proposal.proposalId);
         const accepted = change.decision === "accept";
-        if (proposal.wakeId !== undefined) state.outcomes = [...state.outcomes.filter((item) => item.wakeId !== proposal.wakeId), { wakeId: proposal.wakeId, decision: accepted ? "accepted" : "discarded", ...(accepted ? { filesChanged: proposal.files.length } : {}), attempts: 0 } satisfies Outcome].slice(-keptWakes);
+        if (proposal.wakeId !== undefined) state.outcomes = [...state.outcomes.filter((item) => item.wakeId !== proposal.wakeId), { wakeId: proposal.wakeId, decision: accepted ? "accepted" : "discarded", ...(accepted ? { filesChanged: proposal.files.length } : {}), attempts: 0, queuedAt: new Date().toISOString() } satisfies Outcome].slice(-keptWakes);
       }
       save();
       void sendOutcomes().catch(() => undefined);

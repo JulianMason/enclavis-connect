@@ -93,10 +93,9 @@ export const createProductProjection = (control: ProductControlQuery, runtime: P
   snapshot: async () => {
     // Every visible usage figure comes from the invocation owner in this same
     // snapshot, so the page and exported rows cannot observe different facts.
-    const [connectionSnapshot, enclavisConnections, enclavisAccount, modelResult, toolResult, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels, usage] = await Promise.all([
+    const [connectionSnapshot, enclavisConnections, modelResult, toolResult, agentSnapshot, packageSnapshot, workbench, toolkitSnapshot, channels, usage] = await Promise.all([
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections, { authorityId: "local" }),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.connections, { authorityId: "enclavis" }),
-      control.query(PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.catalogueModels),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.catalogueTools),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.agents),
@@ -106,6 +105,8 @@ export const createProductProjection = (control: ProductControlQuery, runtime: P
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.channels),
       control.query(PRODUCT_CONTROL_QUERY_ACTIONS.usage),
     ]);
+    // Read after the Enclavis reads above, so the account says what this same snapshot saw.
+    const enclavisAccount = await control.query(PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount);
     // Enclavis not answering is an account fact the account says itself, so the catalogue shows what this Mac still has.
     const settle = (page: ProductControlCatalogueSearchPageV1): ProductControlCatalogueSearchPageV1 => page.status !== "degraded" || page.degradation !== "authority_unavailable" ? page
       : page.total === 0 ? { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 }

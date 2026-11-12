@@ -333,12 +333,10 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
   if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
-  if (product.enclavisAccount.state === "reauth_required") add("enclavis-reauth", "Sign in to Enclavis again", "Your Enclavis models and tools stay off until you sign in again.", "Waiting", "account");
-  const proposals = product.enclavisAccount.roomWake?.proposals.length ?? 0;
-  if (proposals > 0) add("room-wake-proposals", proposals === 1 ? "A teammate proposed a change" : `Teammates proposed ${proposals} changes`, "Open your Enclavis Account to look at the changes and decide.", "Waiting", "account");
+  // A signed out or unanswered account is said once, by accountWorry. One row per waiting change, so the count drops as each one is decided.
+  for (const proposal of product.enclavisAccount.roomWake?.proposals ?? []) add(`room-wake-proposal-${proposal.proposalId}`, `${proposal.requestedBy || "A teammate"} proposed a change to ${proposal.projectName}`, proposal.request ? `They asked: ${proposal.request}` : "Open your Enclavis Account to look at the change and decide.", "Waiting", "account");
   const refusal = product.enclavisAccount.state === "ready" ? product.enclavisAccount.channel?.refusal : undefined;
   if (refusal) { const says = refusalSays(refusal.code, product.agentAccess.agents.filter((item) => refusal.attachmentIds.includes(item.attachmentId ?? "")).map((item) => item.displayName)); add("enclavis-refused", says.title, says.body, "Degraded", "account"); }
-  if (product.enclavisAccount.state === "unavailable") add("enclavis-unavailable", "Your Enclavis account is not answering", "Your Enclavis models and tools are off until it answers. Connect keeps trying.", "Degraded", "account");
   if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available" || product.workbench.reason === "herdr_integration_unavailable")) {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : product.workbench.reason === "herdr_integration_unavailable" ? "repair" as const : "update" as const;
     items.push({
