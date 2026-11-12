@@ -18,6 +18,19 @@ const inactiveConnections = (state: EnclavisAccountSnapshotV1["state"]): Connect
 const inactivePage = (state: EnclavisAccountSnapshotV1["state"]): SearchPageV1 => state === "signed_out" || state === "authorizing"
   ? { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 }
   : { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: 0, degradation: "authority_unavailable" };
+type Fields = { readonly [key: string]: JsonV1 };
+const text = (value: JsonV1 | undefined): boolean => typeof value === "string" && value.length > 0;
+const count = (value: JsonV1 | undefined): boolean => Number.isSafeInteger(value) && Number(value) >= 0;
+const rows = (value: JsonV1 | undefined, row: (entry: Fields) => boolean): boolean => Array.isArray(value) && value.every((entry) => object(entry) && row(entry));
+const source = (entry: Fields): boolean => text(entry.connectionId) && text(entry.label) && entry.authorityId === "enclavis" && typeof entry.enabled === "boolean" && count(entry.generation);
+const degradedHas = (value: Fields): boolean => value.status !== "degraded" || text(value.degradation);
+// Only these shapes leave the adapter, so an Enclavis error or a changed answer never reaches the merge with this Mac's own.
+const isConnectionSnapshot = (value: JsonV1): value is JsonV1 & ConnectionSnapshotV1 => object(value) && value.schema === "ConnectionSnapshotV1" && value.authorityId === "enclavis" && ["empty", "ready", "degraded"].includes(String(value.status)) && count(value.generation) && degradedHas(value)
+  && rows(value.models, (model) => source(model) && text(model.provider)) && rows(value.toolSources, (tool) => source(tool) && text(tool.protocol))
+  && (value.pendingAuthorizations === undefined || rows(value.pendingAuthorizations, (item) => text(item.connectionId) && text(item.label) && text(item.planId)));
+const isSearchPage = (value: JsonV1): value is JsonV1 & SearchPageV1 => object(value) && value.schema === "SearchPageV1" && ["empty", "ready", "degraded", "catalogue_changed"].includes(String(value.status)) && count(value.total) && count(value.authorityRevision) && degradedHas(value)
+  && (value.nextCursor === null || text(value.nextCursor))
+  && rows(value.items, (item) => text(item.label) && typeof item.description === "string" && object(item.address) && item.address.authorityId === "enclavis" && text(item.address.connectionId) && count(item.address.connectionGeneration) && text(item.address.resourceKind) && text(item.address.operationKey));
 
 export interface EnclavisAuthorityAdapter {
   readonly connections: Connections;
@@ -40,9 +53,10 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   const channel: RemoteChannel = createRemoteChannel(account, releaseId);
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
   let roomWake: RoomWakeOwner | undefined;
+  const unanswered = new Set<string>();
   const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
   // Signing in again declares this Mac's agents for the new account without a restart.
-  account.onSignedIn(() => void synchronizeRegistrations().catch(() => undefined));
+  account.onSignedIn(() => { unanswered.clear(); void synchronizeRegistrations().catch(() => undefined); });
   // A call Enclavis refuses because the owner has not allowed this agent, or stopped it, puts the agent back to waiting.
   const refusedCall = (attachmentId: unknown, terminal: JsonV1): void => {
     if (typeof attachmentId !== "string" || !object(terminal)) return;
@@ -53,14 +67,24 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     await synchronizeRegistrations();
     return channel.request(kind, payload, undefined, kind === "invocation.cancel" || kind === "artifact.cancel").then((value) => value as unknown as Result);
   };
+  // A read Enclavis answered with an error or an unknown shape. The account says Enclavis is not answering until a good answer comes back.
+  // A lost line is not counted here: the channel state already says that.
+  const read = async <Result extends JsonV1>(kind: "connections.snapshot" | "catalogue.search", payload: JsonV1, valid: (value: JsonV1) => value is Result, fallback: Result): Promise<Result> => {
+    const answer = await remote<JsonV1>(kind, payload).catch(() => undefined);
+    if (answer === undefined) return fallback;
+    if (valid(answer)) { unanswered.delete(kind); return answer; }
+    if (!unanswered.has(kind)) console.error(JSON.stringify({ event: "enclavis_answer_unusable", kind, ...(object(answer) && answer.schema === "RemoteAuthorityErrorV1" && typeof answer.message === "string" ? { code: answer.message.slice(0, 120) } : {}) }));
+    unanswered.add(kind);
+    return fallback;
+  };
   const connections: Connections = {
     // Shared reads degrade instead of throwing, so an Enclavis outage never reads as a local one.
-    snapshot: async () => { const state = account.snapshot().state; return state !== "ready" ? inactiveConnections(state) : remote<ConnectionSnapshotV1>("connections.snapshot", { schema: "ConnectionQueryV1", authorityId: "enclavis" }).catch(() => inactiveConnections("unavailable")); },
+    snapshot: async () => { const state = account.snapshot().state; return state !== "ready" ? inactiveConnections(state) : read("connections.snapshot", { schema: "ConnectionQueryV1", authorityId: "enclavis" }, isConnectionSnapshot, inactiveConnections("unavailable") as JsonV1 & ConnectionSnapshotV1); },
     prepare: (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => remote("connections.command", { schema: "RemoteConnectionCommandV1", operation: "prepare", command: command as unknown as JsonV1 }),
     apply: (planId: string, confirmation: OwnerConfirmationV1): Promise<ConnectionResultV1> => remote("connections.command", { schema: "RemoteConnectionCommandV1", operation: "apply", planId, confirmation: confirmation as unknown as JsonV1 }),
   };
   const catalogue: Catalogue = {
-    search: async (query: SearchQueryV1): Promise<SearchPageV1> => { const state = account.snapshot().state; return state !== "ready" ? inactivePage(state) : remote<SearchPageV1>("catalogue.search", query as unknown as JsonV1).catch(() => inactivePage("unavailable")); },
+    search: async (query: SearchQueryV1): Promise<SearchPageV1> => { const state = account.snapshot().state; return state !== "ready" ? inactivePage(state) : read("catalogue.search", query as unknown as JsonV1, isSearchPage, inactivePage("unavailable") as JsonV1 & SearchPageV1); },
     describe: (address: ResourceAddressV1, revision: number, attachmentId?: string): Promise<ResourceDescriptionV1> => remote("catalogue.describe", { schema: "RemoteCatalogueDescribeV1", address: address as unknown as JsonV1, revision, ...(attachmentId === undefined ? {} : { attachmentId }) }),
     explainPolicy: (query) => remote("catalogue.describe", { schema: "RemotePolicyExplanationRequestV1", ...query as unknown as Record<string, JsonV1> }),
     invoke: async (request: InvocationRequestV1): Promise<InvocationOutcomeV1> => {
@@ -80,7 +104,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   return {
     connections,
     catalogue,
-    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
+    accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, ...(snapshot.state === "ready" && unanswered.size > 0 ? { state: "unavailable", reason: "enclavis_not_answering" } as const : {}), channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
     beginSignIn: () => account.beginSignIn(),
     signOut: () => channel.signOut(),
     retryRefused: () => channel.retryRefused(),

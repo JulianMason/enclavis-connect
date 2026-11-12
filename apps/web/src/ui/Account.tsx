@@ -45,7 +45,7 @@ type Open =
   | { readonly kind: "discard"; readonly proposalId: string; readonly fromReview: boolean };
 type Said = { readonly where: "refusal" | "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean };
 
-export function Account({ mood, who, account: given, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake }: {
+export function Account({ mood, who, account: given, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake, onRefresh }: {
   mood: AccountMood;
   who: Who | null;
   account?: EnclavisAccountSnapshotV1;
@@ -57,6 +57,8 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   onThing: (key: SectionKey, name: string) => void;
   /** Present when the daemon is behind the page, so this screen can read and change the account itself. */
   onRoomWake?: RoomWakeCommit;
+  /** Asks the daemon for everything again, which asks Enclavis again. */
+  onRefresh?: () => Promise<void>;
 }) {
   const { account, lost, change, retry, allow } = useLiveAccount(given, onRoomWake);
   const [open, setOpen] = useState<Open | null>(null);
@@ -151,6 +153,8 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
     try { await retry(); } catch (error) { setSaid({ where: "agents", text: failed(error), warn: true }); } finally { setRetrying(false); }
   };
 
+  const askAgain = async (refresh: () => Promise<void>) => { setRetrying(true); try { await refresh(); } finally { setRetrying(false); } };
+
   const noteAt = (where: Said["where"]) => said?.where === where
     ? <p className={`acct-note${said.warn ? " warn" : ""}`} role={said.warn ? "alert" : "status"}>{ICONS[said.warn ? "warn" : "done"]}<span>{said.text}</span></p>
     : null;
@@ -179,7 +183,11 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
 
       {note ? <p className="acct-note warn">{ICONS["warn"]}<span>{note}</span></p> : null}
       {ended ? <p className="acct-note">{ICONS["info"]}<span><strong>{ended.say}.</strong> {ended.why}</span></p> : null}
-      {inn && !well ? <p className="acct-note warn">{ICONS["warn"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span></p> : null}
+      {inn && !well ? (
+        <p className="acct-note warn">{ICONS["warn"]}<span><strong>{hostWhy(mood)}</strong> Everything on this Mac keeps working.</span>
+          {mood === "hosted-down" && onRefresh ? <button type="button" className="field-act" disabled={retrying} onClick={() => void askAgain(onRefresh)}>{retrying ? "Trying" : "Try again"}</button> : null}
+        </p>
+      ) : null}
       {inn && refusalSaid ? (
         <p className="acct-note warn" role="status">{ICONS["warn"]}<span><strong>{refusalSaid.title}.</strong> {refusalSaid.body}</span>
           {live && refusal?.code === "hosted_grant_required" ? <button type="button" className="field-act" disabled={allowing} onClick={() => void allowNow()}>{allowing ? "Opening" : "Allow in Enclavis"}</button> : null}

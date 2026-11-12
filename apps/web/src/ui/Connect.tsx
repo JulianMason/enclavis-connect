@@ -60,7 +60,7 @@ const TABS: { key: SectionKey; label: string }[] = [
   { key: "skills", label: "Skills" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onSignOutAction, onRoomWakeAction, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -84,6 +84,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
   onRoomWakeAction?: RoomWakeCommit;
+  /** Reads everything from the daemon again. */
+  onRefresh?: () => Promise<void>;
   onProductIntent?: (intent: ProductIntent) => void;
   desktop?: boolean;
   productionSelf?: Self;
@@ -486,6 +488,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onSignInAction={onSignInAction}
             onSignOutAction={onSignOutAction}
             onRoomWakeAction={onRoomWakeAction}
+            onRefresh={onRefresh}
             onThing={(key, name) => go({ open: key, detail: name, spot: null })}
           />
         ) : worries ? (

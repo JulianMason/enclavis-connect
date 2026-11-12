@@ -11,7 +11,7 @@ import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src
  * The page itself only draws what it is told. What signing in and signing out
  * actually do to the window is here, in one place, so there is one way into
  * an account and one way out of one. */
-export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who, account, note, onSignInAction, onSignOutAction, onRoomWakeAction }: {
+export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who, account, note, onSignInAction, onSignOutAction, onRoomWakeAction, onRefresh }: {
   mood: AccountMood;
   world: World;
   setMood: (mood: AccountMood) => void;
@@ -24,6 +24,7 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
   onSignInAction?: () => void;
   onSignOutAction?: () => void;
   onRoomWakeAction?: RoomWakeCommit;
+  onRefresh?: () => Promise<void>;
 }) {
   return (
     <Account
@@ -45,6 +46,7 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
       onSignOut={() => onSignOutAction ? onSignOutAction() : start(signOutFlow(world))}
       onThing={onThing}
       onRoomWake={onRoomWakeAction}
+      onRefresh={onRefresh}
     />
   );
 }
