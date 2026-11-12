@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 
 import type { PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 
+import { WarnNote } from "../ui/Note";
 import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
 import { ProductUpdate } from "./ProductUpdate";
@@ -245,7 +246,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
   const primary = () => intent.kind === "workbench_open" || intent.kind === "lifecycle" ? direct() : intent.kind === "skill_import" ? prepareSkill() : intent.kind === "resume_approval" ? direct("approve") : prepare();
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && valid) void primary(); };
   const say = (text: string) => <p className="ask">{text}</p>;
-  const warn = (text: string) => <p className="acct-note warn">{text}</p>;
+  const warn = (text: string) => <WarnNote>{text}</WarnNote>;
   const note = (reason: string | undefined, text: string) => reason ? warn(reason) : say(text);
   const select = (id: string, text: string, value: string, set: (value: string) => void, options: readonly (readonly [string, string])[]) =>
     <Box id={id} label={text}><select id={id} value={value} onChange={(event) => set(event.target.value)}>{options.map(([key, word]) => <option key={key} value={key}>{word}</option>)}</select></Box>;

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
+import { WarnNote } from "../ui/Note";
 import { plain } from "./plain";
 import type { ControlTransport } from "./types";
 
@@ -46,7 +47,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
 
   return <div className="panel" aria-label="Import from your agents">
     <div className="body-top"><h3>Import from your agents</h3></div>
-    {message ? <p className="acct-note warn">{message}</p> : null}
+    {message ? <WarnNote>{message}</WarnNote> : null}
     <section className="scroll">
       <p className="imports-lead">Connect found these in your agents’ settings. Choose what to bring in. Your agents’ own files are not changed, and any keys move into your Mac’s keychain.</p>
       {preview === null ? <p className="imports-lead">{busy ? "Looking at your agents…" : "Nothing to show."}</p>

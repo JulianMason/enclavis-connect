@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { clock, dayName, money, secs } from "../data/say";
 import { Read } from "./charts";
+import { WarnNote } from "./Note";
 import type { UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../../../packages/connect/src/contracts/types";
 
 const number = (value: number | undefined): string => value === undefined ? "Unavailable" : value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
@@ -118,7 +119,7 @@ export function ProductionUsage({ usage, stopped, offline, onRange, onExport }: 
       <button type="button" role="tab" aria-selected={key === "custom"} className={`tab${key === "custom" ? " on" : ""}`} onClick={() => pick("custom")}>Custom</button>
     </div>
     {key === "custom" ? <div className="hunt"><input type="date" aria-label="From" value={from} onChange={(event) => setFrom(event.target.value)} /><input type="date" aria-label="To" value={to} onChange={(event) => setTo(event.target.value)} /><button className="add quiet" type="button" disabled={loading || !onRange} onClick={() => void loadCustom()}>{loading ? "Reading…" : "Show these days"}</button></div> : null}
-    {rangeError ? <p className="acct-note warn" role="status">{rangeError}</p> : null}
+    {rangeError ? <WarnNote role="status">{rangeError}</WarnNote> : null}
     {exportState ? <p className="a-note" role="status">{exportState}</p> : null}
     <div className="scroll">
       {stopped ? <p className="a-note">Connect is stopped. These are the last recorded calls.</p> : offline ? <p className="a-note">This Mac is offline. Provider limits cannot be checked.</p> : usage.status === "degraded" ? <p className="a-note">Connect could not read some calls, so these totals may be low.</p> : null}

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 
+import { WarnNote } from "../ui/Note";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 
 /* The shapes the Updater answers with. They live behind the daemon's private
@@ -52,11 +53,11 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
     if (stage.at === "checking") return working("Checking for an update");
     if (stage.at === "applying") return working("Installing the update. This can take a minute.");
     if (stage.at === "restarting") return working("Restarting Connect");
-    if (stage.at === "lost") return <><p className="acct-note warn">{stage.message}</p><div className="note-acts"><button className="cta" type="button" onClick={() => void (stage.again === "restart" ? restart() : check())}>Try again</button>{close()}</div></>;
+    if (stage.at === "lost") return <><WarnNote>{stage.message}</WarnNote><div className="note-acts"><button className="cta" type="button" onClick={() => void (stage.again === "restart" ? restart() : check())}>Try again</button>{close()}</div></>;
     if (stage.at === "done") {
       const applied = stage.result.status === "applied";
       return <>
-        <p className={applied ? "ask" : "acct-note warn"} role="status">{stage.result.message}</p>
+        {applied ? <p className="ask" role="status">{stage.result.message}</p> : <WarnNote role="status">{stage.result.message}</WarnNote>}
         <div className="note-acts">{applied ? <button className="cta" type="button" onClick={() => void restart()}>Restart</button> : null}{close(applied ? "Later" : "Close")}</div>
       </>;
     }

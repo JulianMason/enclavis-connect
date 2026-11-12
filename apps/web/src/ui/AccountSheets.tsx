@@ -2,6 +2,7 @@ import { type FormEvent, type RefObject, useEffect, useMemo, useRef, useState } 
 import type { EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { ago, initials, lastPart, plural, proposalTitle, type RoomWakeProposal } from "./RoomWakeRows";
 import { Face } from "./Cluster";
+import { WarnNote } from "./Note";
 import { Sheet } from "./Sheet";
 
 type Project = EnclavisRoomWakeSnapshotV1["projects"][number];
@@ -112,7 +113,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
           <div className="body-top"><h3>Choose a folder for {project.name}</h3></div>
           <p className="ask">Pick the folder on this Mac that holds {project.name}. It must be inside a git repository with at least one commit.</p>
           {current ? <p className="acct-say" title={current.folder}>Linked to {lastPart(current.folder)} now. The new folder replaces it.</p> : null}
-          {refused ? <p className="acct-note warn" role="alert"><span>{refused}</span></p> : null}
+          {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
           {desktop ? (
             <button type="button" className="cta" ref={primary as RefObject<HTMLButtonElement>} disabled={busy} onClick={() => void pick()}>
               {busy ? "Linking" : refused ? "Choose another folder" : "Choose a folder"}
@@ -176,7 +177,7 @@ export function ChangesSheet({ proposal, agent, project, busy, refused, onAccept
       <div className="panel acct-sheet acct-changes">
         <div className="body-top"><h3>Changes to {project}</h3></div>
         <p className="ask">{proposalTitle(proposal, agent, project)}, {ago(proposal.createdAt)}. Accept adds the change to your folder as a new branch. Nothing is merged or pushed.</p>
-        {refused ? <p className="acct-note warn" role="alert"><span>{refused}</span></p> : null}
+        {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
         <div className="scroll" ref={body}>
           <ul className="rows acct-files">
             {(files.length > 0 ? files.map((file) => file.name) : proposal.files).map((name, index) => {
