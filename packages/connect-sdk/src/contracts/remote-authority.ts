@@ -42,10 +42,12 @@ export const roomWakeCapabilityV1 = "room-wake.v1" as const;
 export const roomWakeCancelCapabilityV1 = "room-wake.cancel.v1" as const;
 /** Opts in to Project folders: ``projects.list``, linked Project ids in reports and a server decided Project mode in jobs. */
 export const roomWakeProjectCapabilityV1 = "room-wake.project.v1" as const;
+/** Opts in to naming this Mac: a report may carry ``deviceName`` so teammates see which Mac answers. */
+export const roomWakeDeviceCapabilityV1 = "room-wake.device.v1" as const;
 export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });
 export interface RoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly canWake: boolean; readonly allowProposals?: boolean }
-export interface RoomWakeAgentsReportV1 { readonly schema: "RoomWakeAgentsReportV1"; readonly installationIdentity: string; readonly agents: readonly RoomWakeAgentV1[]; readonly projectIds?: readonly string[] }
+export interface RoomWakeAgentsReportV1 { readonly schema: "RoomWakeAgentsReportV1"; readonly installationIdentity: string; readonly agents: readonly RoomWakeAgentV1[]; readonly projectIds?: readonly string[]; readonly deviceName?: string }
 export type RoomWakeModeV1 = "act" | "propose" | "ask";
 export interface RoomWakeJobProjectV1 { readonly mode: RoomWakeModeV1; readonly projectId: string; readonly displayName: string }
 export interface RoomWakeSettleProjectV1 { readonly startCommit: string; readonly resultCommit: string | null; readonly branch: string | null; readonly filesChanged: number; readonly dirty: boolean }

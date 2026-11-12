@@ -1,4 +1,5 @@
 import { execFile, spawn } from "node:child_process";
+import { hostname } from "node:os";
 import { basename } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { DatabaseSync } from "node:sqlite";
@@ -111,6 +112,13 @@ export const stopRoomWakeOrphan = async (orphan: RoomWakeProcessV1): Promise<boo
   if (now === undefined || now.started !== orphan.started || !now.command.includes(basename(orphan.executablePath))) return false;
   killGroup(orphan.pid, "SIGKILL");
   return true;
+};
+
+/** This Mac's name as its owner set it in System Settings, else its host name without .local. Control characters go and at most 64 characters stay; nothing usable means no name. */
+export const roomWakeDeviceName = async (): Promise<string | undefined> => {
+  const tidy = (text: string): string => Array.from(text.replace(/\p{C}/gu, "").replace(/\s+/g, " ").trim()).slice(0, 64).join("").trim();
+  const named = process.platform !== "darwin" ? "" : await new Promise<string>((resolve) => { execFile("/usr/sbin/scutil", ["--get", "ComputerName"], { timeout: 5_000 }, (error, stdout) => resolve(error === null ? stdout : "")); });
+  return tidy(named) || tidy(hostname().replace(/\.local$/i, "")) || undefined;
 };
 
 export type RoomWakeRunV1 = { readonly status: "completed" } | { readonly status: "failed"; readonly code: number | null } | { readonly status: "timed_out" | "stopped" };
