@@ -26,6 +26,27 @@ const enclavisSignInUrl = (challenge: { authorizationUrl?: unknown; expiresAt?: 
     return url.toString();
   } catch { return undefined; }
 };
+type ModelPage = { readonly items: ControlStatusV1["product"]["catalogue"]["models"]; readonly nextCursor?: string | null; readonly authorityRevision: number; readonly status: string };
+/* The status carries only the first page of models. The rest are read page by
+   page, so a provider with 300 models shows all 300. If the catalogue moves
+   while it is read, the first page stands until the next refresh. */
+const withEveryModel = async (transport: ReturnType<typeof createControlTransport>, next: ControlStatusV1): Promise<ControlStatusV1> => {
+  const catalogue = next.product.catalogue;
+  if (catalogue.status !== "ready" || catalogue.models.length >= catalogue.modelCount) return next;
+  const models: ControlStatusV1["product"]["catalogue"]["models"][number][] = [];
+  let cursor: string | undefined;
+  try {
+    // ponytail: 40 pages of 50 is 2000 models; read more on demand if a Mac ever holds that many.
+    for (let read = 0; read < 40; read += 1) {
+      const page = await transport.action<ModelPage>({ schema: "connect.control.v1", actionId: "catalogue.search", operation: "query", input: { resourceKind: "model", ...(cursor ? { cursor } : {}) } });
+      if (page.status !== "ready" || page.authorityRevision !== catalogue.authorityRevision) return next;
+      models.push(...page.items);
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+  } catch { return next; }
+  return { ...next, product: { ...next.product, catalogue: { ...catalogue, models } } };
+};
 const SCENARIOS = new URLSearchParams(window.location.search).get("scenarios") === "1";
 const LOADING_STAGE: Stage = {
   key: "loading",
@@ -77,7 +98,7 @@ export function App() {
   const staleSince = useRef<number | null>(null);
   const refresh = useCallback(async () => {
     try {
-      const next = await transport.status();
+      const next = await withEveryModel(transport, await transport.status());
       const daemon = next.product.daemon;
       staleSince.current = daemon.status === "degraded" && daemon.reason === "stale_projection" ? staleSince.current ?? Date.now() : null;
       setStatus(next);
