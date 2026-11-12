@@ -1,6 +1,7 @@
 import { groupLinks, oddOf, titleOf, toneOf, underOf, wordOf } from "../data/links";
 import type { Thing } from "../data/types";
 import { Face } from "./Cluster";
+import { ICONS } from "./icons";
 import { Authority } from "./Authority";
 import { Deeds, type Deed } from "./Deeds";
 
@@ -33,8 +34,11 @@ export const ThingRow = ({ row, on }: { row: Thing; on: () => void }) => {
             {under ? <span className="row-under">{under}</span> : null}
           </div>
         </div>
-        <span className={`state${link ? toneOf(row) : `${row.idle ? " idle" : ""}${row.warn ? " warn" : ""}`}`}>
-          {link ? wordOf(row) : row.state}
+        <span className="row-end">
+          <span className={`state${link ? toneOf(row) : `${row.idle ? " idle" : ""}${row.warn ? " warn" : ""}`}`}>
+            {link ? wordOf(row) : row.state}
+          </span>
+          <span className="go-mark" aria-hidden>{ICONS.twist}</span>
         </span>
       </button>
     </li>
@@ -81,3 +85,18 @@ export const LinkList = ({ list, onOpen, forGroup }: {
     ))}
   </ul>
 );
+
+/** What you already have, above the catalogue of what you could add. Models
+ *  and Connections both open with it, so the two pages read the same way. */
+export const ConnectedShelf = ({ list, onOpen, forGroup }: {
+  list: Thing[];
+  onOpen: (name: string) => void;
+  forGroup?: (head: string, rows: Thing[]) => Deed[];
+}) => list.length ? (
+  <section className="shelf">
+    <div className="shelf-top">
+      <h4>Connected<span className="count num">{list.length}</span></h4>
+    </div>
+    <LinkList list={list} onOpen={onOpen} forGroup={forGroup} />
+  </section>
+) : null;
