@@ -16,9 +16,8 @@ import { refusalSays } from "../product-control/plain";
 const ENDED: Partial<Record<AccountMood, { say: string; why: string }>> = {
   cancelled: { say: "You cancelled the sign in", why: "Nothing was signed in and nothing was written." },
   expired: { say: "That sign in expired", why: "Nothing was signed in. Starting again makes a fresh one." },
-  "no-browser": { say: "Connect could not open your browser", why: "Connect never asks for your password here. Open the address below yourself instead." },
+  "no-browser": { say: "Connect could not open your browser", why: "Connect never asks for your password here. Try the browser again below." },
 };
-const WHERE = "https://enclavis.ai/connect/sign-in";
 const QUIET = new Set([undefined, "ready", "idle"]);
 const CONNECTING = new Set<string | undefined>(["connecting", "handshaking", "replaying", "reconnecting", "refreshing_auth"]);
 const ADDS = [
@@ -204,13 +203,13 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
           <>
             <p className="acct-say">
               {mood === "no-browser"
-                ? "Open the address below in any browser and sign in there. Connect picks it up from there, and everything on this Mac keeps working."
+                ? `Once your browser opens the ${HOST} sign in page, sign in there and Connect picks it up. Everything on this Mac keeps working.`
                 : `Your browser is open on the ${HOST} sign in page. Connect picks it up when you finish there, and everything on this Mac keeps working.`}
             </p>
             <dl className="fields flat">
               <div>
-                <dt>The address</dt>
-                <dd className="num">{WHERE}</dd>
+                <dt>Sign in page</dt>
+                <dd>{mood === "no-browser" ? "Not open yet" : "Open in your browser"}</dd>
                 <button className="field-act" onClick={onSignIn}>{mood === "no-browser" ? "Try the browser again" : "Open browser again"}</button>
               </div>
             </dl>
