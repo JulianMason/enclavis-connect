@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLimitsV1, roomWakeProjectCapabilityV1, type JsonV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
 import type { RoomWakeProcessV1, RoomWakeRunV1 } from "../../../agent-access/channel-wake.js";
@@ -135,10 +135,19 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     let checkout: RoomWakeCheckoutV1 | undefined;
     if (link !== undefined && object(plan) && (plan.mode === "act" || plan.mode === "propose" || plan.mode === "ask")) {
       try { checkout = await prepareCheckout(root, link, plan.mode, wakeId); }
-      catch (error) { running.delete(agentKey); runningWakes.delete(wakeId); return settle(wake, "refused", `${name} could not get a copy of ${link.name} ready: ${error instanceof Error ? error.message : "git failed"}.`); }
+      catch (error) {
+        running.delete(agentKey); runningWakes.delete(wakeId);
+        console.error(JSON.stringify({ event: "room_wake_checkout_failed", wakeId, message: error instanceof Error ? error.message : "git failed" }));
+        return settle(wake, "refused", `${name} could not get a copy of ${link.name} ready on this Mac. Ask again.`);
+      }
     }
     wake = { ...wake, status: "running", ...(checkout === undefined ? {} : { checkout }) }; write(wake);
     const cwd = checkout?.worktree ?? join(root, agentKey); mkdirSync(cwd, { recursive: true, mode: 0o700 });
+    // No local absolute path reaches the room: a path under the wake's folder becomes relative to it.
+    const local = [...new Set([realpathSync(cwd), cwd])].sort((left, right) => right.length - left.length);
+    const relative = (text: string): string => local.reduce((out, path) => out.replaceAll(`${path}/`, "").replaceAll(path, "."), text);
+    // A path can arrive split across two outputs, so a tail that could start one waits for more text.
+    const held = (text: string): number => Math.max(0, ...local.map((path) => { for (let size = Math.min(path.length, text.length); size > 0; size -= 1) if (path.startsWith(text.slice(-size))) return size; return 0; }));
     let seq = 0; let total = 0; let pending = ""; let lastSent = Date.now(); let sendFailure: string | undefined; let overflow = false;
     let outputs: Promise<void> = Promise.resolve();
     const send = (text: string): void => {
@@ -150,18 +159,19 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
         if (sendFailure !== undefined) controller.abort();
       });
     };
-    const flush = (): void => {
-      if (pending.length > 0) { for (const part of chunks(pending)) send(part); pending = ""; }
+    const flush = (final = false): void => {
+      const text = relative(pending); const keep = final ? 0 : held(text);
+      if (text.length > keep) { for (const part of chunks(text.slice(0, text.length - keep))) send(part); pending = text.slice(text.length - keep); }
       // Only new output renews the lease, so a silent agent sends an empty chunk.
       else if (Date.now() - lastSent >= keepAliveMs) send("");
     };
-    const flusher = setInterval(flush, flushMs); flusher.unref();
+    const flusher = setInterval(() => flush(), flushMs); flusher.unref();
     const result = await options.run({ agentId: agentKey, executablePath: agent.executablePath, prompt: job.prompt, cwd, repo: checkout !== undefined, edits: checkout !== undefined && checkout.mode !== "ask", timeoutMs, signal: controller.signal, onStart: (started) => { if (runningWakes.has(wakeId)) { wake = { ...wake, process: started }; write(wake); } }, onOutput: (text) => {
       if (overflow) return;
       if (total + text.length > roomWakeLimitsV1.output) { overflow = true; controller.abort(); return; }
       total += text.length; pending += text;
     } });
-    clearInterval(flusher); flush(); await outputs;
+    clearInterval(flusher); flush(true); await outputs;
     running.delete(agentKey); runningWakes.delete(wakeId);
     if (closed) return;
     const [status, message]: ["completed" | "failed" | "cancelled", string?] = cancelled.delete(wakeId) ? ["cancelled", "Stopped from the room."]
