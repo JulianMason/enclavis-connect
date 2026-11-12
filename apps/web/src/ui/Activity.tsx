@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
 import { clock, dayName, secs } from "../data/say";
@@ -19,7 +19,7 @@ const OUTCOME: Record<Entry["outcome"], { word: string; tone: string }> = {
 const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
   pending: "", approved: "Approved by you", denied: "Denied by you", not_answered: "Not answered",
 };
-const SHOWN = 500;
+const PAGE = 100;
 
 const toolName = (entry: Entry): string => entry.tool.kind === "code" ? "Run code" : toolWords(entry.tool.operationKey);
 const when = (iso: string): string => {
@@ -69,29 +69,38 @@ const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
 export function Activity({ read }: { read?: ToolCallReader }) {
   const [failed, setFailed] = useState(false);
   const [text, setText] = useState("");
+  const [seek, setSeek] = useState("");
+  const [page, setPage] = useState(0);
   const [log, setLog] = useState<ToolCallLogV1 | null>(null);
   const [lost, setLost] = useState(false);
+  const scroll = useRef<HTMLDivElement>(null);
+
+  // The search runs in Connect's store, so it reaches every call it kept, not only the page on screen.
+  useEffect(() => {
+    const timer = window.setTimeout(() => { setSeek(text.trim()); setPage(0); }, 250);
+    return () => window.clearTimeout(timer);
+  }, [text]);
 
   useEffect(() => {
     if (!read) return;
     let live = true;
-    const load = () => read({ limit: SHOWN, ...(failed ? { failed: true } : {}) }).then(
+    const load = () => read({ limit: PAGE, offset: page * PAGE, ...(seek ? { tool: seek } : {}), ...(failed ? { failed: true } : {}) }).then(
       (got) => { if (live) { setLog(got); setLost(false); } },
       () => { if (live) setLost(true); },
     );
     void load();
     const timer = window.setInterval(() => void load(), 5000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [read, failed]);
+  }, [read, failed, seek, page]);
 
-  // ponytail: the search runs over the newest 500 calls on this page; ask the daemon with query.tool if that ceiling bites.
-  const seek = text.trim().toLowerCase();
-  const entries = (log?.entries ?? []).filter((entry) => !seek || toolName(entry).toLowerCase().includes(seek) || entry.tool.operationKey.toLowerCase().includes(seek));
-  const rows = nest(entries);
+  const turn = (to: number) => { setPage(to); scroll.current?.scrollTo({ top: 0 }); };
+  const rows = nest(log?.entries ?? []);
+  const first = page * PAGE + 1;
+  const last = page * PAGE + (log?.entries.length ?? 0);
   const none = !read ? "Activity appears here once Connect is running."
     : lost && !log ? "Connect could not read its activity. It tries again in a moment."
       : !log ? "Reading activity."
-        : seek ? `No tool matches “${text.trim()}”.`
+        : seek ? `No tool matches “${seek}”.`
           : failed ? "Nothing failed." : "No tool calls yet. When an agent uses a tool through Connect, it shows up here.";
 
   return (
@@ -99,14 +108,14 @@ export function Activity({ read }: { read?: ToolCallReader }) {
       <div className="body-top"><h3>Activity</h3></div>
       <div className="tabs" role="tablist" aria-label="Activity">
         {([[false, "All calls"], [true, "Failed"]] as const).map(([value, label]) => (
-          <button key={label} role="tab" aria-selected={failed === value} className={`tab${failed === value ? " on" : ""}`} onClick={() => setFailed(value)}>{label}</button>
+          <button key={label} role="tab" aria-selected={failed === value} className={`tab${failed === value ? " on" : ""}`} onClick={() => { setFailed(value); setPage(0); }}>{label}</button>
         ))}
       </div>
       <div className="hunt">
         <input type="search" value={text} placeholder="Search by tool" aria-label="Search by tool" spellCheck={false} autoComplete="off" onChange={(event) => setText(event.target.value)} />
       </div>
       {lost && log ? <p className="acct-note warn" role="status">Connect is not answering. What you see may be out of date.</p> : null}
-      <div className="scroll">
+      <div className="scroll" ref={scroll}>
         {rows.length === 0 ? <p className="a-none" role="status">{none}</p> : (
           <ul className="rows activity">
             {rows.map(({ entry, kids }) => [
@@ -115,7 +124,15 @@ export function Activity({ read }: { read?: ToolCallReader }) {
             ])}
           </ul>
         )}
-        {log && log.matched > SHOWN && !seek ? <p className="a-note">Showing the newest {SHOWN} of {log.matched.toLocaleString("en-GB")} calls.</p> : null}
+        {log && log.matched > PAGE && rows.length > 0 ? (
+          <p className="a-note row">
+            <span className="num">{first.toLocaleString("en-GB")} to {last.toLocaleString("en-GB")} of {log.matched.toLocaleString("en-GB")} calls</span>
+            <span className="pages">
+              {page > 0 ? <button type="button" onClick={() => turn(page - 1)}>Newer</button> : null}
+              {last < log.matched ? <button type="button" onClick={() => turn(page + 1)}>Older</button> : null}
+            </span>
+          </p>
+        ) : null}
         <p className="a-note">Connect keeps when a tool ran, which agent ran it and how it ended. It does not keep what was asked or what came back.</p>
       </div>
     </div>
