@@ -318,6 +318,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const runAction = (action: Action) => {
     if (action.off) return;
     if (action.go) { openList(action.go); return; }
+    if (action.update) {
+      setMenu(false);
+      if (readOnly) onProductIntent?.({ kind: "product_update", ...(!desktop ? { unavailableReason: "Open Connect on your Mac to update it." } : {}) });
+      else start(updateFlow(stage));
+      return;
+    }
     if (readOnly && (action.start || action.run === "Stop Connect" || action.run === "Restart Connect")) {
       const lifecycle = action.start ? "start" : action.run === "Stop Connect" ? "stop" : "restart";
       setMenu(false);

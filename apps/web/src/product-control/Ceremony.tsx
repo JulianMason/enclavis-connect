@@ -4,6 +4,7 @@ import type { PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/
 
 import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
+import { ProductUpdate } from "./ProductUpdate";
 import { plain } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit } from "../data/types";
@@ -26,6 +27,7 @@ export type ProductIntent =
   | { readonly kind: "workbench_update"; readonly operation?: "install" | "update" | "repair"; readonly targetVersion?: string; readonly unavailableReason?: string }
   | { readonly kind: "skill_import"; readonly unavailableReason?: string }
   | { readonly kind: "agent_import" }
+  | { readonly kind: "product_update"; readonly unavailableReason?: string }
   | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
   | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
   | { readonly kind: "package_action"; readonly command: "install" | "update" | "enable" | "disable" | "recover" | "uninstall"; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string };
@@ -102,6 +104,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "workbench_update": return intent.operation === "install" ? "Install the Workbench" : intent.operation === "repair" ? "Repair the Workbench" : "Update the Workbench";
     case "skill_import": return "Add a skill";
     case "agent_import": return "Import from your agents";
+    case "product_update": return "Updates";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
     case "package_action": return `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
@@ -186,7 +189,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
     }
     return null;
   }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, protocol, provider, secret, source]);
-  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" ? !intent.unavailableReason : true;
+  const valid = intent.kind === "add_model" ? Boolean(provider.trim() && endpoint.trim()) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async () => {
     if (!draft) return;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -247,6 +250,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
   const select = (id: string, text: string, value: string, set: (value: string) => void, options: readonly (readonly [string, string])[]) =>
     <Box id={id} label={text}><select id={id} value={value} onChange={(event) => set(event.target.value)}>{options.map(([key, word]) => <option key={key} value={key}>{word}</option>)}</select></Box>;
 
+  if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   return <Sheet label={intentTitle(intent)} onClose={close}>
     <div className="panel" aria-label={intentTitle(intent)}>
@@ -292,6 +296,7 @@ export function Ceremony({ intent, transport, refresh, onClose, onLifecycle }: {
           : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "Connect installs the Workbench, then asks you to approve it." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Workbench." : `Connect updates the Workbench${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
           : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and shows you the skill before it turns on.")
           : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Agents lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
+          : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")
           : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} after you check it.`)
           : note(intent.unavailableReason, `Connect will ${intent.command} ${intent.label} after you check it.`)}
         {intent.kind === "add_model" || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>
