@@ -19,7 +19,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     const control = thing.agentControl;
     if (!control) return { kind: "agent_action", command: "attach", agentId: "", label: thing.name, unavailableReason: "Connect cannot manage this agent yet." };
     if (!control.supported) return { kind: "agent_action", command: "attach", agentId: control.agentId, label: thing.name, unavailableReason: `This version of ${thing.name} does not work with Connect yet.` };
-    const requestedCommand = control.needsRepair && requested !== "detach" && requested !== "update" ? "repair" : requested ?? (control.updateAvailable ? "update" : control.attached ? "detach" : "attach");
+    const requestedCommand = control.needsRepair && requested !== "detach" && requested !== "update" ? "repair" : requested ?? (!control.attached ? "attach" : control.updateAvailable ? "update" : "detach");
     const command = requestedCommand === "attach" && !control.attached && control.modelCapable && (world.models.rows ?? []).some((model) => model.modelControl?.selected === true) && (!control.toolsCapable || world.connections.marks.length === 0)
       ? "attach_model"
       : requestedCommand;

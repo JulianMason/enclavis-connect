@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 
-import { versionLabel } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 
 /* The shapes the Updater answers with. They live behind the daemon's private
@@ -15,9 +14,6 @@ type Stage =
   | { readonly at: "lost"; readonly message: string; readonly again?: "restart" };
 
 const envelope = (operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId: "product.update", operation, input });
-/** Two builds of one version read the same once cleaned, so they keep their full names. */
-const versions = (plan: Ready): [string, string] => versionLabel(plan.fromVersion) === versionLabel(plan.toVersion)
-  ? [plan.fromVersion, plan.toVersion] : [versionLabel(plan.fromVersion), versionLabel(plan.toVersion)];
 
 /** Check, review, update, then restart. Nothing is replaced until the owner says Update. */
 export function ProductUpdate({ transport, onDone, onRestarted }: { transport: ControlTransport; onDone: () => void; onRestarted?: (health: "Ready" | "Stopped") => void }) {
@@ -69,11 +65,11 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
       const current = plan.status === "current";
       return <>
         <p className="ask" role="status">{current ? "Connect is up to date." : plan.reason}</p>
-        {plan.installedVersion ? <p className="field-note">You have version {versionLabel(plan.installedVersion)}.</p> : null}
+        {plan.installedVersion ? <p className="field-note">You have version {plan.installedVersion}.</p> : null}
         <div className="note-acts">{close("Done")}</div>
       </>;
     }
-    const [from, to] = versions(plan);
+    const { fromVersion: from, toVersion: to } = plan;
     return <>
       <p className="ask">Version {to} is ready. You have version {from}. Your setup and data stay as they are.</p>
       <ul className="lines">{plan.checks.map((line) => <li key={line}>{line}</li>)}</ul>

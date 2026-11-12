@@ -49,6 +49,3 @@ export const plain = (reason: string | undefined | null): string => {
   if (!reason) return "Something went wrong. Try again.";
   return SAID[reason] ?? `${reason.charAt(0).toUpperCase()}${reason.slice(1).replaceAll("_", " ")}.`;
 };
-
-/** "0.1.0-c4.0" reads as "0.1.0": the build tag after the number means nothing to a person. */
-export const versionLabel = (version: string): string => version.match(/^\d+(?:\.\d+)*/)?.[0] ?? version;

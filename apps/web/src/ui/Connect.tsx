@@ -13,6 +13,7 @@ import { addModelFlow } from "../flows/add-model";
 import { approveFlow } from "../flows/approve";
 import { agentDeed, pickBenchFlow } from "../flows/agent-manage";
 import { attachAgentFlow, attachHeldFlow, installAgentFlow } from "../flows/attach-agent";
+import { agentWord } from "../data/agent-state";
 import { enableNamedFlow, enableSkillFlow } from "../flows/enable-skill";
 import { skillDeed } from "../flows/skill-manage";
 import { installPackageFlow, packFileFlow, packLinkFlow } from "../flows/install-package";
@@ -638,7 +639,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 onGet={getAgent}
                 onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
                 onDeed={(row) => {
-                  if (readOnly) { agentControl?.(row); return; }
+                  if (readOnly) { if (agentWord(row.state) === "Open") openWorkbench(row); else agentControl?.(row); return; }
                   const deed = agentDeed(
                     row, stage.agent, (t) => installAgentFlow(world, t, stage.agent),
                     (t) => attachHeldFlow(world, t, stage.agent), !!stage.limited,

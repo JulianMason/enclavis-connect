@@ -27,15 +27,13 @@ export const ableOf = (world: World, m: Thing): string => {
   return "Available";
 };
 
-/* What a circle on Home counts. Connections is one circle over three sets,
-   because its page is one page over three groups: apps and data, skills and
-   packages. A circle that counted only one of them would send somebody
-   looking for the other two. */
-export const REACH: SectionKey[] = ["connections", "skills", "packages"];
+/* What Home shows for a set. An agent counts on Home once it is attached,
+   which is the same test Diagnostics counts by; one that is only installed
+   waits on the Agents page. A circle's number counts what its name says. */
+export const homeMarks = (world: World, key: SectionKey): Thing[] =>
+  key === "agents" ? marksOf(world, key).filter((t) => !t.idle) : marksOf(world, key);
 export const homeCount = (world: World, key: SectionKey): number =>
-  key === "connections"
-    ? REACH.reduce((n, k) => n + countOf(world, k), 0)
-    : key === "agents" ? marksOf(world, key).length : countOf(world, key);
+  key === "agents" ? homeMarks(world, key).length : countOf(world, key);
 
 /** A name is enough to find a thing, whether the click came from a mark on
  *  the canvas or a row in the list. */

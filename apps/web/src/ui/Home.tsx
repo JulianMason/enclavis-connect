@@ -1,6 +1,6 @@
 import { nudgeOf } from "../data/stages";
 import { canOpenPane } from "../data/agent-state";
-import { marksOf } from "../data/world";
+import { homeMarks, marksOf } from "../data/world";
 import { SECTION_KEYS, type Attend, type SectionKey, type Stage, type World } from "../data/types";
 import { Attention } from "./Attention";
 import { Cluster } from "./Cluster";
@@ -100,7 +100,7 @@ export function Home({
 
       {NAV.map((nav, i) => {
         const seat = layout.seat(i, box);
-        const all = marksOf(world, nav.key);
+        const all = homeMarks(world, nav.key);
         const section = world[nav.key];
         /* When the marks are on the circle, the row under it would be the same
            marks twice. The name takes that line instead, because a circle full

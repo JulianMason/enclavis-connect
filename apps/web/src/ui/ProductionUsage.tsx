@@ -65,7 +65,7 @@ const BreakdownRows = ({ title, kind, items, onSelect }: { readonly title: strin
   <p className="a-sub">{title}</p>
   {items.length === 0 ? <p className="a-none">Nothing in this window.</p> : <ul className="rows activity">{items.map((item) => <li key={item.key} className="go"><button type="button" className="go-btn" onClick={() => onSelect({ kind, item })}>
     <span className="row-face"><span className="named"><h4>{item.label}</h4><span className="s">{item.calls.toLocaleString("en-GB")} calls · {tokens(item.totalTokens.value)}{item.failed ? ` · ${item.failed} failed` : ""}</span></span></span>
-    <span className="end"><span className="s num">{cost(item.costUsd)}</span></span>
+    {item.costUsd.value === undefined ? null : <span className="end"><span className="s num">{money(item.costUsd.value)}</span></span>}
   </button></li>)}</ul>}
 </>;
 

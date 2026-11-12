@@ -1,8 +1,8 @@
 import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { agentFace } from "../data/agents";
-import { onThisMac } from "../data/agent-state";
-import { plain, versionLabel } from "./plain";
+import { agentHurt, onThisMac } from "../data/agent-state";
+import { plain } from "./plain";
 import { plainToolNames } from "./tool-words";
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
@@ -63,7 +63,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
   return {
     health: healthy ? "Ready" : "Needs attention",
     because: daemonSays(status.product, staleForMs),
-    version: versionLabel(diagnostics.version),
+    version: diagnostics.version,
     ...(identity === undefined ? {} : { build: identity.commit.slice(0, 12) }),
     parts: [
       { name: "Local service", state: "Working", note: "Running" },
@@ -235,7 +235,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
   const install = item.installed ? item.supported === false ? "Unsupported" : "Installed" : "Not installed";
   const attached = item.attached ? "Attached" : "Detached";
   const version = item.binaryVersion?.match(/\d+(\.\d+)+/)?.[0];
-  const status = item.detecting ? "Checking" : !item.installed ? "Not installed" : item.needsRepair ? "Needs attention" : item.configurationPending ? "Setting up" : item.updateAvailable ? "Update available" : item.attached ? "Ready" : "Not attached";
+  const status = item.detecting ? "Checking" : !item.installed ? "Not installed" : item.needsRepair ? "Needs attention" : item.configurationPending ? "Setting up" : !item.attached ? "Not attached" : item.updateAvailable ? "Update available" : "Ready";
   return {
     name: item.displayName,
     ...agentFace(item.displayName),
@@ -247,6 +247,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     fresh: item.updateAvailable,
     drift: item.needsRepair,
     idle: !item.attached,
+    warn: agentHurt(status),
     agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible },
     usageControl: { kind: "agent" as const, label: item.displayName },
     accessControl: access && access.kind === "agent" ? access : undefined,

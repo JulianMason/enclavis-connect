@@ -145,6 +145,7 @@ export const anAgent = (a: Omit<Thing, "state" | "idle">): Thing => ({
   ...a,
   state: agentState(a),
   idle: !agentAttached(a as Thing),
+  warn: agentHurt(agentState(a)),
 });
 
 /** Every change to an agent goes through one door, and the door rewrites the
@@ -159,6 +160,7 @@ export const setAgent = (world: World, name: string, change: Partial<Thing>): Wo
     ...change,
     state: agentState(next),
     idle: !agentAttached(next),
+    warn: agentHurt(agentState(next)),
   });
 };
 

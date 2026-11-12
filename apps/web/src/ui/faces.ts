@@ -1,4 +1,4 @@
-import { marksOf } from "../data/world";
+import { homeMarks } from "../data/world";
 import type { SectionKey, World } from "../data/types";
 
 /* What a circle has on its face: the marks themselves.
@@ -16,6 +16,6 @@ export const FACE_MARKS = 3;
    whose things have no logo falls back to two grey letters each, and four of
    those in a circle is a puzzle, not a glance. Those sets wear the count. */
 export const wears = (world: World, key: SectionKey): boolean => {
-  const shown = marksOf(world, key).slice(0, FACE_MARKS);
+  const shown = homeMarks(world, key).slice(0, FACE_MARKS);
   return shown.length > 0 && shown.every((item) => !!item.mark || !!item.logo);
 };
