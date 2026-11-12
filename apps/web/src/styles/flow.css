@@ -156,8 +156,11 @@
   .bead, .swim.home .bead { animation: none; translate: 0 0; }
 }
 
-.state { display: inline-flex; align-items: center; gap: 7px; font-size: 11.5px; color: var(--ink2); white-space: nowrap; }
-.state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+/* The words carry the baseline and the dot centres on them. With the dot in
+   baseline alignment an empty box set the baseline instead, and the word sat
+   2px low beside any neighbour aligned on its own text. */
+.state { display: inline-flex; align-items: baseline; gap: 7px; font-size: 11.5px; color: var(--ink2); white-space: nowrap; }
+.state::before { content: ""; align-self: center; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .state.idle::before { background: var(--ink3); }
 .state.warn::before { background: var(--warn); }
 /* Paused is neither of those: nothing is wrong and nothing is waiting on you,
