@@ -53,7 +53,7 @@ const canaryEffortArguments = ["-c", 'model_reasoning_effort = "low"'] as const;
 const ours = {
   keys: ["model_provider", "model"],
   tables: [
-    { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth"] },
+    { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth", "model_catalog_url"] },
     { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
     { name: `mcp_servers.${ownName}`, keys: ["url", "oauth_resource"] },
     { name: `mcp_servers.${ownName}.oauth`, keys: ["client_id", "callback_url"] },
@@ -62,7 +62,7 @@ const ours = {
 const legacyOurs = {
   keys: ["model_provider", "model"],
   tables: [
-    { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth"] },
+    { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth", "model_catalog_url"] },
     { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
     { name: `mcp_servers.${ownName}`, keys: ["url", "bearer_token_env_var", "default_tools_approval_mode"] },
   ],
@@ -147,10 +147,21 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     if (!installation.supported) return undefined;
     const modelKey = tomlString(surface.modelKey);
     const modelOrigin = tomlString(`${surface.modelOrigin}/v1`);
+    const catalogueUrl = tomlString(`${surface.modelOrigin}/v1/models`);
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
-    if (modelKey === undefined || modelOrigin === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && surface.mcpOAuth === undefined)) return undefined;
-    const bytes = writeTomlFragment(source, {
-      preamble: [`model_provider = "${ownName}"`, `model = ${modelKey}`],
+    if (modelKey === undefined || modelOrigin === undefined || catalogueUrl === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && surface.mcpOAuth === undefined)) return undefined;
+    // Codex sends whatever its own `model` line names, and with no line it
+    // starts on the first model in the provider's list. So the owner's line
+    // stays when Connect serves it, and nothing is named when there is none.
+    // Only a line naming a model Connect does not serve is set aside for the
+    // pick, because Codex would otherwise ask Connect for a model it lacks.
+    const base = stripTomlFragment(source, ours);
+    if (base === undefined) return undefined;
+    const ownerLine = tomlValueAt(base, "model");
+    const ownerModel = ownerLine === undefined ? undefined : /^"([^"\\]*)"$/.exec(ownerLine)?.[1] ?? /^'([^']*)'$/.exec(ownerLine)?.[1];
+    const namesPick = ownerLine !== undefined && (ownerModel === undefined || !(surface.modelKeys ?? [surface.modelKey]).includes(ownerModel));
+    const bytes = writeTomlFragment(base, {
+      preamble: [`model_provider = "${ownName}"`, ...(namesPick ? [`model = ${modelKey}`] : [])],
       tables: [
         `[model_providers.${ownName}]`,
         `name = "Enclavis Connect"`,
@@ -159,6 +170,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         // that starts. Connect serves it at the same address.
         `wire_api = "responses"`,
         `requires_openai_auth = false`,
+        // Codex lists and picks from this list, so every model on in Connect
+        // can be chosen in Codex itself.
+        `model_catalog_url = ${catalogueUrl}`,
         "",
         `[model_providers.${ownName}.auth]`,
         `command = "${surface.credentialLeaf.command}"`,
@@ -176,7 +190,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         ]),
       ],
       ownedTables: ours.tables,
-      ownedKeys: ours.keys,
+      ownedKeys: namesPick ? ours.keys : ["model_provider"],
     });
     if (bytes === undefined) return undefined;
     return {
@@ -184,10 +198,13 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       // Connect's own changes, in the owner's language. No value of theirs is
       // repeated back here, because this text is shown and stored.
       redactedChanges: [
-        "Sends Codex to Connect for models, and names the model you chose.",
+        "Sends Codex to Connect for models. Every model you have on in Connect is in Codex's model list.",
         "Adds a model provider called enclavis-connect, pointing at Connect on this machine.",
         ...(toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
-        "Sets your own model lines aside as comments, and puts them back when you detach.",
+        namesPick
+          ? "Your own model is not one Connect serves, and Codex must name one, so Codex starts on Connect's default model. Your model line is set aside as a comment and put back when you detach."
+          : ownerLine === undefined ? "Names no model. Codex starts on the first model in Connect's list until you pick another." : "Keeps your own model line, because Connect serves that model.",
+        "Sets your own model provider line aside as a comment, and puts it back when you detach.",
         "Holds no key. Codex reads its active credential through Connect's native auth command.",
       ],
     };
@@ -250,7 +267,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           : ["--ephemeral", "--sandbox", "read-only"];
         const child = spawn(
           request.installation.binaryPath,
-          ["exec", ...providerModeArguments, ...effort, "--skip-git-repo-check", ...canaryOptions, "-C", workDir, prompt],
+          ["exec", ...providerModeArguments, ...effort, "--skip-git-repo-check", ...canaryOptions, "-m", request.surface.modelKey, "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
@@ -320,8 +337,10 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const toolResource = tomlValueAt(source, `mcp_servers.${ownName}.oauth_resource`);
     const mcpClientId = tomlValueAt(source, `mcp_servers.${ownName}.oauth.client_id`);
     const mcpCallback = tomlValueAt(source, `mcp_servers.${ownName}.oauth.callback_url`);
+    const catalogueUrl = tomlValueAt(source, `model_providers.${ownName}.model_catalog_url`);
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
+      && (catalogueUrl === undefined || tomlUrlAtOrigin(catalogueUrl, modelOrigin))
       && authCommand === tomlString(attachmentCredentialLeaf.command)
       && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*", "--socket", ".+"\]$/.test(authArgs ?? "")
       && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin)
@@ -333,7 +352,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     // `-c` can replace the provider after Connect has issued the pass. Keep the
     // launch route singular rather than handing that pass to an unknown route.
-    if (supplied.some((value) => value === "-c" || value === "--config" || value.startsWith("--config=") || value === "-m" || value === "--model" || value.startsWith("--model="))) return undefined;
+    // A model is the owner's to pick, and Connect serves only the ones it has.
+    if (supplied.some((value) => value === "-c" || value === "--config" || value.startsWith("--config="))) return undefined;
     return [...providerModeArguments, ...supplied];
   };
 

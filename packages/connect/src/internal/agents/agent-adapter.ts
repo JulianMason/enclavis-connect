@@ -56,8 +56,14 @@ export interface AgentCapabilitiesV1 {
 export interface ConnectSurfaceV1 {
   readonly modelOrigin: string;
   readonly tokenEnvName: string;
-  /** The model an agent is pointed at, named as the catalogue names it. */
+  /**
+   * Connect's own pick, named as the catalogue names it. The test call uses it
+   * on its own command line, and an agent that must name one model starts on
+   * it only when the owner's own model is not one Connect serves.
+   */
   readonly modelKey: string;
+  /** Every model on in Connect. An agent that can hold a list is given all of them. */
+  readonly modelKeys?: readonly string[];
   readonly credentialLeaf?: import("./attachment-credentials.js").AttachmentCredentialLeafV1;
   /**
    * The tool half is absent for a model-first attachment.  An owner can put a

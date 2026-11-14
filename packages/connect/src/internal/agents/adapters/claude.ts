@@ -277,10 +277,17 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const owned = ownsAttachment(source, generation);
     if (!owned && (marked || standing !== undefined || (held.apiKeyHelper !== undefined && !proxyRoute))) return undefined;
     if (!marked && !proxyRoute && clashingEnvNames.some((name) => env[name] !== undefined)) return undefined;
+    // Claude Code sends the model its own settings name, and with none its own
+    // default, which Connect does not serve. So it must name one. The owner's
+    // own model line is kept and used when Connect serves it. Otherwise the
+    // environment names Connect's default, which outranks that line without
+    // editing it; `/model` and `--model` still pick any model Connect has.
+    const servesOwnerModel = typeof held.model === "string" && (surface.modelKeys ?? [surface.modelKey]).includes(held.model);
+    const { ANTHROPIC_MODEL: _priorModel, ...keptEnv } = env;
     const value = {
       ...held,
       apiKeyHelper: [surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? [])].map(shellArg).join(" "),
-      env: { ...env, ANTHROPIC_BASE_URL: surface.modelOrigin, ANTHROPIC_MODEL: localModelAlias, [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", [unknownModelWindowName]: "1", [autoCompactWindowName]: "200000" },
+      env: { ...keptEnv, ANTHROPIC_BASE_URL: surface.modelOrigin, ...(servesOwnerModel ? {} : { ANTHROPIC_MODEL: localModelAlias }), [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", [unknownModelWindowName]: "1", [autoCompactWindowName]: "200000" },
     };
     return {
       bytes: sourceBytes({
@@ -291,8 +298,10 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       // repeated back here, because this text is shown and stored.
       redactedChanges: [
         ...(proxyRoute ? ["Replaces the existing local CLIProxyAPI Claude route; detaching restores it exactly."] : []),
-        "Sends Claude Code to Connect for models, and names the model you chose.",
-        "Lets Claude Code use a recognised local model name; Connect maps it to the model you chose with its standard 200k context window.",
+        "Sends Claude Code to Connect for models. Any model you have on in Connect can be picked by name with /model or --model.",
+        servesOwnerModel
+          ? "Keeps your own model, because Connect serves that model."
+          : `${held.model === undefined ? "Claude Code must name a model" : "Your own model is not one Connect serves, and Claude Code must name one"}, so it starts on Connect's default model through a model name Claude Code knows, with its standard 200k context window.${held.model === undefined ? "" : " Your own model line is not changed."}`,
         ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
         "Sets the command Claude Code runs to fetch a pass for this attachment.",
         "Holds no key. Nothing Connect writes into either file is a credential.",
@@ -436,7 +445,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           // files Connect owns are then supplied explicitly, so this remains
           // a real Claude invocation of exactly the model and MCP settings we
           // just wrote.
-          ["--bare", "--verbose", "--settings", request.installation.configPath, ...(kind === "tool" && allowedTool !== undefined && request.surface.toolInvocation !== undefined ? ["--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", "--allowed-tools", allowedTool] : []), "--print", kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
+          ["--bare", "--verbose", "--settings", request.installation.configPath, "--model", localModelAlias, ...(kind === "tool" && allowedTool !== undefined && request.surface.toolInvocation !== undefined ? ["--mcp-config", toolsPathIn(request.installation), "--strict-mcp-config", "--allowed-tools", allowedTool] : []), "--print", kind === "tool" && request.surface.toolInvocation !== undefined ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.` : "Reply with the single word ok.", "--output-format", "text"],
           { stdio: ["ignore", "pipe", "pipe"], env: plainEnvironment(request.installation, request.grantToken), cwd: workDir },
         );
         child.stdout?.on("data", (chunk: Buffer) => { if (reply.length < 128) reply += chunk.toString("utf8"); });
@@ -499,9 +508,8 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   };
 
   const launchArguments = (installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
-    const overridesManagedRoute = supplied.some((value) =>
-      value === "--settings" || value.startsWith("--settings=") ||
-      value === "--model" || value.startsWith("--model="));
+    // A model is the owner's to pick, and Connect serves only the ones it has.
+    const overridesManagedRoute = supplied.some((value) => value === "--settings" || value.startsWith("--settings="));
     const overridesToolAllowlist = supplied.some((value) => value === "--allowed-tools" || value.startsWith("--allowed-tools="));
     if (overridesManagedRoute || overridesToolAllowlist) return undefined;
     const held = sourceFrom(source);

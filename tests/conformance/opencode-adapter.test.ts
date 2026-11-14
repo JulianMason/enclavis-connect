@@ -153,7 +153,7 @@ describe("the OpenCode configuration Connect writes", () => {
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 
-  it("allows native arguments but rejects provider, model, and config overrides", () => {
+  it("allows native arguments and a model choice but rejects provider and config overrides", () => {
     const directory = mkdtempSync(join(tmpdir(), "enclavis-connect-opencode-"));
     try {
       const adapter = createOpenCodeAdapter({ home: directory });
@@ -161,7 +161,8 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(adapter.holdsConnect(managed, surface.modelOrigin)).toBe(true);
       expect(adapter.launchArguments?.(installation(join(directory, "opencode.jsonc")), managed, [])).toEqual([]);
       expect(adapter.launchArguments?.(installation(join(directory, "opencode.jsonc")), managed, ["--print-logs"])).toEqual(["--print-logs"]);
-      for (const args of [["-m", "other/model"], ["-m=other/model"], ["--model=other/model"], ["--provider", "other"], ["--config", "/tmp/other.json"], ["--config-dir", "/tmp/other"], ["--config-dir=/tmp/other"]]) {
+      for (const args of [["-m", "enclavis-connect/other"], ["--model=enclavis-connect/other"]]) expect(adapter.launchArguments?.(installation(join(directory, "opencode.jsonc")), managed, args)).toEqual(args);
+      for (const args of [["--provider", "other"], ["--config", "/tmp/other.json"], ["--config-dir", "/tmp/other"], ["--config-dir=/tmp/other"]]) {
         expect(adapter.launchArguments?.(installation(join(directory, "opencode.jsonc")), managed, args)).toBeUndefined();
       }
     } finally { rmSync(directory, { recursive: true, force: true }); }
@@ -262,13 +263,16 @@ describe("the OpenCode configuration Connect writes", () => {
     expect(adapter.compileManagedFragment(installation("/tmp/opencode.json"), foreign, surface)).toBeUndefined();
   });
 
-  it("temporarily replaces an existing selection and refuses to overwrite a changed owner file on detach", () => {
+  it("keeps an existing selection and takes out only its own entries from a changed owner file on detach", () => {
     const adapter = createOpenCodeAdapter();
     const original = '{"model":"anthropic/owner-model","provider":{"anthropic":{"options":{"baseURL":"https://api.anthropic.com"}}}}\n';
     const compiled = adapter.compileManagedFragment(installation("/tmp/opencode.json"), original, modelOnlySurface);
-    expect(configOf(compiled?.bytes)).toContain('"model": "enclavis-connect/small"');
+    expect(configOf(compiled?.bytes)).toContain('"model": "anthropic/owner-model"');
+    expect(configOf(compiled?.bytes)).not.toContain('"model": "enclavis-connect/');
     expect(adapter.removeManagedFragment(installation("/tmp/opencode.json"), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true })?.bytes).toBe(original);
-    expect(adapter.removeManagedFragment(installation("/tmp/opencode.json"), `${compiled?.bytes}\n`, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: false })).toBeUndefined();
+    const changed = configOf(adapter.removeManagedFragment(installation("/tmp/opencode.json"), `${compiled?.bytes}\n`, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: false })?.bytes);
+    expect(changed).toContain('"model": "anthropic/owner-model"');
+    expect(changed).not.toContain("enclavis-connect");
   });
 
   it("leaves an entry that merely borrows Connect's name alone", () => {

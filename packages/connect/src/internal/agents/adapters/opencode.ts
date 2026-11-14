@@ -105,19 +105,19 @@ const sourceFrom = (source: string | undefined): OpenCodeSourceV1 | undefined =>
 };
 const pluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.js");
 const legacyPluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.mjs");
-const providerModel = (value: unknown): { readonly baseURL: string; readonly modelKey: string; readonly legacy: boolean } | undefined => {
+const providerModel = (value: unknown): { readonly baseURL: string; readonly modelKeys: readonly string[]; readonly legacy: boolean } | undefined => {
   if (!record(value) || !exactKeys(value, ["name", "npm", "options", "models"]) || value.name !== "Enclavis Connect" || value.npm !== providerPackage || !record(value.options) || !record(value.models) || typeof value.options.baseURL !== "string") return undefined;
   const legacy = exactKeys(value.options, ["baseURL", "apiKey"]) && value.options.apiKey === legacyApiKey;
   if (!(legacy || exactKeys(value.options, ["baseURL"]))) return undefined;
-  const names = Object.keys(value.models);
-  if (names.length !== 1) return undefined;
-  const modelKey = names[0];
-  const model = value.models[modelKey];
-  return record(model) && exactKeys(model, ["name"]) && model.name === modelKey ? { baseURL: value.options.baseURL, modelKey, legacy } : undefined;
+  const models = value.models;
+  const names = Object.keys(models).sort();
+  if (names.length < 1 || !names.every((name) => record(models[name]) && exactKeys(models[name], ["name"]) && models[name].name === name)) return undefined;
+  return { baseURL: value.options.baseURL, modelKeys: names, legacy };
 };
+const modelKeysOf = (surface: ConnectSurfaceV1): readonly string[] => [...new Set(surface.modelKeys ?? [surface.modelKey])].sort();
 const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => {
   const model = providerModel(value);
-  return model !== undefined && model.baseURL === `${surface.modelOrigin}/v1` && model.modelKey === surface.modelKey;
+  return model !== undefined && model.baseURL === `${surface.modelOrigin}/v1` && model.modelKeys.join("\n") === modelKeysOf(surface).join("\n");
 };
 const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value) && exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.type === "remote" && value.url === surface.toolUrl && value.codemode === false && value.oauth === false;
 
@@ -127,9 +127,9 @@ const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(
  * name: an owner may use that name for an unrelated provider, and should never
  * lose it merely because they asked Connect to remove its own configuration.
  */
-const ownedProviderShape = (value: unknown): string | undefined => {
+const ownedProviderShape = (value: unknown): readonly string[] | undefined => {
   const model = providerModel(value);
-  return model !== undefined && addressOnThisMachine(model.baseURL) && model.baseURL.endsWith("/v1") ? model.modelKey : undefined;
+  return model !== undefined && addressOnThisMachine(model.baseURL) && model.baseURL.endsWith("/v1") ? model.modelKeys : undefined;
 };
 const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (exactKeys(value, ["type", "url", "codemode"]) || (exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.oauth === false) || ((exactKeys(value, ["type", "url", "codemode", "headers"]) || exactKeys(value, ["type", "url", "codemode", "oauth", "headers"])) && record(value.headers) && exactKeys(value.headers, ["Authorization"]) && value.headers.Authorization === `Bearer ${legacyApiKey}`));
 
@@ -209,7 +209,6 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     if (!prior || !held || plugin === undefined) return undefined;
     const providers = held.provider === undefined ? {} : record(held.provider) ? held.provider : undefined;
     const mcp = held.mcp === undefined ? {} : record(held.mcp) ? held.mcp : undefined;
-    const selected = `${ownName}/${surface.modelKey}`;
     const provider = providers?.[ownName];
     const mcpServer = mcp?.[ownName];
     const providerIsCurrent = providerShape(provider, surface);
@@ -224,30 +223,39 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const nextMcp = surface.toolUrl === undefined
       ? (mcpIsOwned ? Object.fromEntries(Object.entries(mcp).filter(([key]) => key !== ownName)) : mcp)
       : { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, codemode: false, oauth: false } };
-    const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), model: selected, provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1` }, models: { [surface.modelKey]: { name: surface.modelKey } } } } };
+    // OpenCode can use a provider without naming one of its models, so the
+    // owner's own `model` line is left as they wrote it. Every model on in
+    // Connect is listed, and the owner picks one in OpenCode itself.
+    const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(modelKeysOf(surface).map((key) => [key, { name: key }])) } } };
     if (Object.keys(nextMcp).length === 0) { if (mcpIsOwned) delete next.mcp; }
     else next.mcp = nextMcp;
-    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Sends OpenCode to Connect for models and selects the connected model.", ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's stale model provider fragment."] : []), ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them.", ...(mcpIsOwned ? ["Removes Connect's managed MCP fragment for this model-only attachment."] : [])] : ["Adds one remote MCP server called enclavis-connect on this machine.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's stale MCP fragment."] : [])]), "Installs one local OpenCode plugin that retrieves the current Connect credential only in memory."] };
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models or --model. A model you turn on later shows once you repair this attachment.", "Leaves your own model line as it is.", ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's stale model provider fragment."] : []), ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them.", ...(mcpIsOwned ? ["Removes Connect's managed MCP fragment for this model-only attachment."] : [])] : ["Adds one remote MCP server called enclavis-connect on this machine.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's stale MCP fragment."] : [])]), "Installs one local OpenCode plugin that retrieves the current Connect credential only in memory."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config); if (!prior || !held || !record(held.provider)) return undefined;
-    const modelKey = ownedProviderShape(held.provider[ownName]);
+    const modelKeys = ownedProviderShape(held.provider[ownName]);
     const ownsMcp = record(held.mcp) && held.mcp[ownName] !== undefined && ownedMcpShape(held.mcp[ownName]);
-    if (modelKey === undefined || held.model !== `${ownName}/${modelKey}` || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
+    if (modelKeys === undefined || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
     if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact OpenCode configuration from before Connect attached it."] };
-    // The selected `model` is an owner setting that Connect temporarily
-    // replaced. If anything changed after attachment, restoring an old choice
-    // would discard an unrelated edit, while deleting it would lose that choice.
-    // Leave the file untouched and let the lifecycle surface the conflict.
-    return undefined;
+    // A `model` naming Connect's provider is either one an older Connect set
+    // in place of the owner's, or one the owner picked since. Restoring an old
+    // choice would discard an edit, and deleting it would lose a choice, so the
+    // file is left alone and the lifecycle surfaces the conflict.
+    if (typeof held.model === "string" && held.model.startsWith(`${ownName}/`)) return undefined;
+    // Otherwise only Connect's own entries go, and every edit of theirs stays.
+    const { [ownName]: _provider, ...providers } = held.provider;
+    const next: Record<string, unknown> = { ...held, provider: providers };
+    if (Object.keys(providers).length === 0) delete next.provider;
+    if (ownsMcp && record(held.mcp)) { const { [ownName]: _server, ...servers } = held.mcp; if (Object.keys(servers).length === 0) delete next.mcp; else next.mcp = servers; }
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin: undefined }), redactedChanges: ["Takes out the enclavis-connect provider and tool server, and the Connect plugin.", "Leaves every other setting of yours as it is."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(sourceFrom(source)?.config); return held !== undefined && record(held.provider) && ownedProviderShape(held.provider[ownName]) !== undefined; };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
-  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => { const held = parse(sourceFrom(source)?.config); if (!held || !record(held.provider) || !record(held.provider[ownName]) || !record(held.provider[ownName].options) || typeof held.model !== "string" || !held.model.startsWith(`${ownName}/`) || !originAt(held.provider[ownName].options.baseURL, modelOrigin)) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote" && server.codemode === false); };
+  const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => { const held = parse(sourceFrom(source)?.config); if (!held || !record(held.provider) || !record(held.provider[ownName]) || !record(held.provider[ownName].options) || !originAt(held.provider[ownName].options.baseURL, modelOrigin)) return false; const server = record(held.mcp) ? held.mcp[ownName] : undefined; return server === undefined || (record(server) && originAt(server.url, modelOrigin) && server.type === "remote" && server.codemode === false); };
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
-    // Native OpenCode reads Connect's selected provider/model from its managed
-    // config. These flags could redirect a credential-bearing process.
-    if (supplied.some((value) => value === "-m" || value.startsWith("-m=") || value === "--model" || value.startsWith("--model=") || value === "--provider" || value.startsWith("--provider=") || value === "--config" || value.startsWith("--config=") || value === "--config-dir" || value.startsWith("--config-dir="))) return undefined;
+    // A model is the owner's to pick, and Connect serves only the ones it has.
+    // These flags could redirect a credential-bearing process.
+    if (supplied.some((value) => value === "--provider" || value.startsWith("--provider=") || value === "--config" || value.startsWith("--config=") || value === "--config-dir" || value.startsWith("--config-dir="))) return undefined;
     return supplied;
   };
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
