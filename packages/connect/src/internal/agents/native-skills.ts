@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { isPortableSegment } from "../bounded-files.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
+import { atLeast, versionOf } from "./adapters/agent-binary.js";
 
 /** An exact, independently proved native Skills compatibility leaf. */
 export interface NativeSkillsLeafV1 {
@@ -33,26 +34,21 @@ const nativeSkillLeaf = (agentId: string, binaryVersion: string, home: string, r
   });
 };
 
+/** The Codex versions a fresh process was seen to read `$CODEX_HOME/skills` on. */
+const codexSkillsFrom = [0, 145, 0] as const;
+const codexSkillsBelow = [1, 0, 0] as const;
+
 /**
- * Codex CLI 0.145.0 discovers Skills from `$CODEX_HOME/skills/<skill>/SKILL.md`.
- * Discovery happens when a new process starts; a running process is not
- * mutated. This leaf is intentionally exact-version and remains unsupported
- * until a later Codex version receives its own live canary.
+ * Codex discovers Skills from `$CODEX_HOME/skills/<skill>/SKILL.md` when a new
+ * process starts. A live canary showed it on 0.145.0, 0.153.3 and 0.166.0.
+ * Codex also reads `~/.agents/skills` and lists a Skill twice when both roots
+ * hold it, so Connect keeps to the one root.
  */
 export const createCodexNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
-  if (installation.agentId !== "codex" || installation.binaryVersion !== "0.145.0" || !installation.supported) return undefined;
-  const discoveryRoot = join(home, "skills");
-  return Object.freeze({
-    schema: "NativeSkillsLeafV1" as const,
-    agentId: "codex" as const,
-    binaryVersion: "0.145.0",
-    discoveryRoot,
-    reload: "new_process" as const,
-    invocation: "agent_prompt" as const,
-    supportsManagedDirectory: true as const,
-    contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId), "SKILL.md"),
-  });
+  const version = versionOf(installation.binaryVersion);
+  if (installation.agentId !== "codex" || !installation.supported || version === undefined) return undefined;
+  if (!atLeast(version, codexSkillsFrom) || atLeast(version, codexSkillsBelow)) return undefined;
+  return nativeSkillLeaf("codex", installation.binaryVersion, home, "new_process");
 };
 
 /**
