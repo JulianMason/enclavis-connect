@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
+import { basename, join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
 import type { AgentCommandV1, OwnerConfirmationV1, PackageDesiredStateV1 } from "../../contracts/types.js";
 import type { PackageEngineExtensionContributionV1, PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
 import { containedFilePath, portableRelativePath, readBoundedTree, type BoundedTreeFileV1 } from "../bounded-files.js";
@@ -375,10 +375,11 @@ const stageHoldsOnlyPreparedFiles = (stage: string, contribution: PackageSkillCo
     return false;
   }
 };
+const legacyBackupSuffix = /^\.(rollback|remove)-\d+-\d+$/;
 /**
  * Finish a change the process stopped inside, and return what is left for the
  * owner. A stage folder goes only when it holds nothing but this change's own
- * files. A backup goes back when the
+ * files. A backup, under the current or an older name, goes back when the
  * target is missing and it holds the exact before tree, and goes away when the
  * target holds the exact after tree. Anything else stays and is reported.
  */
@@ -389,7 +390,10 @@ const settleInterruptedChange = (targetRoot: string, receipt: PackageProjectionR
     if (stageHoldsOnlyPreparedFiles(scratch.stage, contribution, effectIdentity)) rmSync(scratch.stage, { recursive: true, force: true });
     else leftovers.push(scratch.stage);
   }
-  for (const backup of [scratch.backup].filter((path) => existsSync(path))) {
+  const parent = dirname(targetRoot);
+  const name = basename(targetRoot);
+  const legacyBackups = existsSync(parent) ? readdirSync(parent).filter((entry) => entry.startsWith(name) && legacyBackupSuffix.test(entry.slice(name.length))).sort().map((entry) => join(parent, entry)) : [];
+  for (const backup of [scratch.backup, ...legacyBackups].filter((path) => existsSync(path))) {
     if (treeMatches(backup, receipt.beforeDigest)) {
       if (!existsSync(targetRoot)) {
         verifyCanonicalProjectionTarget(targetRoot, canonicalTarget);
