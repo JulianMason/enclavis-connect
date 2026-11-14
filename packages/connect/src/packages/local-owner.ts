@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import { join, resolve } from "node:path";
+import { containedFilePath } from "../internal/bounded-files.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageRequirementSummaryV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
@@ -208,7 +208,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const resolved = await resolveSource(command.source, { packageId: command.kind === "update" ? command.packageId : undefined, label: command.label, license: command.license });
         const projectedSnapshots = contributions.flatMap((contribution) => contribution.files.map((file) => {
           const sourceRelativePath = file.sourcePath ?? file.path;
-          const sourcePath = join(sourceRootPath, sourceRelativePath);
+          const sourcePath = containedFilePath(sourceRootPath, sourceRelativePath);
           const sourceStat = lstatSync(sourcePath);
           if (!sourceStat.isFile() || sourceStat.size !== file.size) throw new Error("source changed");
           const bytes = readFileSync(sourcePath);
@@ -218,10 +218,10 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const executableSnapshots = executableContributions.flatMap((contribution) => {
           const root = resolved.admittedExternal?.executableRoots.get(contribution.contributionId);
           if (root === undefined) throw new Error("missing admitted executable root");
-          const manifestBytes = readFileSync(join(root, "manifest.json"));
+          const manifestBytes = readFileSync(containedFilePath(root, "manifest.json"));
           if (digest(manifestBytes) !== contribution.manifestDigest) throw new Error("admitted executable manifest changed");
           return [{ contributionId: contribution.contributionId, path: "manifest.json", bytes: manifestBytes, sha256: contribution.manifestDigest, size: manifestBytes.byteLength, executable: false }, ...contribution.admittedFiles.map((file) => {
-            const sourcePath = resolve(root, file.path);
+            const sourcePath = containedFilePath(root, file.path);
             const sourceStat = lstatSync(sourcePath);
             if (!sourceStat.isFile() || sourceStat.size !== file.size) throw new Error("admitted executable source changed");
             const bytes = readFileSync(sourcePath);

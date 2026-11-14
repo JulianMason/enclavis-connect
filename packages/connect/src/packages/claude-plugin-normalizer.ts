@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import type { ClaudePluginDirectorySourceV1, PackageContributionV1, PackageEngineExtensionContributionV1, PackageFileV1, PackageManifestV1, PackageSkillContributionV1, PackageUnsupportedDeclarationV1 } from "../contracts/types.js";
+import { containedFilePath } from "../internal/bounded-files.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 
@@ -52,10 +53,10 @@ const unsupportedSourceDigest = (rootPath: string, entries: readonly string[]): 
 };
 const packageFile = (rootPath: string, sourcePath: string, projectedPath = sourcePath): PackageFileV1 => {
   if (sourcePath.length === 0 || sourcePath.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Claude plugin file path is unsafe");
-  const stat = lstatSync(join(rootPath, sourcePath));
-  if (!stat.isFile()) throw new Error("Claude plugin file is not regular");
+  const path = containedFilePath(rootPath, sourcePath);
+  const stat = lstatSync(path);
   if (stat.size > maximumEvidenceFileBytes) throw new Error("Claude plugin file is too large");
-  const bytes = readFileSync(join(rootPath, sourcePath));
+  const bytes = readFileSync(path);
   if (bytes.byteLength !== stat.size) throw new Error("Claude plugin file changed while it was read");
   return { path: projectedPath, sourcePath, sha256: sha256(bytes), size: bytes.byteLength, executable: (stat.mode & 0o111) !== 0 };
 };

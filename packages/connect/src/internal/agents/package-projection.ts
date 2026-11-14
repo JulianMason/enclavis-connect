@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
 import type { AgentCommandV1, OwnerConfirmationV1, PackageDesiredStateV1 } from "../../contracts/types.js";
 import type { PackageEngineExtensionContributionV1, PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
-import { readBoundedTree, type BoundedTreeFileV1 } from "../bounded-files.js";
+import { containedFilePath, readBoundedTree, type BoundedTreeFileV1 } from "../bounded-files.js";
 import { canonicalJson } from "../canonical-json.js";
 import { createCodexNativeSkillsLeaf, type NativeSkillsLeafV1 } from "./native-skills.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
@@ -368,19 +368,22 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   const leaf = options.leaf;
   const sourceRoot = (manifest: PackageManifestV1): string => { if (!("rootPath" in manifest.source)) throw new Error("Native Package contribution has no local source root"); return manifest.source.rootPath; };
   const ensureDiscoveryRoot = (): void => { mkdirSync(leaf.discoveryRoot, { recursive: true, mode: 0o700 }); };
+  /** The immutable stored snapshot when present; otherwise the contained source files. */
+  const contributionFiles = (manifest: PackageManifestV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[]): BoundedTreeFileV1[] => snapshotFiles === undefined ? contribution.files.map((file) => {
+    const path = containedFilePath(sourceRoot(manifest), safePath(file.path));
+    if (lstatSync(path).size !== file.size) throw new Error(`Package source changed: ${file.path}`);
+    const bytes = readFileSync(path);
+    if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
+    return { path: file.path, bytes, executable: file.executable === true };
+  }) : snapshotFiles.filter((file) => file.contributionId === contribution.contributionId).map((file) => {
+    safePath(file.path);
+    if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
+    return { path: file.path, bytes: file.bytes, executable: file.executable === true };
+  });
   return {
     prepare: async (manifest, installationId, installationGeneration, snapshotFiles, rollbackArtifact) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
-      const files = rollbackArtifact !== undefined ? filesFromRollbackArtifact(rollbackArtifact) : snapshotFiles === undefined ? contribution.files.map((file) => {
-        safePath(file.path);
-        const bytes = readFileSync(join(sourceRoot(manifest), file.path));
-        if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
-        return { path: file.path, bytes, executable: file.executable };
-      }) : snapshotFiles.filter((file) => file.contributionId === contribution.contributionId).map((file) => {
-        safePath(file.path);
-        if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
-        return { path: file.path, bytes: file.bytes, executable: file.executable === true };
-      });
+      const files = rollbackArtifact !== undefined ? filesFromRollbackArtifact(rollbackArtifact) : contributionFiles(manifest, contribution, snapshotFiles);
       // The stable native discovery parent is not Package content. Establish it
       // before identity capture so first use and later recovery name one target.
       ensureDiscoveryRoot();
@@ -409,16 +412,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const beforeFiles = readTree(targetRoot);
       const beforeDigest = digestFiles(beforeFiles);
-      const expectedFiles = snapshotFiles === undefined ? contribution.files.map((file) => {
-        safePath(file.path);
-        const bytes = readFileSync(join(sourceRoot(manifest), file.path));
-        if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
-        return { path: file.path, bytes, executable: file.executable === true };
-      }) : snapshotFiles.filter((file) => file.contributionId === contribution.contributionId).map((file) => {
-        safePath(file.path);
-        if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
-        return { path: file.path, bytes: file.bytes, executable: file.executable === true };
-      });
+      const expectedFiles = contributionFiles(manifest, contribution, snapshotFiles);
       // A byte-identical directory without Connect's marker is foreign. The
       // marker is the ownership proof that makes removal safe.
       const marker = markerIntent(targetRoot);

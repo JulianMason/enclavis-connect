@@ -1,5 +1,5 @@
-import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
 /** One size contract for every local folder Connect copies. */
 export const treeLimits = Object.freeze({
@@ -58,4 +58,20 @@ export const readBoundedTree = (root: string, ownedFile?: string): readonly Boun
   };
   visit(root, 0);
   return files.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
+};
+
+/**
+ * Resolve a manifest path to a regular file strictly inside `root`. Both the
+ * root and the file's parent are resolved through the filesystem, so a linked
+ * folder or a `..` spelling cannot name a file outside the source.
+ */
+export const containedFilePath = (root: string, relativePath: string): string => {
+  const realRoot = realpathSync(root);
+  const candidate = resolve(realRoot, relativePath);
+  const realParent = realpathSync(dirname(candidate));
+  if (realParent !== realRoot && !realParent.startsWith(`${realRoot}${sep}`)) throw new Error(`The file ${relativePath} is outside the source folder. Connect copies files inside it only. Move the file into the folder, then try again.`);
+  const path = join(realParent, basename(candidate));
+  const entry = lstatSync(path);
+  if (entry.isSymbolicLink() || !entry.isFile()) throw new Error(`The item ${relativePath} is not a regular file. Connect does not copy symlinks or special files. Replace it with the real file, then try again.`);
+  return path;
 };
