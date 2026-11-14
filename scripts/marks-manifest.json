@@ -11,9 +11,9 @@
     "via": "registry",
     "fetched": "2026-11-14"
   },
-  "aleph-alpha.com.svg": {
+  "aleph-alpha.com.png": {
     "name": "Aleph Alpha",
-    "source": "https://aleph-alpha.com/favicon.svg",
+    "source": "https://aleph-alpha.com/apple-touch-icon.png",
     "via": "site",
     "fetched": "2026-11-14"
   },
@@ -37,8 +37,8 @@
   },
   "app.rock8.cloud.svg": {
     "name": "Rock8",
-    "source": "https://integrations.sh/logo/rock8.cloud",
-    "via": "registry",
+    "source": "https://app.rock8.cloud/favicon-unknown.svg",
+    "via": "site",
     "fetched": "2026-11-14"
   },
   "bigquery.googleapis.com.svg": {
@@ -191,12 +191,6 @@
     "via": "registry",
     "fetched": "2026-11-14"
   },
-  "rifo.co.svg": {
-    "name": "Rifo",
-    "source": "https://integrations.sh/logo/rifo.co",
-    "via": "registry",
-    "fetched": "2026-11-14"
-  },
   "searchconsole.googleapis.com.svg": {
     "name": "Google Search Console",
     "source": "https://fonts.gstatic.com/s/i/productlogos/googleg/v6/192px.svg",
@@ -219,12 +213,6 @@
     "name": "Google Slides",
     "source": "https://fonts.gstatic.com/s/i/productlogos/slides_2020q4/v12/192px.svg",
     "via": "registry",
-    "fetched": "2026-11-14"
-  },
-  "stepfun.com.svg": {
-    "name": "StepFun",
-    "source": "https://www.stepfun.com/step_favicon.svg",
-    "via": "site",
     "fetched": "2026-11-14"
   },
   "tencent.com.png": {

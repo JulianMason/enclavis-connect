@@ -1,8 +1,10 @@
-import { cpSync, createReadStream, existsSync } from "node:fs";
+import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
+
+import { SERVICES } from "./vendor/integrations.js";
 
 /* Two shells, one build. The website serves `dist` straight from a CDN, and
    Tauri bundles the same `dist` as its frontendDist. Nothing here may assume a
@@ -53,13 +55,35 @@ const marksInDev = (): Plugin => ({
   },
 });
 
-/* Every catalogue mark goes into the production tree, so the packaged app
-   paints the same marks as development and never depends on a network. */
+/* The production tree carries exactly the marks something names: the mark of
+   each catalogue row in vendor/integrations.js, and the hand set the data
+   files name as `mark: "<file>"`. A file in assets/marks that nothing names
+   is not shipped, and a name with no file, or one that is not a bare mark
+   file name, stops the build. */
+const MARK_FILE = /^[a-z0-9][a-z0-9.-]*\.(?:svg|png|jpg|ico)$/;
+const HAND_MARK = /\bmark: "([^"]+)"/g;
+const namedMarks = (): Set<string> => {
+  const named = new Set<string>(SERVICES.flatMap((row) => (row[3] ? [row[3]] : [])));
+  const data = resolve(import.meta.dirname, "src/data");
+  for (const file of readdirSync(data, { recursive: true, encoding: "utf8" })) {
+    if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file)) continue;
+    for (const [, mark] of readFileSync(join(data, file), "utf8").matchAll(HAND_MARK)) named.add(mark!);
+  }
+  return named;
+};
+
 const stageMarks = (): Plugin => ({
   name: "enclavis-marks-stage",
   apply: "build",
   closeBundle() {
-    cpSync(MARKS_DIR, resolve(import.meta.dirname, "dist/vendor/marks"), { recursive: true });
+    const output = resolve(import.meta.dirname, "dist/vendor/marks");
+    mkdirSync(output, { recursive: true });
+    for (const name of namedMarks()) {
+      if (!MARK_FILE.test(name) || name.includes("..")) throw new Error(`not a mark file name: ${name}`);
+      const source = join(MARKS_DIR, name);
+      if (!existsSync(source)) throw new Error(`a mark is named but missing: ${name}`);
+      cpSync(source, join(output, name));
+    }
   },
 });
 

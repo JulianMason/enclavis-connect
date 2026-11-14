@@ -9,7 +9,7 @@
    against, and which shelf it stands on. 1,336 rows end with the one address
    integrations.sh publishes for them that Connect can add from the list, and
    how it speaks there; scripts/catalogue-addresses.mjs carries those over.
-   2353 of them wear a mark of their own; the
+   2352 of them wear a mark of their own; the
    rest published only a grey letter tile, which is no better than the two
    letters Connect draws itself, so those rows carry nothing. Ordered by how
    often people reach for it, so the head of the list is the head of the list.
@@ -2293,7 +2293,7 @@ export const SERVICES = [
   ["Reverb-api","reverb-api.com",[0, 1, 0, 0],"reverb-api.com.png","reverb provides apis and integrations for sellers on the reverb music gear",12],
   ["Reverb","reverb.com",[0, 1, 0, 0],"reverb.com.jpg","reverb",17,["openapi-3.0","https://api.apis.guru/v2/specs/reverb.com/3.0/openapi.json"]],
   ["Reversinglabs","reversinglabs.com",[0, 1, 0, 0],"reversinglabs.com.jpg","reversinglabs exposes http apis for spectra detect manager, worker service",7],
-  ["Rifo","rifo.co",[1, 0, 0, 0],"rifo.co.svg","rifo home makes it easy to search homes for sale and rent through",4,["mcp","https://rifo-home-mcp.rifo.co/mcp"]],
+  ["Rifo","rifo.co",[1, 0, 0, 0],0,"rifo home makes it easy to search homes for sale and rent through",4,["mcp","https://rifo-home-mcp.rifo.co/mcp"]],
   ["Rightmove","rightmove.co.uk",[1, 0, 0, 0],"rightmove.co.uk.jpg","with the rightmove app, chatgpt can help you discover properties to buy or",4,["mcp","https://4a9466cd-e601-4d19-b90d-006c43404551.rightmove.co.uk/019bff2a-5bc6-7560-947d-b43c0152aa0a"]],
   ["Rippling","rippling.com",[0, 1, 0, 0],"rippling.com.png","rippling is a workforce management platform for hr, it, payroll, and",10],
   ["Ritc","ritc.io",[0, 1, 0, 0],"ritc.io.png","rules in the cloud",0],

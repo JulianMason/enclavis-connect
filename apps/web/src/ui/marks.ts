@@ -1,9 +1,10 @@
 /* Where the brand marks come from.
 
-   The 2,322 marks the catalogue paints weigh 11 MB. The build copies all of
-   them into the bundle, because a row that loses its mark in the installed app
-   and keeps it in development is a bug, and the app must not need a network to
-   draw its own list. `loading="lazy"` still fetches only the rows on screen.
+   The 2,361 marks the catalogue and the data files name weigh 11 MB. The
+   build copies every named mark, and only those, into the bundle, because a
+   row that loses its mark in the installed app and keeps it in development is
+   a bug, and the app must not need a network to draw its own list.
+   `loading="lazy"` still fetches only the rows on screen.
 
    The flat logos Connect carries for itself stay in the bundle as well. */
 

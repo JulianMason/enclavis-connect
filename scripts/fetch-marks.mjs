@@ -7,9 +7,10 @@
 
    Every download is untrusted. Its type is read off its bytes, its size is
    capped, an SVG is parsed against an allow list and written out again from
-   the parse, and a PNG is measured from its header. Only the registry's named
-   icon or a file served from the service's own domain is taken. A file whose
-   bytes several unrelated domains share is a host's default and is refused.
+   the parse, and a PNG is decoded whole (see scripts/mark-checks.mjs). Only
+   the registry's named icon or a file served from the service's own domain
+   is taken. A file whose bytes several unrelated domains share is a host's
+   default and is refused.
 
    Results land in apps/web/assets/marks as <domain>.svg or <domain>.png, each
    recorded in scripts/marks-manifest.json with where it came from and when.
@@ -22,6 +23,8 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+
+import { examine } from "./mark-checks.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const MARKS = join(root, "apps/web/assets/marks");
@@ -103,108 +106,6 @@ const get = async (url, { cap, allowed, page = false }) => {
   writeFileSync(`${key}.json`, JSON.stringify({ url: outcome.url, ...(outcome.error ? { error: outcome.error } : {}) }));
   if (outcome.body) writeFileSync(key, outcome.body);
   return outcome;
-};
-
-/* An SVG is parsed against an allow list and written out again from the
-   parse, so nothing the list does not name survives: no script, no foreign
-   object, no handler, no outside reference, no entity, no doctype. Anything
-   the tokenizer cannot read cleanly is refused rather than repaired. A file
-   drawn with text or a picture inside it is refused too, because the first
-   is a letter tile and the second cannot be shown without its outside part. */
-const SVG_NS = "http://www.w3.org/2000/svg";
-const XLINK_NS = "http://www.w3.org/1999/xlink";
-const ELEMENTS = new Set(["svg", "g", "path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "defs", "linearGradient", "radialGradient", "stop", "clipPath", "mask", "use", "symbol", "pattern", "style", "filter", "feGaussianBlur", "feOffset", "feColorMatrix", "feBlend", "feFlood", "feComposite", "feMerge", "feMergeNode", "feMorphology", "feDropShadow"]);
-const DRAWN = new Set(["path", "rect", "circle", "ellipse", "line", "polyline", "polygon", "use"]);
-const REFUSED = new Set(["text", "tspan", "textPath", "image"]);
-const ATTRIBUTES = new Set(["id", "class", "d", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "fx", "fy", "fr", "width", "height", "viewBox", "preserveAspectRatio", "version", "fill", "fill-rule", "fill-opacity", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "stroke-miterlimit", "stroke-dasharray", "stroke-dashoffset", "stroke-opacity", "opacity", "transform", "points", "offset", "stop-color", "stop-opacity", "gradientUnits", "gradientTransform", "spreadMethod", "clip-path", "clip-rule", "clipPathUnits", "mask", "maskUnits", "maskContentUnits", "patternUnits", "patternContentUnits", "patternTransform", "style", "color", "display", "visibility", "filter", "filterUnits", "primitiveUnits", "color-interpolation-filters", "in", "in2", "result", "stdDeviation", "dx", "dy", "values", "type", "mode", "operator", "k1", "k2", "k3", "k4", "flood-color", "flood-opacity", "radius", "href", "xlink:href", "xmlns", "xmlns:xlink"]);
-const LOCAL_URLS = /url\(\s*(?!['"]?#[\w.:-]+['"]?\s*\))/i;
-const BAD_ENTITY = /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/i;
-const safeStyle = (css) => !LOCAL_URLS.test(css) && !/@import|expression\s*\(|javascript:|\\|</i.test(css);
-const TOKEN = /<!--[\s\S]*?-->|<\?([\s\S]*?)\?>|<!\[CDATA\[([\s\S]*?)\]\]>|<!([^>]*)>|<\/\s*([A-Za-z][\w:.-]*)\s*>|<([A-Za-z][\w:.-]*)((?:\s+[^\s=/>"']+\s*=\s*(?:"[^"]*"|'[^']*'))*)\s*(\/?)>|([^<]+)|(<)/g;
-
-const cleanSvg = (source) => {
-  const roots = [];
-  const stack = [];
-  let dropping = 0;
-  let declared = false;
-  for (const m of source.replace(/^﻿/, "").matchAll(TOKEN)) {
-    const [whole, pi, cdata, bang, close, open, attrs, selfClose, text, stray] = m;
-    if (stray !== undefined) return { error: "cannot be parsed" };
-    if (bang !== undefined) return { error: "doctype or entity" };
-    if (pi !== undefined) {
-      if (declared || roots.length || stack.length || !/^xml\s/.test(pi)) return { error: "processing instruction" };
-      declared = true;
-      continue;
-    }
-    if (whole.startsWith("<!--")) continue;
-    const top = stack.at(-1);
-    if (text !== undefined || cdata !== undefined) {
-      const body = text ?? cdata;
-      if (dropping || !top || top.name !== "style") continue;
-      if ((cdata !== undefined && /[&<]/.test(body)) || (text !== undefined && BAD_ENTITY.test(body)) || !safeStyle(body)) return { error: "unsafe style" };
-      top.text = `${top.text ?? ""}${body.replace(/\s+/g, " ")}`;
-      continue;
-    }
-    if (close !== undefined) {
-      if (!stack.length || stack.at(-1).name !== close) return { error: "tags do not match" };
-      const node = stack.pop();
-      if (node.dropped) dropping -= 1;
-      continue;
-    }
-    if (REFUSED.has(open)) return { error: `draws with <${open}>` };
-    const keep = !dropping && ELEMENTS.has(open) && !(roots.length === 0 && stack.length === 0 && open !== "svg");
-    if (roots.length === 0 && stack.length === 0 && open !== "svg") return { error: "root is not svg" };
-    if (roots.length && !stack.length) return { error: "more than one root" };
-    const node = { name: open, attrs: [], children: [], dropped: !keep };
-    if (keep) {
-      for (const [, name, value] of attrs.matchAll(/\s+([^\s=/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g).map((a) => [a[0], a[1], a[2] ?? a[3]])) {
-        if (!ATTRIBUTES.has(name)) continue;
-        if (BAD_ENTITY.test(value) || /[<]|javascript:/i.test(value)) return { error: "unsafe attribute" };
-        if ((name === "href" || name === "xlink:href") && !/^#[\w.:-]+$/.test(value)) continue;
-        if (name === "style" && !safeStyle(value)) continue;
-        if (name !== "style" && LOCAL_URLS.test(value)) continue;
-        if (name === "xmlns" || name === "xmlns:xlink") continue;
-        node.attrs.push([name, value]);
-      }
-      (top ? top.children : roots).push(node);
-    } else if (!top) roots.push(node);
-    if (!keep) dropping += 1;
-    if (selfClose) { if (!keep) dropping -= 1; } else stack.push(node);
-  }
-  if (stack.length || roots.length !== 1 || roots[0].dropped) return { error: "cannot be parsed" };
-  const root = roots[0];
-  const has = (name) => root.attrs.some(([n]) => n === name);
-  if (!has("viewBox") && !(has("width") && has("height"))) return { error: "no size" };
-  let drawn = 0;
-  let xlink = false;
-  const write = (node) => {
-    if (DRAWN.has(node.name)) drawn += 1;
-    if (node.attrs.some(([n]) => n === "xlink:href")) xlink = true;
-    const attrs = node.attrs.map(([n, v]) => ` ${n}="${v.replace(/"/g, "&quot;").replace(/\s+/g, " ").trim()}"`).join("");
-    const inner = node.name === "style" ? (node.text ?? "").trim() : node.children.map(write).join("");
-    return inner ? `<${node.name}${attrs}>${inner}</${node.name}>` : `<${node.name}${attrs}/>`;
-  };
-  const body = write(root);
-  if (!drawn) return { error: "nothing drawn" };
-  return { text: body.replace(/^<svg/, `<svg xmlns="${SVG_NS}"${xlink ? ` xmlns:xlink="${XLINK_NS}"` : ""}`) };
-};
-
-/* What a download really is, read off its bytes. */
-const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const examine = (body) => {
-  if (body.length >= 24 && body.subarray(0, 8).equals(PNG) && body.subarray(12, 16).toString("latin1") === "IHDR") {
-    const width = body.readUInt32BE(16), height = body.readUInt32BE(20);
-    const side = Math.min(width, height);
-    if (side < 32) return { reason: "under 32 px" };
-    if (Math.max(width, height) > side * 2) return { reason: "not a square icon" };
-    return { kind: "png", side, rank: side >= 64 ? 1 : 2 };
-  }
-  const text = body.toString("utf8");
-  if (/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/.test(text.replace(/^﻿/, ""))) {
-    const svg = cleanSvg(text);
-    return svg.error ? { reason: `svg: ${svg.error}` } : { kind: "svg", svg: svg.text, rank: 0 };
-  }
-  return { reason: "not svg or png" };
 };
 
 /* The icons a home page declares, best first: SVG, then PNG by declared
