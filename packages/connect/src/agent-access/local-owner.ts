@@ -41,7 +41,7 @@ import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import type { VendorManagedAgentAcquisition } from "./acquisition-registry.js";
-import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { createPackageProjectionOwner } from "./package-projection-owner.js";
 import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
@@ -574,6 +574,7 @@ export const createLocalAgentAccess = ({
             rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
             releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
             attachmentCredentials.delete(live.agentId);
+            await forgetAttachmentSecrets(credentials, live);
             // The file is back, so the passes that file was for end here. An
             // agent already running would otherwise keep reaching this daemon
             // on a pass issued while it was attached, which is not what the
@@ -742,6 +743,7 @@ export const createLocalAgentAccess = ({
               if (rewrite !== undefined && rewriteAttachedManaged(database, { ...row, lifecycleState: "attached" }, sourceDigest(after), row.managedEffectDigest === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, after), at.toISOString())) {
                 const cached = attachmentCredentials.get(row.agentId); if (cached?.attachmentId === row.attachmentId) attachmentCredentials.set(row.agentId, { ...cached, managedDigest: sourceDigest(after) });
               }
+              if (live !== undefined && (live.attachmentId !== row.attachmentId || live.generation !== row.generation)) await forgetAttachmentSecrets(credentials, live);
               return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: model === "skipped" ? "not_configured" : "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass", attachmentMode: model === "skipped" ? "mcp_only" : tool === "skipped" ? "model_only" : "model_and_tools" } };
             }
           }
@@ -765,6 +767,7 @@ export const createLocalAgentAccess = ({
           if (backupPath !== undefined) rmSync(backupPath, { force: true });
           rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
+          await forgetAttachmentSecrets(credentials, row);
           // A tools upgrade keeps the preceding managed configuration, so its
           // proven predecessor can become live again. A failed repair does so
           // only when its restored bytes still carry that projection; owner

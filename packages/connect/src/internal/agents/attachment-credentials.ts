@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { isAbsolute, basename, join, sep } from "node:path";
 import { execPath } from "node:process";
 import { connectDataRuntimeRoot } from "../lifecycle/data-directory.js";
-import type { CredentialStore } from "../credentials/os-credential-store.js";
+import { credentialLocator, type CredentialStore } from "../credentials/os-credential-store.js";
 import type { DatabaseSync } from "node:sqlite";
 
 /** One word of a helper command line, quoted for the `sh -c` an agent runs it through. */
@@ -61,6 +61,17 @@ export const matchesAttachmentCredential = (secret: string, verifierDigest: stri
   const actual = Buffer.from(digest(secret), "hex");
   const expected = Buffer.from(verifierDigest, "hex");
   return actual.length === expected.length && timingSafeEqual(actual, expected);
+};
+/**
+ * Takes a generation's secrets out of the store once nothing can use them: its
+ * pass, and the sign in code builds before the header helper kept for Codex
+ * under the same generation. A store that refuses is retried by the next
+ * attach, repair or detach of that harness, and by credentials prune.
+ */
+export const forgetAttachmentSecrets = async (credentials: CredentialStore | undefined, row: { readonly attachmentId: string; readonly generation: number }): Promise<void> => {
+  for (const locator of [attachmentCredentialLocator(row.attachmentId, row.generation), credentialLocator(`${row.attachmentId}:mcp-oauth`, "oauth_operation", row.generation)]) {
+    try { await credentials?.remove(locator); } catch { console.error(JSON.stringify({ event: "attachment_credential_cleanup_deferred", generation: row.generation })); }
+  }
 };
 export const readAttachmentCredential = async (credentials: CredentialStore, attachmentId: string, generation: number, verifierDigest: string): Promise<string | undefined> => {
   const secret = await credentials.read(attachmentCredentialLocator(attachmentId, generation));
