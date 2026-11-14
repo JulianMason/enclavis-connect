@@ -70,7 +70,7 @@ const rank = { mcp: 0, openapi: 1, graphql: 2 };
 const addressFor = async ([name, domain]) => {
   const surfaces = byDomain.get(domain) ?? byName.get(name.toLowerCase()) ?? [];
   const candidates = surfaces
-    .filter((s) => s.kind in rank && usable(s.connectUrl) && s.auth?.kind !== "oauth")
+    .filter((s) => typeof s.kind === "string" && Object.hasOwn(rank, s.kind) && usable(s.connectUrl) && s.auth?.kind !== "oauth")
     .sort((a, b) => rank[a.kind] - rank[b.kind]);
   for (const s of candidates) {
     if (s.kind !== "openapi") return [s.kind, s.connectUrl];
