@@ -216,7 +216,7 @@ export interface ReadyPackagePlanV1 {
   /** Eligible native consumers frozen by Packages before an enabled projection is approved. */
   readonly projectionTargets?: readonly PackageProjectionTargetV1[];
 }
-export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict" }
+export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict"; /** What was found and how to fix it, in words the owner can act on. */ readonly detail?: string }
 export type PackagePlanV1 = ReadyPackagePlanV1 | RejectedPackagePlanV1;
 export interface AppliedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "applied"; readonly planId: string; readonly packageId: string; readonly revision: number; readonly installationId: string; readonly lifecycleState: PackageSummaryV1["lifecycleState"] }
 export interface RejectedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "invalid_confirmation" | "owner_denied" | "plan_expired" | "source_changed" | "generation_conflict" | "apply_failed" }

@@ -74,6 +74,12 @@ export const plain = (reason: string | undefined | null): string => {
   return SAID[reason] ?? `${reason.charAt(0).toUpperCase()}${reason.slice(1).replaceAll("_", " ")}.`;
 };
 
+/** A turned down plan said plainly. A Package plan detail already says what to fix, so it stands alone; other details add to the reason. */
+export const planRefusal = (reason: string, detail: string | undefined, packagePlan: boolean): string => {
+  if (detail === undefined || detail.length === 0) return plain(reason);
+  return packagePlan ? detail : `${plain(reason)} ${detail}`;
+};
+
 /** Enclavis turned down agents from this Mac. The code stays out of sight; the words say what to do. */
 export const refusalSays = (code: string, names: string[] = []): { readonly title: string; readonly body: string } => {
   const them = names.length === 1 ? "it" : "them";
