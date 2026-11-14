@@ -1,4 +1,5 @@
 import { load } from "js-yaml";
+import { loopbackHost } from "../agents/adapters/local-address.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
 
@@ -178,6 +179,32 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
   return keys.size === operations.length && operations.length > 0 ? operations : undefined;
 };
 
+/**
+ * A spec that names a public server over plain http is asked once over https on
+ * the same host. Many such servers moved to https and now answer the old
+ * address with a redirect, so the https address is kept whenever it answers.
+ */
+const secureServer = async (server: string): Promise<string> => {
+  const address = new URL(server);
+  if (address.protocol !== "http:" || loopbackHost(address.hostname)) return server;
+  address.protocol = "https:";
+  try {
+    await sendOutbound({ url: address.toString(), method: "HEAD", timeoutMs: 5_000, overallTimeoutMs: 5_000, maximumBytes: 64 * 1024 });
+    return address.toString().replace(/\/$/, "");
+  } catch { return server; }
+};
+
+/**
+ * Why a call may not follow a redirect to this address, if it may not. Only
+ * https is followed, and never to this machine unless the call started here.
+ */
+const redirectRefusal = (from: URL, to: URL): string | undefined => {
+  if (to.protocol !== "https:") return "it is not an https address";
+  if (to.hostname !== from.hostname && loopbackHost(to.hostname)) return "it points at this machine";
+  return undefined;
+};
+const maximumRedirects = 3;
+
 const sourceDocument = async (source: string): Promise<Record<string, unknown> | undefined> => {
   try {
     const answer = await sendOutbound({ url: source, method: "GET", headers: { accept: "application/json, application/yaml, text/yaml" }, timeoutMs: 15_000, overallTimeoutMs: 15_000, maximumBytes: maximumSpecBytes });
@@ -186,12 +213,15 @@ const sourceDocument = async (source: string): Promise<Record<string, unknown> |
 };
 
 export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
-  discoverTools: async (source) => {
+  discoverTools: async (source, secret) => {
     const document = await sourceDocument(source);
     if (document === undefined) return undefined;
     const operations = read(source, document);
     if (operations === undefined) return undefined;
-    return { serverLabel: text(record(document.info)?.title) ?? "OpenAPI", protocolVersion: text(document.openapi) ?? "", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
+    const server = await secureServer(operations[0]!.server);
+    // A key for a server that only speaks plain http could never be sent.
+    if (secret !== undefined && !mayCarryCredential(server)) return undefined;
+    return { serverLabel: text(record(document.info)?.title) ?? "OpenAPI", protocolVersion: text(document.openapi) ?? "", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor({ ...operation, server }) })) };
   },
   callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
     const operation = recipe(deliveryRecipe, operationKey);
@@ -204,7 +234,8 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       serverOrigin = new URL(operation.server).origin;
       audienceOrigin = credentialAudience === undefined ? undefined : new URL(credentialAudience).origin;
     } catch { return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." }; }
-    if (secret !== undefined && (!mayCarryCredential(operation.server) || (serverOrigin !== sourceOrigin && serverOrigin !== audienceOrigin))) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
+    if (secret !== undefined && !mayCarryCredential(operation.server)) return { outcome: "refused", message: `Connect will not send your key to ${serverOrigin} over plain http. Ask the API's owner for its https address, then add the source again with it.` };
+    if (secret !== undefined && serverOrigin !== sourceOrigin && serverOrigin !== audienceOrigin) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
     let target: URL;
     try {
       let path = operation.path;
@@ -231,7 +262,21 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       const body = operation.acceptsBody && input.body !== undefined ? JSON.stringify(input.body) : undefined;
       if (operation.bodyRequired && body === undefined) return { outcome: "refused", message: "The OpenAPI operation requires a JSON body." };
       if (body !== undefined) headers["content-type"] = "application/json";
-      const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024 });
+      const withoutCredential = Object.fromEntries(Object.entries(headers).filter(([name]) => name !== "authorization"));
+      const budget = Math.max(1, Math.min(60_000, budgetMs ?? 60_000));
+      // A read may follow a redirect a few hops, over https only. The key goes
+      // only to the host the owner connected; any other host gets the call
+      // without it.
+      let address = target;
+      let answer = await sendOutbound({ url: address.toString(), method: operation.method, headers, body, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024 });
+      for (let hop = 0; (operation.method === "GET" || operation.method === "HEAD") && answer.status >= 300 && answer.status <= 399 && answer.headers.location !== undefined; hop += 1) {
+        let next: URL;
+        try { next = new URL(answer.headers.location, address); } catch { return { outcome: "refused", message: "The OpenAPI server sent this call on to an address that is not a URL. Ask the API's owner for its current address." }; }
+        const refusal = hop >= maximumRedirects ? `it is more than ${maximumRedirects} redirects away` : redirectRefusal(address, next);
+        if (refusal !== undefined) return { outcome: "refused", message: `The OpenAPI server sent this call on to ${next.host}, and Connect did not follow because ${refusal}. Ask the API's owner for its current https address, then add the source again with it.` };
+        address = next;
+        answer = await sendOutbound({ url: address.toString(), method: operation.method, headers: address.host === target.host ? headers : withoutCredential, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024 });
+      }
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.` };
       const result = parse(answer.body);
       return { outcome: "answered", result: result ?? { contentType: answer.headers["content-type"] ?? "", body: answer.body } };
