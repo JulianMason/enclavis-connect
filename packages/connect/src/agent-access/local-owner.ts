@@ -94,7 +94,7 @@ export const createLocalAgentAccess = ({
   const externalHandshakeStages = new Map<string, ReadonlySet<"initialize" | "tools_list">>();
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
   const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
-  const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, canaryBytes, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
+  const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
@@ -186,7 +186,7 @@ export const createLocalAgentAccess = ({
     return { outcome: observed ? "pass" : "fail", ...(report?.detail === undefined ? {} : { detail: canaryDiagnosticDetail(report.detail, request.grantToken) }) };
   };
 
-  const summaries = createAgentSummaries({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, capabilities });
+  const summaries = createAgentSummaries({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, cachedAttachmentCredential, capabilities });
 
   const externalPendingResult = (row: AttachmentRow, credential?: string): AgentResultV1 => ({
     schema: "AgentResultV1",
@@ -251,8 +251,7 @@ export const createLocalAgentAccess = ({
           || installation.binaryVersion !== row.binaryVersion
           || installation.configPath !== row.configPath) return undefined;
         const source = await adapter.readSource(installation);
-        if (!adapter.holdsConnect(source, modelOrigin(), row.generation)
-          || (sourceDigest(source) !== row.managedDigest && adapter.holdsConnectAfterCanary?.(source, modelOrigin()) !== true)) return undefined;
+        if (!adapter.holdsConnect(source, modelOrigin(), row.generation)) return undefined;
         const runtime = agentId === "pi" ? (() => { const path = process.env.ENCLAVIS_CONNECT_PI_EXTENSION; return path !== undefined && isAbsolute(path) ? { piExtensionPath: path } : undefined; })() : undefined;
         if (agentId === "pi" && runtime === undefined) return undefined;
         const argv = adapter.launchArguments?.(installation, source, supplied, runtime);
@@ -662,7 +661,6 @@ export const createLocalAgentAccess = ({
             if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
             if (plan.backupPath !== undefined && existsSync(installation.configPath)) copyFileSync(installation.configPath, plan.backupPath, constants.COPYFILE_EXCL);
             await adapter.applyManagedFragment(installation, plan.bytes, source);
-            canaryBytes.set(row.attachmentId, plan.bytes);
             // One pass for each check, never one pass for both.
             //
             // A pass is minted here and never written to a file: the agent reads
@@ -716,7 +714,6 @@ export const createLocalAgentAccess = ({
             model = model === "pass" || model === "skipped" ? model : "fail";
             tool = tool === "skipped" ? "skipped" : "fail";
           }
-          canaryBytes.delete(row.attachmentId);
 
           let holds = false;
           if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {

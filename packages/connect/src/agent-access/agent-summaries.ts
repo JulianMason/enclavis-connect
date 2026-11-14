@@ -12,14 +12,14 @@ import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 
 interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
 type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
-interface AgentSummariesOptions extends Pick<AgentDiscoveryOwner, "discoveries" | "discover" | "attachmentCredentials" | "capabilities"> {
+interface AgentSummariesOptions extends Pick<AgentDiscoveryOwner, "discoveries" | "discover" | "attachmentCredentials" | "cachedAttachmentCredential" | "capabilities"> {
   readonly database: DatabaseSync;
   readonly adapters: readonly AgentAdapter[];
   readonly modelOrigin: () => string;
   readonly credentials?: CredentialStore;
 }
 
-export const createAgentSummaries = ({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, capabilities }: AgentSummariesOptions) => {
+export const createAgentSummaries = ({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, cachedAttachmentCredential, capabilities }: AgentSummariesOptions) => {
   const summaries = async (query: AgentQueryV1): Promise<AgentSummaryProjectionV1> => {
     const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
     const skillProjections = new Map<string, AgentSkillProjectionV1[]>();
@@ -97,8 +97,9 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       const row = live.get(adapter.agentId);
       let attached = row?.lifecycleState === "attached";
       let needsRepair = false;
-      const cached = attachmentCredentials.get(adapter.agentId);
-      if (attached && adapter.attachmentCredentialLeaf !== undefined && (cached === undefined || cached.attachmentId !== row?.attachmentId || cached.generation !== row?.generation || cached.verifierDigest !== row?.verifierDigest || cached.managedDigest !== row?.managedDigest)) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
+      // The same answer the helper would get now, so an owner's save that has
+      // since settled reads as attached again rather than needing repair.
+      if (attached && row !== undefined && adapter.attachmentCredentialLeaf !== undefined && await cachedAttachmentCredential(adapter.agentId, row.generation) === undefined) { attached = false; needsRepair = true; }
       if (attached && installation !== undefined) {
         try {
           if (!adapter.holdsConnect(await adapter.readSource(installation), modelOrigin(), row?.generation)) { attachmentCredentials.delete(adapter.agentId); attached = false; needsRepair = true; }
