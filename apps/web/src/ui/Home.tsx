@@ -9,7 +9,7 @@ import { ICONS } from "./icons";
 import { wears } from "./faces";
 
 /* ==================== everything on Home but the goo ====================
-   The three circles are liquid and live in the spine, because they morph into
+   The four circles are liquid and live in the spine, because they morph into
    the rail. Everything that hangs off them is here: the marks under each one,
    the action that adds to it, the reassurance over the top of the set, the one
    suggestion under it, and the band of things that want you.
@@ -18,10 +18,10 @@ import { wears } from "./faces";
    thousandth. A separate onboarding dashboard would mean learning the app
    twice, and would mean the day it disappeared felt like something was lost. */
 
-/* The sets that have no circle, in the order the plan names them. Kept beside
-   NAV rather than inside the markup, so the ways in are one list somebody can
-   read rather than three circles and two buttons written far apart. */
-const SIDE = ["skills", "packages"] as const;
+/* The set that has no circle. Kept beside NAV rather than inside the markup,
+   so the ways in are one list somebody can read rather than circles and a
+   button written far apart. */
+const SIDE = ["packages"] as const;
 
 export function Home({
   world, layout, box, stage, wants, shown, still, shadow, zoom, hover,
@@ -56,7 +56,7 @@ export function Home({
   onBench: () => void;
 }) {
   /* Home says nothing when there is nothing to say. A working Connect explains
-     itself: three circles, what is in each of them, and the way to add to
+     itself: four circles, what is in each of them, and the way to add to
      them. A
      sentence over the top of that is the interface reading its own screen out
      loud.
@@ -137,7 +137,7 @@ export function Home({
             >
               {ICONS["plus"]}
               {/* Empty, the node wears the product's own words for the action,
-                  so all three are readable without being touched. Full, it
+                  so all four are readable without being touched. Full, it
                   shrinks to a plus and lets the inventory speak. */}
               <span>{all.length ? "Add" : section.act}</span>
             </button>
@@ -146,12 +146,11 @@ export function Home({
       })}
 
       <div className="floor" style={{ top: layout.floor(box) }}>
-        {/* The two sets with no circle of their own. Home offers five ways in
-            and was showing three: skills and packages were reachable only by
-            opening Connections and finding a tab, which is somewhere to look
-            rather than a way in. They are quieter than the nodes because both
-            add to agents you already have. A stopped Connect adds nothing, so
-            it does not offer to. */}
+        {/* The set with no circle of its own. Packages would otherwise be
+            reachable only by opening Connections and finding a tab, which is
+            somewhere to look rather than a way in. It is quieter than the
+            nodes because it adds to what you already have. A stopped Connect
+            adds nothing, so it does not offer to. */}
         {!down ? (
           <div className="more-acts">
             {SIDE.map((key) => (
@@ -182,7 +181,10 @@ export function Home({
         {down ? (
           <button className="say-do low" onClick={onStart}>{ICONS["power"]}<span>Start Connect</span></button>
         ) : ready ? (
-          <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open harness pane</span></button>
+          <>
+            <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open Harness Orchestration Pane</span></button>
+            <p className="say-do-note">Runs your attached harnesses side by side in one window, each in a folder you choose.</p>
+          </>
         ) : null}
       </div>
     </div>

@@ -280,6 +280,34 @@ export interface AgentLaunchEnvironmentRequestV1 {
 /** Environment additions returned by one adapter for one child launch. */
 export type AgentLaunchEnvironmentV1 = Readonly<Record<string, string>>;
 
+/**
+ * How a harness opens in the Harness Orchestration Pane, or why it cannot.
+ *
+ * `kind` is the Herdr agent kind, which Herdr starts by that executable name.
+ * `configEnvironment` names the variables that point the harness at its
+ * configuration file and folder, for a harness that finds Connect that way.
+ * `integration` is the Herdr integration the harness needs to report its
+ * session, and `resume` is how a reported session is opened again.
+ */
+export type AgentPaneV1 =
+  | {
+    readonly opens: true;
+    readonly kind: string;
+    readonly configEnvironment?: { readonly file: string; readonly folder: string };
+    readonly integration?: "opencode";
+    readonly resume?: { readonly sessionSource: string; readonly argument: string };
+  }
+  | { readonly opens: false; readonly reason: string; readonly cause: string; readonly fix: string };
+
+/** A harness that reads its pass from its environment stays out of the pane: the
+ *  pass would live in the pane server's environment after the harness ends. */
+export const paneRefusedForEnvironmentPass = (agentId: string): AgentPaneV1 => ({
+  opens: false,
+  reason: "pass_in_environment",
+  cause: "It reads its Connect pass from its environment, and the pane cannot end that pass when the harness ends.",
+  fix: `Start it with enclavis-connect run ${agentId}.`,
+});
+
 export interface AgentAdapter {
   readonly agentId: string;
   readonly displayName: string;
@@ -287,6 +315,8 @@ export interface AgentAdapter {
   readonly attachmentCredentialLeaf?: import("./attachment-credentials.js").AttachmentCredentialLeafV1;
   /** Omitted means the historical model-and-tools contract. */
   readonly capabilities?: AgentCapabilitiesV1;
+  /** Whether this harness opens in the Harness Orchestration Pane, and how. */
+  readonly pane: AgentPaneV1;
   detect(): Promise<AgentInstallationV1 | undefined>;
   /** The bytes at the configuration source, or nothing when there is no file. */
   readSource(installation: AgentInstallationV1): Promise<string | undefined>;

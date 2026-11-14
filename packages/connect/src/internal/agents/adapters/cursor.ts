@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { paneRefusedForEnvironmentPass, connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -106,5 +106,5 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
       });
     });
   };
-  return { agentId, displayName, capabilities: { model: false, tools: true }, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments: (_installation, _source, supplied) => supplied, runCanary };
+  return { agentId, displayName, pane: paneRefusedForEnvironmentPass(agentId), capabilities: { model: false, tools: true }, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments: (_installation, _source, supplied) => supplied, runCanary };
 };

@@ -2,7 +2,7 @@ import { homeMarks } from "../data/world";
 import type { SectionKey, World } from "../data/types";
 
 /* What a circle has on its face: the marks themselves, over the count and
-   the name, so all three circles read as one stack.
+   the name, so every circle reads as one stack.
 
    Ruled on 2026-08-27, after both answers were built and looked at: a count
    alone says how many, the marks say which, which is what somebody is looking

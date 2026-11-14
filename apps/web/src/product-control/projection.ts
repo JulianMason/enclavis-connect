@@ -79,7 +79,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
       ["Records", diagnostics.database.path],
       ["Credential store", credentials === "Ready" ? "Saved and deleted a test item" : "Could not save a test item"],
       ["Build", identity === undefined ? "Not checked" : identity.commit],
-      ["Workbench", status.product.workbench.status === "ready" ? `Version ${status.product.workbench.observedVersion ?? "unknown"}` : plain(status.product.workbench.reason)],
+      ["Harness Orchestration Pane", status.product.workbench.status === "ready" ? `Version ${status.product.workbench.observedVersion ?? "unknown"}` : plain(status.product.workbench.reason)],
     ],
     lastError: null,
     support: diagnostics.supportId,
@@ -223,7 +223,7 @@ const catalogueModel = (model: ResourceSummaryV1, connection: ModelConnection | 
   authority: model.address.authorityId === "enclavis" ? "Enclavis" : undefined,
   offer: null,
   modelControl: { authorityId: model.address.authorityId, connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey, enabled: true, connectionIds: [model.address.connectionId] },
-  usageControl: { kind: "model", connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey },
+  usageControl: { kind: "model", connectionId: model.address.connectionId, operationKey: model.address.operationKey },
   fields: fields(
     ["Provider", connection === undefined ? model.sourceLabel ?? "Unavailable" : providerName(connection)],
     ["Status", connection === undefined ? "Connection unavailable" : modelState(connection)],
@@ -259,21 +259,28 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
       authority: authorityId === "enclavis" ? "Enclavis" : undefined,
       offer: null,
       modelControl: { authorityId, connectionId: connection.connectionId, connectionGeneration: connection.generation, operationKey, enabled, connectionIds: lists.map((item) => item.connection.connectionId) },
-      usageControl: { kind: "model" as const, connectionId: connection.connectionId, connectionGeneration: connection.generation, operationKey },
+      usageControl: { kind: "model" as const, connectionId: connection.connectionId, operationKey },
       fields: fields(["Provider", provider]),
     } satisfies Thing;
   });
 };
 
-const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl): Thing => ({
+/** The catalogue row a connection's address stands for, read from the
+ *  catalogue once it has loaded (data/registry.ts rowAt). */
+export type CatalogueRowAt = (address: string) => { name: string; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined; letters?: string | undefined } | undefined;
+const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "logo" | "letters"> =>
+  row?.mark ? { mark: row.mark } : row?.logo ? { logo: row.logo } : row?.letters ? { letters: row.letters } : {};
+
+const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
   name: source.label,
+  ...catalogueFace(row),
   state: toolState(source),
   warn: toolState(source) === "Needs attention",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
   control: { authorityId: source.authorityId, connectionId: source.connectionId, signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token") },
   usageControl: { kind: "connection", connectionId: source.connectionId },
-  what: source.label,
+  what: row?.reaches ?? row?.name ?? source.label,
   accessControl: access && access.kind === "connection" ? access : undefined,
   ...(source.detail?.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval") ? { acts: [{ name: source.label, acts: source.detail.operations.map((operation) => ({ name: operation.label, rule: operation.sourceMinimum === "allow" ? "Runs" as const : "Asks you first" as const })) }] } : {}),
   fields: fields(
@@ -294,7 +301,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
   ),
 });
 
-const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean, access?: AccessControl): Thing => {
+const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean, access?: AccessControl, paneRefusal?: { cause: string; fix: string }): Thing => {
   const install = item.installed ? item.supported === false ? "Unsupported" : "Installed" : "Not installed";
   const attached = item.attached ? "Attached" : "Detached";
   const version = item.binaryVersion?.match(/\d+(\.\d+)+/)?.[0];
@@ -311,8 +318,8 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     drift: item.needsRepair,
     idle: !item.attached,
     warn: agentHurt(status),
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible },
-    usageControl: { kind: "agent" as const, label: item.displayName },
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix } }) },
+    usageControl: { kind: "agent" as const, agentId: item.agentId },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
       ["Installed", item.installed ? "Yes" : "No"],
@@ -406,8 +413,8 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : product.workbench.reason === "herdr_integration_unavailable" ? "repair" as const : "update" as const;
     items.push({
       id: "workbench-update",
-      title: operation === "install" ? "Install the Workbench" : operation === "repair" ? "Repair the Workbench" : "A Workbench update is ready",
-      body: operation === "install" ? "The Workbench lets your harnesses work side by side in one window." : operation === "repair" ? "OpenCode needs the current Workbench setup to open in it." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
+      title: operation === "install" ? "Install the Harness Orchestration Pane" : operation === "repair" ? "Repair the Harness Orchestration Pane" : "A Harness Orchestration Pane update is ready",
+      body: operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window." : operation === "repair" ? "OpenCode needs the current Harness Orchestration Pane setup to open in it." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
       level: "Waiting",
       act: operation === "install" ? "Install" : operation === "repair" ? "Repair" : "Update",
       to: { open: "agents" },
@@ -415,8 +422,8 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
       controlOperation: operation,
       ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
     });
-  } else if (product.workbench.status === "unavailable") add("workbench", "The Workbench cannot open", `${plain(product.workbench.reason)} Your harnesses still work without it.`, "Degraded", "diagnostics");
-  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Update", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
+  } else if (product.workbench.status === "unavailable") add("workbench", "The Harness Orchestration Pane cannot open", `${plain(product.workbench.reason)} Your harnesses still work without it.`, "Degraded", "diagnostics");
+  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Harness Orchestration Pane update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Update", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
   for (const { planId, planDigest, connectionId, label, state } of product.connections.pendingAuthorizations ?? []) {
     const signedIn = state === "authorized";
     items.push({ id: `authorization-${connectionId}`, title: signedIn ? `${label} is ready to finish` : `${label} is waiting for you to sign in`, body: signedIn ? "You signed in. Finish the setup to use its models." : "Sign in on the page in your browser. You can open it again or cancel.", level: "Waiting", act: signedIn ? "Finish" : "Open", controlSignIn: { planId, planDigest, connectionId, label } });
@@ -432,7 +439,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
  * Maps only facts carried by ControlStatusV1 into the old canvas shape. It
  * deliberately leaves prototype-only identity, access and history fields out.
  */
-export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): ProductControlProjection => {
+export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, rowAt?: CatalogueRowAt): ProductControlProjection => {
   const product = status.product;
   const world: World = {
     models: { ...SECTIONS.models, marks: [], rows: [] },
@@ -500,9 +507,10 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
     }
     return [`${source.authorityId}:${source.connectionId}`, first === undefined ? undefined : { kind: "connection" as const, ownerId: source.connectionId, ownerLabel: source.label, toolkit: first.toolkit, targets } satisfies AccessControl] as const;
   }));
-  world.connections.marks = tools.map((source) => toolSource(source, accessByConnection.get(`${source.authorityId}:${source.connectionId}`)));
+  world.connections.marks = tools.map((source) => toolSource(source, accessByConnection.get(`${source.authorityId}:${source.connectionId}`), source.detail && rowAt?.(source.detail.source)));
   const workbenchAgents = product.workbench.status === "ready" ? new Set(product.workbench.compatibleAgentIds) : new Set<string>();
-  world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId)));
+  const paneRefusals = new Map(product.workbench.status === "ready" ? product.workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : []);
+  world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId)));
   world.agents.marks = world.agents.rows.filter(onThisMac);
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
   world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));

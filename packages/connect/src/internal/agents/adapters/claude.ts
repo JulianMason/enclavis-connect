@@ -611,5 +611,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "claude" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
 };

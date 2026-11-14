@@ -25,7 +25,7 @@ import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runti
 import { controlSocketPath } from "./control-client.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
-import type { UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
+import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;
@@ -122,7 +122,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>, imports?: AgentImports, updater?: AppUpdater, toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageQueryV1) => Promise<UsageReportV1>, imports?: AgentImports, updater?: AppUpdater, toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, SessionCapability>();

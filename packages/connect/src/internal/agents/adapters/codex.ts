@@ -349,5 +349,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createIncrementalModelEventParser, normalizeModelRequest, normalizeSseEvents } from "../../packages/connect/src/internal/agents/model-contract.js";
-import { chatRequestToResponses, chatToResponse, chatToResponses, createResponsesToChatCompletionsStreamRewriter, needsChatCompatibility, responsesToChatCompletions } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
+import { chatRequestToResponses, createResponsesToChatCompletionsStreamRewriter, responsesToChatCompletions } from "../../packages/connect/src/internal/agents/codex-chat-compat.js";
+import { chatToResponse, chatToResponses, needsChatCompatibility } from "../../packages/connect/src/internal/agents/opencode-responses-compat.js";
 
 describe("the internal model compatibility contract", () => {
   it("names the three supported agent dialects without retaining a transcript", () => {

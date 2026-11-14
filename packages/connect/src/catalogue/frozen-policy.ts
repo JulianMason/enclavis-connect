@@ -1,0 +1,39 @@
+import { createHash } from "node:crypto";
+import type { ToolPolicy } from "../internal/catalogue/tool-policy.js";
+
+/** The policy an invocation began under, frozen into its ledger row. */
+interface FrozenPolicyContextV1 {
+  readonly schema: "InvocationPolicyContextV1";
+  readonly version: "no_toolkit" | "toolkit";
+  readonly action: "allow" | "require_approval" | "block";
+  readonly sourceMinimum: ToolPolicy;
+  readonly policyDigest: string;
+  /** Whether this invocation began through a durable agent attachment. */
+  readonly attachmentBound?: boolean;
+  readonly toolkitId?: string;
+  readonly toolkitGeneration?: number;
+  readonly matchedRuleId?: string;
+}
+
+export interface AttachmentPolicyV1 { readonly action: FrozenPolicyContextV1["action"]; readonly context: string; }
+export const policyContext = (value: Omit<FrozenPolicyContextV1, "policyDigest">): string => {
+  const canonical = JSON.stringify(value);
+  return JSON.stringify({ ...value, policyDigest: createHash("sha256").update(canonical).digest("hex") } satisfies FrozenPolicyContextV1);
+};
+export const noToolkitPolicyContext = policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval" });
+export const frozenPolicyAction = (context: string): FrozenPolicyContextV1["action"] | undefined => {
+  try {
+    const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>;
+    return parsed.schema === "InvocationPolicyContextV1" && (parsed.action === "allow" || parsed.action === "require_approval" || parsed.action === "block") ? parsed.action : undefined;
+  } catch { return undefined; }
+};
+export const frozenPolicyDigest = (context: string): string | undefined => {
+  try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.policyDigest === "string" && /^[0-9a-f]{64}$/.test(parsed.policyDigest) ? parsed.policyDigest : undefined; } catch { return undefined; }
+};
+/** Older rows did not record this fact, so keep their conservative release check. */
+export const frozenAttachmentBound = (context: string): boolean => {
+  try {
+    const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>;
+    return parsed.schema !== "InvocationPolicyContextV1" || parsed.attachmentBound !== false;
+  } catch { return true; }
+};

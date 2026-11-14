@@ -1,7 +1,7 @@
 import { AISLES, SERVICES } from "../../vendor/integrations.js";
 import { CATALOGUE, type Service } from "./catalogue";
 import { hostOf } from "./say-more";
-import { catalogueAddress } from "./catalogue-address";
+import { atOwnDomain, catalogueAddress, hostOfAddress } from "./catalogue-address";
 import { SPEAKS } from "./doors";
 import { shapeOf } from "./acts";
 import type { Area } from "./types";
@@ -26,6 +26,9 @@ export interface Row {
   acts?: Area[];
   address?: string | null;
   kind?: string;
+  /** What the address reaches, where that is one product of the row's brand:
+   *  the Microsoft row opens Microsoft Learn. */
+  reaches?: string;
   sign?: boolean;
   own?: boolean;
   open?: boolean;
@@ -83,10 +86,10 @@ const plainLine = (counts: number[], door: string | undefined, dom: string): str
    again here, so a row whose address fails it carries none and is added by
    hand. An OpenAPI row names its exact version. */
 const DOOR_KIND = { mcp: "MCP over HTTP", "openapi-3.0": "OpenAPI 3.0", "openapi-3.1": "OpenAPI 3.1", graphql: "GraphQL" } satisfies Record<NonNullable<ServiceRow[6]>[0], string>;
-const doorOf = (door: ServiceRow[6]): { kind: string; address: string } | undefined => {
+const doorOf = (door: ServiceRow[6]): Pick<Row, "kind" | "address" | "reaches"> | undefined => {
   const kind = door && Object.hasOwn(DOOR_KIND, door[0]) ? DOOR_KIND[door[0]] : undefined;
   const address = door ? catalogueAddress(door[1]) : undefined;
-  return kind && address ? { kind, address } : undefined;
+  return kind && address ? { kind, address, ...(door?.[2] ? { reaches: door[2] } : {}) } : undefined;
 };
 
 const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row => {
@@ -125,6 +128,20 @@ const OFF_LIST: Row[] = CATALOGUE.filter((s) => !REGISTRY.some((r) => r.name ===
     return row;
   });
 export const EVERYTHING: Row[] = [...REGISTRY, ...OFF_LIST];
+
+/** The catalogue row a connection to `address` stands for: the row that
+ *  opens that very address, or else the row whose domain the address lives
+ *  at, so a connection wears the mark it was picked by. Only the row that
+ *  opens the address says which product the address reaches. */
+export const rowAt = (address: string): Row | undefined => {
+  const exact = EVERYTHING.find((row) => row.address === address);
+  if (exact !== undefined) return exact;
+  const host = hostOfAddress(address);
+  const brand = host === undefined ? undefined : EVERYTHING.find((row) => row.dom !== "" && atOwnDomain(host, row.dom));
+  if (brand === undefined) return undefined;
+  const { reaches: _anotherAddress, ...rest } = brand;
+  return rest;
+};
 
 /* Seventeen shelves and the leftovers, each carrying its own count, so the
    size of the thing is on the screen before you have typed a word. Counted

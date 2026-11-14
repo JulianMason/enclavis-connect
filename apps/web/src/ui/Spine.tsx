@@ -73,7 +73,7 @@ export function Spine({
   const satStyle = (i: number, active: boolean) => {
     if (!ready) return bead(box, layout);
     /* 64px pitch on a 48px button leaves a 16px waist. The goo still bridges it
-       into one spine, but you can count five controls. */
+       into one spine, but you can count every control. */
     if (spine) return {
       left: 18, top: 96 + i * 64,
       width: active ? 62 : 48, height: 48,

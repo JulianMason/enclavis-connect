@@ -154,7 +154,7 @@ const needsDesktop: FlowStep = {
    reading the explanation of why a browser cannot choose one and closing it
    recorded a pane opening in a folder nobody had picked. */
 const openStep = (who: (v: Values) => string, mood?: AgentMood): FlowStep => ({
-  id: "open", kind: "wait", title: "Opening the harness pane",
+  id: "open", kind: "wait", title: "Opening the Harness Orchestration Pane",
   working: (v) => `Starting ${who(v)} in ${folderOf(v)}`,
   done: (v) => `${who(v)} is open in ${folderOf(v)}`,
   snag: (v) => agentSnagFor(mood === "no-bench" ? mood : undefined, who(v)),
@@ -212,7 +212,7 @@ export const openBenchFlow = (thing: Thing, mood?: AgentMood, limited?: boolean)
  *  because Ready is a fact about the agent and a pane is a fact about the
  *  combination of Connect, this Mac and that agent's version. */
 export const pickBenchFlow = (world: World, mood?: AgentMood, limited?: boolean): Flow => ({
-  title: "Open a harness pane",
+  title: "Open the Harness Orchestration Pane",
   steps: [
     {
       id: "who", kind: "pick", title: "Which harness do you want to work with?",
@@ -366,7 +366,7 @@ export const uninstallFlow = (thing: Thing): Flow => {
           "Tool access": "Nothing until it is installed",
           Skills: "Nothing until it is installed",
           Config: "Not written yet",
-          "Harness pane": paneLine({ pane: known ? "certified" : "unavailable", install: "Not installed" }),
+          "Harness Orchestration Pane": paneLine({ pane: known ? "certified" : "unavailable", install: "Not installed" }),
           "Last check": "Never",
           Update: "Not installed",
         },
@@ -401,7 +401,7 @@ export const agentDeed = (
        version, so an agent without one is offered nothing rather than offered
        a door that will not open. */
     default: return canOpenPane(thing)
-      ? { word: "Open harness pane", flow: openBenchFlow(thing, mood, limited) }
+      ? { word: "Open Harness Orchestration Pane", flow: openBenchFlow(thing, mood, limited) }
       : null;
   }
 };

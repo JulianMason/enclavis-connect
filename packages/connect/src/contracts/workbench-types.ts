@@ -27,10 +27,18 @@ export interface WorkbenchReadySnapshotV1 {
   readonly status: "ready";
   readonly desktopOnly: true;
   readonly compatibleAgentIds: readonly string[];
+  /** Each attachable harness that cannot open in the pane, and why. */
+  readonly refusedAgents: readonly WorkbenchPaneRefusalV1[];
   readonly observedVersion?: string;
   readonly targetVersion?: string;
   readonly updateAvailable?: true;
   readonly provenance: HerdrProvenanceV1;
+}
+export interface WorkbenchPaneRefusalV1 {
+  readonly agentId: string;
+  readonly reason: string;
+  readonly cause: string;
+  readonly fix: string;
 }
 export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUncheckedSnapshotV1 | WorkbenchReadySnapshotV1;
 export type WorkbenchUpdatePlanV1 = {
@@ -49,7 +57,7 @@ export type WorkbenchUpdatePlanV1 = {
   readonly targetUrl: string;
   readonly strategy: "direct_install" | "direct_handoff" | "homebrew" | "integration_repair";
   readonly provenance: HerdrProvenanceV1;
-  readonly integration?: { readonly agentId: "opencode"; readonly attachmentGeneration: number; readonly configPathDigest: string };
+  readonly integration?: { readonly agentId: string; readonly attachmentGeneration: number; readonly configPathDigest: string };
   readonly command?: readonly string[];
 } | { readonly schema: "WorkbenchUpdatePlanV1"; readonly status: "unavailable"; readonly reason: string };
 export type WorkbenchUpdateResultV1 =

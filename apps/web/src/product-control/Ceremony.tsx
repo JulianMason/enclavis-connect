@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import type { ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
@@ -17,6 +17,8 @@ import type { AccessControl, AccessTarget, Limit } from "../data/types";
 type AuthorityId = "local" | "enclavis";
 type Decision = "approve" | "deny";
 type Pending = { readonly label: string; readonly actionId: string; readonly planId: string; readonly planDigest: string; readonly plan: unknown };
+/** A prepared plan with the lines it will write, shown before it is confirmed. */
+type Planned = Pending & { readonly changes: readonly string[]; readonly expiresAtMs: number };
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
@@ -56,6 +58,12 @@ const disposition = (result: unknown): ResultDisposition => {
   if (status === "external_configuration_pending") return { kind: "pending", message: "Copy these details into the other app. Then open it once so it can find its tools.", detail: value };
   if (status === "pending") return { kind: "pending", message: typeof value.reason === "string" ? plain(value.reason) : "Connect is still finishing this change." };
   return { kind: "failure", message: `${plain(typeof value.reason === "string" ? value.reason : status)} Nothing changed.` };
+};
+const plannedOf = (pending: Pending): Planned => {
+  const value = record(pending.plan);
+  const lines = record(value?.changeSummary)?.redactedChanges;
+  const expiresAt = typeof value?.expiresAt === "string" ? Date.parse(value.expiresAt) : Number.NaN;
+  return { ...pending, changes: Array.isArray(lines) ? lines.filter((line): line is string => typeof line === "string") : [], expiresAtMs: Number.isFinite(expiresAt) ? expiresAt : 0 };
 };
 const authorityOf = (intent: ProductIntent): AuthorityId => "authorityId" in intent ? intent.authorityId ?? "local" : "local";
 const readOperation = (action: AccessTarget["actions"][number]): boolean => /^(read|list|search|get|fetch|view|watch|count|describe|explain|preview|export)\b/i.test(`${action.label} ${action.operationKey}`);
@@ -105,8 +113,8 @@ const intentTitle = (intent: ProductIntent): string => {
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Harness access"}`;
     case "resume_approval": return "A harness is asking";
-    case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Workbench";
-    case "workbench_update": return intent.operation === "install" ? "Install the Workbench" : intent.operation === "repair" ? "Repair the Workbench" : "Update the Workbench";
+    case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Harness Orchestration Pane";
+    case "workbench_update": return intent.operation === "install" ? "Install the Harness Orchestration Pane" : intent.operation === "repair" ? "Repair the Harness Orchestration Pane" : "Update the Harness Orchestration Pane";
     case "skill_import": return "Add a skill";
     case "agent_import": return "Import from your harnesses";
     case "product_update": return "Updates";
@@ -178,6 +186,8 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   const [accessLimits, setAccessLimits] = useState<Record<string, Limit>>({});
   const [accessLimitChoice, setAccessLimitChoice] = useState<Limit | "mixed">("ask");
   const [continuation, setContinuation] = useState<Record<string, unknown> | null>(null);
+  const [planned, setPlanned] = useState<Planned | null>(null);
+  const shown = useRef<Pending | null>(null);
 
   useEffect(() => {
     setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent));
@@ -198,6 +208,30 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
       setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
     }
     setSecret(""); setWay(intent.kind === "add_model" && intent.signIn ? "plan" : "key");
+  }, [intent]);
+
+  /* A harness change lists the lines it writes before it is confirmed, so its
+     plan is made as the sheet opens. A plan nobody confirmed is turned down. */
+  const turnDown = (plan: Pending): void => {
+    void transport.action(envelope(plan.actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "deny" })).catch(() => undefined);
+  };
+  const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
+    const plan = await prepare();
+    if (plan === undefined) return;
+    if (!stillOpen()) { turnDown(plan); return; }
+    shown.current = plan;
+    setPlanned(plannedOf(plan));
+  };
+  useEffect(() => {
+    setPlanned(null);
+    if (intent.kind !== "agent_action" || intent.unavailableReason) return;
+    let open = true;
+    void show(() => open);
+    return () => {
+      open = false;
+      if (shown.current) turnDown(shown.current);
+      shown.current = null;
+    };
   }, [intent]);
 
   const close = () => { setSecret(""); onClose(); };
@@ -230,7 +264,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
     if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId } };
     if (intent.kind === "access_change") return { actionId: "toolkits.configure", label: intent.access.ownerLabel, input: accessCommand(intent.access, accessSelected, accessLimits) };
-    if (intent.kind === "workbench_update") return { actionId: "workbench.update", label: "Workbench", input: {} };
+    if (intent.kind === "workbench_update") return { actionId: "workbench.update", label: "Harness Orchestration Pane", input: {} };
     if (intent.kind === "package_install") return { actionId: "packages.install", label: intent.label, input: { kind: "install", source: intent.source, label: intent.label, license: intent.license, desiredState: intent.desiredState ?? "enabled" } };
     if (intent.kind === "package_action") {
       const input: Record<string, unknown> = { kind: intent.command, packageId: intent.packageId, revision: intent.revision };
@@ -262,7 +296,15 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
      Connect makes is approved in the same step. The daemon still checks it. */
   const go = async () => {
     setGoing(true);
-    try { const plan = await prepare(); if (plan) await decide(plan, "approve"); }
+    try {
+      if (intent.kind !== "agent_action") { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
+      /* Without a plan, or with one about to run out, make it again and show
+         its lines, since they may now differ. */
+      const held = planned;
+      if (held === null || held.expiresAtMs <= Date.now() + 5_000) { await show(); return; }
+      shown.current = null; setPlanned(null);
+      await decide(held, "approve");
+    }
     finally { setGoing(false); }
   };
   const prepareSkill = async () => {
@@ -359,7 +401,9 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           </>}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say(intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
-          : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")
+          : intent.kind === "agent_action" ? <>{note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
+            {planned?.changes.length ? <><p className="ask">What changes:</p><ul className="lines">{planned.changes.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
+          </>
           : intent.kind === "access_change" ? <>
             {say(`Choose which ${intent.access.kind === "agent" ? "connections this harness can use" : "harnesses can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
             <ul className="rows">{intent.access.targets.map((target) => {
@@ -377,7 +421,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           </>
           : intent.kind === "resume_approval" ? say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))
-          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "The Workbench lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Workbench." : `Connect updates the Workbench${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
+          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Harness Orchestration Pane." : `Connect updates the Harness Orchestration Pane${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
           : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and names the skill before you add it.")
           : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Harnesses lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")

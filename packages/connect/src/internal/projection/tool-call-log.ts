@@ -13,6 +13,10 @@ type Address = { readonly schema?: unknown; readonly operationKey?: unknown; rea
 export const toolCallLogDefaultLimit = 50;
 export const toolCallLogMaximumLimit = 500;
 
+/** Which ledger rows are tool calls: a code run, or a call to a tool. Catalogue
+ *  callbacks made from inside code are not. `address` must hold valid JSON. */
+export const isToolCall = (address: string): string => `(json_extract(${address}, '$.schema') = 'ConductorAddressV1' OR (json_extract(${address}, '$.schema') = 'ResourceAddressV1' AND json_extract(${address}, '$.resourceKind') = 'tool'))`;
+
 /** "github.createIssue" also answers to "create issue", the way the Activity page names it. */
 const words = (key: string): string => key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_./:-]+/g, " ").toLowerCase();
 const terminal = new Set(["succeeded", "failed", "effect_unknown"]);
@@ -41,8 +45,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     ...(database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const),
   ]);
   const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, parent_invocation_id, created_at, updated_at
-    FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address)
-      AND (json_extract(resource_address, '$.schema') = 'ConductorAddressV1' OR (json_extract(resource_address, '$.schema') = 'ResourceAddressV1' AND json_extract(resource_address, '$.resourceKind') = 'tool'))
+    FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
   const wanted = query.tool?.trim().toLowerCase();
   const limit = Math.min(Math.max(query.limit ?? toolCallLogDefaultLimit, 1), toolCallLogMaximumLimit);
