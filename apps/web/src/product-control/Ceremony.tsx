@@ -211,15 +211,19 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   }, [intent]);
 
   /* A harness change lists the lines it writes before it is confirmed, so its
-     plan is made as the sheet opens. A plan nobody confirmed is turned down. */
-  const turnDown = (plan: Pending): void => {
-    void transport.action(envelope(plan.actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "deny" })).catch(() => undefined);
+     plan is made as the sheet opens. A plan nobody confirmed, or one a newer
+     plan replaced, is turned down, and asked once more if the first ask fails. */
+  const turnDown = async (plan: Pending): Promise<boolean> => {
+    const deny = () => transport.action(envelope(plan.actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "deny" })).then((result) => record(result)?.status === "rejected", () => false);
+    return await deny() || await deny();
   };
   const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
     const plan = await prepare();
     if (plan === undefined) return;
-    if (!stillOpen()) { turnDown(plan); return; }
+    if (!stillOpen()) { void turnDown(plan); return; }
+    const replaced = shown.current;
     shown.current = plan;
+    if (replaced !== null && replaced.planId !== plan.planId) void turnDown(replaced);
     setPlanned(plannedOf(plan));
   };
   useEffect(() => {
@@ -229,12 +233,22 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     void show(() => open);
     return () => {
       open = false;
-      if (shown.current) turnDown(shown.current);
+      if (shown.current) void turnDown(shown.current);
       shown.current = null;
     };
   }, [intent]);
 
-  const close = () => { setSecret(""); onClose(); };
+  const close = async (): Promise<void> => {
+    setSecret("");
+    const plan = shown.current;
+    shown.current = null;
+    if (plan !== null && !await turnDown(plan)) {
+      setPlanned(null);
+      setMessage("Connect could not cancel the change it planned. Nothing was written, and the plan runs out by itself within five minutes.");
+      return;
+    }
+    onClose();
+  };
   const run = async (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): Promise<unknown> => {
     setBusy(true); setMessage(null);
     try { return await transport.action(envelope(actionId, operation, input)); }
@@ -243,9 +257,9 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   };
   const settle = async (result: unknown, cancelled = false): Promise<void> => {
     if (result === undefined) return;
-    if (cancelled) { close(); return; }
+    if (cancelled) { await close(); return; }
     const outcome = disposition(result);
-    if (outcome.kind === "success") { close(); return; }
+    if (outcome.kind === "success") { await close(); return; }
     if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);
     setContinuation(outcome.detail ?? null);
     setMessage(outcome.message ?? "Connect is waiting for another step.");
@@ -279,7 +293,10 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     }
     return null;
   }, [accessLimits, accessSelected, authorityId, endpoint, intent, label, protocol, provider, secret, signIn, source]);
-  const valid = intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
+  /* A harness change with no lines to show cannot be confirmed: the owner
+     would approve writes they were never shown. */
+  const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
+  const valid = intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async (): Promise<Pending | undefined> => {
     if (!draft) return undefined;
     const plan = await run(draft.actionId, "prepare", draft.input);
@@ -402,6 +419,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say(intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
           : intent.kind === "agent_action" ? <>{note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
+            {unlisted ? warn("Connect could not list what this change writes, so it cannot make it. Close this and try again.") : null}
             {planned?.changes.length ? <><p className="ask">What changes:</p><ul className="lines">{planned.changes.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
           </>
           : intent.kind === "access_change" ? <>
@@ -433,9 +451,9 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}
         <div className="note-acts">
-          <button className="cta" type="submit" disabled={busy || going || !valid}>{actLabel(intent, signIn?.profile)}</button>
+          {unlisted ? null : <button className="cta" type="submit" disabled={busy || going || !valid}>{actLabel(intent, signIn?.profile)}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button> : null}
-          <button className="pill" type="button" disabled={busy || going} onClick={close}>Cancel</button>
+          <button className="pill" type="button" disabled={busy || going} onClick={() => void close()}>{unlisted ? "Close" : "Cancel"}</button>
         </div>
       </form>}
     </div>
