@@ -95,7 +95,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     const installation = discovered;
     if (!installation.supported) {
       return installation.provedRange === undefined
-        ? { reason: "unsupported_in_c0" }
+        ? { reason: "unsupported_in_c0", detail: `Connect has no proved way to attach ${installation.displayName} yet, so it will not write its settings. Pick another harness in Connect.` }
         : { reason: "agent_version_unproved", detail: `Found ${installation.displayName} ${installation.binaryVersion}. Connect is proved with ${installation.provedRange}.` };
     }
 
@@ -134,8 +134,8 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       if (!adapter.holdsConnect(source, modelOrigin())) repairBaseline = live.restoreBytes;
     }
     const adapterCapabilities = capabilities(adapter);
-    if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0" };
-    if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0" };
+    if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0", detail: `${adapter.displayName} cannot take its models from Connect. Attach it for tools instead.` };
+    if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0", detail: `${adapter.displayName} cannot take models or tools from Connect yet, so there is nothing to attach. Pick another harness in Connect.` };
 
     let baseline = repairBaseline ?? source;
     let restoreAfterApply: string | undefined;
@@ -241,7 +241,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       repairBaseline = live.restoreBytes;
       restoreAfterApply = repairBaseline;
       fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface, live.generation);
-      if (fragment === undefined) return { reason: "unsupported_in_c0" };
+      if (fragment === undefined) return { reason: "unsupported_in_c0", detail: `Connect cannot rebuild its lines in ${installation.configPath} from the copy of your file it kept. Detach ${installation.displayName}, then attach it again.` };
     }
     const completedPlan = { ...shared, ...(backupPath === undefined ? {} : { backupPath }), bytes: fragment.bytes, changes: [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };

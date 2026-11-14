@@ -294,7 +294,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     const record = findConnectManagedAgentAcquisition(agentId);
     if (record === undefined) {
       const platforms = acquisitionPlatforms(agentId);
-      return platforms.length === 0 ? { reason: "unsupported_in_c0" } : { reason: "platform_not_supported", detail: `Connect installs this harness only on ${platforms.join(" and ")}. This machine is ${process.platform} ${process.arch}.` };
+      return platforms.length === 0 ? { reason: "unsupported_in_c0", detail: "Connect has no way to install this harness for you. Install it yourself, then attach it in Connect." } : { reason: "platform_not_supported", detail: `Connect installs this harness only on ${platforms.join(" and ")}. This machine is ${process.platform} ${process.arch}.` };
     }
     const existing = currentAgentInstallation(database, agentId);
     if (mode === "acquire" && existing !== undefined) return { reason: "conflict" };
