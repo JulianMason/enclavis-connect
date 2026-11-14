@@ -201,7 +201,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         namesPick
           ? "Your own model is not one Connect serves, and Codex must name one, so Codex starts on Connect's default model. Your model line is set aside as a comment and put back when you detach."
           : ownerLine === undefined ? "Names no model. Codex starts on the first model in Connect's list until you pick another." : "Keeps your own model line, because Connect serves that model.",
-        "Sets your own model provider line aside as a comment, and puts it back when you detach.",
+        ...(tomlValueAt(base, "model_provider") === undefined ? [] : ["Sets your own model provider line aside as a comment, and puts it back when you detach."]),
         "Holds no key. Codex reads its active credential through Connect's native auth command.",
       ],
     };
