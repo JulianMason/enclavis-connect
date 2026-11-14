@@ -29,13 +29,15 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+import { publicGet, readCapped } from "./public-fetch.mjs";
+
 const vendorPath = new URL("../apps/web/vendor/integrations.js", import.meta.url);
 const sourceDir = new URL("../apps/web/src/", import.meta.url).pathname;
 const registryUrl = "https://integrations.sh/api.json";
 
 const registry = process.argv[2]
   ? JSON.parse(await readFile(process.argv[2], "utf8"))
-  : await (await fetch(registryUrl, { signal: AbortSignal.timeout(30_000) })).json();
+  : JSON.parse(await readCapped(await publicGet(registryUrl, { timeout: 30_000 }), 64 * 1024 * 1024));
 const { SERVICES } = await import(`${vendorPath.href}?at=${Date.now()}`);
 
 const byDomain = new Map();

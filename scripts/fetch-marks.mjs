@@ -25,6 +25,8 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { examine } from "./mark-checks.mjs";
+import { catalogueAddress } from "../apps/web/src/data/catalogue-address.ts";
+import { publicGet, readCapped } from "./public-fetch.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const MARKS = join(root, "apps/web/assets/marks");
@@ -66,9 +68,12 @@ const site = (host) => {
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ""; } };
 
 /* One GET, redirects followed by hand so every hop is checked, the body read
-   up to a cap and cached by address. Nothing but the request line and a
-   plain user agent leaves this machine. */
+   up to a cap and cached by address. Each hop goes through publicGet, so an
+   address that is not a public https host on port 443, or whose host resolves
+   to anything but public addresses, is never asked. Nothing but the request
+   line and a plain user agent leaves this machine. */
 const get = async (url, { cap, allowed, page = false }) => {
+  if (catalogueAddress(url) === undefined) return { url, error: "ENOTPUBLIC" };
   const key = join(CACHE, "raw", sha(url));
   if (existsSync(`${key}.json`)) {
     const meta = JSON.parse(readFileSync(`${key}.json`, "utf8"));
@@ -79,29 +84,30 @@ const get = async (url, { cap, allowed, page = false }) => {
   try {
     for (let hop = 0; ; hop += 1) {
       const target = new URL(at);
-      if (target.protocol !== "https:" || target.username || target.password) throw new Error("not plain https");
       if (!allowed(target.hostname)) throw new Error(`off domain: ${target.hostname}`);
-      const response = await fetch(target, { redirect: "manual", headers: { "user-agent": UA, accept: page ? "text/html" : "image/svg+xml,image/png,*/*;q=0.5" }, signal: AbortSignal.timeout(TIMEOUT) });
-      if (response.status >= 300 && response.status < 400 && response.headers.get("location")) {
-        await response.body?.cancel();
+      const response = await publicGet(target.href, { headers: { "user-agent": UA, accept: page ? "text/html" : "image/svg+xml,image/png,*/*;q=0.5" }, timeout: TIMEOUT });
+      const status = response.statusCode ?? 0;
+      if (status >= 300 && status < 400 && response.headers.location) {
+        response.destroy();
         if (hop >= 5) throw new Error("too many redirects");
-        at = new URL(response.headers.get("location"), target).href;
+        at = new URL(response.headers.location, target).href;
         continue;
       }
-      if (!response.ok) { await response.body?.cancel(); throw new Error(`status ${response.status}`); }
+      if (status < 200 || status >= 300) { response.destroy(); throw new Error(`status ${status}`); }
       const chunks = [];
       let size = 0;
-      for await (const chunk of response.body) {
+      for await (const chunk of response) {
         chunks.push(chunk);
         size += chunk.length;
         if (page && Buffer.concat(chunks).includes("</head>")) break;
-        if (size > cap) { if (page) break; throw new Error("too large"); }
+        if (size > cap) { if (page) break; response.destroy(); throw new Error("too large"); }
       }
+      response.destroy();
       outcome = { url: at, body: Buffer.concat(chunks).subarray(0, cap) };
       break;
     }
   } catch (error) {
-    outcome = { url: at, error: String(error?.cause?.code ?? error?.message ?? error) };
+    outcome = { url: at, error: String(error?.code ?? error?.cause?.code ?? error?.message ?? error) };
   }
   writeFileSync(`${key}.json`, JSON.stringify({ url: outcome.url, ...(outcome.error ? { error: outcome.error } : {}) }));
   if (outcome.body) writeFileSync(key, outcome.body);
@@ -159,7 +165,7 @@ const registry = arg("--registry")
   ? JSON.parse(readFileSync(arg("--registry"), "utf8"))
   : await (async () => {
     const saved = join(CACHE, "api.json");
-    if (!existsSync(saved)) writeFileSync(saved, Buffer.from(await (await fetch(REGISTRY_URL, { headers: { "user-agent": UA }, signal: AbortSignal.timeout(60_000) })).arrayBuffer()));
+    if (!existsSync(saved)) writeFileSync(saved, await readCapped(await publicGet(REGISTRY_URL, { headers: { "user-agent": UA }, timeout: 60_000 }), 64 * 1024 * 1024));
     return JSON.parse(readFileSync(saved, "utf8"));
   })();
 const { SERVICES } = await import(`${pathToFileURL(VENDOR).href}?at=${Date.now()}`);
