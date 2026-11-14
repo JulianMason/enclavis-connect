@@ -151,17 +151,22 @@ const retryAfterMs = (headers: Readonly<Record<string, string>>): number | undef
   return Number.isSafeInteger(seconds) && seconds <= 3600 ? seconds * 1000 : undefined;
 };
 
+/** The figures each dialect reports, copied as sent: OpenAI style input
+ *  includes its cached part, Anthropic style input does not, and Gemini counts
+ *  thinking apart from the answer. */
 const usageFromValue = (value: WireObject | undefined): ModelUsageV1 | undefined => {
   const usage = value === undefined ? undefined : isWireObject(value.usage) ? value.usage : isWireObject(value.usageMetadata) ? value.usageMetadata : undefined;
   if (usage === undefined) return undefined;
   type MutableUsage = { -readonly [Key in keyof ModelUsageV1]: ModelUsageV1[Key] };
   const result: MutableUsage = {};
-  const copy = (source: import("./wire-value.js").WireValue | undefined, target: "inputTokens" | "outputTokens" | "totalTokens" | "cacheReadTokens" | "cacheWriteTokens" | "costUsd"): void => { if (isWireNumber(source) && Number.isFinite(source) && source >= 0) result[target] = source; };
+  const copy = (source: WireValue | undefined, target: keyof ModelUsageV1): void => { if (isWireNumber(source) && Number.isFinite(source) && source >= 0) result[target] = source; };
+  const detail = (key: string, field: string): WireValue | undefined => { const held = usage[key]; return isWireObject(held) ? held[field] : undefined; };
   copy(usage.input_tokens ?? usage.prompt_tokens ?? usage.promptTokenCount, "inputTokens");
   copy(usage.output_tokens ?? usage.completion_tokens ?? usage.candidatesTokenCount, "outputTokens");
   copy(usage.total_tokens ?? usage.totalTokenCount, "totalTokens");
-  copy(usage.cache_read_input_tokens ?? (isWireObject(usage.prompt_tokens_details) ? usage.prompt_tokens_details.cached_tokens : undefined), "cacheReadTokens");
+  copy(usage.cache_read_input_tokens ?? detail("prompt_tokens_details", "cached_tokens") ?? detail("input_tokens_details", "cached_tokens") ?? usage.cachedContentTokenCount, "cacheReadTokens");
   copy(usage.cache_creation_input_tokens, "cacheWriteTokens");
+  copy(detail("output_tokens_details", "reasoning_tokens") ?? detail("completion_tokens_details", "reasoning_tokens") ?? usage.thoughtsTokenCount, "reasoningTokens");
   copy(usage.cost_usd, "costUsd");
   return Object.keys(result).length === 0 ? undefined : result;
 };
@@ -177,14 +182,7 @@ const usageFromEventValue = (value: WireObject | undefined): ModelUsageV1 | unde
 const mergeUsage = (prior: ModelUsageV1 | undefined, next: ModelUsageV1 | undefined): ModelUsageV1 | undefined => {
   if (prior === undefined) return next;
   if (next === undefined) return prior;
-  const merged = { ...prior };
-  if (next.inputTokens !== undefined) merged.inputTokens = next.inputTokens;
-  if (next.outputTokens !== undefined) merged.outputTokens = next.outputTokens;
-  if (next.totalTokens !== undefined) merged.totalTokens = next.totalTokens;
-  if (next.cacheReadTokens !== undefined) merged.cacheReadTokens = next.cacheReadTokens;
-  if (next.cacheWriteTokens !== undefined) merged.cacheWriteTokens = next.cacheWriteTokens;
-  if (next.costUsd !== undefined) merged.costUsd = next.costUsd;
-  return merged;
+  return { ...prior, ...Object.fromEntries(Object.entries(next).filter(([, figure]) => figure !== undefined)) };
 };
 
 const usageFromBody = (body: string): ModelUsageV1 | undefined => {
