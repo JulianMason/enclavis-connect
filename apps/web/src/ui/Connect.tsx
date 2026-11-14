@@ -56,7 +56,7 @@ import { ProductionUsage } from "./ProductionUsage";
 import { Activity, type ToolCallReader } from "./Activity";
 import type { ProductIntent } from "../product-control";
 import type { EnclavisAccountSnapshotV1, UsageRangeV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import { useProductionIntents } from "./useProductionIntents";
+import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
@@ -215,8 +215,15 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const stock = useMemo(() => {
     if (!shop) return [];
     const got = new Set(mine.map((r) => r.name));
-    return shop.options.filter((o) => !got.has(o.name));
-  }, [shop, held]);
+    const rows = shop.options.filter((o) => !got.has(o.name));
+    if (!readOnly) return rows;
+    /* A service Connect has no address for is added by hand, and its row says
+       so before it is pressed. Rows Connect can add from the list stand first. */
+    const addable = (o: Option) => o.here === true || toolDoorOf(o).protocol !== undefined;
+    const byHand = (o: Option): Option => o.act !== undefined || toolDoorOf(o).kind === "Command line" ? o
+      : { ...o, act: "Add it manually", said: "No known address" };
+    return [...rows.filter(addable), ...rows.filter((o) => !addable(o)).map(byHand)];
+  }, [shop, held, readOnly]);
   const deedsOnPlace = (name: string): Deed[] | null => {
     const held = findThing(world, "models", name);
     if (!held) return null;

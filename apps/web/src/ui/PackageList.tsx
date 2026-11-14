@@ -140,7 +140,7 @@ export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalog
                     </div>
                   </button>
                   <div className="row-end">
-                    <button type="button" className="get" disabled={p.status === "unsupported" || catalogue !== undefined && p.install === undefined} onClick={() => catalogue === undefined ? onAdd(p.name) : onCatalogue?.(p)}>Review it</button>
+                    <button type="button" className="get" disabled={p.status === "unsupported" || catalogue !== undefined && p.install === undefined} onClick={() => catalogue === undefined ? onAdd(p.name) : onCatalogue?.(p)}>Install</button>
                   </div>
                 </li>
               ))}
