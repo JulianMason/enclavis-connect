@@ -288,7 +288,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
         if ("refusal" in route) return unfollowed(route.refusal);
         address = next;
         try { answer = await sendOutbound({ url: address.toString(), method: operation.method, headers: address.host === target.host ? headers : withoutCredential, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...route }); }
-        catch (error) { if (error instanceof OutboundTransportError && error.refusal === "address_not_public") return unfollowed(notPublic); throw error; }
+        catch (error) { if (error instanceof OutboundTransportError && error.refusal !== undefined) return unfollowed(error.refusal === "address_not_public" ? notPublic : "Connect cannot check this address through your proxy"); throw error; }
       }
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.` };
       const result = parse(answer.body);

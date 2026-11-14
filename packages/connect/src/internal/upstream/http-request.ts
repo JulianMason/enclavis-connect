@@ -7,7 +7,7 @@ import { literalAddressIsPublic, publicLookup } from "./public-address.js";
 
 export type OutboundDispatchState = "not_sent" | "possibly_sent";
 /** Why a call that had to reach a checked address did not go. */
-export type OutboundRefusal = "address_not_public";
+export type OutboundRefusal = "address_not_public" | "proxy_cannot_check";
 
 /** A transport failure carries the point at which the request could have left Connect. */
 export class OutboundTransportError extends Error {
@@ -95,6 +95,7 @@ export interface OutboundRequest {
    * Connects only to a public address, for a call that goes on to a host the
    * owner did not name. The name is judged by the same resolution the
    * connection uses, so a second answer from the name server cannot swap it.
+   * Behind a proxy the proxy resolves the name, so the call does not go.
    */
   readonly requireCheckedAddress?: true;
 }
@@ -124,6 +125,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     const outboundHeaders = { ...requestHeaders };
     if (body !== undefined) outboundHeaders["content-length"] = String(Buffer.byteLength(body));
     const agent = outboundAgent(target.protocol);
+    if (requireCheckedAddress === true && agent !== undefined) { reject(new OutboundTransportError("Connect cannot check this address through your proxy", "not_sent", undefined, "proxy_cannot_check")); return; }
     let request: ClientRequest;
     try {
       // A synchronous constructor failure happens before request.end() and
