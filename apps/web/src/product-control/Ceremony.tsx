@@ -57,7 +57,7 @@ const disposition = (result: unknown): ResultDisposition => {
   if (status === "vendor_acquisition_pending" && typeof value.vendorJourneyUrl === "string") return { kind: "pending", url: value.vendorJourneyUrl, message: typeof value.detection === "string" ? value.detection : "Finish the install in your browser, then come back to Connect." };
   if (status === "external_configuration_pending") return { kind: "pending", message: "Copy these details into the other app. Then open it once so it can find its tools.", detail: value };
   if (status === "pending") return { kind: "pending", message: typeof value.reason === "string" ? plain(value.reason) : "Connect is still finishing this change." };
-  return { kind: "failure", message: `${plain(typeof value.reason === "string" ? value.reason : status)} Nothing changed.` };
+  return { kind: "failure", message: `${plain(typeof value.reason === "string" ? value.reason : status)} ${typeof value.detail === "string" ? value.detail : "Nothing changed."}` };
 };
 const plannedOf = (pending: Pending): Planned => {
   const value = record(pending.plan);

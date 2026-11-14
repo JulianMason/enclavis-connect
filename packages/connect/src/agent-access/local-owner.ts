@@ -387,6 +387,10 @@ export const createLocalAgentAccess = ({
       const arrivedMs = elapsedMs();
       const arrivedAt = now();
       arriving.set(planId, [...(arriving.get(planId) ?? []), arrivedMs]);
+      // The copy of the settings this attempt keeps. It stays only when the change
+      // committed or when the file could not be put back; every other end removes it.
+      let backupPath: string | undefined;
+      let keepBackup = false;
       try {
         return await change(async () => {
           // Anything an earlier change left unfinished is undone before this one
@@ -612,7 +616,6 @@ export const createLocalAgentAccess = ({
           let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
           const canaryDetail: { model?: string; tool?: string } = {};
-          let backupPath: string | undefined;
           try {
             // The surface is the one the owner's plan was composed against. The
             // canaries must prove the model and the tool this file names, not
@@ -698,6 +701,7 @@ export const createLocalAgentAccess = ({
               || adapter.holdsConnectAfterCanary?.(after, modelOrigin()) === true;
             if (holds) {
               settleStagedAttachment(database, row.attachmentId, model, tool, rewrite === undefined || rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore }, at.toISOString());
+              keepBackup = true;
               // The agent's own rewrite is now the file on record, for launch, attest and detach alike.
               if (rewrite !== undefined && rewriteAttachedManaged(database, { ...row, lifecycleState: "attached" }, sourceDigest(after), row.managedEffectDigest === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, after), at.toISOString())) {
                 const cached = attachmentCredentials.get(row.agentId); if (cached?.attachmentId === row.attachmentId) attachmentCredentials.set(row.agentId, { ...cached, managedDigest: sourceDigest(after) });
@@ -718,12 +722,11 @@ export const createLocalAgentAccess = ({
             // The file is not what Connect wrote and not what it found. It is not
             // Connect's to overwrite, so the record stays open: the owner still
             // sees the change, and a detach can still take the fragment out.
-            const failed = rejectedResult(planId, "apply_failed");
+            keepBackup = true;
+            const failed = rejectedResult(planId, "apply_failed", `${installation.configPath} changed while Connect checked ${adapter.displayName}, so Connect left it as it is.${backupPath === undefined ? "" : ` Your copy from before is at ${backupPath}.`} Detach ${adapter.displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
             refused.set(planId, failed);
             return failed;
           }
-          // The file is back as it was, so the copy this attempt made is only clutter.
-          if (backupPath !== undefined) rmSync(backupPath, { force: true });
           rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
           await forgetAttachmentSecrets(credentials, row);
@@ -745,6 +748,7 @@ export const createLocalAgentAccess = ({
           return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest, ...(Object.keys(canaryDetail).length === 0 ? {} : { canaryDetail }) };
         });
       } finally {
+        if (backupPath !== undefined && !keepBackup) rmSync(backupPath, { force: true });
         // The hold ends with the wait, so a plan whose confirmation never came
         // back is swept like any other. A second window confirming the same
         // plan holds it too, and the last one out lets go.

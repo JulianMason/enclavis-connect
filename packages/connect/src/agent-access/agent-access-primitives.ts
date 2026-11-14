@@ -186,7 +186,7 @@ export interface LocalAgentAccessOptions {
 }
 
 const rejectedPlan = (planId: string, reason: PlanRejectReasonV1, detail?: string): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason, ...(detail === undefined ? {} : { detail }) });
-const rejectedResult = (planId: string, reason: ResultRejectReasonV1): AgentResultV1 => ({ schema: "AgentResultV1", planId, status: "rejected", reason });
+const rejectedResult = (planId: string, reason: ResultRejectReasonV1, detail?: string): AgentResultV1 => { const result: AgentResultV1 = { schema: "AgentResultV1", planId, status: "rejected", reason }; return detail === undefined ? result : { ...result, detail }; };
 
 /** Which canary failed, said the way the owner is told. */
 const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed" =>
