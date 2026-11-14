@@ -36,6 +36,10 @@
   animation: sheet-in var(--move) var(--ease) both;
 }
 
+/* A sheet is already a narrow card, so its words take the card's width. The
+   page measure that suits a wide panel left half of a sheet empty. */
+.sheet .ask, .sheet .field-note, .sheet .field, .sheet .hand-not { max-width: none; }
+
 @keyframes sheet-in {
   from { opacity: 0; translate: 0 18px; scale: 0.965; filter: blur(9px); }
   60% { opacity: 1; filter: blur(1.4px); }
