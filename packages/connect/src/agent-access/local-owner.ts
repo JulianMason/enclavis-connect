@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { constants, copyFileSync, existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { EMPTY_AGENTS } from "../contracts/empty.js";
@@ -63,7 +63,7 @@ import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpMarker, externa
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, keepCopy, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -653,13 +653,14 @@ export const createLocalAgentAccess = ({
           let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
           const canaryDetail: { model?: string; tool?: string } = {};
+          let backupPath: string | undefined;
           try {
             // The surface is the one the owner's plan was composed against. The
             // canaries must prove the model and the tool this file names, not
             // whatever the catalogue happens to hold now.
             const surface = plan.surface;
             if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
-            if (plan.backupPath !== undefined && existsSync(installation.configPath)) copyFileSync(installation.configPath, plan.backupPath, constants.COPYFILE_EXCL);
+            if (plan.backupPath !== undefined && existsSync(installation.configPath)) backupPath = keepCopy(installation.configPath, plan.backupPath);
             await adapter.applyManagedFragment(installation, plan.bytes, source);
             // One pass for each check, never one pass for both.
             //
@@ -761,6 +762,8 @@ export const createLocalAgentAccess = ({
             refused.set(planId, failed);
             return failed;
           }
+          // The file is back as it was, so the copy this attempt made is only clutter.
+          if (backupPath !== undefined) rmSync(backupPath, { force: true });
           rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
           releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
           // A tools upgrade keeps the preceding managed configuration, so its

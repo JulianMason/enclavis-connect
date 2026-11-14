@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
-import { realpathSync, statSync } from "node:fs";
+import { constants, copyFileSync, realpathSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { Catalogue } from "../catalogue/index.js";
 import type { AgentAccess } from "./index.js";
@@ -13,6 +13,20 @@ import type { CanaryOutcomeV1 } from "../internal/persistence/attachment-store.j
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+
+/**
+ * Copies the owner's file before Connect changes it, and returns where.
+ *
+ * An earlier copy is never written over. A name already taken, say by a retry
+ * in the same millisecond, gets the next free number instead.
+ */
+export const keepCopy = (from: string, wanted: string): string => {
+  for (let tried = 0; ; tried += 1) {
+    const to = tried === 0 ? wanted : `${wanted}-${tried}`;
+    try { copyFileSync(from, to, constants.COPYFILE_EXCL); return to; }
+    catch (error) { if (tried >= 99 || !(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
+  }
+};
 
 /**
  * The digest of a configuration source.
