@@ -493,6 +493,15 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return held.tools.type === "http" && atOrigin(held.tools.url, modelOrigin) && tools !== undefined && tools.path === helperCommand && tools.generation === model.generation;
   };
 
+  // Claude Code moves a settings model of "opus" to "opus[1m]" the first time
+  // it starts on that file (its `migration_opus_to_opus1m`), which may be the
+  // canary itself. That rewrite is the agent's own, so the routes are proved
+  // again instead of the bytes, and only for that one shape.
+  const holdsConnectAfterCanary = (source: string | undefined, modelOrigin: string): boolean => {
+    const settings = parsed(sourceFrom(source).settings);
+    return record(settings) && settings.model === "opus[1m]" && holdsConnect(source, modelOrigin);
+  };
+
   const migrateLegacyHelper = (source: string | undefined, generation: number): string | undefined => {
     const { settings, tools } = sourceFrom(source);
     const held = parsed(settings);
@@ -520,5 +529,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary, migrateLegacyHelper, launchArguments, runCanary };
 };
