@@ -537,7 +537,7 @@ const codexDriver = (): string => {
     'if (args[0] !== "exec") process.exit(2);',
     'if (args.at(-1).startsWith("Reply with the single word ok")) {',
     '  const pass = execFileSync(value("command"), value("args"), { encoding: "utf8" });',
-    '  const answered = await fetch(`${value("base_url")}/responses`, { method: "POST", headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" }, body: JSON.stringify({ model: value("model"), stream: true, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "Reply with the single word ok." }] }] }) });',
+    '  const answered = await fetch(`${value("base_url")}/responses`, { method: "POST", headers: { authorization: `Bearer ${pass}`, "content-type": "application/json" }, body: JSON.stringify({ model: args[args.indexOf("-m") + 1], stream: true, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "Reply with the single word ok." }] }] }) });',
     '  await answered.text();',
     '  process.exit(answered.ok ? 0 : 5);',
     '}',

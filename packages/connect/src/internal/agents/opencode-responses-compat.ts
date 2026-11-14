@@ -676,7 +676,8 @@ export const messagesToChat = (asked: WireObject): WireObject => {
   for (const turn of turns) {
     if (!isWireObject(turn)) continue;
     const row = turn;
-    if (row.role !== "assistant" && row.role !== "user") throw new Error("unsupported Anthropic message role");
+    // Claude Code also sends text-only `system` turns, which Chat carries as is.
+    if (row.role !== "assistant" && row.role !== "user" && row.role !== "system") throw new Error("unsupported Anthropic message role");
     const role = row.role;
     const blocks = isWireArray(row.content) ? row.content : undefined;
     if (blocks === undefined) { if (isWireText(row.content)) messages.push({ role, content: row.content }); continue; }
