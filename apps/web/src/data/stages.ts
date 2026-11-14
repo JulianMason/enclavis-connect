@@ -140,11 +140,11 @@ const AGENT_TROUBLE: Record<string, Attend> = {
   },
   clash: {
     id: "grok-clash",
-    title: "Grok's settings were changed outside Connect",
+    title: "Grok Build's settings were changed outside Connect",
     body: "Something edited its configuration by hand. Connect will not overwrite your edit without being asked.",
     level: "Waiting",
     act: "Compare and decide",
-    to: { open: "agents", detail: "Grok" },
+    to: { open: "agents", detail: "Grok Build" },
     detail: "~/.grok/config.json changed at 08:41. Connect last wrote it on 4 June.",
     logo: "grokbuild.svg",
   },

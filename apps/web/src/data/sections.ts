@@ -450,7 +450,7 @@ export const SECTIONS: World = {
         ],
       }),
       anAgent({
-        name: "Grok", logo: "grokbuild.svg", warn: true,
+        name: "Grok Build", logo: "grokbuild.svg", warn: true,
         install: "Installed", attach: "Attached", pane: "certified", drift: true,
         meta: "Attached \u00b7 settings changed outside Connect",
         fields: [
