@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import JSON5 from "json5";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -33,15 +33,19 @@ const pretty = (value: JsonObject, source: string | undefined): string => `${JSO
 const originAt = (value: JsonValue | undefined, origin: string): boolean => { try { return value !== undefined && isJsonString(value) && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
 const map = (value: JsonValue | undefined): JsonObject | undefined => value === undefined ? {} : isJsonObject(value) ? value : undefined;
 
-const providerConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => {
-  if (!isJsonObject(value) || value.baseUrl !== `${surface.modelOrigin}/v1` || value.apiKey !== apiKeyValue || value.api !== "openai-completions" || !Array.isArray(value.models) || value.models.length !== 1) return false;
-  const model = value.models[0];
-  return isJsonObject(model) && model.id === surface.modelKey && model.name === surface.modelKey;
+/** Every self-named model in the provider, the one Connect starts on first. */
+const modelIds = (value: JsonObject): readonly string[] | undefined => {
+  if (!Array.isArray(value.models) || value.models.length < 1) return undefined;
+  const ids = value.models.map((model) => isJsonObject(model) && isJsonString(model.id) && model.name === model.id ? model.id : undefined);
+  return ids.every((id): id is string => id !== undefined) ? ids : undefined;
 };
-const ownedProviderModel = (value: JsonValue | undefined): string | undefined => {
-  if (!isJsonObject(value) || !isJsonString(value.baseUrl) || !addressOnThisMachine(value.baseUrl) || !value.baseUrl.endsWith("/v1") || value.apiKey !== apiKeyValue || value.api !== "openai-completions" || !Array.isArray(value.models) || value.models.length !== 1) return undefined;
-  const model = value.models[0];
-  return isJsonObject(model) && isJsonString(model.id) && model.name === model.id ? model.id : undefined;
+const providerConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => {
+  if (!isJsonObject(value) || value.baseUrl !== `${surface.modelOrigin}/v1` || value.apiKey !== apiKeyValue || value.api !== "openai-completions") return false;
+  return modelIds(value)?.join("\n") === connectModelKeys(surface).join("\n");
+};
+const ownedProviderModel = (value: JsonValue | undefined): readonly string[] | undefined => {
+  if (!isJsonObject(value) || !isJsonString(value.baseUrl) || !addressOnThisMachine(value.baseUrl) || !value.baseUrl.endsWith("/v1") || value.apiKey !== apiKeyValue || value.api !== "openai-completions") return undefined;
+  return modelIds(value);
 };
 const mcpConfigMatches = (value: JsonValue | undefined, surface: ConnectSurfaceV1): boolean => {
   if (!isJsonObject(value) || value.url !== surface.toolUrl || (value.transport !== undefined && value.transport !== "streamable-http") || !isJsonObject(value.headers)) return false;
@@ -78,10 +82,10 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     if (!models || !providers || !mcp || !servers || (providers[ownName] !== undefined && !providerConfigMatches(providers[ownName], surface)) || (servers[ownName] !== undefined && (surface.toolUrl === undefined || !mcpConfigMatches(servers[ownName], surface)))) return undefined;
     const next: JsonObject = {
       ...held,
-      models: { ...models, mode: models.mode ?? "merge", providers: { ...providers, [ownName]: { baseUrl: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue, api: "openai-completions", models: [{ id: surface.modelKey, name: surface.modelKey }] } } },
+      models: { ...models, mode: models.mode ?? "merge", providers: { ...providers, [ownName]: { baseUrl: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue, api: "openai-completions", models: connectModelKeys(surface).map((key) => ({ id: key, name: key })) } } },
     };
     if (surface.toolUrl !== undefined) next.mcp = { ...mcp, servers: { ...servers, [ownName]: { transport: "streamable-http", url: surface.toolUrl, headers: { Authorization: bearer } } } };
-    return { bytes: pretty(next, source), redactedChanges: ["Adds OpenClaw's Enclavis Connect OpenAI-compatible model provider.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one authenticated local streamable HTTP MCP server called enclavis-connect."]), "Holds no upstream key; OpenClaw resolves a short-lived Connect pass from the launch environment."] };
+    return { bytes: pretty(next, source), redactedChanges: ["Adds OpenClaw's Enclavis Connect OpenAI-compatible model provider with every model you have on in Connect. Pick one with /model or --model.", "Leaves your own model setting as it is.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one authenticated local streamable HTTP MCP server called enclavis-connect."]), "Holds no upstream key; OpenClaw resolves a short-lived Connect pass from the launch environment."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held) return undefined;
@@ -107,9 +111,14 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     return ownedProviderModel(provider) !== undefined && isJsonObject(provider) && originAt(provider.baseUrl, modelOrigin) && (server === undefined || (ownedMcpConfig(server) && isJsonObject(server) && originAt(server.url, modelOrigin)));
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
-    if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
-    const held = parse(source); const models = held === undefined ? undefined : map(held.models); const providers = models === undefined ? undefined : map(models.providers); const model = ownedProviderModel(providers?.[ownName]);
-    return model === undefined ? undefined : [...supplied, "--model", `${ownName}/${model}`];
+    // The process holds a Connect pass, so a model named here has to be one of Connect's.
+    const held = parse(source); const models = held === undefined ? undefined : map(held.models); const providers = models === undefined ? undefined : map(models.providers);
+    const listed = ownedProviderModel(providers?.[ownName])?.map((key) => `${ownName}/${key}`);
+    const named = namedModel(supplied, ["--model", "-m"]);
+    if (listed === undefined || named === null || (named !== undefined && !listed.includes(named))) return undefined;
+    const agents = held === undefined ? undefined : map(held.agents); const defaults = agents === undefined ? undefined : map(agents.defaults);
+    const own = defaults?.model; const primary = typeof own === "string" ? own : isJsonObject(own) ? own.primary : undefined;
+    return named === undefined ? [...supplied, "--model", typeof primary === "string" && listed.includes(primary) ? primary : listed[0]] : supplied;
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
     let done = false; let stdout = "";

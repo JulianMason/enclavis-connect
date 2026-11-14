@@ -2,10 +2,10 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
-import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { holdsTomlFragment, stripTomlFragment, tomlString, tomlTables, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 const agentId = "grok-build";
 const displayName = "Grok Build";
@@ -19,23 +19,29 @@ const mcpTable = `mcp_servers.${ownName}`;
 
 export interface GrokAdapterOptions { readonly searchPath?: string; readonly home?: string; readonly configPath?: string }
 
-const ours = {
+const modelTableKeys = ["model", "base_url", "name", "env_key", "api_backend"] as const;
+// Grok selects a custom model by its table name. Connect's pick keeps the
+// plain name; every other model on in Connect gets a table of its own beside
+// it, named so `-m` and the picker can reach it.
+const modelTableFor = (key: string, first: boolean): string => first ? modelTable : `${modelTable}-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+/** Connect's tables: the ones it is about to write and those of its own already in the file. */
+const oursIn = (source: string | undefined, written: readonly string[] = []) => ({
   keys: [] as const,
   tables: [
-    { name: modelTable, keys: ["model", "base_url", "name", "env_key", "api_backend"] },
+    ...[...new Set([modelTable, ...written, ...(source === undefined ? [] : [...tomlTables(source).keys()].filter((name) => name.startsWith(`${modelTable}-`)))])].map((name) => ({ name, keys: modelTableKeys })),
     { name: mcpTable, keys: ["url", "headers", "tool_timeout_sec"] },
   ],
-} as const;
+});
 
 // Grok Build 1.0.5 creates this one agent-owned default when it first starts
 // from a fresh config. It is not Connect's setting, even when Grok places it
 // just before Connect's closing marker. Accept it only in this exact shape,
 // and put it back outside Connect's block on detach.
 const grokMarketplaceDefault = "default_skills_installs_purged";
-const canaryOwned = {
-  ...ours,
-  tables: [...ours.tables, { name: "marketplace", keys: [grokMarketplaceDefault] }],
-} as const;
+const canaryOwnedIn = (source: string | undefined) => {
+  const ours = oursIn(source);
+  return { ...ours, tables: [...ours.tables, { name: "marketplace", keys: [grokMarketplaceDefault] }] };
+};
 
 const marketplaceBlock = (source: string | undefined): string | undefined => {
   if (source === undefined) return undefined;
@@ -73,13 +79,18 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     if (model === undefined || baseUrl === undefined || envKey === undefined) return undefined;
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
     if (surface.toolUrl !== undefined && toolUrl === undefined) return undefined;
+    const models = new Map<string, string>();
+    for (const [at, key] of connectModelKeys(surface).entries()) { const name = modelTableFor(key, at === 0); const value = tomlString(key); if (!models.has(name) && value !== undefined) models.set(name, value); }
     const tables = [
-      `[${modelTable}]`,
-      `model = ${model}`,
-      `base_url = ${baseUrl}`,
-      `name = ${model}`,
-      `env_key = ${envKey}`,
-      `api_backend = "chat_completions"`,
+      ...[...models].flatMap(([name, value], at) => [
+        ...(at === 0 ? [] : [""]),
+        `[${name}]`,
+        `model = ${value}`,
+        `base_url = ${baseUrl}`,
+        `name = ${value}`,
+        `env_key = ${envKey}`,
+        `api_backend = "chat_completions"`,
+      ]),
       ...(toolUrl === undefined ? [] : [
         "",
         `[${mcpTable}]`,
@@ -88,12 +99,12 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
         "tool_timeout_sec = 6000",
       ]),
     ];
-    const bytes = writeTomlFragment(source, { preamble: [], tables, ownedTables: ours.tables, ownedKeys: ours.keys });
+    const bytes = writeTomlFragment(source, { preamble: [], tables, ownedTables: oursIn(source, [...models.keys()]).tables, ownedKeys: [] });
     if (bytes === undefined) return undefined;
     return {
       bytes,
       redactedChanges: [
-        "Adds a Grok Build custom model named enclavis-connect, pointed at Connect on this machine.",
+        "Adds Grok Build custom models for every model you have on in Connect, pointed at Connect on this machine. Pick one with /model.",
         ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one authenticated local MCP server called enclavis-connect."]),
         "Holds no upstream key; Grok reads the short-lived Connect pass from its launch environment.",
       ],
@@ -101,7 +112,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
   };
 
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
-    const stripped = stripTomlFragment(source, canaryOwned);
+    const stripped = stripTomlFragment(source, canaryOwnedIn(source));
     if (stripped === undefined) return undefined;
     const retainedMarketplace = marketplaceBlock(stripped);
     const addedByGrok = retainedMarketplace === undefined ? marketplaceBlock(source) : undefined;
@@ -126,13 +137,17 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
   const holdsConnectAfterCanary = (source: string | undefined, modelOrigin: string): boolean => {
     const marketplace = source === undefined ? undefined : tomlValueAt(source, `marketplace.${grokMarketplaceDefault}`);
     return holdsConnect(source, modelOrigin)
-      && stripTomlFragment(source, canaryOwned) !== undefined
+      && stripTomlFragment(source, canaryOwnedIn(source)) !== undefined
       && (marketplace === undefined || marketplace === "true");
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
-    if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined;
-    const model = source === undefined ? undefined : tomlValueAt(source, `${modelTable}.model`);
-    return model === undefined ? undefined : [...supplied, "-m", ownName];
+    // The process holds a Connect pass, so a model named here has to be one of Connect's.
+    if (source === undefined || tomlValueAt(source, `${modelTable}.model`) === undefined) return undefined;
+    const listed = oursIn(source).tables.map((table) => table.name).filter((name) => name !== mcpTable && tomlValueAt(source, `${name}.model`) !== undefined).map((name) => name.slice("model.".length));
+    const named = namedModel(supplied, ["--model", "-m"]);
+    if (named === null || (named !== undefined && !listed.includes(named))) return undefined;
+    const owner = listed.find((name) => tomlValueAt(source, "models.default") === tomlString(name));
+    return named === undefined ? [...supplied, "-m", owner ?? ownName] : supplied;
   };
 
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {

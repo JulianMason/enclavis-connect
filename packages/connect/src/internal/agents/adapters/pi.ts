@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchRuntimeV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchRuntimeV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -35,16 +35,17 @@ const canaryError = (value: string, grantToken: string): string => value.trim().
   .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
   .replace(/((?:"(?:api[_-]?key|token|authorization)"|(?:api[_-]?key|token|authorization))\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
 
-const ownedProviderShape = (value: unknown): string | undefined => {
+const ownedProviderShape = (value: unknown): readonly string[] | undefined => {
   // Pi normalizes optional provider defaults after it has used a model. Those
   // cosmetic edits must not turn Connect's already-local, explicitly named
   // provider into an unowned fragment that cannot be repaired or removed.
   // Keep the ownership proof on the identity and routing boundary instead:
   // this exact provider name, a loopback Connect `/v1` origin, the Responses
-  // protocol, a token-env API-key field, and one self-named model.
-  if (!record(value) || value.name !== "Enclavis Connect" || typeof value.baseUrl !== "string" || !addressOnThisMachine(value.baseUrl) || !value.baseUrl.endsWith("/v1") || value.api !== "openai-responses" || typeof value.apiKey !== "string" || !value.apiKey.startsWith("$") || !Array.isArray(value.models) || value.models.length !== 1) return undefined;
-  const model = value.models[0];
-  return record(model) && typeof model.id === "string" && model.id.length > 0 && model.name === model.id ? model.id : undefined;
+  // protocol, a token-env API-key field, and self-named models, the one
+  // Connect starts on first.
+  if (!record(value) || value.name !== "Enclavis Connect" || typeof value.baseUrl !== "string" || !addressOnThisMachine(value.baseUrl) || !value.baseUrl.endsWith("/v1") || value.api !== "openai-responses" || typeof value.apiKey !== "string" || !value.apiKey.startsWith("$") || !Array.isArray(value.models) || value.models.length < 1) return undefined;
+  const ids = value.models.map((model) => record(model) && typeof model.id === "string" && model.id.length > 0 && model.name === model.id ? model.id : undefined);
+  return ids.every((id): id is string => id !== undefined) ? ids : undefined;
 };
 
 export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter => {
@@ -64,10 +65,10 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     if (!installation.supported) return undefined;
     const held = parse(source); if (!held) return undefined;
     const providers = held.providers === undefined ? {} : record(held.providers) ? held.providers : undefined;
-    if (!providers || (providers[ownName] !== undefined && ownedProviderShape(providers[ownName]) !== surface.modelKey)) return undefined;
+    if (!providers || (providers[ownName] !== undefined && ownedProviderShape(providers[ownName])?.join("\n") !== connectModelKeys(surface).join("\n"))) return undefined;
     return {
-      bytes: pretty({ ...held, providers: { ...providers, [ownName]: { name: "Enclavis Connect", baseUrl: `${surface.modelOrigin}/v1`, api: "openai-responses", apiKey: `$${connectTokenEnvName}`, authHeader: true, models: [{ id: surface.modelKey, name: surface.modelKey, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384 }] } } }, source),
-      redactedChanges: ["Adds Pi's Enclavis Connect OpenAI Responses provider and the model you chose.", ...(surface.toolUrl === undefined ? [] : ["Connect's Pi launcher adds its shipped local tool extension; it speaks only to Connect's authenticated localhost MCP surface."]), "Holds no upstream key; Pi resolves its short-lived Connect pass from the launch environment."],
+      bytes: pretty({ ...held, providers: { ...providers, [ownName]: { name: "Enclavis Connect", baseUrl: `${surface.modelOrigin}/v1`, api: "openai-responses", apiKey: `$${connectTokenEnvName}`, authHeader: true, models: connectModelKeys(surface).map((key) => ({ id: key, name: key, reasoning: false, input: ["text"], cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, contextWindow: 128000, maxTokens: 16384 })) } } }, source),
+      redactedChanges: ["Adds Pi's Enclavis Connect OpenAI Responses provider with every model you have on in Connect. Pick one with /model or --model.", ...(surface.toolUrl === undefined ? [] : ["Connect's Pi launcher adds its shipped local tool extension; it speaks only to Connect's authenticated localhost MCP surface."]), "Holds no upstream key; Pi resolves its short-lived Connect pass from the launch environment."],
     };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
@@ -96,11 +97,13 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[], runtime?: AgentLaunchRuntimeV1): readonly string[] | undefined => {
     // Pi permits command-line provider selection.  Letting a user argument win
     // would send the held Connect pass to an arbitrary provider, so the only
-    // supported route is its one managed provider/model.
-    if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "--provider" || value.startsWith("--provider="))) return undefined;
+    // supported route is the managed provider and a model it lists.
+    if (supplied.some((value) => value === "--provider" || value.startsWith("--provider="))) return undefined;
     const held = parse(source);
-    const modelKey = held !== undefined && record(held.providers) ? ownedProviderShape(held.providers[ownName]) : undefined;
-    return modelKey === undefined ? undefined : ["--extension", bridgePath(runtime), "--model", `${ownName}/${modelKey}`, ...supplied];
+    const listed = (held !== undefined && record(held.providers) ? ownedProviderShape(held.providers[ownName]) : undefined)?.map((key) => `${ownName}/${key}`);
+    const named = namedModel(supplied, ["--model"]);
+    if (listed === undefined || named === null || (named !== undefined && !listed.includes(named))) return undefined;
+    return ["--extension", bridgePath(runtime), ...(named === undefined ? ["--model", listed[0]] : []), ...supplied];
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     const directory = dirname(request.installation.configPath);

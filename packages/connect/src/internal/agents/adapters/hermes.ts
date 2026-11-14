@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { dump, load } from "js-yaml";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -34,21 +34,28 @@ const diagnostic = (value: string, grantToken: string): string => value.trim().s
   .replace(/(Bearer\s+)[^\s"']+/gi, "$1[redacted]")
   .replace(/((?:\b(?:api[_-]?key|token|authorization)\b)\s*(?::|=)\s*"?)[^\s"',}]+/gi, "$1[redacted]");
 
+/** The provider's own model, then any more Connect listed beside it. */
+const listedModels = (value: Record<string, unknown>): readonly string[] | undefined => {
+  const models = value.models;
+  if (typeof value.model !== "string") return undefined;
+  if (models === undefined) return [value.model];
+  return Array.isArray(models) && models[0] === value.model && models.every((model): model is string => typeof model === "string") ? models : undefined;
+};
 const providerShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value)
   && value.name === "Enclavis Connect"
   && value.base_url === `${surface.modelOrigin}/v1`
   && value.key_env === connectTokenEnvName
   && value.api_mode === "chat_completions"
-  && value.model === surface.modelKey;
-const ownedProviderShape = (value: unknown): string | undefined => record(value)
+  && value.model === surface.modelKey
+  && JSON.stringify(listedModels(value)) === JSON.stringify(connectModelKeys(surface));
+const ownedProviderShape = (value: unknown): readonly string[] | undefined => record(value)
   && value.name === "Enclavis Connect"
   && typeof value.base_url === "string"
   && addressOnThisMachine(value.base_url)
   && value.base_url.endsWith("/v1")
   && value.key_env === connectTokenEnvName
   && value.api_mode === "chat_completions"
-  && typeof value.model === "string"
-  ? value.model : undefined;
+  ? listedModels(value) : undefined;
 const mcpShape = (value: unknown, surface: ConnectSurfaceV1): boolean => record(value)
   && value.url === surface.toolUrl
   && record(value.headers)
@@ -84,10 +91,10 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     if (!providers || !servers || (providers[ownName] !== undefined && !providerShape(providers[ownName], surface)) || (surface.toolUrl !== undefined && servers[ownName] !== undefined && !mcpShape(servers[ownName], surface))) return undefined;
     const next: Record<string, unknown> = {
       ...held,
-      providers: { ...providers, [ownName]: { name: "Enclavis Connect", base_url: `${surface.modelOrigin}/v1`, key_env: connectTokenEnvName, api_mode: "chat_completions", model: surface.modelKey } },
+      providers: { ...providers, [ownName]: { name: "Enclavis Connect", base_url: `${surface.modelOrigin}/v1`, key_env: connectTokenEnvName, api_mode: "chat_completions", model: surface.modelKey, ...(connectModelKeys(surface).length > 1 ? { models: connectModelKeys(surface) } : {}) } },
       ...(surface.toolUrl === undefined ? {} : { mcp_servers: { ...servers, [ownName]: { url: surface.toolUrl, headers: { Authorization: bearer } } } }),
     };
-    return { bytes: pretty(next, source), redactedChanges: ["Adds Hermes's Enclavis Connect model provider.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one remote MCP server called enclavis-connect on this machine."]), "Holds no upstream key; Hermes reads the short-lived Connect pass only when launched through Connect."] };
+    return { bytes: pretty(next, source), redactedChanges: ["Adds Hermes's Enclavis Connect model provider with every model you have on in Connect. Pick one with /model or --model.", "Leaves your own model setting as it is.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one remote MCP server called enclavis-connect on this machine."]), "Holds no upstream key; Hermes reads the short-lived Connect pass only when launched through Connect."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held) return undefined;
@@ -118,10 +125,16 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     return server === undefined || (ownedMcpShape(server) && record(server) && originAt(server.url, modelOrigin));
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
-    if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m" || value === "--provider" || value.startsWith("--provider="))) return undefined;
+    // The process holds a Connect pass, so the provider is Connect's and a
+    // model named here has to be one Connect listed.
+    if (supplied.some((value) => value === "--provider" || value.startsWith("--provider="))) return undefined;
     const held = parse(source); const providers = held === undefined ? undefined : configMap(held.providers);
-    const model = ownedProviderShape(providers?.[ownName]);
-    return model === undefined ? undefined : ["--provider", ownName, "--model", model, ...supplied];
+    const listed = ownedProviderShape(providers?.[ownName]);
+    const named = namedModel(supplied, ["--model", "-m"]);
+    if (listed === undefined || named === null || (named !== undefined && !listed.includes(named))) return undefined;
+    const own = held === undefined ? undefined : configMap(held.model);
+    const owner = own?.provider === ownName && typeof own.default === "string" && listed.includes(own.default) ? own.default : listed[0];
+    return named === undefined ? ["--provider", ownName, "--model", owner, ...supplied] : ["--provider", ownName, ...supplied];
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => await new Promise((resolve) => {
     let done = false;

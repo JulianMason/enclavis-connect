@@ -20,7 +20,7 @@ describe("Kilo Code adapter", () => {
   it("uses Kilo's documented provider and MCP JSON with a process-scoped grant", () => {
     const { installation } = fixture(); const adapter = createKiloAdapter();
     const compiled = adapter.compileManagedFragment(installation, JSON.stringify({ permission: { "*": "ask" } }), surface);
-    expect(compiled?.bytes).toContain('"model": "enclavis-connect/model-for-test"');
+    expect(compiled?.bytes).not.toContain('"model": "enclavis-connect/model-for-test"');
     expect(compiled?.bytes).toContain('"apiKey": "{env:ENCLAVIS_CONNECT_TOKEN}"');
     expect(compiled?.bytes).toContain('"Authorization": "Bearer {env:ENCLAVIS_CONNECT_TOKEN}"');
     expect(compiled?.bytes).not.toContain("grant-token");
