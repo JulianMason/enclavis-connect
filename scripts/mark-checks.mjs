@@ -129,7 +129,7 @@ export const decodePng = (body) => {
   if (body.length < 8 || !body.subarray(0, 8).equals(PNG)) return { error: "not a png" };
   let at = 8;
   let header;
-  let palette = false;
+  let palette = 0;
   let ended = false;
   const data = [];
   while (!ended) {
@@ -143,8 +143,11 @@ export const decodePng = (body) => {
       if (type !== "IHDR" || length !== 13) return { error: "no header first" };
       header = { width: chunk.readUInt32BE(0), height: chunk.readUInt32BE(4), depth: chunk[8], colour: chunk[9], compression: chunk[10], filter: chunk[11], interlace: chunk[12] };
     } else if (type === "IHDR") return { error: "second header" };
-    else if (type === "PLTE") palette = true;
-    else if (type === "IDAT") data.push(chunk);
+    /* One palette, before the image data, of 1 to 256 whole colours. */
+    else if (type === "PLTE") {
+      if (palette || data.length || length % 3 !== 0 || length < 3 || length > 768) return { error: "invalid palette" };
+      palette = length / 3;
+    } else if (type === "IDAT") data.push(chunk);
     else if (type === "IEND") ended = true;
     else if (!(type.charCodeAt(0) & 0x20)) return { error: `unknown critical chunk ${type}` };
     at += 12 + length;
@@ -154,6 +157,7 @@ export const decodePng = (body) => {
   if (!width || !height || width > MAX_SIDE || height > MAX_SIDE) return { error: "size out of range" };
   if (!DEPTHS[colour]?.includes(depth) || compression !== 0 || filter !== 0 || interlace > 1) return { error: "invalid header" };
   if (colour === 3 && !palette) return { error: "no palette" };
+  if (palette && (colour === 0 || colour === 4 || (colour === 3 && palette > 2 ** depth))) return { error: "invalid palette" };
   if (!data.length) return { error: "no image data" };
   const passes = interlace ? ADAM7 : [[0, 0, 1, 1]];
   const rows = passes.flatMap(([x0, y0, dx, dy]) => {
