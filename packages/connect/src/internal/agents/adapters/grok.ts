@@ -25,25 +25,32 @@ const modelTableKeys = ["model", "base_url", "name", "env_key", "api_backend"] a
 // Grok selects a custom model by its table name. Connect's pick keeps the
 // plain name; every other model on in Connect gets a table of its own beside
 // it, named so `-m` and the picker can reach it. A model whose name has to
-// change to fit always carries a short hash of its own name, and so does a
-// model whose own name equals such a hashed name, so each keeps one table.
+// change to fit carries a short hash of its own name. Wherever two models
+// would still share a table, every model in that clash takes a longer hash,
+// then the whole one, until each has its own. The names depend only on which
+// models are on, never on their order.
 const plainTable = (key: string): string => `${modelTable}-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
-const hashedTable = (key: string): string => `${plainTable(key)}-${createHash("sha256").update(key).digest("hex").slice(0, 8)}`;
+const HASH_LENGTHS = [8, 16, 64] as const;
+const tableAt = (key: string, level: number): string => level === 0 ? plainTable(key) : `${plainTable(key)}-${createHash("sha256").update(key).digest("hex").slice(0, HASH_LENGTHS[level - 1])}`;
 const modelTablesFor = (keys: readonly string[]): readonly string[] => {
-  const rest = keys.slice(1);
-  const hashed = new Set(rest.filter((key) => plainTable(key) !== `${modelTable}-${key}`));
-  // Each pass hashes at least one more model or stops, so this ends.
+  const level = new Map(keys.slice(1).map((key) => [key, plainTable(key) === `${modelTable}-${key}` ? 0 : 1]));
+  // Each pass lengthens at least one name or stops, and no name grows past
+  // the whole hash, so this ends.
   for (let grew = true; grew;) {
-    const taken = new Set([...hashed].map(hashedTable));
-    const more = rest.filter((key) => !hashed.has(key) && taken.has(plainTable(key)));
-    more.forEach((key) => hashed.add(key)); grew = more.length > 0;
+    grew = false;
+    const holders = new Map<string, string[]>();
+    for (const [key, at] of level) holders.set(tableAt(key, at), [...holders.get(tableAt(key, at)) ?? [], key]);
+    for (const clash of holders.values()) {
+      if (clash.length < 2) continue;
+      for (const key of clash) if (level.get(key)! < HASH_LENGTHS.length) { level.set(key, level.get(key)! + 1); grew = true; }
+    }
   }
-  return keys.map((key, at) => at === 0 ? modelTable : hashed.has(key) ? hashedTable(key) : plainTable(key));
+  return keys.map((key, at) => at === 0 ? modelTable : tableAt(key, level.get(key)!));
 };
 /** A model table exactly as Connect writes one, under the name Connect gives that model. */
 const connectTable = (name: string, table: Readonly<Record<string, unknown>>): boolean => typeof table.model === "string"
   && Object.keys(table).sort().join() === [...modelTableKeys].sort().join() && table.name === table.model && table.env_key === connectTokenEnvName && table.api_backend === "chat_completions"
-  && addressOnThisMachine(table.base_url) && String(table.base_url).endsWith("/v1") && (name === modelTable || name === plainTable(table.model) || name === hashedTable(table.model));
+  && addressOnThisMachine(table.base_url) && String(table.base_url).endsWith("/v1") && (name === modelTable || Array.from({ length: HASH_LENGTHS.length + 1 }, (_, level) => tableAt(String(table.model), level)).includes(name));
 const modelTablesIn = (source: string | undefined): readonly string[] => source === undefined ? [] : [...tomlTables(source)].filter(([name, table]) => connectTable(name, table)).map(([name]) => name);
 /** Connect's tables: the ones it is about to write and those it wrote already in the file. */
 const oursIn = (source: string | undefined, written: readonly string[] = []) => ({
