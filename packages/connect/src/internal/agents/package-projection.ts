@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
 import type { AgentCommandV1, OwnerConfirmationV1, PackageDesiredStateV1 } from "../../contracts/types.js";
 import type { PackageEngineExtensionContributionV1, PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
+import { readBoundedTree, type BoundedTreeFileV1 } from "../bounded-files.js";
 import { canonicalJson } from "../canonical-json.js";
 import { createCodexNativeSkillsLeaf, type NativeSkillsLeafV1 } from "./native-skills.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
@@ -347,19 +348,7 @@ const safePath = (value: string): string => {
   if (value.length === 0 || value.startsWith("/") || value.includes("\0") || value.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Package projection path escapes its managed root");
   return value;
 };
-const readTree = (root: string): readonly { readonly path: string; readonly bytes: Buffer; readonly executable: boolean }[] => {
-  if (!existsSync(root)) return [];
-  const files: { path: string; bytes: Buffer; executable: boolean }[] = [];
-  const visit = (current: string): void => {
-    const entry = lstatSync(current);
-    if (entry.isSymbolicLink()) throw new Error("Package projection contains a symbolic link");
-    const stat = statSync(current);
-    if (!stat.isDirectory()) { files.push({ path: relative(root, current).split(sep).join("/"), bytes: readFileSync(current), executable: (stat.mode & 0o111) !== 0 }); return; }
-    for (const child of readdirSync(current)) visit(join(current, child));
-  };
-  visit(root);
-  return files.sort(comparePaths);
-};
+const readTree = (root: string): readonly BoundedTreeFileV1[] => readBoundedTree(root, ownershipMarkerName);
 
 /**
  * Native projection effect shared by each independently grounded Skills leaf.

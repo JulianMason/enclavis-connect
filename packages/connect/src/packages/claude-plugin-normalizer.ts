@@ -52,10 +52,11 @@ const unsupportedSourceDigest = (rootPath: string, entries: readonly string[]): 
 };
 const packageFile = (rootPath: string, sourcePath: string, projectedPath = sourcePath): PackageFileV1 => {
   if (sourcePath.length === 0 || sourcePath.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Claude plugin file path is unsafe");
-  const bytes = readFileSync(join(rootPath, sourcePath));
-  if (bytes.byteLength > maximumEvidenceFileBytes) throw new Error("Claude plugin file is too large");
   const stat = lstatSync(join(rootPath, sourcePath));
   if (!stat.isFile()) throw new Error("Claude plugin file is not regular");
+  if (stat.size > maximumEvidenceFileBytes) throw new Error("Claude plugin file is too large");
+  const bytes = readFileSync(join(rootPath, sourcePath));
+  if (bytes.byteLength !== stat.size) throw new Error("Claude plugin file changed while it was read");
   return { path: projectedPath, sourcePath, sha256: sha256(bytes), size: bytes.byteLength, executable: (stat.mode & 0o111) !== 0 };
 };
 

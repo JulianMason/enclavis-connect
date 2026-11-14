@@ -210,6 +210,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           const sourceRelativePath = file.sourcePath ?? file.path;
           const sourcePath = join(sourceRootPath, sourceRelativePath);
           const sourceStat = lstatSync(sourcePath);
+          if (!sourceStat.isFile() || sourceStat.size !== file.size) throw new Error("source changed");
           const bytes = readFileSync(sourcePath);
           if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("source changed");
           return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable === true };
@@ -222,6 +223,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           return [{ contributionId: contribution.contributionId, path: "manifest.json", bytes: manifestBytes, sha256: contribution.manifestDigest, size: manifestBytes.byteLength, executable: false }, ...contribution.admittedFiles.map((file) => {
             const sourcePath = resolve(root, file.path);
             const sourceStat = lstatSync(sourcePath);
+            if (!sourceStat.isFile() || sourceStat.size !== file.size) throw new Error("admitted executable source changed");
             const bytes = readFileSync(sourcePath);
             if (!sourceStat.isFile() || sourceStat.isSymbolicLink() || digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("admitted executable source changed");
             return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable };

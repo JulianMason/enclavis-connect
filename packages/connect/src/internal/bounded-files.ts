@@ -1,0 +1,61 @@
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+
+/** One size contract for every local folder Connect copies. */
+export const treeLimits = Object.freeze({
+  maximumFiles: 256,
+  maximumFileBytes: 2 * 1024 * 1024,
+  maximumTotalBytes: 16 * 1024 * 1024,
+  maximumDepth: 16,
+  maximumDirectories: 256,
+  /** A root file Connect writes itself. Older builds wrote large ones. */
+  maximumOwnedFileBytes: 64 * 1024 * 1024,
+});
+
+export interface BoundedTreeFileV1 {
+  readonly path: string;
+  readonly bytes: Buffer;
+  readonly executable: boolean;
+}
+
+const mebibytes = (bytes: number): string => `${bytes / (1024 * 1024)} MiB`;
+
+/**
+ * Read a folder with every bound checked from lstat before any byte is read.
+ * `ownedFile` names one root file that Connect writes; it is outside the
+ * content bounds so an older, larger copy still reads and can be replaced.
+ */
+export const readBoundedTree = (root: string, ownedFile?: string): readonly BoundedTreeFileV1[] => {
+  if (!existsSync(root)) return [];
+  const files: BoundedTreeFileV1[] = [];
+  let contentFiles = 0;
+  let totalBytes = 0;
+  let directories = 0;
+  const visit = (current: string, depth: number): void => {
+    const path = relative(root, current).split(sep).join("/");
+    const entry = lstatSync(current);
+    if (entry.isSymbolicLink()) throw new Error(`The folder has a link at ${path}. Connect does not copy symlinks. Replace the link with the real file, then try again.`);
+    if (entry.isDirectory()) {
+      if (depth > treeLimits.maximumDepth) throw new Error(`The folder is nested more than ${treeLimits.maximumDepth} levels deep. Connect stops there. Move the files nearer the top, then try again.`);
+      directories += 1;
+      if (directories > treeLimits.maximumDirectories) throw new Error(`The folder has more than ${treeLimits.maximumDirectories} folders inside it. Connect stops there. Remove folders you do not need, then try again.`);
+      for (const child of readdirSync(current).sort()) visit(join(current, child), depth + 1);
+      return;
+    }
+    if (!entry.isFile()) throw new Error(`The folder has an item at ${path} that is not a file. Connect copies real files only. Remove the item, then try again.`);
+    if (ownedFile !== undefined && path === ownedFile) {
+      if (entry.size > treeLimits.maximumOwnedFileBytes) throw new Error(`The Connect record at ${path} is larger than ${mebibytes(treeLimits.maximumOwnedFileBytes)}. Connect cannot read it. Remove the folder, then turn the skill on again.`);
+    } else {
+      contentFiles += 1;
+      if (contentFiles > treeLimits.maximumFiles) throw new Error(`The folder has more than ${treeLimits.maximumFiles} files. Connect copies up to ${treeLimits.maximumFiles}. Remove files you do not need, then try again.`);
+      if (entry.size > treeLimits.maximumFileBytes) throw new Error(`The file ${path} is larger than ${mebibytes(treeLimits.maximumFileBytes)}. Connect copies files up to that size. Make the file smaller, then try again.`);
+      totalBytes += entry.size;
+      if (totalBytes > treeLimits.maximumTotalBytes) throw new Error(`The folder is larger than ${mebibytes(treeLimits.maximumTotalBytes)}. Connect copies folders up to that size. Remove large files, then try again.`);
+    }
+    const bytes = readFileSync(current);
+    if (bytes.byteLength !== entry.size) throw new Error(`The file ${path} changed while Connect read it. Wait until it stops changing, then try again.`);
+    files.push({ path, bytes, executable: (entry.mode & 0o111) !== 0 });
+  };
+  visit(root, 0);
+  return files.sort((left, right) => left.path < right.path ? -1 : left.path > right.path ? 1 : 0);
+};
