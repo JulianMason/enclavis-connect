@@ -13,16 +13,16 @@ const AGENT_START_TIMEOUT_MS = 30_000;
 const AGENT_START_PROCESS_TIMEOUT_MS = AGENT_START_TIMEOUT_MS + 5_000;
 export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string } | { readonly status: "unavailable"; readonly reason: "focus_failed" | string } | { readonly status: "unsupported" | "unknown"; readonly reason: string; readonly cause?: string; readonly fix?: string };
 
-const recordsFrom = (value: unknown, key: string): readonly JsonRecord[] => {
+export const recordsFrom = (value: unknown, key: string): readonly JsonRecord[] => {
   const result = responseResult(value);
   if (result === undefined || !Array.isArray(result[key]) || !result[key].every(isRecord)) throw new Error(`invalid Herdr response: ${key}`);
   return result[key];
 };
 const panesFrom = (value: unknown): readonly JsonRecord[] => recordsFrom(value, "panes");
 const workspacesFrom = (value: unknown): readonly JsonRecord[] => recordsFrom(value, "workspaces");
-const paneId = (pane: JsonRecord): string | undefined => text(pane.pane_id) ? pane.pane_id : undefined;
-const paneAgent = (pane: JsonRecord): string | undefined => { const value = pane.agent ?? pane.display_agent; return text(value) ? value.toLowerCase() : undefined; };
-const attachmentAgentName = (generation: number): string => `connect-g${generation}-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+export const paneId = (pane: JsonRecord): string | undefined => text(pane.pane_id) ? pane.pane_id : undefined;
+export const paneAgent = (pane: JsonRecord): string | undefined => { const value = pane.agent ?? pane.display_agent; return text(value) ? value.toLowerCase() : undefined; };
+export const attachmentAgentName = (generation: number): string => `connect-g${generation}-${randomUUID().replaceAll("-", "").slice(0, 12)}`;
 const paneAttachmentGeneration = (pane: JsonRecord): number | undefined => {
   if (!text(pane.name)) return undefined;
   const match = /^connect-g([1-9][0-9]*)-[a-f0-9]{12}$/.exec(pane.name);
@@ -30,7 +30,7 @@ const paneAttachmentGeneration = (pane: JsonRecord): number | undefined => {
   const generation = Number(match[1]);
   return Number.isSafeInteger(generation) ? generation : undefined;
 };
-const paneHasCurrentAttachmentGeneration = (pane: JsonRecord, leaf: HerdrAttachmentLeaf): boolean => paneAttachmentGeneration(pane) === leaf.attachmentGeneration;
+export const paneHasCurrentAttachmentGeneration = (pane: JsonRecord, leaf: HerdrAttachmentLeaf): boolean => paneAttachmentGeneration(pane) === leaf.attachmentGeneration;
 type PaneAttachmentGenerationState = "current" | "stale" | "unknown";
 const paneAttachmentGenerationState = async (binaryPath: string, pane: JsonRecord, harness: PaneHarness, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>): Promise<PaneAttachmentGenerationState> => {
   const target = paneId(pane);
@@ -71,7 +71,7 @@ const decodeForegroundProcesses = (value: unknown): readonly ForegroundProcess[]
   });
   return result.every((entry): entry is ForegroundProcess => entry !== undefined) ? result : undefined;
 };
-const processInfoIsShell = async (binaryPath: string, pane: JsonRecord, environment: Readonly<Record<string, string>> = {}): Promise<boolean | undefined> => {
+export const processInfoIsShell = async (binaryPath: string, pane: JsonRecord, environment: Readonly<Record<string, string>> = {}): Promise<boolean | undefined> => {
   const target = paneId(pane);
   if (target === undefined) return undefined;
   try {
@@ -128,14 +128,14 @@ const processState = async (binaryPath: string, pane: JsonRecord, leaf: HerdrAtt
   const shells = new Set(["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "login"]);
   return processes.every((process) => shells.has(process.name)) ? "shell" : "unknown";
 };
-const sameFolder = async (pane: JsonRecord, folder: string): Promise<boolean> => {
+export const sameFolder = async (pane: JsonRecord, folder: string): Promise<boolean> => {
   const candidate = pane.foreground_cwd ?? pane.cwd;
   if (!text(candidate)) return false;
   try { return await realpath(candidate) === folder; } catch { return false; }
 };
 
 
-const paneEnvironmentArguments = (environment: Readonly<Record<string, string>>): readonly string[] =>
+export const paneEnvironmentArguments = (environment: Readonly<Record<string, string>>): readonly string[] =>
   Object.entries(environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]);
 
 const startedAgent = (value: unknown): JsonRecord | undefined => {
@@ -164,7 +164,7 @@ const waitingAgent = async (binaryPath: string, target: string, name: string, en
   return agents.length === 1 ? agents[0] : undefined;
 };
 
-const startFreshAgent = async (binaryPath: string, target: string, folder: string, harness: PaneHarness, name: string, argv: readonly string[], environment: Readonly<Record<string, string>>): Promise<JsonRecord | undefined> => {
+export const startFreshAgent = async (binaryPath: string, target: string, folder: string, harness: PaneHarness, name: string, argv: readonly string[], environment: Readonly<Record<string, string>>): Promise<JsonRecord | undefined> => {
   const args = ["agent", "start", name, "--kind", harness.kind, "--pane", target, "--timeout", String(AGENT_START_TIMEOUT_MS), "--", ...argv];
   for (let attempt = 0; attempt < 2; attempt += 1) {
     try { return startedAgent(await runHerdr(binaryPath, args, environment, AGENT_START_PROCESS_TIMEOUT_MS)); }

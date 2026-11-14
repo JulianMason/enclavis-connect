@@ -19,6 +19,10 @@ export type HerdrFolderHandleResult = { readonly status: "issued"; readonly fold
 export type HerdrUpdatePlan = WorkbenchUpdatePlanV1;
 export type HerdrUpdateResult = WorkbenchUpdateResultV1;
 type HerdrAttachmentLeaf = AgentAttachmentLeafV1;
+/** An open refused before any pane was touched. */
+export type HerdrRefusal = Exclude<HerdrOpenOutcome, { readonly paneId: string }>;
+/** A harness cleared to open in a pane, with the pane server it opens in. */
+export type PreparedPane = { readonly binaryPath: string; readonly harness: PaneHarness; readonly leaf: HerdrAttachmentLeaf; readonly environment: Readonly<Record<string, string>>; readonly readiness: ServerReadiness };
 
 export interface HerdrHost {
   snapshot(): Promise<WorkbenchSnapshotV1>;
@@ -84,6 +88,37 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     return serverStartAttempt;
   };
   const purgeExpiredHandles = () => { const now = Date.now(); for (const [key, handle] of handles) if (handle.expiresAt <= now) handles.delete(key); };
+  /** Spends a folder handle: the folder it names, if it is still the same folder. */
+  const takeFolder = async (folderHandle: string): Promise<string | HerdrRefusal> => {
+    purgeExpiredHandles();
+    const handle = handles.get(folderHandle);
+    if (handle === undefined || handle.expiresAt <= Date.now()) return { status: "unavailable", reason: "folder_handle_expired" };
+    handles.delete(folderHandle);
+    try {
+      const [folder, details] = await Promise.all([realpath(handle.path), stat(handle.path, { bigint: true })]);
+      if (!details.isDirectory() || folder !== handle.path || details.dev !== handle.device || details.ino !== handle.inode) return { status: "unavailable", reason: "folder_missing_or_replaced" };
+      await access(handle.path, constants.R_OK | constants.X_OK);
+    }
+    catch (error) { const code = (error as { code?: string }).code; return { status: "unavailable", reason: code === "EACCES" || code === "EPERM" ? "folder_access_denied" : "folder_missing_or_replaced" }; }
+    return handle.path;
+  };
+  /** Everything a harness needs before it may open in a pane in this folder. */
+  const preparePane = async (agentKind: string, folder: string): Promise<PreparedPane | HerdrRefusal> => {
+    const harness = options.panes.get(agentKind);
+    if (harness === undefined) return { status: "unsupported", reason: "native_session_incompatible" };
+    if (!harness.opens) return { status: "unsupported", reason: harness.reason, cause: harness.cause, fix: harness.fix };
+    const leaf = await options.attachmentLeaf?.(agentKind, folder);
+    if (!await isAttachmentLeaf(leaf, folder) || leaf === undefined) return { status: "unavailable", reason: "attachment_not_active" };
+    const environment = await agentLaunchEnvironment(harness, leaf);
+    if (environment === undefined) return { status: "unavailable", reason: "agent_or_herdr_version_drift" };
+    const inspection = await inspectBinary();
+    if ("reason" in inspection) return inspection.reason === "herdr_response_unknown" ? { status: "unknown", reason: "open_outcome_unknown" } : { status: "unavailable", reason: inspection.reason };
+    const readiness = await ensureInstanceServer(inspection.path, inspection.version, environment);
+    if (readiness === "already_running" || readiness === "started") {
+      if (harness.integration === "opencode" && !await hasCurrentOpenCodeIntegration(leaf)) return { status: "unavailable", reason: "native_session_incompatible" };
+    }
+    return { binaryPath: inspection.path, harness, leaf, environment, readiness };
+  };
   return {
     snapshot: async () => {
       if (snapshotCache !== undefined && Date.now() - snapshotCache.at < UPDATE_INSPECTION_TTL_MS) return snapshotCache.value;
@@ -212,30 +247,11 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       }
     },
     openAgentPane: async ({ folderHandle, agentKind }) => {
-      purgeExpiredHandles();
-      const handle = handles.get(folderHandle);
-      if (handle === undefined || handle.expiresAt <= Date.now()) return { status: "unavailable", reason: "folder_handle_expired" };
-      handles.delete(folderHandle);
-      try {
-        const [folder, details] = await Promise.all([realpath(handle.path), stat(handle.path, { bigint: true })]);
-        if (!details.isDirectory() || folder !== handle.path || details.dev !== handle.device || details.ino !== handle.inode) return { status: "unavailable", reason: "folder_missing_or_replaced" };
-        await access(handle.path, constants.R_OK | constants.X_OK);
-      }
-      catch (error) { const code = (error as { code?: string }).code; return { status: "unavailable", reason: code === "EACCES" || code === "EPERM" ? "folder_access_denied" : "folder_missing_or_replaced" }; }
-      const harness = options.panes.get(agentKind);
-      if (harness === undefined) return { status: "unsupported", reason: "native_session_incompatible" };
-      if (!harness.opens) return { status: "unsupported", reason: harness.reason, cause: harness.cause, fix: harness.fix };
-      const leaf = await options.attachmentLeaf?.(agentKind, handle.path);
-      if (!await isAttachmentLeaf(leaf, handle.path) || leaf === undefined) return { status: "unavailable", reason: "attachment_not_active" };
-      const environment = await agentLaunchEnvironment(harness, leaf);
-      if (environment === undefined) return { status: "unavailable", reason: "agent_or_herdr_version_drift" };
-      const inspection = await inspectBinary();
-      if ("reason" in inspection) return inspection.reason === "herdr_response_unknown" ? { status: "unknown", reason: "open_outcome_unknown" } : { status: "unavailable", reason: inspection.reason };
-      const readiness = await ensureInstanceServer(inspection.path, inspection.version, environment);
-      if (readiness === "already_running" || readiness === "started") {
-        if (harness.integration === "opencode" && !await hasCurrentOpenCodeIntegration(leaf)) return { status: "unavailable", reason: "native_session_incompatible" };
-      }
-      return openInPane(inspection.path, handle.path, harness, leaf, environment, async () => readiness);
+      const folder = await takeFolder(folderHandle);
+      if (typeof folder !== "string") return folder;
+      const prepared = await preparePane(agentKind, folder);
+      if (!("binaryPath" in prepared)) return prepared;
+      return openInPane(prepared.binaryPath, folder, prepared.harness, prepared.leaf, prepared.environment, async () => prepared.readiness);
     },
   };
 };
