@@ -35,7 +35,9 @@ const ratio = (share: number): string => String(Math.min(0.9, Math.max(0.1, shar
  * Opens the slots in one Herdr workspace tab, or fills the tab a saved
  * workspace already has: a harness still running there is left as it is, an
  * idle shell it left behind is used again, and only the rest get new panes.
- * Each start is checked against its own attachment generation. A pane whose
+ * Each start is checked against its own attachment generation. A pane still
+ * running an earlier attachment stays recorded, so once the owner quits it the
+ * retry uses that pane again instead of adding one. A pane whose
  * harness failed to start is closed, so no dead shell stays in the tab.
  */
 export const fillWorkspace = async (folder: string, label: string, slots: readonly WorkspaceSlot[], prior: { readonly herdrWorkspace?: string; readonly panes: readonly WorkspacePaneRecord[] }): Promise<{ readonly herdrWorkspace?: string; readonly outcomes: readonly SlotOutcome[] }> => {
@@ -66,7 +68,7 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
       const recorded = prior.panes.find((pane) => pane.ordinal === slot.ordinal && pane.agentId === slot.agentId);
       const agent = recorded === undefined ? undefined : agents.find((item) => paneId(item) === recorded.paneId && item.name === recorded.agentName && paneAgent(item) === slot.prepared.harness.kind);
       if (recorded !== undefined && agent !== undefined) {
-        outcomes.set(slot.ordinal, paneHasCurrentAttachmentGeneration(agent, slot.prepared.leaf) ? { ordinal: slot.ordinal, agentId: slot.agentId, status: "running", pane: recorded } : failed(slot, STALE));
+        outcomes.set(slot.ordinal, paneHasCurrentAttachmentGeneration(agent, slot.prepared.leaf) ? { ordinal: slot.ordinal, agentId: slot.agentId, status: "running", pane: recorded } : { ...failed(slot, STALE), pane: recorded });
         continue;
       }
       const leftover = recorded === undefined ? undefined : existing.find((pane) => paneId(pane) === recorded.paneId);
