@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 
-import type { UsageAmountV1, UsageCallV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import type { UsageAmountV1, UsageCallV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { money } from "../data/say";
 import type { Thing } from "../data/types";
 import { Read } from "./charts";

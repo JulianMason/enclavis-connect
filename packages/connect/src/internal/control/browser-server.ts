@@ -25,7 +25,7 @@ import { createRuntimeIdentity, type RuntimeIdentitySource } from "../host/runti
 import { controlSocketPath } from "./control-client.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
-import type { UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
+import type { UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/usage-types.js";
 
 const ticketTtlMs = 60_000;
 const sessionTtlMs = 15 * 60_000;

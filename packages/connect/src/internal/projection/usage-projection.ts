@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentSnapshotV1, ConnectionSnapshotV1, UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../contracts/types.js";
+import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/types.js";
+import type { UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../contracts/usage-types.js";
 import { agentLabelResolver } from "./agent-label.js";
 import { projectToolCallLog } from "./tool-call-log.js";
 

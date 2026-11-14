@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { clock, count, dayName, money, secs } from "../data/say";
 import { Read } from "./charts";
 import { WarnNote } from "./Note";
-import type { UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../../../packages/connect/src/contracts/types";
+import type { UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../../../packages/connect/src/contracts/usage-types";
 
 const number = (value: number | undefined): string => value === undefined ? "Unavailable" : value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
 interface UsageExportCallV1 {

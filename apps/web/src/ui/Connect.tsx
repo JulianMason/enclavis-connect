@@ -55,7 +55,8 @@ import { Usage } from "./Usage";
 import { ProductionUsage } from "./ProductionUsage";
 import { Activity, type ToolCallReader } from "./Activity";
 import type { ProductIntent } from "../product-control";
-import type { EnclavisAccountSnapshotV1, UsageRangeV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import type { UsageRangeV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
 const TABS: { key: SectionKey; label: string }[] = [

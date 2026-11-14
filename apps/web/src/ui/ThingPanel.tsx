@@ -28,7 +28,7 @@ import { Authority } from "./Authority";
 import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
 import { SignIns } from "./SignIns";
-import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { SkillCopies } from "./SkillCopies";
 import { Trail } from "./Trail";
 
