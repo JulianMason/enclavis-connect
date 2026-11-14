@@ -53,7 +53,7 @@ const meansFor = (world: World, thing: Thing): string[] => {
   const house = link?.signed?.house ?? serviceOf(thing);
   const kin = kinOf(world, thing);
   const said = [
-    "Your agents lose it the moment you press this. Nothing is checked first and nothing has to answer.",
+    "Your harnesses lose it the moment you press this. Nothing is checked first and nothing has to answer.",
     link?.signed
       ? `Its pass, its list of actions, and the name and picture ${house} returned for it are deleted from this Mac.`
       : "Its way in and its list of actions are deleted from this Mac.",
@@ -69,7 +69,7 @@ const meansFor = (world: World, thing: Thing): string[] => {
 /** The part that is finished, and is finished the same way in every ending.
  *  It is said first and said whole, because a provider answering no is not a
  *  removal that failed: nothing here waited on the answer. */
-const LOCAL = "It is gone from this Mac. The pass, the permissions and the profile are deleted, and your agents lost it the moment you pressed remove.";
+const LOCAL = "It is gone from this Mac. The pass, the permissions and the profile are deleted, and your harnesses lost it the moment you pressed remove.";
 
 const houseOf = (thing: Thing): string => thing.link?.signed?.house ?? serviceOf(thing);
 
@@ -149,7 +149,7 @@ const takeStep = (title: string, done: string, ask: boolean, cta = "Done"): Flow
   kind: "wait",
   title,
   list: [
-    "Taking it away from your agents",
+    "Taking it away from your harnesses",
     "Deleting the pass and the profile",
     ...(ask ? ["Asking the provider to drop the pass"] : []),
   ],
@@ -281,7 +281,7 @@ export const dropGroupFlow = (head: string, rows: Thing[]): Flow => ({
         const owed = asked.filter((t) => revokeOf(t) !== "confirmed");
         return [
           going.length > 1
-            ? "They are gone from this Mac. Their passes, permissions and profiles are deleted, and your agents lost them the moment you pressed remove."
+            ? "They are gone from this Mac. Their passes, permissions and profiles are deleted, and your harnesses lost them the moment you pressed remove."
             : LOCAL,
           ...asked.map((t) => {
             const house = houseOf(t);
@@ -326,10 +326,10 @@ export const readGroupFlow = (head: string, rows: Thing[]): Flow => ({
     title: `${rows.length} connections under this account`,
     lines: rows.map((t) => `${serviceOf(t)} · ${t.state} · ${t.link ? doorShort(t.link.by) : "no way in"} · ${t.link?.checked ? `checked ${t.link.checked}` : "never checked"}`),
     more: [
-      ...rows.map((t) => `${serviceOf(t)} · agents call it ${t.link?.alias || aliasFor(serviceOf(t), t.link?.signed?.mail)}`),
+      ...rows.map((t) => `${serviceOf(t)} · harnesses call it ${t.link?.alias || aliasFor(serviceOf(t), t.link?.signed?.mail)}`),
       "Each holds its own pass and its own permissions. The heading holds none.",
     ],
-    moreWord: "What agents call them",
+    moreWord: "What harnesses call them",
     cta: "Close",
   }],
 });

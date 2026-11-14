@@ -29,7 +29,7 @@ export const exportFlow = (fails?: boolean, mood?: UsageMood): Flow => ({
       id: "depth", kind: "pick", title: "How much detail?",
       options: [
         { name: "Every call", icon: "usage", note: "One line for each call, as the page reads it" },
-        { name: "A summary", icon: "usage", note: "Totals by day, agent, model and connection" },
+        { name: "A summary", icon: "usage", note: "Totals by day, harness, model and connection" },
       ],
     },
     {

@@ -23,10 +23,10 @@ const stopping: Flow = {
     {
       kind: "note", title: "Here is what stops and what stays.",
       lines: [
-        "Your agents lose their Connect models and their connections until you start it again",
-        "Work an agent is doing right now may stop where it is",
+        "Your harnesses lose their Connect models and their connections until you start it again",
+        "Work a harness is doing right now may stop where it is",
         "Nothing is deleted",
-        "Your models, keys, connections, skills, packages and agent settings all stay exactly as they are",
+        "Your models, keys, connections, skills, packages and harness settings all stay exactly as they are",
       ],
       cta: "Stop it",
     },
@@ -48,7 +48,7 @@ const restarting = (fails?: boolean): Flow => ({
     {
       kind: "note", title: "Here is what a restart costs.",
       lines: [
-        "Work an agent is doing right now may stop where it is",
+        "Work a harness is doing right now may stop where it is",
         "Nothing in your setup is removed or changed",
         "Connect comes back on its own. You do not have to start it",
       ],
@@ -65,7 +65,7 @@ const restarting = (fails?: boolean): Flow => ({
       snag: fails
         ? {
           say: "Connect stopped and did not come back",
-          why: "Your agents have no models and no connections until it is running. Nothing on this Mac was deleted or changed.",
+          why: "Your harnesses have no models and no connections until it is running. Nothing on this Mac was deleted or changed.",
           tech: "connectd exited with status 1 four seconds after starting and wrote nothing to its log. The address it wants is free.",
           fix: "Try it again",
         }
@@ -87,7 +87,7 @@ const KEEP: FlowStep[] = [
     kind: "note", title: "Here is what goes and what stays.",
     lines: [
       "The app is removed from this Mac",
-      "Your keys, your connections and your agent settings stay where they are",
+      "Your keys, your connections and your harness settings stay where they are",
       "Install Connect again and everything is where you left it",
     ],
     cta: "Remove the app",
@@ -106,14 +106,14 @@ const DROP: FlowStep[] = [
       "The app is removed from this Mac",
       "Every key Connect holds for you is deleted from your keychain",
       "Every connection, every rule and all of Connect's own records go with it",
-      "The agent settings Connect wrote and manages are removed",
+      "The harness settings Connect wrote and manages are removed",
       "This cannot be undone. There is no copy anywhere else",
     ],
     danger: true,
     cta: "Continue",
     moreWord: "What is not yours to lose here",
     more: [
-      "Agents you installed yourself stay installed and keep working",
+      "Harnesses you installed yourself stay installed and keep working",
       "Your project files and folders are never touched",
       "Skills you keep outside Connect stay where they are",
       "Nothing is changed at any provider. Your accounts and plans are untouched",
@@ -136,7 +136,7 @@ const DROP: FlowStep[] = [
           ],
           danger: true, cta: "Delete everything",
         },
-        { kind: "wait", title: "Removing", working: "Deleting everything Connect owns", done: "Everything Connect owned is gone. Your own agents, files and folders are untouched.", cta: "Close" },
+        { kind: "wait", title: "Removing", working: "Deleting everything Connect owns", done: "Everything Connect owned is gone. Your own harnesses, files and folders are untouched.", cta: "Close" },
       ]
       : [
         {

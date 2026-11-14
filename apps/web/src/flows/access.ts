@@ -100,7 +100,7 @@ const reviewLines = (world: World, thing: Thing, agentSide: boolean) => (v: Valu
       "You chose exactly what is already saved, so there is nothing to write.",
       agentSide
         ? `${thing.name} keeps the ${still.length} ${still.length === 1 ? "account" : "accounts"} it already reaches, each at the limit it already had.`
-        : `${still.length} ${still.length === 1 ? "agent keeps" : "agents keep"} what they already had on ${titleOf(thing)}, each at the limit they already had.`,
+        : `${still.length} ${still.length === 1 ? "harness keeps" : "harnesses keep"} what they already had on ${titleOf(thing)}, each at the limit they already had.`,
     ];
   }
   return [
@@ -125,7 +125,7 @@ const reviewLines = (world: World, thing: Thing, agentSide: boolean) => (v: Valu
       : "Nothing is left untouched.",
     agentSide
       ? `No pass is copied into ${thing.name}. It reaches each account through Connect, and the credential stays on this Mac.`
-      : `No pass is copied into any agent. They reach ${titleOf(thing)} through Connect, and the credential stays on this Mac.`,
+      : `No pass is copied into any harness. They reach ${titleOf(thing)} through Connect, and the credential stays on this Mac.`,
   ];
 };
 
@@ -155,11 +155,11 @@ export const connAccessFlow = (world: World, thing: Thing): Flow => {
   const agents = marksOf(world, "agents");
   const picked = (v: string[]): Limit[] => v.map((n) => limitFor(thing, n));
   return {
-    title: `${thing.name} · Agent access`,
+    title: `${thing.name} · Harness access`,
     land: thing.name,
     steps: [{
       id: "agents", kind: "multi",
-      title: `Which agents can use ${titleOf(thing)} for ${accountOf(thing)}?`,
+      title: `Which harnesses can use ${titleOf(thing)} for ${accountOf(thing)}?`,
       options: agents.map((a) => ({
         name: a.name, logo: a.logo, icon: a.icon, letters: a.letters,
         /* A limit is what a grant is worth, so it is only said where there is

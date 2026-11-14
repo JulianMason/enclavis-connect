@@ -114,8 +114,8 @@ export interface AgentGrantV1 {
  */
 const refusal = (status: number, body: string): Error => {
   const reason = ((): unknown => { try { return (JSON.parse(body) as { error?: unknown }).error; } catch { return undefined; } })();
-  if (reason === "unknown_agent") return new Error("connectd does not know an agent by that name");
-  if (reason === "agent_not_attached") return new Error("that agent is not connected, so there is no pass for it. Connect it first.");
+  if (reason === "unknown_agent") return new Error("connectd does not know a harness by that name");
+  if (reason === "agent_not_attached") return new Error("that harness is not connected, so there is no pass for it. Connect it first.");
   if (reason === "too_many_launchers") return new Error("connectd is holding as many launcher passes as it can");
   return new Error(`connectd returned HTTP ${status}`);
 };

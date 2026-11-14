@@ -8,7 +8,7 @@ export function SignIns({ thing, onRemove }: { thing: Thing; onRemove?: (one: Th
   const rows = thing.signIns ?? [];
   if (rows.length < 2) return null;
   const keeps = (left: number) =>
-    `${left === 1 ? `Your other ${thing.name} sign in stays` : `Your other ${left} ${thing.name} sign ins stay`}, so agents keep using ${thing.name} models.`;
+    `${left === 1 ? `Your other ${thing.name} sign in stays` : `Your other ${left} ${thing.name} sign ins stay`}, so harnesses keep using ${thing.name} models.`;
   return <>
     <div>
       <dt>Sign ins</dt>

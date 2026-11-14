@@ -145,7 +145,7 @@ export function Usage({
       <div className="panel" key="usage">
         <div className="body-top"><h3>Usage</h3></div>
         <p className="a-none">
-          Nothing has run yet. When an agent calls a model, what it used and what it
+          Nothing has run yet. When a harness calls a model, what it used and what it
           cost will be here.
         </p>
       </div>
@@ -248,7 +248,7 @@ export function Usage({
           />
         </div>
 
-        <p className="a-sub">By agent</p>
+        <p className="a-sub">By harness</p>
         <Bars rows={splitBy(inRange, (c) => c.agent)} icon="agents" onPick={(row) => setSpot({ kind: "agent", name: row.name })} />
 
         <p className="a-sub">By model</p>

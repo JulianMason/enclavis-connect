@@ -114,7 +114,7 @@ export const PACKS: PackFacts[] = [
       said: "Puts the sources it used beside the answer",
     }],
     unsupported: [
-      "A shell hook that would run every time an agent starts",
+      "A shell hook that would run every time a harness starts",
       "A background service that would start with your Mac",
     ],
     helpers: ["checks/sources.py"],
@@ -364,7 +364,7 @@ export const extEnd = (
   gave: Record<string, unknown>,
 ): { ok: boolean; why: string } => (gave[ext.agent]
   ? extFits(world, ext)
-  : { ok: false, why: `${ext.agent} is not one of the agents this package writes to` });
+  : { ok: false, why: `${ext.agent} is not one of the harnesses this package writes to` });
 
 /** Which of a package's named agents are attached and can actually be written
  *  to. An agent that is not attached is shown and cannot be ticked, because a

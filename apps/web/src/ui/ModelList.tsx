@@ -148,18 +148,18 @@ export function ModelList({ world, from, onModel, onOffer, onSwitch }: {
         {control ? (
           <button
             type="button" className="sw" aria-pressed={on} disabled={!canSwitch(m)}
-            aria-label={`Agents can use ${m.name}`} title={on ? "On: agents can use it" : "Off: Connect does not offer it"}
+            aria-label={`Harnesses can use ${m.name}`} title={on ? "On: harnesses can use it" : "Off: Connect does not offer it"}
             onClick={() => flip([m], !on, false)}
           />
         ) : (
           <button
-            type="button" className="sw" aria-pressed={!!m.offer} aria-label={`Offer ${m.name} to agents`}
+            type="button" className="sw" aria-pressed={!!m.offer} aria-label={`Offer ${m.name} to harnesses`}
             onClick={() => onOffer(m.name, m.offer ? null : "all")}
           />
         )}
         {!control && who === m.name ? (
           <div className="whom">
-            <button type="button" className={`chip${m.offer === "all" ? " on" : ""}`} onClick={() => onOffer(m.name, "all")}>Every agent</button>
+            <button type="button" className={`chip${m.offer === "all" ? " on" : ""}`} onClick={() => onOffer(m.name, "all")}>Every harness</button>
             {agents.map((a) => (
               <button key={a} type="button" className={`chip${Array.isArray(m.offer) && m.offer.includes(a) ? " on" : ""}`} onClick={() => pick(m, a)}>{a}</button>
             ))}
@@ -182,7 +182,7 @@ export function ModelList({ world, from, onModel, onOffer, onSwitch }: {
         />
         {/* The sentence that says what a switch does stands beside the search
             and not under it, so the list keeps that line. */}
-        {note ?? <p className="mdl-key">Agents can use the models you turn on.</p>}
+        {note ?? <p className="mdl-key">Harnesses can use the models you turn on.</p>}
       </div>
       <div className="mdl-scroll">
         {groups.size ? [...groups].map(([key, group]) => {
@@ -204,7 +204,7 @@ export function ModelList({ world, from, onModel, onOffer, onSwitch }: {
                   <button
                     type="button" className="sw" disabled={!!hunt}
                     aria-pressed={onCount === switchable.length ? true : onCount === 0 ? false : "mixed"}
-                    aria-label={`Agents can use every ${group.name} model`}
+                    aria-label={`Harnesses can use every ${group.name} model`}
                     title={hunt ? "Clear the search to switch every model at once" : onCount === switchable.length ? "Turn every model off" : "Turn every model on"}
                     onClick={() => flip(switchable, onCount !== switchable.length, true)}
                   />
@@ -237,8 +237,8 @@ export function ModelSwitchRow({ thing, onSwitch }: { thing: Thing; onSwitch: (c
   };
   return (
     <div className="thing-do mdl-own">
-      <button type="button" className="sw" aria-pressed={on} aria-label={`Agents can use ${thing.name}`} onClick={flip} />
-      <span>{on ? "Agents can use this model." : "Connect does not offer this model to agents."}</span>
+      <button type="button" className="sw" aria-pressed={on} aria-label={`Harnesses can use ${thing.name}`} onClick={flip} />
+      <span>{on ? "Harnesses can use this model." : "Connect does not offer this model to harnesses."}</span>
       {failed ? <p className="mdl-key warn" role="status">{failed}</p> : null}
     </div>
   );

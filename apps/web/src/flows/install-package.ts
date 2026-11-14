@@ -63,12 +63,12 @@ const inspectStep = (world: World, f: PackFacts): FlowStep => ({
   title: f.name,
   lines: [
     f.said,
-    `Skills: ${listed(f.skills)}. These are writing, and they go to the agents you choose.`,
+    `Skills: ${listed(f.skills)}. These are writing, and they go to the harnesses you choose.`,
     f.needs.length
       ? `Connections: ${listed(f.needs)}. It reads the accounts you already have, and it cannot connect any of them itself.`
       : "Connections: none. It reaches nothing outside this Mac.",
     `Tools: ${listed(f.tools)}.`,
-    `Agents: written for ${listed(f.agents)}. Nothing else is offered it.`,
+    `Harnesses: written for ${listed(f.agents)}. Nothing else is offered it.`,
     `Authority: ${LIMIT_WORD[f.limit].toLowerCase()} by default${f.asks.length
       ? `, and ${listed(f.asks.map((a) => a.toLowerCase()))} always stops and asks you`
       : ""}.`,
@@ -103,14 +103,14 @@ const inspectStep = (world: World, f: PackFacts): FlowStep => ({
  *  nobody can answer. */
 const agentStep = (world: World, f: PackFacts): FlowStep => ({
   id: "who", kind: "multi",
-  title: `Which agents should ${f.name} write to?`,
+  title: `Which harnesses should ${f.name} write to?`,
   options: ableAgents(world, f).map((a) => ({
     name: a.name, logo: a.logo, mark: a.mark, letters: a.letters, icon: a.icon,
     note: agentAttached(a) ? `${a.state} · written for this package` : "Not attached, so nothing can be written to it",
     shut: !agentAttached(a),
   })) as Option[],
   least: 1,
-  needs: "Pick at least one agent, or nothing has anywhere to go.",
+  needs: "Pick at least one harness, or nothing has anywhere to go.",
   cta: "Next",
   /* How far each of them may go is a question per agent, because one answer
      over three agents is the answer nobody chose for two of them. */
@@ -169,7 +169,7 @@ const approveStep = (world: World, f: PackFacts): FlowStep => ({
     return [
       `Revision ${f.commit} of version ${f.version}, from ${f.who} at ${f.source}.`,
       `Skills written: ${listed(f.skills)}.`,
-      `Agents: ${Object.entries(plan.gave).map(([a, l]) => `${a} · ${LIMIT_WORD[l]}`).join("; ") || "nobody"}.`,
+      `Harnesses: ${Object.entries(plan.gave).map(([a, l]) => `${a} · ${LIMIT_WORD[l]}`).join("; ") || "nobody"}.`,
       f.needs.length
         ? `Accounts read: ${f.needs.map((s) => (plan.uses[s]
           ? `${s} · ${accountOf(marksOf(world, "connections").find((c) => c.name === plan.uses[s]) as Thing)}`
@@ -235,7 +235,7 @@ const installSteps = (world: World, f: PackFacts): FlowStep[] => [
           `Nothing half written. The ${stopped.length} parts that never started are not on this Mac at all.`,
           `Recover is on the ${f.name} page. It starts again at ${stopped[0]?.what}, and it does not repeat what already landed.`,
         ]
-        : ["Its work shows under the agents, skills and connections it enabled. A package keeps no history of its own."];
+        : ["Its work shows under the harnesses, skills and connections it enabled. A package keeps no history of its own."];
     },
     moreWord: "What happens next",
     cta: "Done",
@@ -252,7 +252,7 @@ const refuseStep = (bad: PackBad): FlowStep => ({
   title: bad.said,
   lines: [
     bad.why,
-    "Nothing was installed. No file was written, no skill was added and no agent was changed.",
+    "Nothing was installed. No file was written, no skill was added and no harness was changed.",
     "Connect stopped before it opened the bundle, so nothing in it has run.",
   ],
   more: [bad.tech],

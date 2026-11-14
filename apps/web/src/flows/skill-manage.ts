@@ -32,7 +32,7 @@ const withField = (fields: Field[], label: string, value: string, action?: strin
    count and leave the names alone, so a page said Codex over a copy Connect
    had just stopped holding. */
 const copyFields = (fields: Field[], copies: Copy[]): Field[] => {
-  return withField(withField(fields, "Agent access", copyNames(copies), "Change"),
+  return withField(withField(fields, "Harness access", copyNames(copies), "Change"),
     "Written to", writtenLine(copies), "Manage");
 };
 
@@ -62,8 +62,8 @@ export const updateSkillFlow = (thing: Thing, mood?: SkillMood): Flow => {
         ? `${runs.length} of them can run: ${runs.join(", ")}`
         : "No file that can run changes",
     ] : []),
-    `Every agent holding a copy gets the new one: ${copies.map((c) => c.agent).join(", ") || "nobody yet"}`,
-    "It still reaches nothing your agents could not already reach",
+    `Every harness holding a copy gets the new one: ${copies.map((c) => c.agent).join(", ") || "nobody yet"}`,
+    "It still reaches nothing your harnesses could not already reach",
   ];
   /* The whole file list, folded, with what happens to each one. A summary is
      what somebody decides on; this is what they check it against. */
@@ -100,8 +100,8 @@ export const updateSkillFlow = (thing: Thing, mood?: SkillMood): Flow => {
         list: [
           "Checking the new revision",
           "Saving it beside the one you have",
-          "Writing it to each agent",
-          "Checking each agent",
+          "Writing it to each harness",
+          "Checking each harness",
           "Updated",
         ],
         /* An update that would not settle is not a broken skill. The revision
@@ -110,8 +110,8 @@ export const updateSkillFlow = (thing: Thing, mood?: SkillMood): Flow => {
         snag: () => (mood === "roll"
           ? {
             say: `Revision ${now} would not settle, so revision ${was} is back`,
-            why: `Every agent is on revision ${was}, which is what you had. Nothing is half written.`,
-            tech: `Revision ${now} failed its own checks on ${copies[0]?.agent ?? "the first agent"}. Rolled back all ${copies.length}.`,
+            why: `Every harness is on revision ${was}, which is what you had. Nothing is half written.`,
+            tech: `Revision ${now} failed its own checks on ${copies[0]?.agent ?? "the first harness"}. Rolled back all ${copies.length}.`,
             fix: "Try the update again",
           }
           : null),
@@ -228,11 +228,11 @@ export const disableSkillFlow = (thing: Thing): Flow => {
     steps: [
       {
         kind: "note",
-        title: `${thing.name} stops being offered to your agents.`,
+        title: `${thing.name} stops being offered to your harnesses.`,
         lines: [
           copies.length
-            ? `The copy in each agent's folder is removed: ${copies.map((c) => c.agent).join(", ")}`
-            : "No agent holds a copy of it",
+            ? `The copy in each harness's folder is removed: ${copies.map((c) => c.agent).join(", ")}`
+            : "No harness holds a copy of it",
           "It stays on this page, so turning it back on is one press",
           "Nothing else on this Mac is touched",
         ],
@@ -261,7 +261,7 @@ export const uninstallSkillFlow = (thing: Thing): Flow => ({
       kind: "note",
       title: `${thing.name} goes from this Mac.`,
       lines: [
-        "The copy in every agent's folder is removed",
+        "The copy in every harness's folder is removed",
         "The revision Connect saved is deleted",
         thing.who === "Imported"
           ? "The folder you imported it from is left exactly as it is"
@@ -335,12 +335,12 @@ export const accessFlow = (world: World, thing: Thing): Flow => {
   const copies = copiesOf(thing);
   const has = new Set(copies.map((c) => c.agent));
   return {
-    title: `${thing.name} · agent access`,
+    title: `${thing.name} · harness access`,
     land: thing.name,
     steps: [
       {
         id: "who", kind: "multi",
-        title: `Which agents get ${thing.name}?`,
+        title: `Which harnesses get ${thing.name}?`,
         options: world.agents.marks.map((a) => {
           const bar = skillBar(a);
           return {
@@ -354,9 +354,9 @@ export const accessFlow = (world: World, thing: Thing): Flow => {
       },
       {
         kind: "wait", title: "Writing",
-        working: "Writing to the agents you chose",
-        done: "Every agent matches Connect.",
-        list: ["Saving who may use it", "Writing new copies", "Removing withdrawn copies", "Checking each agent"],
+        working: "Writing to the harnesses you chose",
+        done: "Every harness matches Connect.",
+        list: ["Saving who may use it", "Writing new copies", "Removing withdrawn copies", "Checking each harness"],
         cta: "Done",
       },
     ],

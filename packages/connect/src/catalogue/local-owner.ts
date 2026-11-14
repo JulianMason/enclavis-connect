@@ -451,7 +451,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (query.address.authorityId !== "local") return failedExplanation("unknown_address", "the requested address is not owned by this catalogue");
       if (query.catalogueRevision !== currentAuthorityRevision(database)) return failedExplanation("stale_catalogue", "the catalogue revision is no longer current");
       const attachment = findLiveAttachment(database, query.agentId);
-      if (attachment === undefined || attachment.lifecycleState !== "attached") return failedExplanation("unattached_agent", "the agent has no current attachment");
+      if (attachment === undefined || attachment.lifecycleState !== "attached") return failedExplanation("unattached_agent", "the harness has no current attachment");
       const toolkit = currentToolkit(database, attachment.toolkitId);
       if (toolkit === undefined) return failedExplanation("missing_toolkit", "the attachment's Toolkit is no longer available");
       const operation = query.address.resourceKind === "tool"
@@ -554,7 +554,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         const conversation = input.conversation_id;
         const hashes = typeof confirmation === "string" ? [confirmation] : Array.isArray(confirmation) ? confirmation.filter((value): value is string => typeof value === "string") : [];
         if (hashes.length > 0 && (typeof conversation !== "string" || hashes.length !== (Array.isArray(confirmation) ? confirmation.length : 1) || !hashes.every((hash) => hasAgentCardCartReceipt(database, request.attachmentId, connection.connectionId, conversation, hash)))) {
-          return finish(failed(invocationId, "invalid_request", "AgentCard confirms only an exact cart hash returned by this attached agent's prior provider conversation."));
+          return finish(failed(invocationId, "invalid_request", "AgentCard confirms only an exact cart hash returned by this attached harness's prior provider conversation."));
         }
       }
       if (policy.action === "require_approval") {
@@ -823,7 +823,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const frozen = frozenInvocation(database, request.invocationId);
       if (frozen !== undefined && frozenAttachmentBound(frozen.policy_context) && findAttachedById(database, frozen.attachment_id) === undefined) {
         rejectPendingForAttachmentRelease(database, frozen.attachment_id, new Date().toISOString());
-        return failed(request.invocationId, "permission_denied", "the agent attachment is no longer attached");
+        return failed(request.invocationId, "permission_denied", "the harness attachment is no longer attached");
       }
       let address: unknown;
       try { address = frozen === undefined ? undefined : JSON.parse(frozen.resource_address) as unknown; } catch { return failed(request.invocationId, "dispatch_failed", "Connect cannot resume an invocation with an unreadable address"); }

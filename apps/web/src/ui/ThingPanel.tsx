@@ -314,7 +314,7 @@ export function ThingPanel({
             const shown = opens && deep === deepKey(label);
             const act = () => (opens
               ? setDeep(shown ? null : deepKey(label))
-              : onAccessIntent && thing.accessControl && (label === "Agent access" || label === "Tool access")
+              : onAccessIntent && thing.accessControl && (label === "Harness access" || label === "Tool access")
                 ? onAccessIntent(thing.accessControl)
                 : start(fieldFlow(world, section.key, thing, label, action ?? null, mood)));
             return (
@@ -408,7 +408,7 @@ export function ThingPanel({
         {section.key === "skills" || section.key === "packages" ? (
           <p className="a-none flat">
             {section.key === "skills"
-              ? "A skill makes no calls of its own. Its work shows under the agent that used it."
+              ? "A skill makes no calls of its own. Its work shows under the harness that used it."
               : "A package makes no calls of its own. Its work shows under the skills and connections it brought."}
           </p>
         ) : usageSnapshot ? (

@@ -70,7 +70,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
       { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : "Cannot save to your keychain" },
       { name: "Models", state: status.product.connections.models.every((model) => ["Ready", "Disabled"].includes(modelState(model))) ? "Working" : "Degraded", note: `${diagnostics.inventory.models} ${diagnostics.inventory.models === 1 ? "provider" : "providers"}` },
       { name: "Connections", state: diagnostics.inventory.healthyConnections === diagnostics.inventory.connections ? "Working" : "Degraded", note: connectionNote },
-      { name: "Agents", state: status.product.agentAccess.status === "degraded" ? "Degraded" : "Working", note: `${diagnostics.inventory.attachedAgents} attached` },
+      { name: "Harnesses", state: status.product.agentAccess.status === "degraded" ? "Degraded" : "Working", note: `${diagnostics.inventory.attachedAgents} attached` },
     ],
     rows: [
       ["Local service", `Process ${diagnostics.processId}`],
@@ -174,7 +174,7 @@ const targetFor = (source: ControlStatusV1["product"]["connections"]["toolSource
     ...(operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? { sourceFloor: operation.sourceMinimum } : {}),
     policy: toolkit === undefined ? "block" as const : effectiveAction(actionFor(toolkit, source.authorityId, source.connectionId, operation.operationKey), operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? operation.sourceMinimum : undefined),
   }));
-  const disabledReason = !source.enabled ? "This connection is turned off. Turn it on in Connections to set its access." : source.detail === undefined ? "Connect is still reading this connection. Wait a moment, then open this again." : operations.length === 0 ? "This connection has no actions an agent can use, so there is nothing to set." : toolkit === undefined ? "This agent has no access rules yet, so they cannot change here. Open the agent page to set them up." : undefined;
+  const disabledReason = !source.enabled ? "This connection is turned off. Turn it on in Connections to set its access." : source.detail === undefined ? "Connect is still reading this connection. Wait a moment, then open this again." : operations.length === 0 ? "This connection has no actions a harness can use, so there is nothing to set." : toolkit === undefined ? "This harness has no access rules yet, so they cannot change here. Open the harness page to set them up." : undefined;
   return {
     connectionId: source.connectionId,
     ...(agentId === undefined ? {} : { agentId }),
@@ -283,7 +283,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
     ...(source.detail?.operations.length && source.detail.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval")
       ? [["Actions", source.detail.operations.map((item) => item.label).join(", "), "Manage"] as Field]
       : [["Actions", source.detail === undefined ? UNKNOWN : source.detail.operations.length === 0 ? "None found yet" : source.detail.operations.map((item) => item.label).join(", ")] as Field]),
-    ...(access ? [["Agent access", access.targets.length === 0 ? "No agent attached yet" : access.targets.every((target) => target.selected) ? "Every attached agent" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} agents`, "Change"] as Field] : []),
+    ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : access.targets.every((target) => target.selected) ? "Every attached harness" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} agents`, "Change"] as Field] : []),
     ...(source.hostedProvider ? [["Provider", "AgentCard"] as Field, ["Setup", "Finish setup to use it"] as Field] : []),
   ),
 });
@@ -372,7 +372,7 @@ const packageSkillRows = (
       ...(item.license ? [["Licence", item.license] as Field] : []),
       ["Needs", (item.requiredConnections ?? []).map((requirement) => requirement.label).join(", ") || "Nothing else"],
       ["Files", entry.files.length === 1 ? "1 file" : `${entry.files.length} files`],
-      ["Agents using it", projections.length === 0 ? "No attached agent can use skills yet" : writtenLine(copies)],
+      ["Harnesses using it", projections.length === 0 ? "No attached harness can use skills yet" : writtenLine(copies)],
       ...copies.map((copy) => [copy.agent, copyLine(copy)] as Field),
     ),
   };
@@ -389,7 +389,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", plain(product.connections.degradation), "Degraded", "connections");
   const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
   if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
-  if (product.agentAccess.status === "degraded") add("agents", "Some agents need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
+  if (product.agentAccess.status === "degraded") add("agents", "Some harnesses need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
   // A signed out or unanswered account is said once, by accountWorry. One row per waiting change, so the count drops as each one is decided.
   for (const proposal of product.enclavisAccount.roomWake?.proposals ?? []) add(`room-wake-proposal-${proposal.proposalId}`, `${proposal.requestedBy || "A teammate"} proposed a change to ${proposal.projectName}`, proposal.request ? `They asked: ${proposal.request}` : "Open your Enclavis Account to look at the change and decide.", "Waiting", "account");
   // Changes Connect landed on its own are not waiting, except a merge that could only add a branch, until the owner has seen it.
@@ -401,7 +401,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
     items.push({
       id: "workbench-update",
       title: operation === "install" ? "Install the Workbench" : operation === "repair" ? "Repair the Workbench" : "A Workbench update is ready",
-      body: operation === "install" ? "The Workbench lets your agents work side by side in one window." : operation === "repair" ? "OpenCode needs the current Workbench setup to open in it." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
+      body: operation === "install" ? "The Workbench lets your harnesses work side by side in one window." : operation === "repair" ? "OpenCode needs the current Workbench setup to open in it." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
       level: "Waiting",
       act: operation === "install" ? "Install" : operation === "repair" ? "Repair" : "Update",
       to: { open: "agents" },
@@ -409,7 +409,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
       controlOperation: operation,
       ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
     });
-  } else if (product.workbench.status === "unavailable") add("workbench", "The Workbench cannot open", `${plain(product.workbench.reason)} Your agents still work without it.`, "Degraded", "diagnostics");
+  } else if (product.workbench.status === "unavailable") add("workbench", "The Workbench cannot open", `${plain(product.workbench.reason)} Your harnesses still work without it.`, "Degraded", "diagnostics");
   if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Update", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
   for (const { planId, planDigest, connectionId, label, state } of product.connections.pendingAuthorizations ?? []) {
     const signedIn = state === "authorized";
@@ -418,7 +418,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   for (const authorization of product.enclavisConnections.pendingAuthorizations ?? []) {
     add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for you to sign in`, authorization.state === "authorized" ? "You signed in. Connect is finishing the setup." : "Finish signing in in your browser, then come back to Connect.", "Waiting", "connections", authorization.label);
   }
-  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: "An agent is waiting for your approval", body: plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt) } });
+  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: "A harness is waiting for your approval", body: plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt) } });
   return items;
 };
 
@@ -489,7 +489,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
         label: item.displayName,
         toolkit: access.toolkit,
         ...(first !== undefined && (access.toolkit.toolkitId !== first.toolkit.toolkitId || access.toolkit.generation !== first.toolkit.generation)
-          ? { disabledReason: "This agent has a separate access policy. Change it from the agent page." }
+          ? { disabledReason: "This harness has a separate access policy. Change it from the harness page." }
           : {}),
       });
     }

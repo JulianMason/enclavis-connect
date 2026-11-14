@@ -129,7 +129,7 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
                   ))}
                 </ul>
               </div>
-            ) : <p className="acct-say">Connect knows a teammate once they ask one of your agents in a room. {teammates.length > 0 ? "Everyone it knows already has a rule." : "Nobody has asked yet."}</p>}
+            ) : <p className="acct-say">Connect knows a teammate once they ask one of your harnesses in a room. {teammates.length > 0 ? "Everyone it knows already has a rule." : "Nobody has asked yet."}</p>}
           </div>
         </Sheet>
       ) : null}
@@ -183,7 +183,7 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
               <AgentFace name={agentName(item.agentKey)} />
               <span className="row-say">
                 <h4>{landed(item, shut ? "a Project you cannot open" : item.projectName)}</h4>
-                <p>{item.own ? "You" : item.requestedBy || "A teammate"} asked {agentName(item.agentKey) ?? "your agent"}, {ago(item.at)}</p>
+                <p>{item.own ? "You" : item.requestedBy || "A teammate"} asked {agentName(item.agentKey) ?? "your harness"}, {ago(item.at)}</p>
                 {item.fellBack ? <p className="acct-fell"><span className="acct-fell-mark" aria-hidden>{ICONS.info}</span><span>Not merged because {item.fellBack}.</span></p> : null}
               </span>
             </span>

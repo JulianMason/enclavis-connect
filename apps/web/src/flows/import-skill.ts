@@ -53,7 +53,7 @@ const readSnag = (mood?: SkillMood): Snag | null => {
   if (mood === "no-skill-md") {
     return {
       say: "That folder has no SKILL.md in it",
-      why: "A skill is the writing in SKILL.md. Without it there is nothing for an agent to follow.",
+      why: "A skill is the writing in SKILL.md. Without it there is nothing for a harness to follow.",
       tech: `${PICKED} holds 4 files. None of them is SKILL.md.`,
       fix: "Choose another folder",
     };

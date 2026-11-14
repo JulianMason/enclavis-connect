@@ -151,15 +151,15 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
       stdio: ["ignore", "pipe", "pipe"],
       env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), HERMES_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken },
     });
-    const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+    const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-    child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+    child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
     child.on("close", (code) => {
       const stderrDiagnostic = diagnostic(stderr, request.grantToken);
       const stdoutDiagnostic = diagnostic(stdout, request.grantToken);
-      const detail = code === 0 && stdout.trim().length > 0 ? "the agent returned a model reply" : `the agent exited without a model reply (code ${String(code ?? -1)})`;
+      const detail = code === 0 && stdout.trim().length > 0 ? "the harness returned a model reply" : `the harness exited without a model reply (code ${String(code ?? -1)})`;
       const diagnostics = [
         stderrDiagnostic.length === 0 ? undefined : `stderr: ${stderrDiagnostic}`,
         stdoutDiagnostic.length === 0 ? undefined : `stdout: ${stdoutDiagnostic}`,

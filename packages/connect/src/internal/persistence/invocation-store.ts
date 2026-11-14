@@ -422,10 +422,10 @@ export const rejectInvocationForPolicyChange = (db: DatabaseSync, input: { reado
 
 /** Close approvals whose agent attachment was rolled back before they could resume. */
 export const rejectPendingForAttachmentRelease = (db: DatabaseSync, attachmentId: string, at: string): void => {
-  db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'the agent attachment was released before this approval could resume', updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'approval_pending'").run(at, attachmentId);
+  db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'the harness attachment was released before this approval could resume', updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'approval_pending'").run(at, attachmentId);
 };
 export const rejectPendingForReleasedAttachments = (db: DatabaseSync, at: string): void => {
-  db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'the agent attachment was released before this approval could resume', updated_at = ? WHERE lifecycle_state = 'approval_pending' AND NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.attachment_id = invocations.attachment_id AND attachments.lifecycle_state = 'attached')").run(at);
+  db.prepare("UPDATE invocations SET lifecycle_state = 'failed', continuation_id = NULL, continuation_kind = NULL, continuation_digest = NULL, continuation_prompt = NULL, failure_reason = 'permission_denied', failure_message = 'the harness attachment was released before this approval could resume', updated_at = ? WHERE lifecycle_state = 'approval_pending' AND NOT EXISTS (SELECT 1 FROM attachments WHERE attachments.attachment_id = invocations.attachment_id AND attachments.lifecycle_state = 'attached')").run(at);
 };
 
 /**

@@ -96,13 +96,13 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
       // workspace-trust prompts. These flags apply only to this fixed,
       // disposable canary prompt; a user's normal Cursor launch is unchanged.
       const child = spawn(request.installation.binaryPath, ["-p", "--output-format", "text", "--approve-mcps", "--trust", "--force", prompt], { cwd: tmpdir(), stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: dirname(dirname(request.installation.configPath)), TMPDIR: tmpdir(), [connectTokenEnvName]: request.grantToken } });
-      const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
+      const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
       child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
       child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-      child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+      child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
       child.on("close", (code) => {
         const detail = canaryError(stderr, request.grantToken);
-        finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})${detail.length === 0 ? "" : `: ${detail}`}` });
+        finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the harness returned a model reply" } : { ran: false, detail: `the harness exited without a model reply (code ${String(code ?? -1)})${detail.length === 0 ? "" : `: ${detail}`}` });
       });
     });
   };

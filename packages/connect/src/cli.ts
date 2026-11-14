@@ -19,7 +19,7 @@ const command = process.argv[2] ?? "open";
  * owner's normal agent login.
  */
 if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import", "room-wake", "log", "doctor", "credentials", "docs"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|docs|doctor|log|credentials prune [--apply]|token|run <agent> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|stop|uninstall --preserve|--remove]");
+  console.error("Usage: enclavis-connect [open|status|docs|doctor|log|credentials prune [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "log") {
   try { process.exitCode = await runLogCommand(process.argv.slice(3)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
@@ -45,7 +45,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   const agentId = process.argv[3];
   const displayName = agentId === undefined ? undefined : agentDisplayName(agentId);
   if (displayName === undefined || agentId === undefined) {
-    console.error(`Usage: enclavis-connect run <agent> [arguments]\nAgents Connect can start: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+    console.error(`Usage: enclavis-connect run <harness> [arguments]\nHarnesses Connect can start: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
     process.exitCode = 2;
   } else {
       try {
@@ -63,7 +63,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
           const launch = held.launch;
           if (launch === undefined) { console.error(`${displayName} is not attached to Connect. Attach it in Connect first.`); process.exitCode = 1; }
           else {
-                if (!held.isCurrent()) throw new Error("connectd session grant ended before the agent could start");
+                if (!held.isCurrent()) throw new Error("connectd session grant ended before the harness could start");
                 try {
                   const additions = launch.environment ?? {};
                   const grantEnvironmentVariable = launch.grantTokenEnvironmentVariable;
@@ -106,7 +106,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   // than handed a pass no detach could take back.
   const agentId = process.argv[3];
   if (agentId === undefined || AGENT_METADATA.every(([id]) => id !== agentId)) {
-    console.error(`Usage: enclavis-connect token <agent>\nAgents Connect can issue a pass for: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+    console.error(`Usage: enclavis-connect token <harness>\nHarnesses Connect can issue a pass for: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
     process.exitCode = 2;
   } else {
     try {
@@ -143,7 +143,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
     : verb === "levels" && first && second && third && fourth ? { agentKey: first, audience: second, work: third, finish: fourth, ...(confirmed ? { confirmed: true } : {}) }
     : verb === "undo" && first ? { landingId: first, undo: true } : undefined;
   if (change === undefined && verb !== "status" && verb !== "proposals" && !(verb === "levels" && first && !second)) {
-    console.error("Usage: enclavis-connect room-wake [status|proposals|on <agent>|off <agent>|proposals <agent> on|off|link <projectId> <folder>|unlink <projectId>|accept <proposalId>|discard <proposalId>|levels <agent>|levels <agent> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <agent> account:<id> remove|undo <landingId>]");
+    console.error("Usage: enclavis-connect room-wake [status|proposals|on <harness>|off <harness>|proposals <harness> on|off|link <projectId> <folder>|unlink <projectId>|accept <proposalId>|discard <proposalId>|levels <harness>|levels <harness> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <harness> account:<id> remove|undo <landingId>]");
     process.exitCode = 2;
   } else {
     try {
@@ -153,7 +153,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
       else if (verb === "levels") {
         const agent = wake.agents.find((item) => item.agentKey === first);
         const line = (who: string, levels: { readonly work: string; readonly finish: string }) => `${who}: while it works ${levels.work}, when it finishes ${levels.finish}`;
-        process.stdout.write(agent === undefined ? "That agent is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this agent can use for teammates: ${agent.works.join(", ")}\nLevels this agent can use for my own requests: ${agent.ownWorks.join(", ")}\n`);
+        process.stdout.write(agent === undefined ? "That harness is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this harness can use for teammates: ${agent.works.join(", ")}\nLevels this harness can use for my own requests: ${agent.ownWorks.join(", ")}\n`);
       } else if (verb === "proposals") process.stdout.write(wake.proposals.length === 0 ? "No proposals are waiting.\n" : wake.proposals.map((proposal) => `Proposal ${proposal.proposalId} in ${proposal.projectName} from ${proposal.requestedBy || "a teammate"} on branch ${proposal.branch}\nChanged files: ${proposal.files.join(", ")}\n\n${proposal.diff}\n`).join("\n"));
       else process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
     } catch (error) {

@@ -25,7 +25,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
       const value = await transport.action<AgentImportPreviewV1>({ schema: "connect.control.v1", actionId: "agents.import_preview", operation: "query", input: {} });
       setPreview(value);
       setChosen(new Set(value.items.filter((item) => item.status === "new").map((item) => item.itemId)));
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not read your agents."); }
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not read your harnesses."); }
     finally { setBusy(false); }
   };
   useEffect(() => { void load(); }, [transport]);
@@ -37,7 +37,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
       await refresh();
       if (result.failed.length === 0) { onDone(); return; }
       const skill = (label: string) => preview?.items.find((item) => item.label === label)?.kind === "skill";
-      const why = (label: string, reason: string) => reason === "conflict" && skill(label) ? "Attach an agent that can use skills, then import it again." : plain(reason);
+      const why = (label: string, reason: string) => reason === "conflict" && skill(label) ? "Attach a harness that can use skills, then import it again." : plain(reason);
       setMessage([`Imported ${result.imported.length}.`, ...result.failed.map((item) => `${item.label} was not imported. ${why(item.label, item.reason)}`)].join(" "));
       await load();
     } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not import these."); setBusy(false); }
@@ -45,13 +45,13 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
 
   const toggle = (itemId: string, on: boolean) => setChosen((current) => { const next = new Set(current); if (on) next.add(itemId); else next.delete(itemId); return next; });
 
-  return <div className="panel" aria-label="Import from your agents">
-    <div className="body-top"><h3>Import from your agents</h3></div>
+  return <div className="panel" aria-label="Import from your harnesses">
+    <div className="body-top"><h3>Import from your harnesses</h3></div>
     {message ? <WarnNote>{message}</WarnNote> : null}
     <section className="scroll">
-      <p className="imports-lead">Connect found these in your agents’ settings. Choose what to bring in. Your agents’ own files are not changed, and any keys move into your Mac’s keychain.</p>
-      {preview === null ? <p className="imports-lead">{busy ? "Looking at your agents…" : "Nothing to show."}</p>
-        : preview.items.length === 0 ? <p className="imports-lead">Your agents have nothing Connect can import yet.</p>
+      <p className="imports-lead">Connect found these in your harnesses’ settings. Choose what to bring in. Your harnesses’ own files are not changed, and any keys move into your Mac’s keychain.</p>
+      {preview === null ? <p className="imports-lead">{busy ? "Looking at your harnesses…" : "Nothing to show."}</p>
+        : preview.items.length === 0 ? <p className="imports-lead">Your harnesses have nothing Connect can import yet.</p>
           : <ul className="rows imports">{preview.items.map((item) => {
             const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.settingNames.length ? ` · Uses ${item.settingNames.join(", ")}` : ""}`;
             const agents = item.agents.join(", ");

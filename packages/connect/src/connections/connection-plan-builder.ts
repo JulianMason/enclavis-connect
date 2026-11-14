@@ -86,7 +86,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     return {
       change: { kind: "select_model", connectionId: row.connectionId, generation: row.generation, revision: row.revision, modelKey },
       command: { kind: "select_model", connectionId: row.connectionId, modelKey },
-      changes: [`use model ${advertised.label}`, `model ID ${modelKey}`, `agents will route through ${row.label}`],
+      changes: [`use model ${advertised.label}`, `model ID ${modelKey}`, `harnesses will route through ${row.label}`],
     };
   }
   if (command.kind === "configure_model_route") {
@@ -108,7 +108,7 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const held = draft.row.credentialKind === "api_key" ? "remove its API key from the macOS credential store" : "no credential was stored";
     return {
       change: { kind: "disconnect", draft }, command: { kind: "disconnect", connectionId: command.connectionId },
-      changes: draft.kind === "model" ? [`disconnect ${draft.row.label}`, `endpoint ${draft.row.endpoint}`, held, "your agents stop seeing the models it serves"] : [`disconnect ${draft.row.label}`, `address ${draft.row.source}`, held, "your agents stop seeing the tools it offers"],
+      changes: draft.kind === "model" ? [`disconnect ${draft.row.label}`, `endpoint ${draft.row.endpoint}`, held, "your harnesses stop seeing the models it serves"] : [`disconnect ${draft.row.label}`, `address ${draft.row.source}`, held, "your harnesses stop seeing the tools it offers"],
     };
   }
   if (command.kind === "add_model") {

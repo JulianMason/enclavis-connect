@@ -189,10 +189,10 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
           stdio: ["ignore", "ignore", "ignore"],
           env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), GROK_HOME: dirname(request.installation.configPath), [connectTokenEnvName]: request.grantToken },
         });
-        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
         timer.unref();
-        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-        child.on("close", (code) => finish(code === 0 ? { ran: true, detail: "the agent ran and finished" } : { ran: false, detail: `the agent exited with code ${String(code ?? -1)}` }));
+        child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+        child.on("close", (code) => finish(code === 0 ? { ran: true, detail: "the harness ran and finished" } : { ran: false, detail: `the harness exited with code ${String(code ?? -1)}` }));
       });
     } finally { rmSync(workDir, { recursive: true, force: true }); }
   };

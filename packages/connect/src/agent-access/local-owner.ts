@@ -696,7 +696,7 @@ export const createLocalAgentAccess = ({
                 const current = await surfaceNow(true, capabilities(adapter).model);
                 if (typeof current !== "object" || current.toolKey === undefined
                   || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
-                  canaryDetail.tool = "the current tool surface was unavailable before the agent check";
+                  canaryDetail.tool = "the current tool surface was unavailable before the harness check";
                   return "fail";
                 }
                 const toolSurface = {

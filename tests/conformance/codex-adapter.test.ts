@@ -123,7 +123,7 @@ describe("the Codex configuration Connect writes", () => {
 
     const report = await adapter.runCanary({ installation, surface, grantToken: "grant-secret", budgetMs: 5_000 }, "model");
 
-    expect(report.detail).toContain("the agent ran and finished with code 7");
+    expect(report.detail).toContain("the harness ran and finished with code 7");
     expect(report.detail).toContain("Bearer [redacted]");
     expect(report.detail).toContain("api_key=[redacted]");
     expect(report.detail).not.toContain("grant-secret");

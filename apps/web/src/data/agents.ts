@@ -47,7 +47,7 @@ export interface Agent {
 export const STARTERS: Agent[] = [
   {
     name: "Claude Code", logo: "claude.svg", who: "Anthropic",
-    said: "Anthropic's own agent, at the prompt",
+    said: "Anthropic's own harness, at the prompt",
     version: "2.4.1", source: "registry.npmjs.org",
     how: "npm install -g @anthropic-ai/claude-code", at: "/opt/homebrew/bin/claude",
     digest: "sha256:9f2c…41ab",
@@ -74,7 +74,7 @@ export const STARTERS: Agent[] = [
   },
   {
     name: "Codex", logo: "openai.svg", who: "OpenAI",
-    said: "OpenAI's coding agent, at the prompt",
+    said: "OpenAI's harness, at the prompt",
     version: "0.61.0", source: "registry.npmjs.org",
     how: "npm install -g @openai/codex", at: "/opt/homebrew/bin/codex",
     digest: "sha256:c714…88de",
@@ -83,7 +83,7 @@ export const STARTERS: Agent[] = [
   },
   {
     name: "OpenCode", logo: "opencode.svg", who: "SST",
-    said: "An open agent that works with any model",
+    said: "An open harness that works with any model",
     version: "0.14.2", source: "github.com/sst/opencode",
     how: "brew install sst/tap/opencode", at: "/opt/homebrew/bin/opencode",
     digest: "sha256:4a09…1f5c",
@@ -92,7 +92,7 @@ export const STARTERS: Agent[] = [
   },
   {
     name: "Grok", logo: "grokbuild.svg", who: "xAI",
-    said: "xAI's agent for building and fixing code",
+    said: "xAI's harness for building and fixing code",
     version: "1.2.0", source: "registry.npmjs.org",
     how: "npm install -g @vibe-kit/grok-cli", at: "/opt/homebrew/bin/grok",
     digest: "sha256:70bb…2e34",
@@ -101,7 +101,7 @@ export const STARTERS: Agent[] = [
   },
   {
     name: "Kimi Code", logo: "kimi.svg", who: "Moonshot AI",
-    said: "Moonshot's coding agent, at the prompt",
+    said: "Moonshot's harness, at the prompt",
     version: "0.9.4", source: "registry.npmjs.org",
     how: "npm install -g @moonshotai/kimi-cli", at: "/opt/homebrew/bin/kimi",
     digest: "sha256:d33e…9a07",
@@ -110,7 +110,7 @@ export const STARTERS: Agent[] = [
   },
   {
     name: "Kilo Code", logo: "kilocode.svg", who: "Kilo",
-    said: "An open agent with a plan step before it writes",
+    said: "An open harness with a plan step before it writes",
     version: "1.4.0", source: "registry.npmjs.org",
     how: "npm install -g @kilocode/cli", at: "/opt/homebrew/bin/kilo",
     digest: "sha256:1b6f…c520",
@@ -119,7 +119,7 @@ export const STARTERS: Agent[] = [
   },
   {
     name: "Cursor CLI", logo: "cursor.svg", who: "Anysphere", own: true,
-    said: "Cursor's agent, away from the editor",
+    said: "Cursor's harness, away from the editor",
     version: "2026.8.1", source: "cursor.com",
     how: "The Cursor installer", at: "~/.local/bin/cursor-agent",
     digest: "Checked by the Cursor installer",
@@ -128,7 +128,7 @@ export const STARTERS: Agent[] = [
   },
   {
     name: "Droid", logo: "factory.svg", who: "Factory",
-    said: "Factory's agent for long running work",
+    said: "Factory's harness for long running work",
     version: "0.21.0", source: "app.factory.ai",
     how: "curl -fsSL https://app.factory.ai/cli | sh", at: "~/.factory/bin/droid",
     digest: "sha256:ae51…7d92",
@@ -146,7 +146,7 @@ const SHELVES: Array<{ name: string; of: Agent[] }> = [
     of: [
       {
         name: "Gemini CLI", logo: "gemini.svg", who: "Google",
-        said: "Google's own agent, in the terminal",
+        said: "Google's own harness, in the terminal",
         version: "0.12.0", source: "registry.npmjs.org",
         how: "npm install -g @google/gemini-cli", at: "/opt/homebrew/bin/gemini",
         digest: "sha256:2c8a…b41f",
@@ -155,7 +155,7 @@ const SHELVES: Array<{ name: string; of: Agent[] }> = [
       },
       {
         name: "Qwen Code", logo: "qwen.svg", who: "Alibaba",
-        said: "A coding agent tuned for the Qwen models",
+        said: "A harness tuned for the Qwen models",
         version: "0.6.1", source: "registry.npmjs.org",
         how: "npm install -g @qwen-code/qwen-code", at: "/opt/homebrew/bin/qwen",
         digest: "sha256:58d1…0e73",
@@ -196,7 +196,7 @@ const SHELVES: Array<{ name: string; of: Agent[] }> = [
       },
       {
         name: "Crush", who: "Charm",
-        said: "A terminal agent that works with whatever model you point it at",
+        said: "A terminal harness that works with whatever model you point it at",
         version: "0.5.2", source: "github.com/charmbracelet/crush",
         how: "brew install charmbracelet/tap/crush", at: "/opt/homebrew/bin/crush",
         digest: "sha256:91cd…7e08",
@@ -219,7 +219,7 @@ const SHELVES: Array<{ name: string; of: Agent[] }> = [
       },
       {
         name: "Goose", who: "Block",
-        said: "An open agent that runs on your machine and extends itself",
+        said: "An open harness that runs on your machine and extends itself",
         version: "1.6.0", source: "github.com/block/goose",
         how: "brew install block-goose-cli", at: "/opt/homebrew/bin/goose",
         digest: "sha256:c8e2…5b74",

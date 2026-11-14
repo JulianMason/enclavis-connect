@@ -59,8 +59,8 @@ export const connsFor = (world: World, agent: string): Thing[] =>
 
 /* ---------------- saying it ---------------- */
 
-const listWord = (names: string[], one: string): string =>
-  names.length < 3 ? names.join(" · ") : `${names.length} ${one}s`;
+const listWord = (names: string[], many: string): string =>
+  names.length < 3 ? names.join(" · ") : `${names.length} ${many}`;
 
 /** One limit where they all share one. Where they do not, the line says so
  *  rather than picking a winner: a page reading "Read only" over one agent
@@ -73,9 +73,9 @@ const limitWord = (rules: Limit[]): string => {
 /** The Agent access line on a connection. */
 export const accessLine = (world: World, conn: Thing): string => {
   const on = agentsOn(world, conn);
-  if (!on.length) return "No agent yet";
+  if (!on.length) return "No harness yet";
   const attached = marksOf(world, "agents").filter((a) => !a.idle);
-  const who = on.length === attached.length ? "Every attached agent" : listWord(on.map((a) => a.name), "agent");
+  const who = on.length === attached.length ? "Every attached harness" : listWord(on.map((a) => a.name), "harnesses");
   return `${who} · ${limitWord(on.map((a) => limitFor(conn, a.name)))}`;
 };
 
@@ -84,7 +84,7 @@ export const toolLine = (world: World, agent: string): string => {
   const live = marksOf(world, "connections").filter((c) => !c.idle);
   const mine = live.filter((c) => mayUse(c, agent));
   if (!mine.length) return "No connection yet";
-  const who = mine.length === live.length ? "Every connection" : listWord(mine.map(titleOf), "connection");
+  const who = mine.length === live.length ? "Every connection" : listWord(mine.map(titleOf), "connections");
   return `${who} · ${limitWord(mine.map((c) => limitFor(c, agent)))}`;
 };
 
@@ -150,8 +150,8 @@ export const settleAccess = (world: World): World => {
   let next = world;
   for (const c of marksOf(next, "connections")) {
     const line = accessLine(next, c);
-    if (c.fields.some((f) => f[0] === "Agent access" && f[1] !== line)) {
-      next = reworld(next, "connections", c.name, { fields: withField(c, "Agent access", line) });
+    if (c.fields.some((f) => f[0] === "Harness access" && f[1] !== line)) {
+      next = reworld(next, "connections", c.name, { fields: withField(c, "Harness access", line) });
     }
   }
   for (const a of marksOf(next, "agents")) {

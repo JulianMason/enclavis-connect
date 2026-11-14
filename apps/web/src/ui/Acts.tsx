@@ -117,7 +117,7 @@ export function Acts({ thing, onRule }: {
       <p className="k-note">
         Reading runs on its own. Anything that writes, sends or removes stops and asks you first.
         Click a rule to change it. A blocked action stays on this page for you to read and is
-        never offered to an agent.
+        never offered to a harness.
       </p>
     </div>
   );

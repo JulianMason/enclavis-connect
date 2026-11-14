@@ -72,7 +72,7 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     if (stage.at === "connected") {
       const models = model?.detail?.models ?? [];
       return <>
-        <p className="ask" role="status">{models.length ? `${label} is connected. Your agents can use these models.` : `${label} is connected.`}</p>
+        <p className="ask" role="status">{models.length ? `${label} is connected. Your harnesses can use these models.` : `${label} is connected.`}</p>
         {models.length ? <ul className="lines">{models.map((item) => <li key={item.operationKey}>{item.label}</li>)}</ul> : null}
         <div className="note-acts">{button("Done", onDone, "cta")}</div>
       </>;

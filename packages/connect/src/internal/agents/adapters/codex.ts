@@ -234,7 +234,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       writeFileSync(join(codexHome, "config.toml"), readFileSync(request.installation.configPath), { mode: 0o600 });
     } catch {
       rmSync(workDir, { recursive: true, force: true });
-      return { ran: false, detail: "the agent configuration could not be staged for the canary" };
+      return { ran: false, detail: "the harness configuration could not be staged for the canary" };
     }
     try {
       if (kind === "tool" && request.surface.mcpOAuth !== undefined) {
@@ -267,15 +267,15 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           ["exec", ...providerModeArguments, ...effort, "--skip-git-repo-check", ...canaryOptions, "-m", request.surface.modelKey, "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
-        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
+        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the harness did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
         clock.unref?.();
         child.stderr.on("data", (chunk: Buffer | string) => {
           if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length);
         });
-        child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
+        child.on("error", () => finish({ ran: false, detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
         // The canary's result is still decided by what connectd witnessed. Its
         // bounded stderr is only a redacted diagnosis when the probe fails.
-        child.on("close", (code) => finish({ ran: true, detail: failureDetail(`the agent ran and finished with code ${String(code ?? -1)}`, stderr, request.grantToken), turnedDown: code !== 0 && /unexpected status (400|422)\b/.test(stderr) }));
+        child.on("close", (code) => finish({ ran: true, detail: failureDetail(`the harness ran and finished with code ${String(code ?? -1)}`, stderr, request.grantToken), turnedDown: code !== 0 && /unexpected status (400|422)\b/.test(stderr) }));
       });
       // A provider that refuses the request with the low effort (Codex prints its
       // status) gets it once more as the owner's file sets it, when the time

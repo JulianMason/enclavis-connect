@@ -81,7 +81,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
       <div className="panel acct-sheet">
         {project === undefined ? <>
           <div className="body-top"><h3>Add a Project folder</h3></div>
-          <p className="ask">Which Project should your agents work on from this Mac?</p>
+          <p className="ask">Which Project should your harnesses work on from this Mac?</p>
           {projects.length > SEARCH_FROM ? (
             <div className="hunt"><input type="search" placeholder="Find a Project" aria-label="Find a Project" value={hunt} onChange={(event) => setHunt(event.target.value)} autoFocus /></div>
           ) : null}

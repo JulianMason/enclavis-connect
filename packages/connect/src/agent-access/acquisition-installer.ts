@@ -126,7 +126,7 @@ const validatePackage = (directory: string, identity: string, version: string): 
 const runVersion = (binary: string, expected: string): Promise<void> => new Promise((resolvePromise, reject) => {
   let output = "";
   const process = spawn(binary, ["--version"], { stdio: ["ignore", "pipe", "pipe"], env: { PATH: "/usr/bin:/bin", HOME: "/tmp", TMPDIR: "/tmp" } });
-  const timer = setTimeout(() => { process.kill("SIGKILL"); reject(new Error("acquired agent version check timed out")); }, versionBudgetMs);
+  const timer = setTimeout(() => { process.kill("SIGKILL"); reject(new Error("acquired harness version check timed out")); }, versionBudgetMs);
   timer.unref();
   process.stdout.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
   process.stderr.on("data", (chunk: Buffer) => { output += chunk.toString("utf8").slice(0, 2048); });
@@ -134,7 +134,7 @@ const runVersion = (binary: string, expected: string): Promise<void> => new Prom
   process.on("close", (code) => {
     clearTimeout(timer);
     const version = /(?:^|\s)v?(\d+\.\d+\.\d+)(?:\s|$)/m.exec(output)?.[1];
-    if (code !== 0 || version !== expected) reject(new Error("acquired agent failed its exact version check")); else resolvePromise();
+    if (code !== 0 || version !== expected) reject(new Error("acquired harness failed its exact version check")); else resolvePromise();
   });
 });
 

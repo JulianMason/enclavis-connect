@@ -181,7 +181,7 @@ const AGENT_TROUBLE: Record<string, Attend> = {
   "no-bench": {
     id: "claude-no-bench",
     title: "Claude Code would not open in a folder",
-    body: "The agent is fine. The window it opens in did not come up, so nothing is running and nothing was lost.",
+    body: "The harness is fine. The window it opens in did not come up, so nothing is running and nothing was lost.",
     level: "Waiting",
     act: "Try opening it",
     to: { open: "agents", detail: "Claude Code" },
@@ -222,7 +222,7 @@ export const STAGES: Stage[] = [
   {
     ...base, key: "connect-stopped", title: "Connect stopped",
     health: "Stopped", stale: true,
-    because: "Your agents have no models and no connections until you start it again.",
+    because: "Your harnesses have no models and no connections until you start it again.",
   },
   {
     ...base, key: "recovering-after-crash", title: "Recovering after a crash",
@@ -247,7 +247,7 @@ export const STAGES: Stage[] = [
   {
     ...base, key: "daemon-stopped-unexpectedly", title: "Connect stopped on its own",
     health: "Stopped", trouble: "daemon-stopped", stale: true,
-    because: "Your agents have no models and no connections until you start it again.",
+    because: "Your harnesses have no models and no connections until you start it again.",
   },
   {
     ...base, key: "port-already-used", title: "Local port already in use",
@@ -276,7 +276,7 @@ export const STAGES: Stage[] = [
   {
     ...base, key: "update-available", title: "Update available",
     health: "Ready", signed: "in", who: "jay@enclavis.ai",
-    update: "It updates Connect itself. Your models, agents, skills and packages are not touched.",
+    update: "It updates Connect itself. Your models, harnesses, skills and packages are not touched.",
   },
   {
     ...base, key: "update-installed", title: "Update installed",
@@ -294,22 +294,22 @@ export const STAGES: Stage[] = [
   {
     ...base, key: "update-download-failed", title: "Update: download failed",
     health: "Ready", signed: "in", who: "jay@enclavis.ai", updateEnd: "download",
-    update: "It updates Connect itself. Your models, agents, skills and packages are not touched.",
+    update: "It updates Connect itself. Your models, harnesses, skills and packages are not touched.",
   },
   {
     ...base, key: "update-signature-invalid", title: "Update: signature invalid, blocked",
     health: "Ready", signed: "in", who: "jay@enclavis.ai", updateEnd: "signature",
-    update: "It updates Connect itself. Your models, agents, skills and packages are not touched.",
+    update: "It updates Connect itself. Your models, harnesses, skills and packages are not touched.",
   },
   {
     ...base, key: "update-rolled-back", title: "Update: interrupted, rolled back",
     health: "Ready", signed: "in", who: "jay@enclavis.ai", updateEnd: "interrupted",
-    update: "It updates Connect itself. Your models, agents, skills and packages are not touched.",
+    update: "It updates Connect itself. Your models, harnesses, skills and packages are not touched.",
   },
   {
     ...base, key: "update-restart-failed", title: "Update: installed, restart failed",
     health: "Ready", signed: "in", who: "jay@enclavis.ai", updateEnd: "restart",
-    update: "It updates Connect itself. Your models, agents, skills and packages are not touched.",
+    update: "It updates Connect itself. Your models, harnesses, skills and packages are not touched.",
   },
   {
     ...base, key: "diagnostics-exported", title: "Diagnostics exported",
@@ -415,7 +415,7 @@ export const STAGES: Stage[] = [
      Three of them are found before an install ever starts, which is why they
      are separate scenarios and not one called "install failed". */
   {
-    ...base, key: "agent-binary-missing", title: "Agent: binary missing",
+    ...base, key: "agent-binary-missing", title: "Harness: binary missing",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "missing",
     attend: [AGENT_TROUBLE["missing"]!],
     agents: {
@@ -434,32 +434,32 @@ export const STAGES: Stage[] = [
     },
   },
   {
-    ...base, key: "agent-unsupported-version", title: "Agent: unsupported version",
+    ...base, key: "agent-unsupported-version", title: "Harness: unsupported version",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "old",
     attend: [AGENT_TROUBLE["old"]!],
   },
   {
-    ...base, key: "agent-install-denied", title: "Agent: install permission denied",
+    ...base, key: "agent-install-denied", title: "Harness: install permission denied",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "denied",
     attend: [AGENT_TROUBLE["denied"]!],
   },
   {
-    ...base, key: "agent-signature-failed", title: "Agent: signature check failed",
+    ...base, key: "agent-signature-failed", title: "Harness: signature check failed",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "unsigned",
     attend: [AGENT_TROUBLE["unsigned"]!],
   },
   {
-    ...base, key: "agent-config-conflict", title: "Agent: configuration conflict",
+    ...base, key: "agent-config-conflict", title: "Harness: configuration conflict",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "clash",
     attend: [AGENT_TROUBLE["clash"]!],
   },
   {
-    ...base, key: "agent-model-check-failed", title: "Agent: model check failed",
+    ...base, key: "agent-model-check-failed", title: "Harness: model check failed",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "no-model",
     attend: [AGENT_TROUBLE["no-model"]!],
   },
   {
-    ...base, key: "agent-tool-check-failed", title: "Agent: tool check failed",
+    ...base, key: "agent-tool-check-failed", title: "Harness: tool check failed",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "no-tool",
     attend: [AGENT_TROUBLE["no-tool"]!],
   },
@@ -467,14 +467,14 @@ export const STAGES: Stage[] = [
     /* The update itself failing, which is a different day from any of the
        three above: the machine let Connect in, the download was what it said
        it was, and the thing that came out of it will not run. */
-    ...base, key: "agent-update-rolled-back", title: "Agent: update rolled back",
+    ...base, key: "agent-update-rolled-back", title: "Harness: update rolled back",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "roll",
     attend: [AGENT_TROUBLE["roll"]!],
   },
   {
     /* The program is there and broken, which is neither a fault in the config
        Connect writes nor a download that never landed. */
-    ...base, key: "agent-damaged", title: "Agent: installed but broken",
+    ...base, key: "agent-damaged", title: "Harness: installed but broken",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai",
     attend: [AGENT_TROUBLE["damaged"]!],
     agents: {
@@ -493,7 +493,7 @@ export const STAGES: Stage[] = [
     },
   },
   {
-    ...base, key: "pane-unavailable", title: "Agent: agent pane unavailable",
+    ...base, key: "pane-unavailable", title: "Harness: harness pane unavailable",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "no-bench",
     attend: [AGENT_TROUBLE["no-bench"]!],
   },
@@ -515,7 +515,7 @@ export const STAGES: Stage[] = [
     /* Agents can be attached, driven and given models perfectly well and still
        have nowhere to put a skill. That is a fact about the agents on this
        Mac, so Connect is otherwise having an ordinary day. */
-    ...base, key: "skill-no-agents", title: "Skill: no agent can take one",
+    ...base, key: "skill-no-agents", title: "Skill: no harness can take one",
     health: "Ready", signed: "in", who: "jay@enclavis.ai",
     /* Nowhere to put a skill is a fact about the agents, so it is written as
        that fact. Forcing the step from a mood meant the window said no agent
@@ -645,8 +645,8 @@ export interface Nudge {
 export const nudgeOf = (world: World): Nudge | null => {
   const has = (key: (typeof SECTION_KEYS)[number]) => homeMarks(world, key).length > 0;
   if (!has("models")) return { say: "Nothing can answer yet. Start by adding a model.", to: "models" };
-  if (!has("agents")) return { say: "You have models but no coding agent attached.", to: "agents" };
-  if (!has("connections")) return { say: "Your agents can think but cannot reach anything yet.", to: "connections" };
+  if (!has("agents")) return { say: "You have models but no harness attached.", to: "agents" };
+  if (!has("connections")) return { say: "Your harnesses can think but cannot reach anything yet.", to: "connections" };
   return null;
 };
 

@@ -106,7 +106,7 @@ export function ProductionUsage({ usage, has, stopped, offline, onRange, onExpor
     finally { setLoading(false); }
   };
 
-  if (usage.status === "empty") return <div className="panel" key="usage"><div className="body-top"><h3>Usage</h3></div><div className="scroll"><p className="a-none">No model calls yet.</p><p className="a-note">{!has?.models ? "Add a model, then attach an agent to it. " : !has.agents ? "Attach an agent to one of your models. " : ""}Every call an agent makes through Connect shows here, with its tokens, time and cost.</p></div></div>;
+  if (usage.status === "empty") return <div className="panel" key="usage"><div className="body-top"><h3>Usage</h3></div><div className="scroll"><p className="a-none">No model calls yet.</p><p className="a-note">{!has?.models ? "Add a model, then attach a harness to it. " : !has.agents ? "Attach a harness to one of your models. " : ""}Every call a harness makes through Connect shows here, with its tokens, time and cost.</p></div></div>;
   const ttft = selected?.calls.flatMap((call) => call.timeToFirstTokenMs.value === undefined ? [] : [call.timeToFirstTokenMs.value]) ?? [];
   const latency = selected?.calls.flatMap((call) => call.latencyMs.value === undefined ? [] : [call.latencyMs.value]) ?? [];
   const failures = selected ? selected.totals.failed + selected.totals.effectUnknown : 0;
@@ -128,7 +128,7 @@ export function ProductionUsage({ usage, has, stopped, offline, onRange, onExpor
           <Read label="Spend" value={cost(selected.totals.costUsd)} under={priced(selected.totals.costUsd)} />
           <Read label="Tokens" value={number(selected.totals.totalTokens.value)} under={burnRate === undefined ? "Not reported" : `${number(Math.round(burnRate))} an hour`} />
           <Read label="Calls" value={selected.totals.calls.toLocaleString("en-GB")} under={failures ? `${failures} failed or unclear` : "None failed"} />
-          <Read label="Running now" value={active.length.toLocaleString("en-GB")} under={active.length ? `${new Set(active.map((call) => call.agent.label)).size} agents working` : "No agent is working"} />
+          <Read label="Running now" value={active.length.toLocaleString("en-GB")} under={active.length ? `${new Set(active.map((call) => call.agent.label)).size} harnesses working` : "No harness is working"} />
         </div>
         {active.length ? <><p className="a-sub">Running now</p><ul className="rows activity">{active.map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul></> : null}
         <p className="a-sub">Speed and failures</p>
@@ -138,7 +138,7 @@ export function ProductionUsage({ usage, has, stopped, offline, onRange, onExpor
           <Read label="Full reply, typical" value={took(percentile(latency, 0.5))} under="Half the calls are faster" />
           <Read label="Failure rate" value={`${number(selected.totals.calls === 0 ? 0 : failures / selected.totals.calls * 100)}%`} under={`${failures} of ${selected.totals.calls} calls`} />
         </div>
-        <BreakdownRows title="By agent" kind="agent" items={selected.byAgent} onSelect={setSelection} />
+        <BreakdownRows title="By harness" kind="agent" items={selected.byAgent} onSelect={setSelection} />
         <BreakdownRows title="By model" kind="model" items={selected.byModel} onSelect={setSelection} />
         <BreakdownRows title="By connection" kind="connection" items={selected.byConnection} onSelect={setSelection} />
         {selection ? <section aria-label={`${selection.item.label} calls`}>

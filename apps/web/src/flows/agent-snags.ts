@@ -101,9 +101,9 @@ export const agentSnagFor = (
     /* The terminal is not there. Nothing about the agent is wrong. */
     case "no-bench":
       return {
-        say: "The agent pane is not available",
+        say: "The harness pane is not available",
         why: `${name} is attached and ready. There is nowhere to open it right now.`,
-        tech: "The terminal host did not start. Connect will not launch an agent it cannot show you.",
+        tech: "The terminal host did not start. Connect will not launch a harness it cannot show you.",
         fix: "Try again",
       };
     default:

@@ -66,7 +66,7 @@ export const fieldFlow = (
   if (key === "connections" && thing.link) {
     if (action === "Sign in again") return signInAgainFlow(thing);
     if (label === "Your label") return labelFlow(thing);
-    if (label === "Agents call it") return aliasFlow(world, thing);
+    if (label === "Harnesses call it") return aliasFlow(world, thing);
   }
 
   /* Putting a hand edited config back is the same repair whether it is asked
@@ -100,14 +100,14 @@ export const fieldFlow = (
   if (key === "packages") {
     if (action === "Technical details") return packTechFlow(world, thing);
     if (action === "Check for updates" || action === "Review update") return packUpdateFlow(world, thing);
-    if (action === "Change agents") return packAgentsFlow(world, thing);
+    if (action === "Change harnesses") return packAgentsFlow(world, thing);
     if (action === "Change accounts") return packAccountsFlow(world, thing);
     if (action === "Recover") return packRecoverFlow(world, thing);
   }
 
   if (key === "skills") {
     if (action === "Technical details") return skillTechFlow(thing);
-    if (label === "Agent access") return accessFlow(world, thing);
+    if (label === "Harness access") return accessFlow(world, thing);
     if (label === "Update") return updateSkillFlow(thing);
   }
 
@@ -147,7 +147,7 @@ export const fieldFlow = (
      each page, and changing either left the other one lying. */
   if (label === "Tool access") return agentAccessFlow(world, thing);
 
-  if (label === "Agent access") {
+  if (label === "Harness access") {
     if (key === "connections") return connAccessFlow(world, thing);
     const all = marksOf(world, "agents");
     /* A model carries who may use it, so the marks open on the answer that is
@@ -160,7 +160,7 @@ export const fieldFlow = (
     return {
       ...back,
       steps: [{
-        id: "agents", kind: "multi", title: `Which agents can use ${name}?`,
+        id: "agents", kind: "multi", title: `Which harnesses can use ${name}?`,
         options: asOptions(all, (a) => (a.idle ? "Not attached" : "Attached")).map((o) => ({
           ...o,
           off: now === "all" ? false : !(Array.isArray(now) && now.includes(o.name)),
@@ -200,7 +200,7 @@ export const leaveFlow = (world: World, key: SectionKey, thing: Thing): Flow => 
   steps: [
     {
       kind: "note", title: `${thing.name} goes. Here is what that means.`,
-      lines: [`Your agents lose ${thing.name} straight away`, "Nothing else on this Mac is touched"],
+      lines: [`Your harnesses lose ${thing.name} straight away`, "Nothing else on this Mac is touched"],
       cta: "Remove it",
       danger: true,
     },

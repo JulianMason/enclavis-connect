@@ -450,9 +450,9 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
         );
         child.stdout?.on("data", (chunk: Buffer) => { if (reply.length < 128) reply += chunk.toString("utf8"); });
         child.stderr?.on("data", (chunk: Buffer) => { if (diagnostic.length < 512) diagnostic += chunk.toString("utf8"); });
-        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
         clock.unref();
-        child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
+        child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
         child.on("close", (code) => {
           const suffix = diagnostic.trim().replaceAll(/Bearer\s+\S+/gi, "Bearer <redacted>").slice(0, 512);
           const output = reply.trim().replaceAll(/Bearer\s+\S+/gi, "Bearer <redacted>").slice(0, 512);
@@ -460,7 +460,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           // at Connect remains the proof; this only distinguishes a Claude
           // warning exit from an invocation that made no reply at all.
           const replied = reply.trim().toLowerCase() === "ok";
-          finish({ ran: replied, detail: `${replied ? "the agent returned its canary reply" : `the agent ran and finished with code ${String(code ?? -1)}`}${output.length === 0 ? "" : `: ${output}`}${suffix.length === 0 ? "" : `: ${suffix}`}` });
+          finish({ ran: replied, detail: `${replied ? "the harness returned its canary reply" : `the harness ran and finished with code ${String(code ?? -1)}`}${output.length === 0 ? "" : `: ${output}`}${suffix.length === 0 ? "" : `: ${suffix}`}` });
         });
       });
     } finally {

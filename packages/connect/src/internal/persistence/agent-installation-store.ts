@@ -121,7 +121,7 @@ export const stageAgentInstallation = (database: DatabaseSync, receipt: AgentIns
 
 export const settleAgentInstallation = (database: DatabaseSync, installationId: string, state: "installed" | "failed", error: string | undefined, at: string): void => {
   const changed = database.prepare("UPDATE agent_installations SET lifecycle_state = ?, recovery_state = ?, last_error = ?, updated_at = ? WHERE installation_id = ? AND lifecycle_state = 'staged'").run(state, state === "installed" ? "complete" : "required", error ?? null, at, installationId).changes;
-  if (changed !== 1) throw new Error("agent installation receipt is not staged");
+  if (changed !== 1) throw new Error("harness installation receipt is not staged");
 };
 
 /** Stages a replacement while retaining the current receipt as the recovery owner. */
@@ -129,7 +129,7 @@ export const stageAgentUpdate = (database: DatabaseSync, previousInstallationId:
   database.exec("BEGIN IMMEDIATE");
   try {
     const held = database.prepare("UPDATE agent_installations SET lifecycle_state = 'update_pending', updated_at = ? WHERE installation_id = ? AND agent_id = ? AND lifecycle_state = 'installed'").run(at, previousInstallationId, receipt.agentId).changes;
-    if (held !== 1) throw new Error("current agent installation changed before update staging");
+    if (held !== 1) throw new Error("current harness installation changed before update staging");
     stageAgentInstallation(database, receipt, at);
     database.exec("COMMIT");
   } catch (error) { database.exec("ROLLBACK"); throw error; }
@@ -140,9 +140,9 @@ export const settleAgentUpdate = (database: DatabaseSync, installationId: string
   database.exec("BEGIN IMMEDIATE");
   try {
     const replacement = database.prepare("UPDATE agent_installations SET lifecycle_state = ?, recovery_state = ?, last_error = ?, updated_at = ? WHERE installation_id = ? AND lifecycle_state = 'staged'").run(state, state === "installed" ? "complete" : "required", error ?? null, at, installationId).changes;
-    if (replacement !== 1) throw new Error("agent update receipt is not staged");
+    if (replacement !== 1) throw new Error("harness update receipt is not staged");
     const predecessor = database.prepare("UPDATE agent_installations SET lifecycle_state = ?, recovery_state = ?, last_error = ?, updated_at = ? WHERE installation_id = ? AND lifecycle_state = 'update_pending'").run(state === "installed" ? "removed" : "installed", state === "installed" ? "complete" : "required", error ?? null, at, previousInstallationId).changes;
-    if (predecessor !== 1) throw new Error("agent update predecessor is not pending");
+    if (predecessor !== 1) throw new Error("harness update predecessor is not pending");
     database.exec("COMMIT");
   } catch (error) { database.exec("ROLLBACK"); throw error; }
 };

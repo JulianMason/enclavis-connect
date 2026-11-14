@@ -365,7 +365,7 @@ const beforeDeadline = async <T>(work: Promise<T>, ms: number, refusal: Endpoint
 /** Waits until the agent's own connection can take more bytes. */
 const waitForRoom = (response: ServerResponse): Promise<void> => new Promise((resolve, reject) => {
   const ready = (): void => { response.off("close", gone); resolve(); };
-  const gone = (): void => { response.off("drain", ready); reject(new Error("the agent stopped reading")); };
+  const gone = (): void => { response.off("drain", ready); reject(new Error("the harness stopped reading")); };
   response.once("drain", ready);
   response.once("close", gone);
 });

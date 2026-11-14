@@ -327,13 +327,13 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
           // Keep diagnostics useful without retaining an unbounded process log.
           if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length);
         });
-        child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
+        child.on("error", () => finish({ ran: false, detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
         child.on("close", (code, signal) => {
           if (timedOut) return finish({ ran: false, detail: timeoutDetail(stdout, stderr, request.grantToken, elapsedMs(), code, signal) });
-          if (code !== 0) return finish({ ran: false, detail: failureDetail(`the agent exited with code ${String(code ?? -1)}`, stderr, request.grantToken) });
+          if (code !== 0) return finish({ ran: false, detail: failureDetail(`the harness exited with code ${String(code ?? -1)}`, stderr, request.grantToken) });
           return finish(hasOpenCodeCanaryReply(stdout)
-            ? { ran: true, detail: "the agent returned a model reply" }
-            : { ran: false, detail: failureDetail("the agent exited without a model reply", stderr, request.grantToken) });
+            ? { ran: true, detail: "the harness returned a model reply" }
+            : { ran: false, detail: failureDetail("the harness exited without a model reply", stderr, request.grantToken) });
         });
       });
     } finally { void rm(directory, { recursive: true, force: true }).catch(() => undefined); }

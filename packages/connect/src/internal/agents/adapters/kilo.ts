@@ -164,11 +164,11 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
         // invented object. The canary source is recovered after the transition
         // has staged it, and the grant remains process-scoped.
         const child = spawn(request.installation.binaryPath, ["run", "--print-logs", "--log-level", "ERROR", "--format", "json", "--model", `${ownName}/${request.surface.modelKey}`, "--dir", directory, prompt], { cwd: directory, stdio: ["ignore", "pipe", "pipe"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: agentHome, TMPDIR: tmpdir(), KILO_CONFIG_CONTENT: config, [connectTokenEnvName]: request.grantToken } });
-        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs); timer.unref();
+        const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the harness did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs); timer.unref();
         child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
         child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length); });
-        child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
-        child.on("close", (code) => finish(code === 0 && stdout.split("\n").some(hasCanaryReply) ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: failureDetail(`the agent exited without a model reply (code ${String(code ?? -1)})`, stderr, request.grantToken) }));
+        child.on("error", () => finish({ ran: false, detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
+        child.on("close", (code) => finish(code === 0 && stdout.split("\n").some(hasCanaryReply) ? { ran: true, detail: "the harness returned a model reply" } : { ran: false, detail: failureDetail(`the harness exited without a model reply (code ${String(code ?? -1)})`, stderr, request.grantToken) }));
       });
       return held;
     } finally { rmSync(directory, { recursive: true, force: true }); }

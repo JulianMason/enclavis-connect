@@ -423,7 +423,7 @@ fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
 // Control action. It converts a native folder selection into an opaque handle;
 // raw paths never enter the UI or browser control envelope.
 fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Value, String> {
-    let agent_kind = command.get("agentKind").and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect Workbench agent".to_string())?;
+    let agent_kind = command.get("agentKind").and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect Workbench harness".to_string())?;
     #[cfg(target_os = "macos")]
     let folder = {
         let marker = MainThreadMarker::new().ok_or_else(|| "Workbench folder picker requires the macOS main thread".to_string())?;

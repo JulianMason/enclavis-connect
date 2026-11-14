@@ -182,7 +182,7 @@ export function Home({
         {down ? (
           <button className="say-do low" onClick={onStart}>{ICONS["power"]}<span>Start Connect</span></button>
         ) : ready ? (
-          <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open agent pane</span></button>
+          <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open harness pane</span></button>
         ) : null}
       </div>
     </div>

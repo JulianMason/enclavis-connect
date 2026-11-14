@@ -95,8 +95,8 @@ const serverFrom = (name: string, value: unknown): Omit<Found, "item"> & { reado
     const [program, ...args] = line as [string, ...string[]];
     const command = isAbsolute(program) ? program : program.includes("/") ? undefined : onPath(program, process.env.PATH ?? "");
     const reason = command === undefined || !existsSync(command) ? "Connect could not find its program on this Mac. Install the program, then open Import again."
-      : texts(entry.env_vars).length > 0 || typeof entry.bearer_token_env_var === "string" || Object.values(env).some((setting) => setting.includes("${")) ? "It reads settings from your shell, which Connect cannot see. Your agent still uses it as before."
-        : entry.cwd !== undefined ? "It runs from its own folder, which Connect does not support yet. Your agent still uses it as before." : undefined;
+      : texts(entry.env_vars).length > 0 || typeof entry.bearer_token_env_var === "string" || Object.values(env).some((setting) => setting.includes("${")) ? "It reads settings from your shell, which Connect cannot see. Your harness still uses it as before."
+        : entry.cwd !== undefined ? "It runs from its own folder, which Connect does not support yet. Your harness still uses it as before." : undefined;
     return { env, item: { kind: "server", label, transport: "stdio", command: command ?? program, args, settingNames, identity: ["stdio", command ?? program, args], ...(reason === undefined ? {} : { reason }) } };
   }
   const url = typeof entry.url === "string" ? entry.url : typeof entry.httpUrl === "string" ? entry.httpUrl : typeof entry.serverUrl === "string" ? entry.serverUrl : undefined;
@@ -106,10 +106,10 @@ const serverFrom = (name: string, value: unknown): Omit<Found, "item"> & { reado
   const authorization = Object.entries(headers).find(([header]) => header.toLowerCase() === "authorization")?.[1];
   const bearer = authorization === undefined ? undefined : /^Bearer (\S+)$/.exec(authorization)?.[1];
   const address = remoteAddress(url);
-  const reason = entry.type === "sse" ? "It uses the older SSE connection, which Connect does not speak. Your agent still uses it as before."
-    : address === undefined ? "Its address is not a secure web address, so Connect will not import it. Your agent still uses it as before."
-      : Object.keys(headers).some((header) => header.toLowerCase() !== "authorization") || authorization !== undefined && (bearer === undefined || bearer.includes("${")) ? "It sends custom headers, which Connect cannot carry yet. Your agent still uses it as before."
-        : settingNames.size > Object.keys(headers).length ? "It reads settings from your shell, which Connect cannot see. Your agent still uses it as before." : undefined;
+  const reason = entry.type === "sse" ? "It uses the older SSE connection, which Connect does not speak. Your harness still uses it as before."
+    : address === undefined ? "Its address is not a secure web address, so Connect will not import it. Your harness still uses it as before."
+      : Object.keys(headers).some((header) => header.toLowerCase() !== "authorization") || authorization !== undefined && (bearer === undefined || bearer.includes("${")) ? "It sends custom headers, which Connect cannot carry yet. Your harness still uses it as before."
+        : settingNames.size > Object.keys(headers).length ? "It reads settings from your shell, which Connect cannot see. Your harness still uses it as before." : undefined;
   return { env: {}, ...(bearer === undefined ? {} : { bearer }), item: { kind: "server", label, transport: "http", url: address ?? url, settingNames, identity: ["http", address ?? url], ...(reason === undefined ? {} : { reason }) } };
 };
 

@@ -124,7 +124,7 @@ export const accessSteps = (world: World, name: (v: Values) => string, mood?: Ag
       /* An agent that may reach no model is an agent that cannot answer, and
          this used to finish as Ready anyway. One is the floor. */
       least: 1,
-      needs: "Pick at least one model, or this agent will have nothing to think with.",
+      needs: "Pick at least one model, or this harness will have nothing to think with.",
       cta: "Next",
       /* Only asked when there is something to ask. One allowed model is the
          model it uses by definition, and offering a choice of one and then
@@ -157,7 +157,7 @@ export const accessSteps = (world: World, name: (v: Values) => string, mood?: Ag
           kind: "note",
           title: "These skills come with it.",
           lines: skills.length
-            ? [...skills.map((s) => s.name), "A skill can reach nothing this agent was not already allowed"]
+            ? [...skills.map((s) => s.name), "A skill can reach nothing this harness was not already allowed"]
             : ["No skills are enabled yet", "Anything you enable later is offered to it without asking again"],
           cta: "Set it up",
         },
@@ -166,7 +166,7 @@ export const accessSteps = (world: World, name: (v: Values) => string, mood?: Ag
           working: (v) => `Writing the config for ${name(v)}`,
           done: "Ready.",
           list: [
-            "Agent found",
+            "Harness found",
             "Settings written",
             "Model access checked",
             picked.length ? "Tool access checked" : "No connections to check",
@@ -193,7 +193,7 @@ const NEEDS_DESKTOP: FlowStep = {
   kind: "note", title: "Pointing Connect at a program needs Connect Desktop.",
   lines: [
     "A browser cannot see the programs on this Mac",
-    "The agents above are the ones Connect knows how to fetch itself",
+    "The harnesses above are the ones Connect knows how to fetch itself",
     "Connect Desktop can attach anything already installed here",
   ],
   cta: "Close",
@@ -201,14 +201,14 @@ const NEEDS_DESKTOP: FlowStep = {
 
 export const attachAgentFlow = (world: World, mood?: AgentMood, limited?: boolean): Flow => {
   const named = (v: Record<string, any>): string => (v.agent?.other
-    ? (String(v.path || "").split("/").filter(Boolean).pop() || "the agent")
-    : String(v.agent?.name ?? "the agent"));
+    ? (String(v.path || "").split("/").filter(Boolean).pop() || "the harness")
+    : String(v.agent?.name ?? "the harness"));
   return {
-    title: "Attach an agent",
+    title: "Attach a harness",
     steps: [
       {
         id: "agent", kind: "pick",
-        title: "Which agent should Connect look after?",
+        title: "Which harness should Connect look after?",
         options: [
           /* Everything on this page that is not being driven yet, said in the
              word that fits what it is: one that is here wants attaching, one
@@ -339,7 +339,7 @@ export const settleAgent = (
           ["Tool access", tools, "Change"],
           ["Skills", skillLine(w)],
           ["Config", "Written and kept by Connect"],
-          ["Agent pane", paneLine({ pane, install: "Installed" })],
+          ["Harness pane", paneLine({ pane, install: "Installed" })],
           ["Last check", "Just now"],
           ["Update", "Up to date"],
         ],
@@ -366,7 +366,7 @@ export const settleAgent = (
   next = setFieldIn(next, "agents", name, "Tool access", tools, "Change");
   next = setFieldIn(next, "agents", name, "Skills", skillLine(next));
   next = setFieldIn(next, "agents", name, "Config", "Written and kept by Connect");
-  next = putFieldIn(next, "agents", name, "Agent pane",
+  next = putFieldIn(next, "agents", name, "Harness pane",
     paneLine({ pane, install: "Installed" }), null, "Config");
   next = setFieldIn(next, "agents", name, "Last check", "Just now");
   next = setFieldIn(next, "agents", name, "Update", "Up to date");

@@ -102,7 +102,7 @@ export function Activity({ read }: { read?: ToolCallReader }) {
     : lost && !log ? "Connect could not read its activity. It tries again in a moment."
       : !log ? "Reading activity."
         : seek ? `No tool matches “${seek}”.`
-          : failed ? "Nothing failed." : "No tool calls yet. When an agent uses a tool through Connect, it shows up here.";
+          : failed ? "Nothing failed." : "No tool calls yet. When a harness uses a tool through Connect, it shows up here.";
 
   return (
     <div className="panel" key="activity">
@@ -134,7 +134,7 @@ export function Activity({ read }: { read?: ToolCallReader }) {
             </span>
           </p>
         ) : null}
-        <p className="a-note">Connect keeps when a tool ran, which agent ran it and how it ended. It does not keep what was asked or what came back.</p>
+        <p className="a-note">Connect keeps when a tool ran, which harness ran it and how it ended. It does not keep what was asked or what came back.</p>
       </div>
     </div>
   );
