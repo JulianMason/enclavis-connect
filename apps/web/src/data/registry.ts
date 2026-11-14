@@ -66,33 +66,15 @@ const KNOWN = new Map<string, Service>(CATALOGUE.map((s) => [s.name, s]));
    the eye finds in a list of thousands. Where the registry published none,
    Connect falls back to the flat mark it already carries, and then to two
    letters, so no row is ever blank. */
-/* The registry writes its own line about every service, in lower case, cut
-   back to a whole word at 76 characters, so most lines of 60 or more end mid
-   clause on "and" or "to". Where a sentence ended inside the line, the whole
-   sentences are kept. Where none did, a long line was cut: its hanging word is
-   dropped and it ends on an ellipsis, because a full stop there claims the
-   sentence ended. A short line is whole and gets its full stop. Nothing is
-   rewritten, and the first letter is raised. */
-const CUT_AT = 60;
-const HANGS = /\s+(?:and|or|to|the|a|an|of|in|on|for|with|from|by|as|at|that|which|you|your|so|but|it|its|is|are|be|can|will|then|into|across|about|over|under|via|per|if|when|while|there|their|this|these|those|has|have|had|was|were|s)$/i;
-
-const ACRONYMS = /\b(mcp|api|ai|crm|sql|url|ui|sdk|cli|llm|aws|gcp|seo|pdf|csv|json|http)(s?)\b/g;
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-export const oneLine = (hint?: string, name?: string): string | undefined => {
-  let raw = (hint || "").trim().replace(ACRONYMS, (_, word: string, plural: string) => word.toUpperCase() + plural).replace(/\b(\w+) s\b/g, "$1's");
-  if (name) raw = raw.replace(new RegExp(`\\b${escaped(name)}\\b`, "gi"), name);
-  if (!raw) return undefined;
-  /* A full stop with words after it means the line held more than one
-     sentence and the last one was cut. Keep the whole ones. */
-  const stop = [...raw.matchAll(/\.(?=\s|$)/g)].at(-1)?.index ?? -1;
-  const whole = stop > 20;
-  let said = whole ? raw.slice(0, stop) : raw.replace(/[.,;:]+$/, "");
-  const cut = !whole && raw.length >= CUT_AT;
-  if (cut) while (HANGS.test(said)) said = said.replace(HANGS, "");
-  said = said.replace(/[.,;:]+$/, "").trim();
-  if (said.length < 12) return undefined;
-  return said[0]!.toUpperCase() + said.slice(1) + (cut ? "…" : ".");
+/* The line a row says about itself is the registry's own, in its own letter
+   case, already tidied by scripts/catalogue-words.mjs: whole sentences, or a
+   long first sentence cut at a word with an ellipsis, and two lines at most on
+   screen. Where the registry wrote nothing worth showing, the row says plainly
+   how the service speaks and where it lives. */
+const PLAIN_KIND = ["MCP", "OpenAPI", "GraphQL", "Command line"];
+const plainLine = (counts: number[], door: string | undefined, dom: string): string => {
+  const kind = door?.startsWith("OpenAPI") ? "OpenAPI" : door?.startsWith("MCP") ? "MCP" : door ?? PLAIN_KIND[counts.findIndex((n) => n > 0)];
+  return dom ? `${kind ?? "A"} service at ${dom}` : `${kind ?? "A"} service`;
 };
 
 /* The address the registry itself gives for a service, carried over by
@@ -111,13 +93,14 @@ const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row
   const known = KNOWN.get(name);
   const logo = known ? known.logo ?? undefined : undefined;
   const shelf = AISLES[aisle] ?? "Everything else";
+  const opens = doorOf(door);
   return {
     name, mark: mark || undefined, logo, dom, counts, known, hint, aisle: shelf,
-    said: oneLine(hint, name),
+    said: hint || plainLine(counts, opens?.kind, dom),
     letters: mark || logo ? undefined : initial(name),
     also: `${dom} ${hint} ${(known && known.also) || ""}`,
     note: shelf,
-    ...doorOf(door),
+    ...opens,
   };
 };
 
@@ -132,9 +115,10 @@ const countsFor = (kind: string): number[] => {
 const OFF_LIST: Row[] = CATALOGUE.filter((s) => !REGISTRY.some((r) => r.name === s.name))
   .map((s) => {
     const counts = countsFor(s.kind);
+    const dom = s.address ? hostOf(s.address) : "";
     const row = {
-      ...s, dom: s.address ? hostOf(s.address) : "", counts, known: s,
-      said: oneLine(s.also, s.name),
+      ...s, dom, counts, known: s,
+      said: plainLine(counts, undefined, dom),
       aisle: s.aisle || AISLES[AISLES.length - 1],
     };
     row.note = row.aisle;
