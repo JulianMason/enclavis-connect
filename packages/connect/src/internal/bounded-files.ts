@@ -1,6 +1,20 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+const windowsDeviceName = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
+const nonPortableCharacter = /[<>:"\\|?*]/;
+const hasControlCharacter = (value: string): boolean => [...value].some((character) => character.charCodeAt(0) < 0x20);
+
+/** True when one path segment names the same file on macOS, Linux and Windows. */
+export const isPortableSegment = (segment: string): boolean =>
+  segment.length > 0 && segment !== "." && segment !== ".." && !nonPortableCharacter.test(segment) && !hasControlCharacter(segment) && !segment.endsWith(".") && !segment.endsWith(" ") && !windowsDeviceName.test(segment.split(".")[0]);
+
+/** A relative, forward-slash path whose every segment is portable. */
+export const portableRelativePath = (value: string): string => {
+  if (value.startsWith("/") || !value.split("/").every(isPortableSegment)) throw new Error(`The path ${JSON.stringify(value)} is not portable. Connect refuses empty or dot segments, a backslash, a colon, the characters < > " | ? *, a name that ends in a dot or a space, and Windows device names. Rename the file, then try again.`);
+  return value;
+};
+
 /** One size contract for every local folder Connect copies. */
 export const treeLimits = Object.freeze({
   maximumFiles: 256,

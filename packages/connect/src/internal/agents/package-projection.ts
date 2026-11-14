@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
 import type { AgentCommandV1, OwnerConfirmationV1, PackageDesiredStateV1 } from "../../contracts/types.js";
 import type { PackageEngineExtensionContributionV1, PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
-import { containedFilePath, readBoundedTree, type BoundedTreeFileV1 } from "../bounded-files.js";
+import { containedFilePath, portableRelativePath, readBoundedTree, type BoundedTreeFileV1 } from "../bounded-files.js";
 import { canonicalJson } from "../canonical-json.js";
 import { createCodexNativeSkillsLeaf, type NativeSkillsLeafV1 } from "./native-skills.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
@@ -344,10 +344,7 @@ const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): read
   if (artifact.reference !== digest(canonicalJson({ state: artifact.state, files: canonicalFiles }) ?? "")) throw new Error("Package rollback artifact reference changed");
   return files;
 };
-const safePath = (value: string): string => {
-  if (value.length === 0 || value.startsWith("/") || value.includes("\0") || value.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Package projection path escapes its managed root");
-  return value;
-};
+const safePath = portableRelativePath;
 const readTree = (root: string): readonly BoundedTreeFileV1[] => readBoundedTree(root, ownershipMarkerName);
 
 /**

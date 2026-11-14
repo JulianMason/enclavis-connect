@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { basename } from "node:path";
 import { load } from "js-yaml";
 import type { PackageFileV1, PackageManifestV1, PackageSkillContributionV1 } from "../contracts/types.js";
-import { readBoundedTree } from "../internal/bounded-files.js";
+import { portableRelativePath, readBoundedTree } from "../internal/bounded-files.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 
 const sha256 = (bytes: Uint8Array | string): string => createHash("sha256").update(bytes).digest("hex");
@@ -41,6 +41,7 @@ export const normalizeSkillDirectory = (input: {
 }): PackageManifestV1 => {
   const root = input.rootPath;
   const files = readBoundedTree(root);
+  for (const file of files) portableRelativePath(file.path);
   const entries: PackageFileV1[] = files.map((file) => ({ path: file.path, sha256: sha256(file.bytes), size: file.bytes.byteLength, executable: file.executable }));
   const skill = files.find((file) => file.path === "SKILL.md");
   if (skill === undefined) throw new Error("an Agent Skill Package requires a root SKILL.md");
