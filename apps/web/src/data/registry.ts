@@ -65,13 +65,14 @@ const KNOWN = new Map<string, Service>(CATALOGUE.map((s) => [s.name, s]));
    the eye finds in a list of thousands. Where the registry published none,
    Connect falls back to the flat mark it already carries, and then to two
    letters, so no row is ever blank. */
-/* The registry writes its own line about every service, in lower case, and it
-   was cut to a length rather than to a sentence, so a good many of them end
-   mid clause on "and" or "to". Printed raw, that reads as a bug. So the tail
-   is cut back to the last whole sentence, or failing that to the last word
-   that can end one, and the first letter is raised. Nothing is rewritten:
-   what is left is the registry's own words, stopped somewhere they make
-   sense. */
+/* The registry writes its own line about every service, in lower case, cut
+   back to a whole word at 76 characters, so most lines of 60 or more end mid
+   clause on "and" or "to". Where a sentence ended inside the line, the whole
+   sentences are kept. Where none did, a long line was cut: its hanging word is
+   dropped and it ends on an ellipsis, because a full stop there claims the
+   sentence ended. A short line is whole and gets its full stop. Nothing is
+   rewritten, and the first letter is raised. */
+const CUT_AT = 60;
 const HANGS = /\s+(?:and|or|to|the|a|an|of|in|on|for|with|from|by|as|at|that|which|you|your|so|but|it|its|is|are|be|can|will|then|into|across|about|over|under|via|per|if|when|while|there|their|this|these|those|has|have|had|was|were|s)$/i;
 
 const ACRONYMS = /\b(mcp|api|ai|crm|sql|url|ui|sdk|cli|llm|aws|gcp|seo|pdf|csv|json|http)(s?)\b/g;
@@ -83,12 +84,14 @@ export const oneLine = (hint?: string, name?: string): string | undefined => {
   if (!raw) return undefined;
   /* A full stop with words after it means the line held more than one
      sentence and the last one was cut. Keep the whole ones. */
-  const stop = raw.lastIndexOf(".");
-  let said = stop > 20 ? raw.slice(0, stop) : raw.replace(/[.,;:]+$/, "");
-  while (HANGS.test(said)) said = said.replace(HANGS, "");
+  const stop = [...raw.matchAll(/\.(?=\s|$)/g)].at(-1)?.index ?? -1;
+  const whole = stop > 20;
+  let said = whole ? raw.slice(0, stop) : raw.replace(/[.,;:]+$/, "");
+  const cut = !whole && raw.length >= CUT_AT;
+  if (cut) while (HANGS.test(said)) said = said.replace(HANGS, "");
   said = said.replace(/[.,;:]+$/, "").trim();
   if (said.length < 12) return undefined;
-  return said[0]!.toUpperCase() + said.slice(1) + ".";
+  return said[0]!.toUpperCase() + said.slice(1) + (cut ? "…" : ".");
 };
 
 /* The address the registry itself gives for a service, carried over by
