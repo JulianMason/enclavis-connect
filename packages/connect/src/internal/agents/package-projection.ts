@@ -304,6 +304,8 @@ export type PackageProjectionInspectionStateV1 = "not_applied" | "settled_exact"
 export interface PackageProjectionInspectionV1 {
   readonly state: PackageProjectionInspectionStateV1;
   readonly observedDigest: string;
+  /** Stage or backup folders Connect could not prove are its own; the owner decides. */
+  readonly leftoverPaths?: readonly string[];
 }
 
 export interface PackageProjectionEffectV1 {
@@ -364,20 +366,44 @@ const treeMatches = (root: string, expectedDigest: string): boolean => {
     return false;
   }
 };
+/** True when every file in a stage folder is a file this change writes: a manifest file with its digest, or this change's marker. */
+const stageHoldsOnlyPreparedFiles = (stage: string, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, effectIdentity: string): boolean => {
+  try {
+    const prepared = new Map(contribution.files.map((file) => [file.path, file.sha256]));
+    return readTree(stage).every((file) => file.path === ownershipMarkerName ? markerIntent(stage)?.effectIdentity === effectIdentity : prepared.get(file.path) === digest(file.bytes));
+  } catch {
+    return false;
+  }
+};
 /**
- * Finish a change the process stopped inside. A stage folder is always ours to
- * drop. A backup that still holds the exact before tree goes back when the
- * target is missing and is dropped when the target holds the exact after tree.
- * Anything else is left in place for the owner to choose.
+ * Finish a change the process stopped inside, and return what is left for the
+ * owner. A stage folder goes only when it holds nothing but this change's own
+ * files. A backup goes back when the
+ * target is missing and it holds the exact before tree, and goes away when the
+ * target holds the exact after tree. Anything else stays and is reported.
  */
-const settleInterruptedChange = (targetRoot: string, receipt: PackageProjectionReceiptV1, canonicalTarget: CanonicalProjectionTargetV1): void => {
+const settleInterruptedChange = (targetRoot: string, receipt: PackageProjectionReceiptV1, canonicalTarget: CanonicalProjectionTargetV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, effectIdentity: string): readonly string[] => {
   const scratch = projectionScratchPaths(targetRoot, receipt, canonicalTarget.canonicalTargetId);
-  rmSync(scratch.stage, { recursive: true, force: true });
-  if (!existsSync(scratch.backup) || !treeMatches(scratch.backup, receipt.beforeDigest)) return;
-  if (!existsSync(targetRoot)) {
-    verifyCanonicalProjectionTarget(targetRoot, canonicalTarget);
-    renameSync(scratch.backup, targetRoot);
-  } else if (treeMatches(targetRoot, receipt.afterDigest)) rmSync(scratch.backup, { recursive: true, force: true });
+  const leftovers: string[] = [];
+  if (existsSync(scratch.stage)) {
+    if (stageHoldsOnlyPreparedFiles(scratch.stage, contribution, effectIdentity)) rmSync(scratch.stage, { recursive: true, force: true });
+    else leftovers.push(scratch.stage);
+  }
+  for (const backup of [scratch.backup].filter((path) => existsSync(path))) {
+    if (treeMatches(backup, receipt.beforeDigest)) {
+      if (!existsSync(targetRoot)) {
+        verifyCanonicalProjectionTarget(targetRoot, canonicalTarget);
+        renameSync(backup, targetRoot);
+        continue;
+      }
+      if (treeMatches(targetRoot, receipt.afterDigest)) {
+        rmSync(backup, { recursive: true, force: true });
+        continue;
+      }
+    }
+    leftovers.push(backup);
+  }
+  return leftovers;
 };
 
 /**
@@ -502,11 +528,11 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
       const canonicalTarget = persistedCanonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
+      const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
       // Settle first so this pass judges the folder the owner will see.
-      settleInterruptedChange(targetRoot, receipt, canonicalTarget);
+      const leftoverPaths = settleInterruptedChange(targetRoot, receipt, canonicalTarget, contribution, expectedEffectIdentity);
       const observed = readTree(targetRoot);
       const observedDigest = digestFiles(observed);
-      const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
       const marker = markerIntent(targetRoot);
       const nativeFiles = observed.filter((file) => file.path !== ownershipMarkerName);
       const settledExactly = receipt.status === "removed"
@@ -518,6 +544,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         && marker.desiredDigest === digestFiles(nativeFiles)
         && marker.rollbackReference === receipt.rollbackDigest
         && observedDigest === receipt.afterDigest;
+      if (leftoverPaths.length !== 0) return { observedDigest, state: "conflict", leftoverPaths };
       return { observedDigest, state: settledExactly ? "settled_exact" : observedDigest === receipt.beforeDigest ? "not_applied" : "conflict" };
     },
     rollback: async (prepared) => {
