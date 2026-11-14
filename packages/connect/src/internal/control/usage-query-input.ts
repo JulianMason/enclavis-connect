@@ -1,6 +1,6 @@
 import type { UsageDimensionV1, UsageQueryV1 } from "../../contracts/usage-types.js";
 import { isWireArray, isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
-import { usageCallsMaximum, usageDimensions, usageLongestWindowMs } from "../projection/usage-query.js";
+import { usageCallsMaximum, usageDimensions, usageWindow } from "../projection/usage-query.js";
 
 const keysPerFilter = 50;
 const longestKey = 256;
@@ -12,8 +12,8 @@ export const parseUsageQuery = (input: unknown): UsageQueryV1 | undefined => {
   const item = parseWireValue(input);
   if (!isWireObject(item) || !Object.keys(item).every((key) => ["from", "to", "groupBy", "filters", "calls"].includes(key))) return undefined;
   if (!isWireText(item.from) || !isWireText(item.to) || !isWireText(item.groupBy) || !isDimension(item.groupBy)) return undefined;
-  const from = Date.parse(item.from); const to = Date.parse(item.to);
-  if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to || to - from > usageLongestWindowMs) return undefined;
+  const window = usageWindow(item.from, item.to);
+  if (window === undefined) return undefined;
   if (item.calls !== undefined && !(Number.isSafeInteger(item.calls) && Number(item.calls) >= 1 && Number(item.calls) <= usageCallsMaximum)) return undefined;
   const filters: Partial<Record<UsageDimensionV1, readonly string[]>> = {};
   if (item.filters !== undefined) {
@@ -23,5 +23,5 @@ export const parseUsageQuery = (input: unknown): UsageQueryV1 | undefined => {
       filters[dimension] = keys as readonly string[];
     }
   }
-  return { from: new Date(from).toISOString(), to: new Date(to).toISOString(), groupBy: item.groupBy, ...(Object.keys(filters).length === 0 ? {} : { filters }), ...(item.calls === undefined ? {} : { calls: Number(item.calls) }) };
+  return { from: window.from, to: window.to, groupBy: item.groupBy, ...(Object.keys(filters).length === 0 ? {} : { filters }), ...(item.calls === undefined ? {} : { calls: Number(item.calls) }) };
 };

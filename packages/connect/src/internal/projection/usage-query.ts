@@ -12,6 +12,15 @@ export const usageCallsMaximum = 10_000;
 export const usageLongestWindowMs = 366 * 86_400_000;
 /** The most groups a report names; the rest are summed into one remainder row. */
 export const usageGroupsMaximum = 50;
+/** A usage window as the ledger stores time: canonical UTC text with a four
+ *  digit year, so SQLite's text comparison orders it the way the clock does.
+ *  Any other spelling of the same instant compares as text and moves the bound. */
+export const usageWindow = (fromText: string, toText: string): { readonly from: string; readonly to: string } | undefined => {
+  const from = Date.parse(fromText); const to = Date.parse(toText);
+  if (!(Number.isFinite(from) && Number.isFinite(to) && from < to && to - from <= usageLongestWindowMs)) return undefined;
+  const window = { from: new Date(from).toISOString(), to: new Date(to).toISOString() };
+  return /^\d{4}-/.test(window.from) && /^\d{4}-/.test(window.to) ? window : undefined;
+};
 const runningMaximum = 50;
 /* An invocation's last attempt is admitted within a day of its creation: at
    most sixteen attempts, each held to one five minute pass and at most an
@@ -155,13 +164,13 @@ const toolNamesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<
  * counting, summing and ranking; this function only names what it returns.
  */
 export const queryUsage = (database: DatabaseSync, context: UsageContext, query: UsageQueryV1): UsageReportV1 => {
-  const from = Date.parse(query.from); const to = Date.parse(query.to);
-  if (!(Number.isFinite(from) && Number.isFinite(to) && from < to && to - from <= usageLongestWindowMs)) throw new RangeError("A usage query reads one bounded window of at most 366 days.");
+  const window = usageWindow(query.from, query.to);
+  if (window === undefined) throw new RangeError("A usage query reads one bounded window of at most 366 days.");
   const filters = query.filters ?? {};
   const names = namesOf(context.connections);
   const toolNames = toolNamesOf(context.connections);
   const connectionLabel = (connectionId: string | null, stored: string | null): string => (connectionId === null ? undefined : names.get(connectionId)?.label) ?? stored ?? "Removed connection";
-  const parameters: Record<string, SQLInputValue> = { from: query.from, to: query.to, earliest: new Date(from - invocationSpanMs).toISOString(), names: JSON.stringify(Object.fromEntries(names)) };
+  const parameters: Record<string, SQLInputValue> = { from: window.from, to: window.to, earliest: new Date(Date.parse(window.from) - invocationSpanMs).toISOString(), names: JSON.stringify(Object.fromEntries(names)) };
   for (const dimension of usageDimensions) { const keys = filters[dimension]; if (keys !== undefined) parameters[`filter_${dimension}`] = JSON.stringify(keys); }
   const label = (row: GroupRow): string | undefined => {
     if (row.grouped === null) return undefined;
@@ -197,7 +206,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
   const callRows = database.prepare(callStatement(filters)).all({ ...parameters, running: runningMaximum, limit: Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum) }) as CallRow[];
   const empty: GroupRow = { whole: 1, other: 0, grouped: null, members: 0, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cache_read_tokens: null, cache_read_reported: 0, reasoning_tokens: null, reasoning_reported: 0, cost_usd: null, cost_reported: 0, connection_label: null, skill_label: null, a_connection: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
   return {
-    schema: "UsageReportV1", from: query.from, to: query.to, groupBy: query.groupBy, filters,
+    schema: "UsageReportV1", from: window.from, to: window.to, groupBy: query.groupBy, filters,
     totals: group(whole ?? empty), groups: rows.filter((row) => row.whole === 0).map(group),
     running: callRows.filter((row) => row.running === 1).map(call), calls: callRows.filter((row) => row.running === 0).map(call),
   };
