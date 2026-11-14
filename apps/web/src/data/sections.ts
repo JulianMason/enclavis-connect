@@ -566,7 +566,7 @@ export const SECTIONS: World = {
      The rows are filled in below rather than written here, because whether a
      skill is waiting depends on which connections turned out to have a key. */
   skills: {
-    add: "Add a skill", act: "Enable skills", none: "No skills enabled", one: "skill",
+    add: "Add a skill", act: "Add skills", none: "No skills enabled", one: "skill",
     marks: [],
   },
 

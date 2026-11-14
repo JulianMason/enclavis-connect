@@ -16,7 +16,7 @@ import { agentDeed, pickBenchFlow } from "../flows/agent-manage";
 import { attachAgentFlow, attachHeldFlow, installAgentFlow } from "../flows/attach-agent";
 import { agentWord } from "../data/agent-state";
 import { enableNamedFlow, enableSkillFlow } from "../flows/enable-skill";
-import { skillDeed } from "../flows/skill-manage";
+import { disableSkillFlow, skillDeed } from "../flows/skill-manage";
 import { installPackageFlow, packFileFlow, packLinkFlow } from "../flows/install-package";
 import { packDeed, packRecoverFlow, packUpdateFlow } from "../flows/package-manage";
 import { lifecycleFlow, limitTo, menuFor, type Action } from "../flows/lifecycle";
@@ -60,7 +60,6 @@ import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
-  { key: "skills", label: "Skills" },
   { key: "packages", label: "Packages" },
 ];
 export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
@@ -244,6 +243,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench } =
     useProductionIntents({ world, readOnly, desktop, onProductIntent });
+  const importSkillFolder = () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: inApp("This page cannot import a Skill folder, because a web page cannot open folders on this Mac.") });
   const packageAction = (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => {
     const control = thing.packageControl;
     if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source });
@@ -565,8 +565,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 || section.key === "agents" ? null : (
                 <button
                   className="add"
-                  onClick={() => start(addFlow(section.key))}
-                >{body.add}</button>
+                  onClick={() => readOnly && section.key === "skills" ? importSkillFolder() : start(addFlow(section.key))}
+                >{readOnly && section.key === "skills" ? "Add a skill folder" : body.add}</button>
               )}
             </div>
             {section.key === "models" ? (
@@ -611,23 +611,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                     </button>
                   ) : null}
                 />
-              ) : tab === "skills" ? (
-                <SkillList
-                  world={world}
-                  available={readOnly ? [] : undefined}
-                  onImport={readOnly ? () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: inApp("This page cannot import a Skill folder, because a web page cannot open folders on this Mac.") }) : undefined}
-                  onSkill={(name) => openThing("skills", name)}
-                  onDeed={(row) => {
-                    if (readOnly && row.packageControl) {
-                      const command = row.state === "Update available" ? "update" : row.state === "Needs attention" ? "recover" : row.state === "Off" ? "enable" : "disable";
-                      packageAction(row, command);
-                      return;
-                    }
-                    const deed = skillDeed(world, row, stage.skill, (t) => enableNamedFlow(world, t.name, stage.skill));
-                    if (deed) start(deed.flow());
-                  }}
-                  onAdd={(name) => start(enableNamedFlow(world, name, stage.skill))}
-                />
               ) : tab === "packages" ? (
                 <PackageList
                   world={world}
@@ -664,7 +647,28 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   ))}
                 </ul>
               )}
-            </>) : section.key === "agents" ? (
+            </>) : section.key === "skills" ? (
+              <SkillList
+                world={world}
+                available={readOnly ? [] : undefined}
+                onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
+                onSkill={(name) => openThing("skills", name)}
+                onSwitch={(row, on) => {
+                  if (readOnly) { if (row.packageControl) packageAction(row, on ? "enable" : "disable"); return; }
+                  start(on ? enableNamedFlow(world, row.name, stage.skill) : disableSkillFlow(row));
+                }}
+                onDeed={(row) => {
+                  if (readOnly) {
+                    if (row.state === "Update available" || row.state === "Needs attention") packageAction(row, row.state === "Update available" ? "update" : "recover");
+                    else openThing("skills", row.name);
+                    return;
+                  }
+                  const deed = skillDeed(world, row, stage.skill, (t) => enableNamedFlow(world, t.name, stage.skill));
+                  if (deed) start(deed.flow());
+                }}
+                onAdd={(name) => start(enableNamedFlow(world, name, stage.skill))}
+              />
+            ) : section.key === "agents" ? (
               <AgentList
                 world={world}
                 onAgent={(name) => openThing("agents", name)}
