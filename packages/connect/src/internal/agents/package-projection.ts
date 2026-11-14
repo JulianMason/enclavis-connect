@@ -188,7 +188,8 @@ export const verifyCanonicalProjectionTarget = (targetPath: string, target: Cano
 
 const ownershipMarkerName = ".enclavis-connect-ownership.json";
 const ownershipMarkerPath = (root: string): string => join(root, ownershipMarkerName);
-const markerBytes = (intent: ProjectionIntentV1): Buffer => Buffer.from(`${JSON.stringify(intent)}\n`, "utf8");
+/** The marker names the rollback by reference only; the bytes live in the store. */
+const markerBytes = (intent: ProjectionIntentV1): Buffer => Buffer.from(`${JSON.stringify({ ...intent, rollbackArtifact: undefined })}\n`, "utf8");
 interface ProjectionIntentMarkerCandidate {
   readonly schema?: string;
   readonly effectIdentity?: string;
