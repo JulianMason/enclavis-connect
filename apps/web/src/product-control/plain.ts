@@ -12,7 +12,7 @@ const SAID: Record<string, string> = {
   invalid_command: "Connect could not accept this, because part of it is missing, too long or in the wrong form. Check what you entered, then try again.",
   conflict: "Something else is changing this. Wait a moment, then try again.",
   leftover_connect_lines: "This harness's settings still hold lines from an older Connect, and Connect cannot safely tell them from your own. Open the harness's settings file, delete the Enclavis Connect lines, then try again.",
-  agent_version_unproved: "Connect has not been tested with this version of the harness, so it changed nothing. Install a version Connect has tested, or check for a Connect update.",
+  agent_version_unproved: "Connect has not been tested with this version of the harness, so it changed nothing.",
   agent_settings_too_large: "The harness's settings file is too large for Connect to keep a full copy to put back, so it changed nothing. Make the file smaller, then try again.",
   agent_settings_conflict: "The harness's settings hold something Connect would have to replace, so it changed nothing. Open the file named below, take out that setting or fix the file, then try again.",
   platform_not_supported: "Connect cannot install this harness on this kind of computer. Install it from its maker's site, then attach it here.",

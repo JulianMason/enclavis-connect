@@ -96,7 +96,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     if (!installation.supported) {
       return installation.provedRange === undefined
         ? { reason: "unsupported_in_c0", detail: `Connect has no proved way to attach ${installation.displayName} yet, so it will not write its settings. Pick another harness in Connect.` }
-        : { reason: "agent_version_unproved", detail: `Found ${installation.displayName} ${installation.binaryVersion}. Connect is proved with ${installation.provedRange}.` };
+        : { reason: "agent_version_unproved", detail: `Found ${installation.displayName} ${installation.binaryVersion}. Connect is proved with ${installation.provedRange}. Install a ${installation.displayName} version in that range, or check for a Connect update, then attach again.` };
     }
 
     const live = findLiveAttachment(database, command.agentId);
