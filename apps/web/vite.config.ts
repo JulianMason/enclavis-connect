@@ -15,9 +15,30 @@ import { SERVICES } from "./vendor/integrations.js";
    `src/ui/marks.ts`. */
 const MARKS_DIR = resolve(import.meta.dirname, "assets/marks");
 const MARKS_PATH = "/vendor/marks/";
-/* A mark is a plain file in that folder: a link, which could point anywhere
-   on the disk, or anything else that is not a regular file is no mark. */
-const isMarkFile = (file: string): boolean => lstatSync(file, { throwIfNoEntry: false })?.isFile() === true;
+/* The production tree carries exactly the marks something names: the mark of
+   each catalogue row in vendor/integrations.js, and the hand set the data
+   files name as `mark: "<file>"`. */
+const MARK_FILE = /^[a-z0-9][a-z0-9.-]*\.(?:svg|png|jpg|ico)$/;
+const HAND_MARK = /\bmark: "([^"]+)"/g;
+const namedMarks = (): Set<string> => {
+  const named = new Set<string>(SERVICES.flatMap((row) => (row[3] ? [row[3]] : [])));
+  const data = resolve(import.meta.dirname, "src/data");
+  for (const file of readdirSync(data, { recursive: true, encoding: "utf8" })) {
+    if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file)) continue;
+    for (const [, mark] of readFileSync(join(data, file), "utf8").matchAll(HAND_MARK)) named.add(mark!);
+  }
+  return named;
+};
+
+/* The one test both the dev server and the build copy use: a mark is a bare
+   mark file name that something names, standing as a plain file in the
+   folder. A link, which could point anywhere on the disk, or anything else
+   that is not a regular file is no mark. Gives the file, or nothing. */
+const markFile = (name: string, named: Set<string>): string | undefined => {
+  if (!MARK_FILE.test(name) || name.includes("..") || !named.has(name)) return undefined;
+  const file = join(MARKS_DIR, name);
+  return lstatSync(file, { throwIfNoEntry: false })?.isFile() === true ? file : undefined;
+};
 
 const TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -36,18 +57,14 @@ const marksInDev = (): Plugin => ({
   name: "enclavis-marks",
   apply: "serve",
   configureServer(server) {
+    const named = namedMarks();
     server.middlewares.use((req, res, next) => {
       const url = req.url?.split("?")[0] ?? "";
       if (!url.startsWith(MARKS_PATH)) return next();
-      const name = decodeURIComponent(url.slice(MARKS_PATH.length));
-      /* A name out of the fixtures, never a path: anything with a separator in
-         it is a traversal attempt, not a mark. */
-      if (!name || name.includes("/") || name.includes("\\") || name.includes("..")) {
-        res.statusCode = 400;
-        return res.end();
-      }
-      const file = join(MARKS_DIR, name);
-      if (!isMarkFile(file)) {
+      let name = "";
+      try { name = decodeURIComponent(url.slice(MARKS_PATH.length)); } catch { /* no mark */ }
+      const file = markFile(name, named);
+      if (!file) {
         res.statusCode = 404;
         return res.end();
       }
@@ -58,22 +75,8 @@ const marksInDev = (): Plugin => ({
   },
 });
 
-/* The production tree carries exactly the marks something names: the mark of
-   each catalogue row in vendor/integrations.js, and the hand set the data
-   files name as `mark: "<file>"`. A file in assets/marks that nothing names
-   is not shipped, and a name with no plain file, or one that is not a bare
-   mark file name, stops the build. */
-const MARK_FILE = /^[a-z0-9][a-z0-9.-]*\.(?:svg|png|jpg|ico)$/;
-const HAND_MARK = /\bmark: "([^"]+)"/g;
-const namedMarks = (): Set<string> => {
-  const named = new Set<string>(SERVICES.flatMap((row) => (row[3] ? [row[3]] : [])));
-  const data = resolve(import.meta.dirname, "src/data");
-  for (const file of readdirSync(data, { recursive: true, encoding: "utf8" })) {
-    if (!/\.tsx?$/.test(file) || /\.test\.tsx?$/.test(file)) continue;
-    for (const [, mark] of readFileSync(join(data, file), "utf8").matchAll(HAND_MARK)) named.add(mark!);
-  }
-  return named;
-};
+/* A file in assets/marks that nothing names is not shipped, and a name that
+   fails the mark test stops the build. */
 
 const stageMarks = (): Plugin => ({
   name: "enclavis-marks-stage",
@@ -81,10 +84,10 @@ const stageMarks = (): Plugin => ({
   closeBundle() {
     const output = resolve(import.meta.dirname, "dist/vendor/marks");
     mkdirSync(output, { recursive: true });
-    for (const name of namedMarks()) {
-      if (!MARK_FILE.test(name) || name.includes("..")) throw new Error(`not a mark file name: ${name}`);
-      const source = join(MARKS_DIR, name);
-      if (!isMarkFile(source)) throw new Error(`a mark is named but missing, or not a plain file: ${name}`);
+    const named = namedMarks();
+    for (const name of named) {
+      const source = markFile(name, named);
+      if (!source) throw new Error(`a mark is named but is not a bare mark file name, or not a plain file: ${name}`);
       cpSync(source, join(output, name));
     }
   },

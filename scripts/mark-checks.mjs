@@ -125,6 +125,24 @@ const DEPTHS = { 0: [1, 2, 4, 8, 16], 2: [8, 16], 3: [1, 2, 4, 8], 4: [8, 16], 6
 const ADAM7 = [[0, 0, 8, 8], [4, 0, 8, 8], [0, 4, 4, 8], [2, 0, 4, 4], [0, 2, 2, 4], [1, 0, 2, 2], [0, 1, 1, 2]];
 const MAX_SIDE = 4096;
 
+/* The bytes of one scanline with its filter undone (PNG spec, section 9). */
+const paeth = (a, b, c) => {
+  const p = a + b - c;
+  const pa = Math.abs(p - a), pb = Math.abs(p - b), pc = Math.abs(p - c);
+  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+};
+const unfilter = (kind, raw, previous, unit) => {
+  const line = Buffer.alloc(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    const left = i >= unit ? line[i - unit] : 0;
+    const up = previous ? previous[i] : 0;
+    const corner = previous && i >= unit ? previous[i - unit] : 0;
+    const guess = kind === 0 ? 0 : kind === 1 ? left : kind === 2 ? up : kind === 3 ? (left + up) >> 1 : paeth(left, up, corner);
+    line[i] = (raw[i] + guess) & 0xff;
+  }
+  return line;
+};
+
 export const decodePng = (body) => {
   if (body.length < 8 || !body.subarray(0, 8).equals(PNG)) return { error: "not a png" };
   let at = 8;
@@ -163,14 +181,31 @@ export const decodePng = (body) => {
   const rows = passes.flatMap(([x0, y0, dx, dy]) => {
     const across = width > x0 ? Math.ceil((width - x0) / dx) : 0;
     const down = height > y0 ? Math.ceil((height - y0) / dy) : 0;
-    return across && down ? Array(down).fill(1 + Math.ceil((across * CHANNELS[colour] * depth) / 8)) : [];
+    const size = 1 + Math.ceil((across * CHANNELS[colour] * depth) / 8);
+    return across && down ? Array.from({ length: down }, (_, index) => ({ across, size, first: index === 0 })) : [];
   });
-  const expected = rows.reduce((sum, row) => sum + row, 0);
+  const expected = rows.reduce((sum, row) => sum + row.size, 0);
   let pixels;
   try { pixels = inflateSync(Buffer.concat(data), { maxOutputLength: expected + 1 }); } catch { return { error: "image data does not inflate" }; }
   if (pixels.length !== expected) return { error: "image data is the wrong size" };
+  /* Every row names a known filter, and in a palette image every sample
+     names a colour the palette holds. */
+  const unit = Math.max(1, Math.ceil((CHANNELS[colour] * depth) / 8));
   let row = 0;
-  for (const size of rows) { if (pixels[row] > 4) return { error: "invalid row filter" }; row += size; }
+  let previous;
+  for (const { across, size, first } of rows) {
+    const kind = pixels[row];
+    if (kind > 4) return { error: "invalid row filter" };
+    if (colour === 3) {
+      const line = unfilter(kind, pixels.subarray(row + 1, row + size), first ? undefined : previous, unit);
+      for (let x = 0; x < across; x += 1) {
+        const bit = x * depth;
+        if (((line[bit >> 3] >> (8 - depth - (bit & 7))) & ((1 << depth) - 1)) >= palette) return { error: "palette index out of range" };
+      }
+      previous = line;
+    }
+    row += size;
+  }
   return { width, height };
 };
 
