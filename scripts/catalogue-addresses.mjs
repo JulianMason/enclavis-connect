@@ -13,21 +13,26 @@
    Every address must pass the app's own catalogue rule
    (apps/web/src/data/catalogue-address.ts): https on the standard port, no
    user info, no template marks, no IP literal and no local host name. The app
-   runs the same rule again when a row is used. Spec probes refuse redirects
-   and read at most 64 KB. An OpenAPI row records its exact version, 3.0 or
+   runs the same rule again when a row is used. Specs are fetched through
+   scripts/public-fetch.mjs, which also refuses a host that resolves to an
+   address that is not public, and are not followed through redirects. A spec
+   is parsed whole and only its root `openapi` value is read
+   (scripts/spec-version.mjs). An OpenAPI row records its exact version, 3.0 or
    3.1, because the app maps only those two to an OpenAPI connection.
 
    node scripts/catalogue-addresses.mjs [path to a saved api.json] */
 import { readFile, writeFile } from "node:fs/promises";
 
 import { catalogueAddress } from "../apps/web/src/data/catalogue-address.ts";
+import { publicGet, readCapped } from "./public-fetch.mjs";
+import { openApiVersion } from "./spec-version.mjs";
 
 const vendorPath = new URL("../apps/web/vendor/integrations.js", import.meta.url);
 const registryUrl = "https://integrations.sh/api.json";
 
 const registry = process.argv[2]
   ? JSON.parse(await readFile(process.argv[2], "utf8"))
-  : await (await fetch(registryUrl, { signal: AbortSignal.timeout(30_000) })).json();
+  : JSON.parse(await readCapped(await publicGet(registryUrl, { timeout: 30_000 }), 64 * 1024 * 1024));
 const { SERVICES } = await import(`${vendorPath.href}?at=${Date.now()}`);
 
 const usable = (address) => catalogueAddress(address) !== undefined;
@@ -40,28 +45,18 @@ for (const surface of registry.data) {
   byName.set(name, [...(byName.get(name) ?? []), surface]);
 }
 
-const PROBE_BYTES = 65_536;
+/* The whole spec is read, up to the daemon's own limit, because a version
+   is only known once the document parses. */
+const SPEC_BYTES = 48 * 1024 * 1024;
 const specVersion = async (address) => {
   try {
-    const response = await fetch(address, { redirect: "error", headers: { range: `bytes=0-${PROBE_BYTES - 1}` }, signal: AbortSignal.timeout(20_000) });
-    if (!response.ok || !response.body) return "unreachable";
-    const reader = response.body.getReader();
-    const chunks = [];
-    let held = 0;
-    while (held < PROBE_BYTES) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      chunks.push(value);
-      held += value.length;
-    }
-    await reader.cancel().catch(() => {});
-    const head = Buffer.concat(chunks).subarray(0, PROBE_BYTES).toString("utf8");
-    const minor = /["']?openapi["']?\s*:\s*["']?3\.([01])\b/.exec(head)?.[1];
-    return minor === undefined ? "other" : `3.${minor}`;
+    const response = await publicGet(address, { headers: { accept: "application/json, application/yaml, text/yaml" }, timeout: 20_000 });
+    if (response.statusCode !== 200) { response.destroy(); return "unreachable"; }
+    return openApiVersion((await readCapped(response, SPEC_BYTES)).toString("utf8")) ?? "other";
   } catch { return "unreachable"; }
 };
 const versions = new Map();
-const openApiVersion = async (address) => {
+const versionAt = async (address) => {
   if (!versions.has(address)) versions.set(address, specVersion(address));
   return versions.get(address);
 };
@@ -74,7 +69,7 @@ const addressFor = async ([name, domain]) => {
     .sort((a, b) => rank[a.kind] - rank[b.kind]);
   for (const s of candidates) {
     if (s.kind !== "openapi") return [s.kind, s.connectUrl];
-    const version = await openApiVersion(s.connectUrl);
+    const version = await versionAt(s.connectUrl);
     if (version === "3.0" || version === "3.1") return [`openapi-${version}`, s.connectUrl];
   }
   return null;

@@ -6,7 +6,7 @@
 
    Each row: the name, the address it answers on, how many specs it holds of
    each kind in that order, its own mark, a line of its own words to search
-   against, and which shelf it stands on. 1,336 rows end with the one address
+   against, and which shelf it stands on. 1,337 rows end with the one address
    integrations.sh publishes for them that Connect can add from the list, and
    how it speaks there; scripts/catalogue-addresses.mjs carries those over.
    2352 of them wear a mark of their own; the
@@ -622,7 +622,7 @@ export const SERVICES = [
   ["Customer","customer.io",[0, 1, 0, 1],"customer.io.png","Customer.io is a customer engagement platform for sending automated, data-driven messages across channels like email, SMS, push, in-app, WhatsApp, and webhooks.",4],
   ["Cyberark","cyberark.com",[0, 1, 1, 0],"cyberark.com.png","CyberArk provides identity security and privileged access products for managing identities, secrets, and secure access across cloud and hybrid environments.",8],
   ["Databricks","databricks.com",[0, 1, 0, 1],"databricks.com.jpg","Databricks provides a cloud data, analytics, and AI platform with workspace-level and account-level administration, data/ML services, and agent tooling.",7],
-  ["Datadog","datadoghq.com",[0, 1, 0, 1],"datadoghq.com.jpg","Datadog's current API surface — metrics, logs, monitors, dashboards, incidents, security, and the rest of the observability platform.",7],
+  ["Datadog","datadoghq.com",[0, 1, 0, 1],"datadoghq.com.jpg","Datadog's current API surface — metrics, logs, monitors, dashboards, incidents, security, and the rest of the observability platform.",7,["openapi-3.0","https://raw.githubusercontent.com/DataDog/datadog-api-client-typescript/master/.generator/schemas/v2/openapi.yaml"]],
   ["Dataforseo","dataforseo.com",[1, 1, 0, 0],"dataforseo.com.jpg","DataForSEO provides SEO, search, advertising, backlink, review, app, business, merchant, and AI-related marketing data through APIs and databases.",9,["mcp","https://mcp.dataforseo.com/mcp"]],
   ["Google Data Fusion","datafusion.googleapis.com",[0, 1, 0, 1],0,"Cloud Data Fusion is Google Cloud’s managed data integration service for building and operating ETL/ELT data pipelines. It lets users create and manage Data Fusion instances and related resources in Google Cloud.",1],
   ["Google Dataproc","dataproc.googleapis.com",[1, 1, 0, 0],0,"Google Cloud Dataproc is a managed Apache Spark and Hadoop service for running batch, session, and cluster-based data processing workloads.",0,["mcp","https://dataproc.googleapis.com/mcp"]],
@@ -2216,7 +2216,7 @@ export const SERVICES = [
   ["ProxyKingdom-Api","proxykingdom.com",[0, 1, 0, 0],"proxykingdom.com.jpg","",17,["openapi-3.0","https://api.apis.guru/v2/specs/proxykingdom.com/v1/openapi.json"]],
   ["Prss","prss.org",[0, 1, 0, 0],"prss.org.png","ContentDepot hosts a range of API’s that allow clients to manage, discover, and obtain content.",3,["openapi-3.0","https://api.apis.guru/v2/specs/prss.org/2.0.0/openapi.json"]],
   ["PTV","ptv.vic.gov.au",[0, 1, 0, 0],"ptv.vic.gov.au.png","The PTV Timetable API provides direct access to Public Transport Victoria’s public transport timetable data.",17,["openapi-3.0","https://api.apis.guru/v2/specs/ptv.vic.gov.au/v3/openapi.json"]],
-  ["Pulsemcp","pulsemcp.com",[0, 1, 0, 0],"pulsemcp.com.jpg","PulseMCP is a directory and content site focused on the Model Context Protocol ecosystem, including MCP servers, clients, use cases, and related news.",2],
+  ["Pulsemcp","pulsemcp.com",[0, 1, 0, 0],"pulsemcp.com.jpg","PulseMCP is a directory and content site focused on the Model Context Protocol ecosystem, including MCP servers, clients, use cases, and related news.",2,["openapi-3.1","https://www.pulsemcp.com/api/openapi_v01.yaml"]],
   ["Pusher","pusher.com",[0, 1, 0, 0],"pusher.com.jpg","Pusher provides hosted realtime messaging and push notification products. Its main products are Channels for realtime app events and Beams for mobile and web push notifications.",4],
   ["PyPI","pypi.org",[0, 1, 0, 0],"pypi.org.ico","PyPI is the Python Package Index, the public repository where Python packages are published and distributed.",1],
   ["Qodo","qodo.ai",[0, 0, 0, 1],"qodo.ai.png","Qodo is an AI code review and governance platform for software engineering teams. It provides pull-request review, codebase context and reasoning, and rule-based governance across developer workflows.",2],
@@ -2464,7 +2464,7 @@ export const SERVICES = [
   ["Suri","suri.cz",[1, 0, 0, 0],"suri.cz.png","Why SURI.CZ? Compare and buy insurance easily Clear insurance, no confusion Insurance decisions made simple.",5],
   ["Svix","svix.com",[0, 1, 0, 0],"svix.com.jpg","Welcome to the Svix API documentation!",14,["openapi-3.0","https://api.apis.guru/v2/specs/svix.com/1.4/openapi.json"]],
   ["Swagger","swagger.io",[0, 1, 0, 0],"swagger.io.png","This is an online swagger codegen server. You can find out more at https://github.com/swagger-api/swagger-codegen or on [irc.freenode.net, #swagger](http://swagger.io/irc/).",1],
-  ["Swaggerhub","swaggerhub.com",[0, 1, 0, 0],"swaggerhub.com.png","# Overview Use SwaggerHub Registry API to access, manage, and update the following resources in SwaggerHub, bypassing the web interface: * APIs * Domains * Integrations * Projects * Templates SwaggerHub also provides…",17,["openapi-3.0","https://api.apis.guru/v2/specs/swaggerhub.com/1.0.66/swagger.json"]],
+  ["Swaggerhub","swaggerhub.com",[0, 1, 0, 0],"swaggerhub.com.png","# Overview Use SwaggerHub Registry API to access, manage, and update the following resources in SwaggerHub, bypassing the web interface: * APIs * Domains * Integrations * Projects * Templates SwaggerHub also provides…",17],
   ["Sweetspot","sweetspot.so",[0, 1, 0, 0],"sweetspot.so.png","Sweetspot provides an AI platform for government contractors to find opportunities, manage pursuits, and draft proposal responses.",2,["openapi-3.0","https://docs.sweetspotgov.com/api-reference/openapi.json"]],
   ["SWOP","swop.cx",[0, 0, 1, 0],"swop.cx.png","GraphQL and REST foreign exchange rate API.",17,["graphql","https://swop.cx/"]],
   ["Swyftfilings","swyftfilings.com",[1, 0, 0, 0],"swyftfilings.com.jpg","Swyft Filings is a business formation and compliance service that helps customers start companies, file registrations, and manage ongoing requirements like registered agent and annual report filings.",3],

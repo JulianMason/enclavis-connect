@@ -30,6 +30,9 @@ for (const [address, prefix] of [
   ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
 ]) NOT_PUBLIC_V6.addSubnet(address, prefix, "ipv6");
 
+/* Some hosts refuse a request that names no client at all. */
+const PLAIN_AGENT = "Mozilla/5.0 (compatible; enclavis-connect-catalogue/1.0)";
+
 export const isPublicIp = (address, family) => family === 6 ? !NOT_PUBLIC_V6.check(address, "ipv6") : !NOT_PUBLIC_V4.check(address, "ipv4");
 
 /* A resolver for the request that answers only with public addresses, and
@@ -52,7 +55,7 @@ export const publicGet = (address, { headers = {}, timeout = 15_000 } = {}) => n
     reject(Object.assign(new Error("not a public https address"), { code: "ENOTPUBLIC" }));
     return;
   }
-  const req = request(address, { method: "GET", headers, lookup: publicLookup, agent: false, timeout }, resolve);
+  const req = request(address, { method: "GET", headers: { "user-agent": PLAIN_AGENT, ...headers }, lookup: publicLookup, agent: false, timeout }, resolve);
   req.on("timeout", () => req.destroy(Object.assign(new Error("timed out"), { code: "ETIMEDOUT" })));
   req.on("error", reject);
   req.end();
