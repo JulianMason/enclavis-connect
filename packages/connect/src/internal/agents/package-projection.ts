@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
 import type { AgentCommandV1, OwnerConfirmationV1, PackageDesiredStateV1 } from "../../contracts/types.js";
 import type { PackageEngineExtensionContributionV1, PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
@@ -347,6 +347,15 @@ const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): read
 };
 const safePath = portableRelativePath;
 const readTree = (root: string): readonly BoundedTreeFileV1[] => readBoundedTree(root, ownershipMarkerName);
+/**
+ * Stage and backup folders named from the durable receipt and target. The
+ * receipt is stored before the first rename, so after a crash reconciliation
+ * can find both without a new record.
+ */
+const projectionScratchPaths = (targetRoot: string, receipt: Pick<PackageProjectionReceiptV1, "packageId" | "packageRevision" | "installationId" | "installationGeneration" | "contributionId">, canonicalTargetId: string) => {
+  const id = digest(canonicalJson({ packageId: receipt.packageId, packageRevision: receipt.packageRevision, installationId: receipt.installationId, installationGeneration: receipt.installationGeneration, contributionId: receipt.contributionId, canonicalTargetId }) ?? "").slice(0, 24);
+  return { stage: join(dirname(targetRoot), `.enclavis-stage-${id}`), backup: join(dirname(targetRoot), `.enclavis-backup-${id}`) };
+};
 /** True only when the folder reads and holds exactly the expected tree. */
 const treeMatches = (root: string, expectedDigest: string): boolean => {
   try {
@@ -354,6 +363,21 @@ const treeMatches = (root: string, expectedDigest: string): boolean => {
   } catch {
     return false;
   }
+};
+/**
+ * Finish a change the process stopped inside. A stage folder is always ours to
+ * drop. A backup that still holds the exact before tree goes back when the
+ * target is missing and is dropped when the target holds the exact after tree.
+ * Anything else is left in place for the owner to choose.
+ */
+const settleInterruptedChange = (targetRoot: string, receipt: PackageProjectionReceiptV1, canonicalTarget: CanonicalProjectionTargetV1): void => {
+  const scratch = projectionScratchPaths(targetRoot, receipt, canonicalTarget.canonicalTargetId);
+  rmSync(scratch.stage, { recursive: true, force: true });
+  if (!existsSync(scratch.backup) || !treeMatches(scratch.backup, receipt.beforeDigest)) return;
+  if (!existsSync(targetRoot)) {
+    verifyCanonicalProjectionTarget(targetRoot, canonicalTarget);
+    renameSync(scratch.backup, targetRoot);
+  } else if (treeMatches(targetRoot, receipt.afterDigest)) rmSync(scratch.backup, { recursive: true, force: true });
 };
 
 /**
@@ -429,9 +453,11 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     },
     apply: async (prepared) => {
       if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
+      const scratch = projectionScratchPaths(prepared.targetRoot, prepared.receipt, prepared.canonicalTarget?.canonicalTargetId ?? "");
+      if (existsSync(scratch.backup)) throw new Error("Codex native Skill has a backup from an earlier change that did not finish");
       if (prepared.operation === "remove") {
         if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed during removal");
-        const backup = `${prepared.targetRoot}.remove-${process.pid}-${Date.now()}`;
+        const backup = scratch.backup;
         try {
           if (existsSync(prepared.targetRoot)) renameSync(prepared.targetRoot, backup);
           if (existsSync(prepared.targetRoot)) throw new Error("Codex native Skill removal did not complete");
@@ -447,8 +473,10 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       mkdirSync(parent, { recursive: true, mode: 0o700 });
       if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
       if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed before projection");
-      const temporary = mkdtempSync(join(parent, ".enclavis-skill-"));
-      const backup = `${prepared.targetRoot}.rollback-${process.pid}-${Date.now()}`;
+      const temporary = scratch.stage;
+      const backup = scratch.backup;
+      rmSync(temporary, { recursive: true, force: true });
+      mkdirSync(temporary, { mode: 0o700 });
       let swapped = false;
       try {
         for (const file of prepared.files) {
@@ -476,6 +504,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const observed = readTree(targetRoot);
       const observedDigest = digestFiles(observed);
       const canonicalTarget = persistedCanonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
+      settleInterruptedChange(targetRoot, receipt, canonicalTarget);
       const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
       const marker = markerIntent(targetRoot);
       const nativeFiles = observed.filter((file) => file.path !== ownershipMarkerName);
