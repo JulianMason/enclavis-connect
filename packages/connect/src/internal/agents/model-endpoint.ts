@@ -27,6 +27,7 @@ import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-t
 import { chatCompletionToSse, geminiNativeCall, geminiNativeUpstream, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { createIncrementalModelEventParser, normalizeModelRequest } from "./model-contract.js";
+import { classifyStreamEvent, streamFailureOf, type StreamEventClass, type StreamFailureClass, type StreamSettlementClass } from "./model-stream-settlement.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { createMcpOAuthIssuer } from "./mcp-oauth.js";
@@ -221,12 +222,13 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     let malformed = false;
     let doneMarker = false;
     let responseCompleted = false;
-    type StreamEventClass = "none" | "response_created" | "output_item_added" | "reasoning_delta" | "output_text_delta" | "refusal_delta" | "function_arguments_delta" | "function_arguments_done" | "output_item_done" | "response_completed" | "response_done" | "response_incomplete" | "response_failed" | "response_error" | "error" | "other";
     let validForwardedEventCount = 0;
     let lastEventClass: StreamEventClass = "none";
     let lastEventContractValid = false;
     let responseDoneObserved = false;
-    let explicitFailure: "response_incomplete" | "response_failed" | "response_error" | "error" | undefined;
+    let explicitFailure: StreamFailureClass | undefined;
+    let completedValid = false;
+    let completedForwarded = false;
     let savedProviderRequestId: string | undefined;
     let usage: ModelUsageV1 | undefined;
     const chunks: Buffer[] = [];
@@ -240,42 +242,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (event.kind === "data" || event.kind === "terminal") {
         const named = event.event ?? (isWireText(event.payload?.type) ? event.payload.type : undefined);
         if (named === "response.done") responseDoneObserved = true;
-        const outputIndex = event.payload?.output_index;
-        const item = event.payload?.item;
-        const responseValue = event.payload?.response;
-        lastEventClass = named === "response.created" ? "response_created"
-          : named === "response.output_item.added" ? "output_item_added"
-            : named === "response.reasoning_summary_text.delta" || named === "response.reasoning_text.delta" ? "reasoning_delta"
-              : named === "response.output_text.delta" ? "output_text_delta"
-                : named === "response.refusal.delta" ? "refusal_delta"
-                  : named === "response.function_call_arguments.delta" ? "function_arguments_delta"
-                    : named === "response.function_call_arguments.done" ? "function_arguments_done"
-                      : named === "response.output_item.done" ? "output_item_done"
-                        : named === "response.completed" ? "response_completed"
-                          : named === "response.done" ? "response_done"
-                            : named === "response.incomplete" ? "response_incomplete"
-                            : named === "response.failed" ? "response_failed"
-                              : named === "response.error" ? "response_error"
-                                : named === "error" ? "error" : "other";
-        lastEventContractValid = named === "response.created" ? isWireObject(responseValue) && isWireText(responseValue.id)
-          : named === "response.output_item.added" || named === "response.output_item.done" ? isWireNumber(outputIndex) && isWireObject(item) && isWireText(item.type)
-            : named === "response.function_call_arguments.done" ? isWireNumber(outputIndex) && isWireText(event.payload?.arguments)
-              : named?.endsWith(".delta") === true ? isWireNumber(outputIndex) && isWireText(event.payload?.delta)
-                : named === "response.completed" || named === "response.done" || named === "response.incomplete" || named === "response.failed" ? isWireObject(responseValue)
-                  : named === "error" || named === "response.error" ? true
-                    : named !== undefined;
+        ({ eventClass: lastEventClass, contractValid: lastEventContractValid } = classifyStreamEvent(named, event.payload));
+        explicitFailure = streamFailureOf(named, event.payload) ?? explicitFailure;
       }
       if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) usage = mergeUsage(usage, usageFromEventValue(event.payload));
-      if (event.kind === "terminal" && event.event === "response.completed") responseCompleted = true;
-      if (event.kind === "data" || event.kind === "terminal") {
-        const named = event.event ?? (isWireText(event.payload?.type) ? event.payload.type : undefined);
-        if (named === "response.incomplete") explicitFailure = "response_incomplete";
-        else if (named === "response.failed") explicitFailure = "response_failed";
-        else if (named === "response.error") explicitFailure = "response_error";
-        else if (named === "error") explicitFailure = "error";
-        else if (event.payload?.error !== undefined) explicitFailure = "error";
-        if (event.event === "error" || event.event === "response.incomplete" || event.event === "response.failed" || event.event === "response.error" || event.payload?.error !== undefined) malformed = true;
-      }
+      if (event.kind === "terminal" && event.event === "response.completed") { responseCompleted = true; completedValid = lastEventContractValid; }
+      if ((event.kind === "data" || event.kind === "terminal") && (event.event === "error" || event.event === "response.incomplete" || event.event === "response.failed" || event.event === "response.error" || event.payload?.error !== undefined)) malformed = true;
       if (event.kind === "terminal" && event.event === undefined) doneMarker = true;
       if (!malformed) {
         validForwardedEventCount += 1;
@@ -296,7 +268,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       return output.emit(bytes, () => { commit(); return response.write(bytes); });
     };
     let settlementReported = false;
-    const reportSettlement = (settlementClass: "response_completed" | "response_incomplete" | "response_failed" | "response_error" | "error" | "malformed_frame" | "upstream_eof_incomplete" | "transport_error" | "downstream_closed" | "guard_refusal" | "authority_expired" | "unexpected"): void => {
+    const reportSettlement = (settlementClass: StreamSettlementClass): void => {
       if (settlementReported) return;
       settlementReported = true;
       console.error(JSON.stringify({
@@ -349,8 +321,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // tell the upstream to pause waiting for a drain event that cannot
           // happen before this very record is completed.
           if (outgoing.byteLength === 0) return true;
+          const open = !response.destroyed;
           const accepted = write(outgoing);
           started = true;
+          if (open && responseCompleted && completedValid) completedForwarded = true;
           return accepted;
         },
         drain: () => waitForRoom(response),
@@ -402,6 +376,15 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       // retry grammar. Once output has started, or once the request may have
       // left Connect, the outer transport maps the error to effect_unknown.
       if (!started && (error instanceof OutboundTransportError && error.dispatch === "not_sent" || error instanceof ModelDispatchabilityError || error instanceof EndpointRefusal && error.dispatch === "not_sent")) throw error;
+      // Codex hangs up once it holds a valid response.completed, while an
+      // upstream that sends no [DONE] is still open. That answer was whole.
+      if (completedForwarded && rewrite === undefined && (call.path === "/responses" || call.path === "/responses/compact") && explicitFailure === undefined && !malformed && response.destroyed && !(error instanceof EndpointRefusal)) {
+        try {
+          output?.finishStream(contentType ?? "text/event-stream");
+          reportSettlement("response_completed");
+          return { status: given, outputStarted: started, completed: true, providerRequestId: savedProviderRequestId, usage };
+        } catch { /* An answer that cannot be replayed is not settled. */ }
+      }
       const settlementClass = explicitFailure
         ?? (malformed ? "malformed_frame"
           : error instanceof EndpointRefusal && error.kind === "upstream_incomplete" ? "upstream_eof_incomplete"
