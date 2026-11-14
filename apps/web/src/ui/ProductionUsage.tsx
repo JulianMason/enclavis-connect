@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 
-import { clock, dayName, money, secs } from "../data/say";
+import { clock, count, dayName, money, secs } from "../data/say";
 import { Read } from "./charts";
 import { WarnNote } from "./Note";
 import type { UsageAmountV1, UsageBreakdownV1, UsageCallV1, UsageRangeV1, UsageSnapshotV1, UsageWindowV1 } from "../../../../packages/connect/src/contracts/types";
@@ -65,7 +65,7 @@ export const UsageCallRow = ({ call }: { readonly call: UsageCallV1 }) => <li>
 const BreakdownRows = ({ title, kind, items, onSelect }: { readonly title: string; readonly kind: BreakdownSelection["kind"]; readonly items: readonly UsageBreakdownV1[]; readonly onSelect: (selection: BreakdownSelection) => void }) => <>
   <p className="a-sub">{title}</p>
   {items.length === 0 ? <p className="a-none">Nothing in this window.</p> : <ul className="rows activity">{items.map((item) => <li key={item.key} className="go"><button type="button" className="go-btn" onClick={() => onSelect({ kind, item })}>
-    <span className="row-face"><span className="named"><h4>{item.label}</h4><span className="s">{item.calls.toLocaleString("en-GB")} calls · {tokens(item.totalTokens.value)}{item.failed ? ` · ${item.failed} failed` : ""}</span></span></span>
+    <span className="row-face"><span className="named"><h4>{item.label}</h4><span className="s">{count(item.calls, "call")} · {tokens(item.totalTokens.value)}{item.failed ? ` · ${item.failed} failed` : ""}</span></span></span>
     {item.costUsd.value === undefined ? null : <span className="end"><span className="s num">{money(item.costUsd.value)}</span></span>}
   </button></li>)}</ul>}
 </>;
@@ -128,7 +128,7 @@ export function ProductionUsage({ usage, has, stopped, offline, onRange, onExpor
           <Read label="Spend" value={cost(selected.totals.costUsd)} under={priced(selected.totals.costUsd)} />
           <Read label="Tokens" value={number(selected.totals.totalTokens.value)} under={burnRate === undefined ? "Not reported" : `${number(Math.round(burnRate))} an hour`} />
           <Read label="Calls" value={selected.totals.calls.toLocaleString("en-GB")} under={failures ? `${failures} failed or unclear` : "None failed"} />
-          <Read label="Running now" value={active.length.toLocaleString("en-GB")} under={active.length ? `${new Set(active.map((call) => call.agent.label)).size} harnesses working` : "No harness is working"} />
+          <Read label="Running now" value={active.length.toLocaleString("en-GB")} under={active.length ? `${count(new Set(active.map((call) => call.agent.label)).size, "harness", "harnesses")} working` : "No harness is working"} />
         </div>
         {active.length ? <><p className="a-sub">Running now</p><ul className="rows activity">{active.map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul></> : null}
         <p className="a-sub">Speed and failures</p>
@@ -136,7 +136,7 @@ export function ProductionUsage({ usage, has, stopped, offline, onRange, onExpor
           <Read label="First reply, typical" value={took(percentile(ttft, 0.5))} under="Half the calls are faster" />
           <Read label="First reply, slowest" value={took(percentile(ttft, 0.95))} under="1 call in 20 is slower" />
           <Read label="Full reply, typical" value={took(percentile(latency, 0.5))} under="Half the calls are faster" />
-          <Read label="Failure rate" value={`${number(selected.totals.calls === 0 ? 0 : failures / selected.totals.calls * 100)}%`} under={`${failures} of ${selected.totals.calls} calls`} />
+          <Read label="Failure rate" value={`${number(selected.totals.calls === 0 ? 0 : failures / selected.totals.calls * 100)}%`} under={`${failures} of ${count(selected.totals.calls, "call")}`} />
         </div>
         <BreakdownRows title="By harness" kind="agent" items={selected.byAgent} onSelect={setSelection} />
         <BreakdownRows title="By model" kind="model" items={selected.byModel} onSelect={setSelection} />
