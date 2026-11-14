@@ -55,11 +55,13 @@ const catalogueRoute = (db: DatabaseSync, modelId: string): ModelRouteGeneration
   const rows = (db.prepare(
     "SELECT model_catalogue.connection_id, model_catalogue.connection_generation, model_connections.revision FROM model_catalogue JOIN model_connections"
     + " ON model_connections.connection_id = model_catalogue.connection_id AND model_connections.generation = model_catalogue.connection_generation"
-    + ` WHERE model_connections.lifecycle_state NOT IN ('staging', 'disconnected') AND model_connections.enabled = 1 AND model_catalogue.operation_key = ? AND ${isOnSql("model_catalogue")}`
+    + ` WHERE model_connections.lifecycle_state = 'connected' AND model_connections.enabled = 1 AND model_catalogue.operation_key = ? AND ${isOnSql("model_catalogue")}`
     + " ORDER BY model_catalogue.connection_id",
   ).all(modelId) as Array<{ connection_id: string; connection_generation: number; revision: number }>)
     .sort((a, b) => Number(b.connection_id === preferred) - Number(a.connection_id === preferred));
-  // The first connection able to answer takes the call; one attempt, as a direct route makes.
+  // Only connections that can answer now are listed before the cut to 64, so
+  // ones waiting on the owner never push a usable one off the end. The first
+  // takes the call; one attempt, as a direct route makes.
   const targets = rows.slice(0, 64).map((row, priority) => ({ schema: "ModelRouteTargetV1" as const, connectionId: row.connection_id, connectionGeneration: Number(row.connection_generation), upstreamModelId: modelId, label: modelId.slice(0, 128), priority }));
   const policy = { schema: "ModelRoutePolicyV1" as const, strategy: "fill_first" as const, maxPhysicalAttempts: 1, substitution: "exact_model" as const };
   if (targets.length === 0 || !validateModelRouteDefinition(modelId, targets, policy)) return undefined;
@@ -68,22 +70,23 @@ const catalogueRoute = (db: DatabaseSync, modelId: string): ModelRouteGeneration
 
 /** True when Connect lists this model and the owner switched off every copy of it. */
 const switchedOff = (db: DatabaseSync, modelId: string): boolean =>
-  db.prepare(`SELECT 1 AS listed FROM model_catalogue JOIN model_connections ON model_connections.connection_id = model_catalogue.connection_id AND model_connections.generation = model_catalogue.connection_generation WHERE model_connections.lifecycle_state NOT IN ('staging', 'disconnected') AND model_connections.enabled = 1 AND model_catalogue.operation_key = ?`).get(modelId) !== undefined
+  db.prepare(`SELECT 1 AS listed FROM model_catalogue JOIN model_connections ON model_connections.connection_id = model_catalogue.connection_id AND model_connections.generation = model_catalogue.connection_generation WHERE model_connections.lifecycle_state = 'connected' AND model_connections.enabled = 1 AND model_catalogue.operation_key = ?`).get(modelId) !== undefined
   && catalogueRoute(db, modelId) === undefined;
 
 /**
  * The route a call to this model takes, or "off" when the owner switched it off.
  * A route the owner named comes first. The old default route is only the way
  * to a model no connection lists, since every listed model now has its own way.
- * A named route whose every copy is switched off gives way to a connection
- * that still has the model on, or is off itself.
+ * A named route is read before the catalogue's switch, since it may send this
+ * name to another model that is on. One whose every copy is switched off gives
+ * way to a connection that still has the model on, or is off itself.
  */
 export const modelRouteFor = (db: DatabaseSync, modelId: string): ModelRouteGenerationRow | "off" | undefined => {
-  if (switchedOff(db, modelId)) return "off";
   const named = listCurrentModelRoutes(db).filter((route) => route.modelId === modelId);
   const own = named.find((route) => route.routeId !== "default");
-  if (own !== undefined && !own.targets.some((target) => modelIsOn(db, target.connectionId, target.upstreamModelId))) return catalogueRoute(db, modelId) ?? "off";
-  return own ?? catalogueRoute(db, modelId) ?? named[0];
+  if (own !== undefined) return own.targets.some((target) => modelIsOn(db, target.connectionId, target.upstreamModelId)) ? own : catalogueRoute(db, modelId) ?? "off";
+  if (switchedOff(db, modelId)) return "off";
+  return catalogueRoute(db, modelId) ?? named[0];
 };
 
 /** The same route again, by the id the door gave it. */
