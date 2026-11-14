@@ -105,14 +105,19 @@ const signInWord = (model: ModelConnection): string => {
   if (profile !== undefined) return PLANS[profile]?.word ?? "Plan";
   return model.detail?.credentialMethod === "none" ? "No sign in needed" : credentialText(model.detail?.credentialMethod);
 };
+/* The provider in the list of providers this sign in belongs to: the one of
+   the same name, or for a plan sign in the provider whose plan it is, so a
+   Claude plan is Anthropic and a ChatGPT plan is OpenAI, listed once. */
+const placeOf = (model: ModelConnection) => PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())
+  ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLACES.find((place) => place.signIn === model.detail?.subscriptionProfile));
 const providerFace = (model: ModelConnection, letters: string): { logo: string } | { mark: string } | { letters: string } => {
-  const place = PLACES.find((item) => item.name.toLowerCase() === model.provider.toLowerCase());
+  const place = placeOf(model);
   const logo = place?.logo ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLANS[model.detail.subscriptionProfile]?.logo);
   return logo ? { logo } : place?.mark ? { mark: place.mark } : { letters };
 };
 /* The provider's own name, as the list of providers spells it, so a sign in
    to "ollama" and the Ollama in that list are the same thing. */
-const providerName = (model: ModelConnection): string => PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())?.name ?? model.provider;
+const providerName = (model: ModelConnection): string => placeOf(model)?.name ?? model.provider;
 const addedTime = (model: ModelConnection): number => Date.parse(model.detail?.addedAt ?? "");
 const addedOn = (model: ModelConnection): string | undefined => {
   const at = addedTime(model);
