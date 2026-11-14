@@ -458,3 +458,4 @@ button.row-face {
   margin: 0 0 6px; padding: 0 0 2px;
   font-size: 12px; line-height: 1.5; color: var(--ink3);
 }
+.see-all.by-hand { flex: none; align-self: flex-start; margin-top: 8px; }

@@ -8,6 +8,7 @@ export type ServiceRow = [
   mark: string | null,
   hint: string,
   aisle: number,
+  door?: [protocol: "mcp" | "openapi" | "graphql", address: string],
 ];
 export declare const AISLES: string[];
 export declare const SERVICES: ServiceRow[];

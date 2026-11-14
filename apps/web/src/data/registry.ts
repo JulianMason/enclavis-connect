@@ -91,7 +91,12 @@ export const oneLine = (hint?: string, name?: string): string | undefined => {
   return said[0]!.toUpperCase() + said.slice(1) + ".";
 };
 
-const placeRow = ([name, dom, counts, mark, hint, aisle]: ServiceRow): Row => {
+/* The address the registry itself gives for a service, carried over by
+   scripts/catalogue-addresses.mjs. It wins over a hand written entry, because
+   the registry is where the address was published. */
+const DOOR_KIND = { mcp: "MCP over HTTP", openapi: "OpenAPI", graphql: "GraphQL" } as const;
+
+const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row => {
   const known = KNOWN.get(name);
   const logo = known ? known.logo ?? undefined : undefined;
   const shelf = AISLES[aisle] ?? "Everything else";
@@ -101,6 +106,7 @@ const placeRow = ([name, dom, counts, mark, hint, aisle]: ServiceRow): Row => {
     letters: mark || logo ? undefined : initial(name),
     also: `${dom} ${hint} ${(known && known.also) || ""}`,
     note: shelf,
+    ...(door ? { kind: DOOR_KIND[door[0]], address: door[1] } : {}),
   };
 };
 
@@ -116,7 +122,7 @@ const OFF_LIST: Row[] = CATALOGUE.filter((s) => !REGISTRY.some((r) => r.name ===
   .map((s) => {
     const counts = countsFor(s.kind);
     const row = {
-      ...s, dom: hostOf(s.address), counts, known: s,
+      ...s, dom: s.address ? hostOf(s.address) : "", counts, known: s,
       said: oneLine(s.also, s.name),
       aisle: s.aisle || AISLES[AISLES.length - 1],
     };

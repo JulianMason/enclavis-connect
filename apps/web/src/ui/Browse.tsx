@@ -29,6 +29,8 @@ interface BrowseProps {
    *  only while you are looking around: once you type, the answer is the list
    *  and nothing above it. */
   head?: ReactNode;
+  /** A control that stands under the list, above the tail. */
+  foot?: ReactNode;
   onPick: (o: Option) => void;
 }
 
@@ -42,7 +44,7 @@ interface BrowseProps {
    It lives here rather than in the flow panel because the catalogue is now
    read in two places, and a catalogue that behaves differently depending on
    which door you came through is two catalogues. */
-export function Browse({ options, shelves, seat, tail, page: size, wide, act, menuFor, head, onPick }: BrowseProps) {
+export function Browse({ options, shelves, seat, tail, page: size, wide, act, menuFor, head, foot, onPick }: BrowseProps) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [shown, setShown] = useState(false);
@@ -268,6 +270,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
 
       {/* The door that is never filtered away, because the thing it opens is
           the thing no list contains. */}
+      {foot}
       {tail ? <ul className="rows last">{tail.map(row)}</ul> : null}
     </>
   );

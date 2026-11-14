@@ -13,7 +13,7 @@ export const toolDoorOf = (option: Option) => {
   const known = (option as Option & { known?: Pick<Service, "kind" | "address"> }).known;
   const kind = option.kind ?? known?.kind;
   const address = option.address ?? known?.address;
-  const protocol = kind === "MCP over HTTP" ? "mcp" as const : kind === "OpenAPI 3.0" || kind === "OpenAPI 3.1" ? "openapi" as const : kind === "GraphQL" ? "graphql" as const : kind === "Google Discovery" ? "discovery" as const : undefined;
+  const protocol = kind === "MCP over HTTP" ? "mcp" as const : String(kind).startsWith("OpenAPI") ? "openapi" as const : kind === "GraphQL" ? "graphql" as const : kind === "Google Discovery" ? "discovery" as const : undefined;
   return { kind, address, protocol };
 };
 
