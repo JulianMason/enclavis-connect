@@ -10,7 +10,7 @@
 .home.in { opacity: 1; pointer-events: none; }
 /* The layer passes the pointer through; each control takes its own clicks
    back, the same bargain the liquid sheet makes. */
-.home.in button, .home.in .cluster, .home.in .attend { pointer-events: auto; }
+.home.in button, .home.in .attend { pointer-events: auto; }
 
 /* ---------------- what Home says ---------------- */
 
@@ -99,7 +99,6 @@
 .at-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .at .row-face { align-items: center; }
 .at .ava.solo { width: 26px; height: 26px; cursor: default; }
-.at .ava:hover { translate: 0 0; }
 .at .ava .logo, .at .ava .icon { width: 15px; height: 15px; }
 .at .ava .mark { width: 17px; height: 17px; }
 .at-say { min-width: 0; }
@@ -206,3 +205,22 @@
 }
 .more-acts button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
 .more-acts .icon { width: 13px; height: 13px; }
+
+/* The pane button and the menu of saved workspaces beside it read as one
+   control: the button opens a new workspace, the dots reopen a saved one. */
+.bench { display: inline-flex; align-items: center; gap: 6px; margin-top: 12px; }
+.bench .say-do.low { margin-top: 0; }
+.bench-more {
+  display: grid; place-items: center; width: 34px; height: 34px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line); background: none;
+  color: var(--ink2); cursor: pointer;
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+}
+.bench-more:hover, .bench-more[data-state="open"] { color: var(--ink); border-color: var(--ink3); }
+.bench-more .icon { width: 17px; height: 17px; }
+.bench-menu { min-width: 280px; max-width: 380px; }
+.bench-menu .menu-item { gap: 12px; }
+.bench-what { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.bench-name, .bench-where, .bench-gone { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench-where, .bench-gone { font-size: 11px; color: var(--ink3); }
+.bench-gone { color: var(--warn); }

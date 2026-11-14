@@ -143,7 +143,9 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
     }
     if (!eventStream && bodyChunks.length > 0) {
       const body = Buffer.concat(bodyChunks);
-      if (bodyRefuses(body.toString("utf8"))) return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
+      const text = body.toString("utf8");
+      usage = mergeUsage(usage, usageFromBody(text));
+      if (bodyRefuses(text)) return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
       const outgoing = rewrite === undefined ? body : rewrite.push(body);
       if (outgoing.byteLength > 0) {
         const accepted = write(outgoing);

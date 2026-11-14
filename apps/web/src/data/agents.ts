@@ -44,8 +44,7 @@ export interface Agent {
   aisle?: string;
 }
 
-/* The ten Connect ships knowing about. Two of them run inside the enclave and
-   are never fetched, so they carry no command and no place on disk. */
+/* The ten Connect ships knowing about. */
 export const STARTERS: Agent[] = [
   {
     name: "Claude Code", logo: "claude.svg", who: "Anthropic",
@@ -57,22 +56,22 @@ export const STARTERS: Agent[] = [
     gone: "Uninstalling removes the binary. Your settings and history stay.",
   },
   {
-    name: "Pi", logo: "pi.svg", who: "Enclavis",
-    said: "Runs inside the enclave, with nothing to install",
-    version: "1.8.0", source: "Built in",
-    how: "", at: "Inside the enclave",
-    digest: "Shipped with Connect",
-    needs: ["Reach the models and tools Connect gives it"],
-    gone: "Detaching stops it. Nothing is removed.",
+    name: "Pi", logo: "pi.svg", who: "Earendil",
+    said: "A small harness you extend yourself, at the prompt",
+    version: "0.80.3", source: "registry.npmjs.org",
+    how: "npm install -g @earendil-works/pi-coding-agent", at: "/opt/homebrew/bin/pi",
+    digest: "Checked by npm",
+    needs: ["Read and write files in the folder you open it in", "Reach the models and tools Connect gives it"],
+    gone: "Uninstalling removes the binary. Your settings and history stay.",
   },
   {
-    name: "Hermes", logo: "hermes.png", who: "Enclavis",
-    said: "Runs inside the enclave, with nothing to install",
-    version: "1.8.0", source: "Built in",
-    how: "", at: "Inside the enclave",
-    digest: "Shipped with Connect",
-    needs: ["Reach the models and tools Connect gives it"],
-    gone: "Detaching stops it. Nothing is removed.",
+    name: "Hermes", logo: "hermes.png", who: "Nous Research", own: true,
+    said: "Nous Research's harness that learns skills as it works",
+    version: "0.11.0", source: "hermes-agent.nousresearch.com",
+    how: "The Hermes installer", at: "~/.local/bin/hermes",
+    digest: "Checked by the Hermes installer",
+    needs: ["Read and write files in the folder you open it in", "Reach the models and tools Connect gives it"],
+    gone: "Uninstalling is done with Hermes. Connect only detaches.",
   },
   {
     name: "Codex", logo: "openai.svg", who: "OpenAI",
@@ -93,7 +92,7 @@ export const STARTERS: Agent[] = [
     gone: "Uninstalling removes the binary. Your settings and history stay.",
   },
   {
-    name: "Grok", logo: "grokbuild.svg", who: "xAI",
+    name: "Grok Build", logo: "grokbuild.svg", who: "xAI",
     said: "xAI's harness for building and fixing code",
     version: "1.2.0", source: "registry.npmjs.org",
     how: "npm install -g @vibe-kit/grok-cli", at: "/opt/homebrew/bin/grok",
@@ -235,7 +234,7 @@ const SHELVES: Array<{ name: string; of: Agent[] }> = [
 /* Two letters of its own name, for the rows with no mark to wear. The same
    rule the providers catalogue uses, so a row without a logo looks the same
    wherever it stands. */
-const letterFace = (name: string): string =>
+export const letterFace = (name: string): string =>
   name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase();
 
 const faced = (a: Agent, aisle?: string): Agent => ({
@@ -255,7 +254,6 @@ export const factsFor = (name: string): Agent | undefined => KNOWN.find((a) => a
 
 /* Agents Connect finds on the Mac under a name no catalogue row carries. */
 const FOUND_AS: Record<string, { logo: string } | { mark: string }> = {
-  "Grok Build": { logo: "grokbuild.svg" },
   "DeepSeek Harness": { logo: "deepseek.svg" },
   OpenClaw: { mark: "openclaw.ai.svg" },
 };

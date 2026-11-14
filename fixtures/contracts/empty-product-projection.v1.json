@@ -135,6 +135,12 @@
           "totalTokens": {
             "provenance": "unavailable"
           },
+          "cachedInputTokens": {
+            "provenance": "unavailable"
+          },
+          "reasoningTokens": {
+            "provenance": "unavailable"
+          },
           "costUsd": {
             "provenance": "unavailable"
           },
@@ -189,6 +195,12 @@
           "totalTokens": {
             "provenance": "unavailable"
           },
+          "cachedInputTokens": {
+            "provenance": "unavailable"
+          },
+          "reasoningTokens": {
+            "provenance": "unavailable"
+          },
           "costUsd": {
             "provenance": "unavailable"
           },
@@ -241,6 +253,12 @@
             "provenance": "unavailable"
           },
           "totalTokens": {
+            "provenance": "unavailable"
+          },
+          "cachedInputTokens": {
+            "provenance": "unavailable"
+          },
+          "reasoningTokens": {
             "provenance": "unavailable"
           },
           "costUsd": {

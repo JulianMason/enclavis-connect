@@ -24,7 +24,8 @@ import { createHttpOAuthExchange } from "../credentials/oauth-http-exchange.js";
 import { startOAuthCallbackServer, type OAuthCallbackServer } from "../credentials/oauth-callback-server.js";
 import { createCanaryWitness } from "../agents/canary-witness.js";
 import { createGrantRegister, type GrantRegister } from "../agents/grants.js";
-import { startModelEndpoint, type ModelEndpoint } from "../agents/model-endpoint.js";
+import { startModelEndpoint } from "../agents/model-endpoint.js";
+import type { ModelEndpoint } from "../agents/model-endpoint-primitives.js";
 import { createHttpToolCallChannel } from "../upstream/mcp-client.js";
 import { createMcpProtocolAdapter, createProtocolRegistry } from "../protocols/registry.js";
 import { createOpenApiProtocolAdapter } from "../protocols/openapi.js";
@@ -39,6 +40,7 @@ import { createLocalPackages } from "../../packages/local-owner.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import { createLocalToolkits } from "../../toolkits/local-owner.js";
 import { createHerdrHost, type HerdrHost } from "../host/herdr-host.js";
+import { createWorkspaces } from "../host/herdr-workspaces.js";
 import { createPackageExecutionHost, type PackageExecutionHostV1 } from "../host/package-execution-host-v1.js";
 import { createExecutableIntegrationCredentialBridge } from "../executable-integrations/credential-bridge.js";
 import { createExecutableIntegrationProtocolAdapter } from "../protocols/executable-integration.js";
@@ -247,6 +249,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ panes: new Map(adapters.map((adapter) => [adapter.agentId, adapter.pane])), attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
+    const workspaces = createWorkspaces({ database: database.database, herdr });
     const usageContext = async () => ({ agents: await agentAccess.snapshot({}), connections: [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })] });
     const usageSnapshot = async () => { const context = await usageContext(); return projectInvocationUsage(database.database, context); };
     const usageQuery = async (query: import("../../contracts/usage-types.js").UsageQueryV1) => queryUsage(database.database, await usageContext(), query);
@@ -303,10 +306,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await registrationsChanged().catch(() => undefined);
     const imports = createAgentImports({ adapters, connections, packages });
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls);
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: runRoomWake, works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
     control = startedControl;
 
     return {

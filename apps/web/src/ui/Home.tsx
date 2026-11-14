@@ -3,15 +3,16 @@ import { canOpenPane } from "../data/agent-state";
 import { homeMarks, marksOf } from "../data/world";
 import { SECTION_KEYS, type Attend, type SectionKey, type Stage, type World } from "../data/types";
 import { Attention } from "./Attention";
-import { Cluster } from "./Cluster";
-import { actTop, type Box, clusterTop, growth, type Layout, NAV } from "./geometry";
+import { actTop, type Box, growth, type Layout, NAV } from "./geometry";
 import { ICONS } from "./icons";
-import { wears } from "./faces";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./Menu";
+import { useWorkspaces } from "./workspaces-live";
+import { WorkspaceMarks } from "../product-control/Workspaces";
 
 /* ==================== everything on Home but the goo ====================
    The four circles are liquid and live in the spine, because they morph into
-   the rail. Everything that hangs off them is here: the marks under each one,
-   the action that adds to it, the reassurance over the top of the set, the one
+   the rail, marks and all. Everything that hangs off them is here: the action
+   that adds to it, the reassurance over the top of the set, the one
    suggestion under it, and the band of things that want you.
 
    The shape is deliberately the same whether this is the first launch or the
@@ -24,8 +25,8 @@ import { wears } from "./faces";
 const SIDE = ["packages"] as const;
 
 export function Home({
-  world, layout, box, stage, wants, shown, still, shadow, zoom, hover,
-  setZoom, setHover, onThing, onList, onAct, onAttend, onStart, onUpdate, onBench,
+  world, layout, box, stage, wants, shown, still, hover,
+  setHover, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace,
 }: {
   world: World;
   layout: Layout;
@@ -38,12 +39,8 @@ export function Home({
   wants: Attend[];
   shown: boolean;
   still: boolean;
-  shadow: string;
-  zoom: string | null;
   hover: string | null;
-  setZoom: (key: string | null) => void;
   setHover: (key: string | null) => void;
-  onThing: (key: SectionKey, name: string) => void;
   onList: (key: string) => void;
   onAct: (key: SectionKey) => void;
   onAttend: (item: Attend) => void;
@@ -54,7 +51,12 @@ export function Home({
   onUpdate: () => void;
   /* Opening a real agent in a real folder. */
   onBench: () => void;
+  /* The saved workspaces, in the desktop window only: resume one, list them
+     all, or start a new one. */
+  onWorkspace?: (view: "new" | "all" | "resume", workspaceId?: string) => void;
 }) {
+  const saved = useWorkspaces(onWorkspace !== undefined)?.workspaces ?? [];
+  const thingOf = (agentId: string) => (world.agents.rows ?? world.agents.marks).find((thing) => thing.agentControl?.agentId === agentId);
   /* Home says nothing when there is nothing to say. A working Connect explains
      itself: four circles, what is in each of them, and the way to add to
      them. A
@@ -102,25 +104,8 @@ export function Home({
         const seat = layout.seat(i, box);
         const all = homeMarks(world, nav.key);
         const section = world[nav.key];
-        /* When the marks are on the circle, the row under it would be the same
-           marks twice, so the row stands back. */
-        const inside = wears(world, nav.key);
         return (
           <div key={nav.key}>
-            <Cluster
-              all={all}
-              cx={seat.left + seat.size / 2}
-              top={clusterTop(seat)}
-              shown={shown && !inside && all.length > 0}
-              expanded={zoom === nav.key}
-              dimmed={!!zoom && zoom !== nav.key}
-              onEnter={() => { setZoom(nav.key); setHover(nav.key); }}
-              onLeave={() => { setZoom(null); setHover(null); }}
-              onPick={(name) => onThing(nav.key, name)}
-              onMore={() => onList(nav.key)}
-              shadow={shadow}
-              still={still}
-            />
             {/* The action, always under its own set. Empty, it is the whole
                 point of the node and says so in words; full, it shrinks to a
                 plus and lets the inventory speak. A stopped Connect cannot add
@@ -182,7 +167,33 @@ export function Home({
           <button className="say-do low" onClick={onStart}>{ICONS["power"]}<span>Start Connect</span></button>
         ) : ready ? (
           <>
-            <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open Harness Orchestration Pane</span></button>
+            <div className="bench">
+              <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open Harness Orchestration Pane</span></button>
+              {/* The last five workspaces, each one press from opening again
+                  with the same harnesses. With none saved there is nothing
+                  to list, so there is no button. */}
+              {onWorkspace && saved.length ? (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <button className="bench-more" aria-label="Saved workspaces" title="Saved workspaces">{ICONS.dotsUp}</button>
+                  </MenuTrigger>
+                  <MenuContent side="bottom" align="end" className="bench-menu">
+                    {saved.slice(0, 5).map((workspace) => (
+                      <MenuItem key={workspace.workspaceId} onSelect={() => workspace.folderState === "missing" ? onWorkspace("all") : onWorkspace("resume", workspace.workspaceId)}>
+                        <span className="bench-what">
+                          <span className="bench-name">{workspace.name}</span>
+                          <span className={workspace.folderState === "missing" ? "bench-gone" : "bench-where"}>{workspace.folderState === "missing" ? "Folder not found" : workspace.folder}</span>
+                        </span>
+                        <WorkspaceMarks harnesses={workspace.harnesses} thingOf={thingOf} />
+                      </MenuItem>
+                    ))}
+                    <MenuSeparator />
+                    <MenuItem onSelect={() => onWorkspace("all")}>{ICONS.activity}<span>All workspaces</span></MenuItem>
+                    <MenuItem onSelect={() => onWorkspace("new")}>{ICONS.plus}<span>New workspace</span></MenuItem>
+                  </MenuContent>
+                </Menu>
+              ) : null}
+            </div>
             <p className="say-do-note">Runs your attached harnesses side by side in one window, each in a folder you choose.</p>
           </>
         ) : null}

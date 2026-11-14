@@ -1,6 +1,6 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/types.js";
-import type { UsageAmountV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageQueryV1, UsageReportV1, UsageTimingV1 } from "../../contracts/usage-types.js";
+import type { UsageAmountV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageModelCallV1, UsageQueryV1, UsageReportV1, UsageTimingV1 } from "../../contracts/usage-types.js";
 import { agentLabelFor, agentLabelResolver } from "./agent-label.js";
 import { isToolCall } from "./tool-call-log.js";
 
@@ -8,7 +8,16 @@ export interface UsageContext { readonly agents: AgentSnapshotV1; readonly conne
 export const usageDimensions: readonly UsageDimensionV1[] = ["provider", "model", "harness", "connection", "skill", "tool"];
 export const usageCallsDefault = 20;
 export const usageCallsMaximum = 10_000;
+/** The longest window one query may read, so no query scans the whole ledger. */
+export const usageLongestWindowMs = 366 * 86_400_000;
+/** The most groups a report names; the rest are summed into one remainder row. */
+export const usageGroupsMaximum = 50;
 const runningMaximum = 50;
+/* An invocation's last attempt is admitted within a day of its creation: at
+   most sixteen attempts, each held to one five minute pass and at most an
+   hour of provider retry wait. So an attempt in the window belongs to an
+   invocation created no earlier than a day before the window opens. */
+const invocationSpanMs = 86_400_000;
 
 /* One reading of a figure inside an attempt: a number at or above zero, or nothing. */
 const attemptNumber = (path: string): string => `CASE WHEN json_type(attempt.value, '${path}') IN ('integer', 'real') AND attempt.value ->> '${path}' >= 0 THEN attempt.value ->> '${path}' END`;
@@ -17,12 +26,12 @@ const harnessOf = (row: string): string => `coalesce(attachment.agent_id, CASE W
 
 /* Every model attempt and every tool call in the window, as one row each.
    Rows are first narrowed on the indexed (model_attempt_format, created_at)
-   pair; an attempt is never admitted before its invocation was created, nor
-   after the invocation was last written. */
+   pair, bounded on both ends; an attempt is never admitted before its
+   invocation was created, nor after the invocation was last written. */
 const uses = `
 model_row AS (
   SELECT invocation.*, CASE WHEN json_valid(invocation.model_attempts_json) AND json_type(invocation.model_attempts_json) = 'array' THEN invocation.model_attempts_json ELSE '[]' END AS attempts
-  FROM invocations AS invocation WHERE invocation.model_attempt_format = 'lease_v1' AND invocation.created_at < :to AND invocation.updated_at >= :from
+  FROM invocations AS invocation WHERE invocation.model_attempt_format = 'lease_v1' AND invocation.created_at >= :earliest AND invocation.created_at < :to AND invocation.updated_at >= :from
 ),
 model_use AS (
   SELECT 'model' AS kind, model_row.invocation_id, model_row.attachment_id, model_row.route_id, model_row.route_generation,
@@ -35,7 +44,7 @@ model_use AS (
     attempt.value ->> '$.upstreamModelId' AS model, NULL AS tool, NULL AS skill, NULL AS skill_label, model_connection.label AS connection_label,
     ${attemptNumber("$.usage.inputTokens")} AS input_tokens, ${attemptNumber("$.usage.outputTokens")} AS output_tokens,
     coalesce(${attemptNumber("$.usage.totalTokens")}, CASE WHEN ${attemptNumber("$.usage.inputTokens")} IS NOT NULL OR ${attemptNumber("$.usage.outputTokens")} IS NOT NULL THEN coalesce(${attemptNumber("$.usage.inputTokens")}, 0) + coalesce(${attemptNumber("$.usage.outputTokens")}, 0) END) AS total_tokens,
-    ${attemptNumber("$.usage.cacheReadTokens")} AS cache_read_tokens, ${attemptNumber("$.usage.cacheWriteTokens")} AS cache_write_tokens, ${attemptNumber("$.usage.costUsd")} AS cost_usd,
+    ${attemptNumber("$.usage.cacheReadTokens")} AS cache_read_tokens, ${attemptNumber("$.usage.cacheWriteTokens")} AS cache_write_tokens, ${attemptNumber("$.usage.reasoningTokens")} AS reasoning_tokens, ${attemptNumber("$.usage.costUsd")} AS cost_usd,
     ${attemptMillis("$.admittedAt", "$.settledAt")} AS reply_ms, ${attemptMillis("$.admittedAt", "$.outputStartedAt")} AS first_reply_ms
   FROM model_row, json_each(model_row.attempts) AS attempt
   LEFT JOIN attachments AS attachment ON attachment.attachment_id = model_row.attachment_id
@@ -54,7 +63,7 @@ tool_use AS (
     tool_row.address ->> '$.connectionId' AS connection, tool_row.address ->> '$.connectionGeneration' AS generation, NULL AS provider, NULL AS model,
     CASE WHEN tool_row.address ->> '$.schema' = 'ConductorAddressV1' THEN 'execute' ELSE tool_row.address ->> '$.operationKey' END AS tool,
     tool_connection.package_id AS skill, package.manifest_json ->> '$.label' AS skill_label, tool_connection.label AS connection_label,
-    NULL AS input_tokens, NULL AS output_tokens, NULL AS total_tokens, NULL AS cache_read_tokens, NULL AS cache_write_tokens, NULL AS cost_usd,
+    NULL AS input_tokens, NULL AS output_tokens, NULL AS total_tokens, NULL AS cache_read_tokens, NULL AS cache_write_tokens, NULL AS reasoning_tokens, NULL AS cost_usd,
     CASE WHEN tool_row.lifecycle_state IN ('succeeded', 'failed', 'effect_unknown') THEN nullif(max(-1, CAST(round((julianday(tool_row.updated_at) - julianday(tool_row.created_at)) * 86400000) AS INTEGER)), -1) END AS reply_ms,
     NULL AS first_reply_ms
   FROM tool_row
@@ -68,46 +77,62 @@ const filtered = (filters: UsageFiltersV1): string => usageDimensions
   .filter((dimension) => filters[dimension] !== undefined)
   .map((dimension) => ` AND ${dimension} IN (SELECT value FROM json_each(:filter_${dimension}))`).join("");
 const picked = (filters: UsageFiltersV1): string => `WITH ${uses},
-picked AS (SELECT * FROM (SELECT * FROM model_use UNION ALL SELECT * FROM tool_use) WHERE occurred_at >= :from AND occurred_at < :to${filtered(filters)})`;
+picked AS MATERIALIZED (SELECT * FROM (SELECT * FROM model_use UNION ALL SELECT * FROM tool_use) WHERE occurred_at >= :from AND occurred_at < :to${filtered(filters)})`;
+
+/** The calls each dimension names: a model or provider only model calls, a tool or skill only tool calls. */
+const reaches: Record<UsageDimensionV1, string> = { provider: " AND kind = 'model'", model: " AND kind = 'model'", tool: " AND kind = 'tool'", skill: " AND kind = 'tool'", harness: "", connection: "" };
 
 /* One statement aggregates the whole window and each group of it together.
-   The middle and slowest times are ranked in SQL: the call at rank ceil(n/2)
-   and the call at rank ceil(n * 19/20), written in whole numbers. */
+   Only the busiest groups are named; every other group is summed into one
+   remainder row, so the groups still add up to the calls they cover. The
+   middle and slowest times are ranked in SQL: the call at rank ceil(n/2) and
+   the call at rank ceil(n * 19/20), written in whole numbers. */
 const groupStatement = (dimension: UsageDimensionV1, filters: UsageFiltersV1): string => `${picked(filters)},
-scoped AS (SELECT 1 AS whole, NULL AS grouped, * FROM picked UNION ALL SELECT 0 AS whole, ${dimension} AS grouped, * FROM picked),
-timed AS (
-  SELECT whole, grouped, 'first_reply' AS measure, first_reply_ms AS taken FROM scoped WHERE first_reply_ms IS NOT NULL
-  UNION ALL SELECT whole, grouped, 'reply', reply_ms FROM scoped WHERE kind = 'model' AND reply_ms IS NOT NULL
-  UNION ALL SELECT whole, grouped, 'tool', reply_ms FROM scoped WHERE kind = 'tool' AND reply_ms IS NOT NULL
+kept AS (SELECT ${dimension} AS member FROM picked WHERE ${dimension} IS NOT NULL${reaches[dimension]} GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT :groups),
+scoped AS (
+  SELECT 1 AS whole, 0 AS other, NULL AS grouped, NULL AS member, picked.* FROM picked
+  UNION ALL
+  SELECT 0, CASE WHEN ${dimension} IS NULL OR ${dimension} IN (SELECT member FROM kept) THEN 0 ELSE 1 END, CASE WHEN ${dimension} IN (SELECT member FROM kept) THEN ${dimension} END, ${dimension}, picked.* FROM picked WHERE 1${reaches[dimension]}
 ),
-ranked AS (SELECT whole, grouped, measure, taken, row_number() OVER (PARTITION BY whole, grouped, measure ORDER BY taken) AS place, count(*) OVER (PARTITION BY whole, grouped, measure) AS counted FROM timed),
+timed AS (
+  SELECT whole, other, grouped, 'first_reply' AS measure, first_reply_ms AS taken FROM scoped WHERE first_reply_ms IS NOT NULL
+  UNION ALL SELECT whole, other, grouped, 'reply', reply_ms FROM scoped WHERE kind = 'model' AND reply_ms IS NOT NULL
+  UNION ALL SELECT whole, other, grouped, 'tool', reply_ms FROM scoped WHERE kind = 'tool' AND reply_ms IS NOT NULL
+),
+ranked AS (SELECT whole, other, grouped, measure, taken, row_number() OVER (PARTITION BY whole, other, grouped, measure ORDER BY taken) AS place, count(*) OVER (PARTITION BY whole, other, grouped, measure) AS counted FROM timed),
 timing AS (
-  SELECT whole, grouped,
+  SELECT whole, other, grouped,
     max(CASE WHEN measure = 'first_reply' AND place = (counted + 1) / 2 THEN taken END) AS first_reply_typical, max(CASE WHEN measure = 'first_reply' AND place = (counted * 95 + 99) / 100 THEN taken END) AS first_reply_slowest,
     max(CASE WHEN measure = 'reply' AND place = (counted + 1) / 2 THEN taken END) AS reply_typical, max(CASE WHEN measure = 'reply' AND place = (counted * 95 + 99) / 100 THEN taken END) AS reply_slowest,
     max(CASE WHEN measure = 'tool' AND place = (counted + 1) / 2 THEN taken END) AS tool_typical, max(CASE WHEN measure = 'tool' AND place = (counted * 95 + 99) / 100 THEN taken END) AS tool_slowest
-  FROM ranked GROUP BY whole, grouped
+  FROM ranked GROUP BY whole, other, grouped
 ),
 totals AS (
-  SELECT whole, grouped, count(*) FILTER (WHERE kind = 'model') AS model_calls, count(*) FILTER (WHERE kind = 'tool') AS tool_calls,
+  SELECT whole, other, grouped, count(DISTINCT member) AS members, count(*) FILTER (WHERE kind = 'model') AS model_calls, count(*) FILTER (WHERE kind = 'tool') AS tool_calls,
     count(*) FILTER (WHERE lifecycle = 'succeeded') AS succeeded, count(*) FILTER (WHERE lifecycle = 'failed') AS failed, count(*) FILTER (WHERE lifecycle = 'effect_unknown') AS effect_unknown, count(*) FILTER (WHERE lifecycle = 'in_flight') AS running,
     sum(input_tokens) AS input_tokens, count(input_tokens) AS input_reported, sum(output_tokens) AS output_tokens, count(output_tokens) AS output_reported,
-    sum(total_tokens) AS total_tokens, count(total_tokens) AS total_reported, sum(cost_usd) AS cost_usd, count(cost_usd) AS cost_reported,
-    max(connection_label) AS connection_label, max(skill_label) AS skill_label
-  FROM scoped GROUP BY whole, grouped
+    sum(total_tokens) AS total_tokens, count(total_tokens) AS total_reported, sum(cache_read_tokens) AS cache_read_tokens, count(cache_read_tokens) AS cache_read_reported,
+    sum(reasoning_tokens) AS reasoning_tokens, count(reasoning_tokens) AS reasoning_reported, sum(cost_usd) AS cost_usd, count(cost_usd) AS cost_reported,
+    max(connection_label) AS connection_label, max(skill_label) AS skill_label,
+    CASE WHEN grouped IS NOT NULL AND (count(DISTINCT connection) = 1${dimension === "provider" ? " OR 1" : ""}) THEN max(connection) END AS a_connection
+  FROM scoped GROUP BY whole, other, grouped
 )
 SELECT totals.*, timing.first_reply_typical, timing.first_reply_slowest, timing.reply_typical, timing.reply_slowest, timing.tool_typical, timing.tool_slowest
-FROM totals LEFT JOIN timing ON timing.whole = totals.whole AND timing.grouped IS totals.grouped
-ORDER BY totals.whole DESC, totals.model_calls + totals.tool_calls DESC, totals.grouped`;
+FROM totals LEFT JOIN timing ON timing.whole = totals.whole AND timing.other = totals.other AND timing.grouped IS totals.grouped
+ORDER BY totals.whole DESC, totals.other, totals.model_calls + totals.tool_calls DESC, totals.grouped`;
 
-const callStatement = (filters: UsageFiltersV1, running: boolean): string => `${picked(filters)}
-SELECT invocation_id, attachment_id, route_id, route_generation, attempt, occurred_at, lifecycle, terminal_class, connection, generation, model, connection_label,
-  input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, cost_usd, reply_ms, first_reply_ms
-FROM picked WHERE kind = 'model'${running ? " AND lifecycle = 'in_flight'" : ""} ORDER BY occurred_at DESC, invocation_id, attempt DESC LIMIT :limit`;
+/* Model and tool calls together, newest first: the calls still running and
+   the latest calls, read from one pass over the window. */
+const callColumns = `kind, invocation_id, attachment_id, route_id, route_generation, attempt, occurred_at, lifecycle, terminal_class, connection, generation, model, tool, connection_label,
+  input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, reply_ms, first_reply_ms`;
+const newest = "ORDER BY occurred_at DESC, invocation_id, attempt DESC";
+const callStatement = (filters: UsageFiltersV1): string => `${picked(filters)}
+SELECT * FROM (SELECT 1 AS running, ${callColumns} FROM picked WHERE lifecycle = 'in_flight' ${newest} LIMIT :running)
+UNION ALL SELECT * FROM (SELECT 0, ${callColumns} FROM picked ${newest} LIMIT :limit)`;
 
 type Figure = number | null;
-type GroupRow = { readonly whole: number; readonly grouped: string | null; readonly model_calls: number; readonly tool_calls: number; readonly succeeded: number; readonly failed: number; readonly effect_unknown: number; readonly running: number; readonly input_tokens: Figure; readonly input_reported: number; readonly output_tokens: Figure; readonly output_reported: number; readonly total_tokens: Figure; readonly total_reported: number; readonly cost_usd: Figure; readonly cost_reported: number; readonly connection_label: string | null; readonly skill_label: string | null; readonly first_reply_typical: Figure; readonly first_reply_slowest: Figure; readonly reply_typical: Figure; readonly reply_slowest: Figure; readonly tool_typical: Figure; readonly tool_slowest: Figure };
-type CallRow = { readonly invocation_id: string; readonly attachment_id: string; readonly route_id: string | null; readonly route_generation: number | null; readonly attempt: number; readonly occurred_at: string; readonly lifecycle: UsageCallV1["lifecycle"]; readonly terminal_class: UsageCallV1["terminalClass"] | null; readonly connection: string; readonly generation: number; readonly model: string; readonly connection_label: string | null; readonly input_tokens: Figure; readonly output_tokens: Figure; readonly total_tokens: Figure; readonly cache_read_tokens: Figure; readonly cache_write_tokens: Figure; readonly cost_usd: Figure; readonly reply_ms: Figure; readonly first_reply_ms: Figure };
+type GroupRow = { readonly whole: number; readonly other: number; readonly grouped: string | null; readonly members: number; readonly model_calls: number; readonly tool_calls: number; readonly succeeded: number; readonly failed: number; readonly effect_unknown: number; readonly running: number; readonly input_tokens: Figure; readonly input_reported: number; readonly output_tokens: Figure; readonly output_reported: number; readonly total_tokens: Figure; readonly total_reported: number; readonly cache_read_tokens: Figure; readonly cache_read_reported: number; readonly reasoning_tokens: Figure; readonly reasoning_reported: number; readonly cost_usd: Figure; readonly cost_reported: number; readonly connection_label: string | null; readonly skill_label: string | null; readonly a_connection: string | null; readonly first_reply_typical: Figure; readonly first_reply_slowest: Figure; readonly reply_typical: Figure; readonly reply_slowest: Figure; readonly tool_typical: Figure; readonly tool_slowest: Figure };
+type CallRow = { readonly running: number; readonly kind: "model" | "tool"; readonly invocation_id: string; readonly attachment_id: string; readonly route_id: string | null; readonly route_generation: number | null; readonly attempt: number; readonly occurred_at: string; readonly lifecycle: UsageCallV1["lifecycle"]; readonly terminal_class: UsageModelCallV1["terminalClass"] | null; readonly connection: string | null; readonly generation: number | null; readonly model: string | null; readonly tool: string | null; readonly connection_label: string | null; readonly input_tokens: Figure; readonly output_tokens: Figure; readonly total_tokens: Figure; readonly cache_read_tokens: Figure; readonly cache_write_tokens: Figure; readonly reasoning_tokens: Figure; readonly cost_usd: Figure; readonly reply_ms: Figure; readonly first_reply_ms: Figure };
 
 const reported = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "provider_reported" };
 const measured = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "measured" };
@@ -130,11 +155,13 @@ const toolNamesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<
  * counting, summing and ranking; this function only names what it returns.
  */
 export const queryUsage = (database: DatabaseSync, context: UsageContext, query: UsageQueryV1): UsageReportV1 => {
+  const from = Date.parse(query.from); const to = Date.parse(query.to);
+  if (!(Number.isFinite(from) && Number.isFinite(to) && from < to && to - from <= usageLongestWindowMs)) throw new RangeError("A usage query reads one bounded window of at most 366 days.");
   const filters = query.filters ?? {};
   const names = namesOf(context.connections);
   const toolNames = toolNamesOf(context.connections);
   const connectionLabel = (connectionId: string | null, stored: string | null): string => (connectionId === null ? undefined : names.get(connectionId)?.label) ?? stored ?? "Removed connection";
-  const parameters: Record<string, SQLInputValue> = { from: query.from, to: query.to, names: JSON.stringify(Object.fromEntries(names)) };
+  const parameters: Record<string, SQLInputValue> = { from: query.from, to: query.to, earliest: new Date(from - invocationSpanMs).toISOString(), names: JSON.stringify(Object.fromEntries(names)) };
   for (const dimension of usageDimensions) { const keys = filters[dimension]; if (keys !== undefined) parameters[`filter_${dimension}`] = JSON.stringify(keys); }
   const label = (row: GroupRow): string | undefined => {
     if (row.grouped === null) return undefined;
@@ -145,29 +172,34 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     return row.grouped;
   };
   const group = (row: GroupRow): UsageGroupV1 => ({
-    ...(row.grouped === null ? {} : { key: row.grouped, label: label(row) }),
+    ...(row.grouped === null ? {} : { key: row.grouped, label: label(row) }), ...(row.other === 1 ? { folded: row.members } : {}),
+    ...(row.a_connection === null ? {} : { connectionId: row.a_connection }),
     modelCalls: row.model_calls, toolCalls: row.tool_calls, succeeded: row.succeeded, failed: row.failed, effectUnknown: row.effect_unknown, running: row.running,
-    inputTokens: summed(row.input_tokens, row.input_reported), outputTokens: summed(row.output_tokens, row.output_reported), totalTokens: summed(row.total_tokens, row.total_reported), costUsd: summed(row.cost_usd, row.cost_reported),
+    inputTokens: summed(row.input_tokens, row.input_reported), outputTokens: summed(row.output_tokens, row.output_reported), totalTokens: summed(row.total_tokens, row.total_reported),
+    cachedInputTokens: summed(row.cache_read_tokens, row.cache_read_reported), reasoningTokens: summed(row.reasoning_tokens, row.reasoning_reported), costUsd: summed(row.cost_usd, row.cost_reported),
     firstReplyMs: timing(row.first_reply_typical, row.first_reply_slowest), replyMs: timing(row.reply_typical, row.reply_slowest), toolMs: timing(row.tool_typical, row.tool_slowest),
   });
-  const rows = database.prepare(groupStatement(query.groupBy, filters)).all(parameters) as GroupRow[];
+  const rows = database.prepare(groupStatement(query.groupBy, filters)).all({ ...parameters, groups: usageGroupsMaximum }) as GroupRow[];
   const whole = rows.find((row) => row.whole === 1);
   const agentLabel = agentLabelResolver(database, context.agents);
-  const call = (row: CallRow): UsageCallV1 => ({
-    invocationId: row.invocation_id, attempt: row.attempt, occurredAt: row.occurred_at,
-    agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) },
-    model: { ...(row.route_id === null ? {} : { routeId: row.route_id }), ...(row.route_generation === null ? {} : { routeGeneration: row.route_generation }), upstreamModelId: row.model },
-    connection: { connectionId: row.connection, generation: row.generation, label: connectionLabel(row.connection, row.connection_label) },
-    lifecycle: row.lifecycle, ...(row.terminal_class === null ? {} : { terminalClass: row.terminal_class }),
-    tokens: { input: reported(row.input_tokens), output: reported(row.output_tokens), total: reported(row.total_tokens), cacheRead: reported(row.cache_read_tokens), cacheWrite: reported(row.cache_write_tokens) },
-    costUsd: reported(row.cost_usd), latencyMs: measured(row.reply_ms), timeToFirstTokenMs: measured(row.first_reply_ms),
-  });
-  const calls = (running: boolean, limit: number): UsageCallV1[] => (database.prepare(callStatement(filters, running)).all({ ...parameters, limit }) as CallRow[]).map(call);
-  const empty: GroupRow = { whole: 1, grouped: null, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cost_usd: null, cost_reported: 0, connection_label: null, skill_label: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
+  const call = (row: CallRow): UsageCallV1 => {
+    const base = { invocationId: row.invocation_id, attempt: row.attempt, occurredAt: row.occurred_at, agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) }, lifecycle: row.lifecycle, latencyMs: measured(row.reply_ms) };
+    const connection = row.connection === null ? undefined : { connectionId: row.connection, ...(row.generation === null ? {} : { generation: Number(row.generation) }), label: connectionLabel(row.connection, row.connection_label) };
+    if (row.kind === "tool") return { kind: "tool", ...base, tool: { operationKey: row.tool ?? "", label: row.tool === null ? "Tool" : toolNames.get(row.tool) ?? row.tool }, ...(connection === undefined ? {} : { connection }) };
+    return {
+      kind: "model", ...base,
+      model: { ...(row.route_id === null ? {} : { routeId: row.route_id }), ...(row.route_generation === null ? {} : { routeGeneration: row.route_generation }), upstreamModelId: row.model ?? "" },
+      connection: connection ?? { connectionId: "", label: "Removed connection" }, ...(row.terminal_class === null ? {} : { terminalClass: row.terminal_class }),
+      tokens: { input: reported(row.input_tokens), output: reported(row.output_tokens), total: reported(row.total_tokens), cacheRead: reported(row.cache_read_tokens), cacheWrite: reported(row.cache_write_tokens), reasoning: reported(row.reasoning_tokens) },
+      costUsd: reported(row.cost_usd), timeToFirstTokenMs: measured(row.first_reply_ms),
+    };
+  };
+  const callRows = database.prepare(callStatement(filters)).all({ ...parameters, running: runningMaximum, limit: Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum) }) as CallRow[];
+  const empty: GroupRow = { whole: 1, other: 0, grouped: null, members: 0, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cache_read_tokens: null, cache_read_reported: 0, reasoning_tokens: null, reasoning_reported: 0, cost_usd: null, cost_reported: 0, connection_label: null, skill_label: null, a_connection: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
   return {
     schema: "UsageReportV1", from: query.from, to: query.to, groupBy: query.groupBy, filters,
     totals: group(whole ?? empty), groups: rows.filter((row) => row.whole === 0).map(group),
-    running: calls(true, runningMaximum), calls: calls(false, Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum)),
+    running: callRows.filter((row) => row.running === 1).map(call), calls: callRows.filter((row) => row.running === 0).map(call),
   };
 };
 

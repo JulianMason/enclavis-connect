@@ -245,6 +245,9 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
               </section>
             );
           })}
+          {/* Shaping the shelves is the last thing in them, so the only row
+              pinned under the list is the one door no list contains. */}
+          {foot}
         </div>
       ) : seen.length
         ? (
@@ -274,7 +277,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
 
       {/* The door that is never filtered away, because the thing it opens is
           the thing no list contains. */}
-      {foot}
+      {browsing ? null : foot}
       {tail ? <ul className="rows last">{tail.map(row)}</ul> : null}
     </>
   );

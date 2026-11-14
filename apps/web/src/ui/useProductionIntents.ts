@@ -58,7 +58,21 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
   const openWorkbench = (selected?: Thing) => {
     if (!onProductIntent) return;
     const candidates = (selected ? [selected] : world.agents.marks).flatMap((thing) => thing.agentControl?.attached && thing.agentControl.workbenchEligible ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
-    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open the Harness Orchestration Pane, because it opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "None of your attached harnesses can open in the Harness Orchestration Pane. Attach a harness that can, then try again." });
+    /* One harness to choose from is already chosen. */
+    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open the Harness Orchestration Pane, because it opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates, ...(candidates.length === 1 ? { agentId: candidates[0]!.agentId } : {}) } : { kind: "workbench_open", unavailableReason: "None of your attached harnesses can open in the Harness Orchestration Pane. Attach a harness that can, then try again." });
   };
-  return { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench };
+  /* A workspace lists every harness Connect knows, so a saved one can name a
+     harness that was detached since and offer to attach it again. */
+  const openWorkspace = (view: "new" | "all" | "resume", workspaceId?: string) => {
+    if (!onProductIntent) return;
+    if (!desktop) { onProductIntent({ kind: "workspace", view, harnesses: [], unavailableReason: inApp("This page cannot open a workspace, because the Harness Orchestration Pane opens in its own window on this Mac.") }); return; }
+    const harnesses = (world.agents.rows ?? world.agents.marks).flatMap((thing) => {
+      const control = thing.agentControl;
+      if (!control) return [];
+      const refusal = control.attached && !control.workbenchEligible ? control.paneRefusal ?? { cause: "This harness cannot open in the Harness Orchestration Pane yet.", fix: "Check for a Connect update, then try again." } : undefined;
+      return [{ agentId: control.agentId, label: thing.name, thing, attached: control.attached, ...(refusal ? { refusal } : {}), attach: agentIntent(thing, "attach") }];
+    });
+    onProductIntent({ kind: "workspace", view, ...(workspaceId ? { workspaceId } : {}), harnesses });
+  };
+  return { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench, openWorkspace };
 }
