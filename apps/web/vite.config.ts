@@ -1,4 +1,4 @@
-import { cpSync, createReadStream, existsSync, mkdirSync } from "node:fs";
+import { cpSync, createReadStream, existsSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
@@ -9,14 +9,10 @@ import { defineConfig, type Plugin } from "vite";
    server, because the desktop shell does not have one: relative base, no SSR,
    no runtime environment lookups. */
 
-/* Where the marks are kept and where they are served from. They sit outside
-   `public/` on purpose, so no build can sweep 11 MB of other people's logos
-   into a bundle by accident. See `src/ui/marks.ts`. */
+/* Where the marks are kept and where they are served from. See
+   `src/ui/marks.ts`. */
 const MARKS_DIR = resolve(import.meta.dirname, "assets/marks");
 const MARKS_PATH = "/vendor/marks/";
-const INITIAL_MARKS = [
-  "github.com.png", "jira.com.ico", "linear.app.png", "notion.com.png", "sentry.io.ico", "slack.com.jpg", "zoom.com.jpg",
-];
 
 const TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -57,19 +53,13 @@ const marksInDev = (): Plugin => ({
   },
 });
 
-/* Copy the small set used by the initial projections into the same production
-   tree. Other catalogue marks degrade to deterministic initials in the UI;
-   production never depends on a public CDN or network fallback. */
+/* Every catalogue mark goes into the production tree, so the packaged app
+   paints the same marks as development and never depends on a network. */
 const stageMarks = (): Plugin => ({
   name: "enclavis-marks-stage",
   apply: "build",
   closeBundle() {
-    const output = resolve(import.meta.dirname, "dist/vendor/marks");
-    mkdirSync(output, { recursive: true });
-    for (const name of INITIAL_MARKS) {
-      const source = join(MARKS_DIR, name);
-      if (existsSync(source)) cpSync(source, join(output, name));
-    }
+    cpSync(MARKS_DIR, resolve(import.meta.dirname, "dist/vendor/marks"), { recursive: true });
   },
 });
 

@@ -1,15 +1,11 @@
 /* Where the brand marks come from.
 
-   The 2,322 marks the catalogue paints weigh 11 MB, which is more than the rest
-   of the app put together, to draw circles the size of a fingernail. On the web
-   that cost is nearly free, because `loading="lazy"` only fetches the dozen rows
-   on screen. In a desktop bundle it is not free: every install carries all 11 MB
-   whether or not anyone opens the catalogue. So the marks live off to one side
-   and are fetched from wherever `VITE_MARKS_CDN` points.
+   The 2,322 marks the catalogue paints weigh 11 MB. The build copies all of
+   them into the bundle, because a row that loses its mark in the installed app
+   and keeps it in development is a bug, and the app must not need a network to
+   draw its own list. `loading="lazy"` still fetches only the rows on screen.
 
-   The flat logos Connect carries for itself are a different matter and stay in
-   the bundle. They are 728K, they are painted on first frame, and an app whose
-   own identity arrives over the network is an app that looks broken offline. */
+   The flat logos Connect carries for itself stay in the bundle as well. */
 
 /* Set at build time and frozen into the bundle, because the desktop shell has
    no server to ask at runtime. `vite.config.ts` refuses to build without it. */
