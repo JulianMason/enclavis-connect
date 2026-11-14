@@ -11,7 +11,7 @@ import type { Flow, FlowStep, Option, Values } from "./types";
  *  same agent. The one word on it is what picking it does, not where the agent
  *  is: knowing a thing is elsewhere is not knowing what to press. */
 export const agentOption = (a: Agent): Option => ({
-  name: a.name, logo: a.logo, letters: a.letters,
+  name: a.name, logo: a.logo, mark: a.mark, letters: a.letters,
   note: "Install", said: a.said, aisle: a.aisle, get: a,
 });
 
@@ -215,7 +215,7 @@ export const attachAgentFlow = (world: World, mood?: AgentMood, limited?: boolea
              that is not wants fetching first. This used to say "Install" for
              both, which offered to download a program already on the Mac. */
           ...marksOf(world, "agents").filter((a) => a.idle).map((a) => ({
-            name: a.name, logo: a.logo, letters: a.letters, icon: a.icon,
+            name: a.name, logo: a.logo, mark: a.mark, letters: a.letters, icon: a.icon,
             note: onThisMac(a) ? "On this Mac" : "Install",
             get: onThisMac(a) ? undefined : factsFor(a.name),
           })),
@@ -328,6 +328,7 @@ export const settleAgent = (
       world: addTo(w, "agents", anAgent({
         name, icon: "agents", ...settled,
         ...(v.agent.logo ? { logo: v.agent.logo } : {}),
+        ...(v.agent.mark ? { mark: v.agent.mark } : {}),
         ...(v.agent.letters ? { letters: v.agent.letters } : {}),
         fields: [
           ["Version", facts ? facts.version : "Unknown"],

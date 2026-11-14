@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { EnclavisRoomWakeAgentV1, EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import { factsFor } from "../data/agents";
+import { agentFace } from "../data/agents";
 import { Face } from "./Cluster";
 import { ICONS } from "./icons";
 
@@ -25,7 +25,7 @@ export const initials = (name: string): string => {
 };
 export const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 export const lastPart = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || path;
-export const AgentFace = ({ name }: { name?: string }) => <Face item={{ logo: name ? factsFor(name)?.logo : undefined, letters: name ? initials(name) : undefined, icon: "agents" }} />;
+export const AgentFace = ({ name }: { name?: string }) => <Face item={{ icon: "agents", ...(name ? { ...agentFace(name), letters: initials(name) } : {}) }} />;
 
 const agentState = (agent: EnclavisRoomWakeAgentV1): { word: string; tone: string } =>
   !agent.enabled ? { word: "Turned off on this Mac", tone: " off" }

@@ -105,9 +105,11 @@ const signInWord = (model: ModelConnection): string => {
   if (profile !== undefined) return PLANS[profile]?.word ?? "Plan";
   return model.detail?.credentialMethod === "none" ? "No sign in needed" : credentialText(model.detail?.credentialMethod);
 };
-const providerLogo = (model: ModelConnection): string | undefined =>
-  PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())?.logo
-  ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLANS[model.detail.subscriptionProfile]?.logo);
+const providerFace = (model: ModelConnection, letters: string): { logo: string } | { mark: string } | { letters: string } => {
+  const place = PLACES.find((item) => item.name.toLowerCase() === model.provider.toLowerCase());
+  const logo = place?.logo ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLANS[model.detail.subscriptionProfile]?.logo);
+  return logo ? { logo } : place?.mark ? { mark: place.mark } : { letters };
+};
 /* The provider's own name, as the list of providers spells it, so a sign in
    to "ollama" and the Ollama in that list are the same thing. */
 const providerName = (model: ModelConnection): string => PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())?.name ?? model.provider;
@@ -239,12 +241,11 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
     const provider = providerName(connection);
     const state = modelState(connection);
     const authorityId = connection.authorityId === "enclavis" ? "enclavis" as const : "local" as const;
-    const logo = providerLogo(connection);
     return {
       id: `${authorityId}:${provider}:${operationKey}`,
       name: label,
       /* A model wears the mark of the provider it comes from. */
-      ...(logo ? { logo } : { letters: initials(provider) }),
+      ...providerFace(connection, initials(provider)),
       state: enabled ? state : "Off",
       idle: !enabled,
       warn: enabled && state === "Needs attention",
@@ -458,12 +459,11 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
     const ways = [...new Set(connections.map(signInWord))];
     const modelKeys = new Set(connections.flatMap((item) => item.detail?.models.map((model) => model.operationKey) ?? []));
     const modelCount = modelKeys.size || Math.max(0, ...connections.map((item) => item.detail?.modelCount ?? 0));
-    const logo = providerLogo(first);
     const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId });
     return {
       name: providerName(first),
       icon: "models",
-      ...(logo ? { logo } : { letters: initials(providerName(first)) }),
+      ...providerFace(first, initials(providerName(first))),
       state,
       ...(state === "Needs attention" ? { warn: true } : {}),
       meta: first.authorityId === "enclavis" ? "Your Enclavis account" : "Connected from this Mac",

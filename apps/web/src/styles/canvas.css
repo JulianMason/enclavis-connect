@@ -194,6 +194,13 @@
    whole reason to carry two thousand of them. Rows below the fold fetch theirs
    only when they are reached. */
 .mark { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+/* A mark drawn for a light page is often dark ink on nothing, and on the
+   dark theme it would vanish. There each one sits on a pale tile, the ground
+   it was drawn for. */
+:root[data-theme="dark"] img.mark { background: #f2f2ef; padding: 2px; box-sizing: border-box; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] img.mark { background: #f2f2ef; padding: 2px; box-sizing: border-box; }
+}
 
 /* With no morph there is no goo, and with no goo the white body of every node
    goes with it. Reduced motion is meant to remove the movement, not the shape,

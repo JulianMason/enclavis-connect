@@ -50,7 +50,7 @@ const kitStep = (p: Place): FlowStep[] => {
   return [{
     id: "kit", kind: "multi",
     title: `${kit.length} models came back. Which should your harnesses see?`,
-    options: kit.map(([name, ctx]) => ({ name, logo: p.logo, icon: p.icon, note: `${ctx} context` })),
+    options: kit.map(([name, ctx]) => ({ name, logo: p.logo, mark: p.mark, icon: p.icon, note: `${ctx} context` })),
     cta: "Next",
   }];
 };
@@ -139,7 +139,7 @@ export const addModelFlow = (world: World, mood?: Mood): Flow => ({
     }));
     const on = kit.filter((m) => m.offer).length;
     const item: Thing = {
-      name, logo: p.logo, icon: p.icon, keys,
+      name, logo: p.logo, mark: p.mark, icon: p.icon, keys,
       state: snag ? "Needs attention" : "Ready",
       ...(snag ? { warn: true } : {}),
       meta: snag
