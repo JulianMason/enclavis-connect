@@ -14,26 +14,32 @@ import { BlockList } from "node:net";
 
 import { catalogueAddress } from "../apps/web/src/data/catalogue-address.ts";
 
-/* Two lists, because a BlockList also tests an IPv4 address against IPv6
-   rules through its mapped form, and the mapped range is refused below. */
+/* Separate lists, because a BlockList also tests an IPv4 address against
+   IPv6 rules through its mapped form. */
 const NOT_PUBLIC_V4 = new BlockList();
+const GLOBAL_V6 = new BlockList();
 const NOT_PUBLIC_V6 = new BlockList();
 for (const [address, prefix] of [
   ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8], ["169.254.0.0", 16], ["172.16.0.0", 12],
   ["192.0.0.0", 24], ["192.0.2.0", 24], ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.100.0", 24],
   ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
 ]) NOT_PUBLIC_V4.addSubnet(address, prefix, "ipv4");
-/* The IPv6 forms that carry or reach an IPv4 address (mapped, compatible,
-   NAT64, 6to4, Teredo) are refused whole rather than unpacked. */
-for (const [address, prefix] of [
-  ["::", 96], ["::ffff:0:0", 96], ["64:ff9b::", 96], ["64:ff9b:1::", 48], ["100::", 64], ["2001::", 32], ["2001:db8::", 32],
-  ["2002::", 16], ["fc00::", 7], ["fe80::", 10], ["fec0::", 10], ["ff00::", 8],
-]) NOT_PUBLIC_V6.addSubnet(address, prefix, "ipv6");
+/* IPv6 is allowed only inside global unicast, 2000::/3, which leaves out in
+   one rule every form that carries an IPv4 address (mapped, translated,
+   compatible, NAT64), unique local, link local and multicast. Inside it,
+   protocol assignments including Teredo, 6to4, and the documentation ranges
+   are refused. */
+GLOBAL_V6.addSubnet("2000::", 3, "ipv6");
+for (const [address, prefix] of [["2001::", 23], ["2001:db8::", 32], ["2002::", 16], ["3fff::", 20]]) {
+  NOT_PUBLIC_V6.addSubnet(address, prefix, "ipv6");
+}
 
 /* Some hosts refuse a request that names no client at all. */
 const PLAIN_AGENT = "Mozilla/5.0 (compatible; enclavis-connect-catalogue/1.0)";
 
-export const isPublicIp = (address, family) => family === 6 ? !NOT_PUBLIC_V6.check(address, "ipv6") : !NOT_PUBLIC_V4.check(address, "ipv4");
+export const isPublicIp = (address, family) => family === 6
+  ? GLOBAL_V6.check(address, "ipv6") && !NOT_PUBLIC_V6.check(address, "ipv6")
+  : !NOT_PUBLIC_V4.check(address, "ipv4");
 
 /* A resolver for the request that answers only with public addresses, and
    refuses the host outright if any of its addresses is not public. */
