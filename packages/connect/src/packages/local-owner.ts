@@ -313,7 +313,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState };
       } catch {
-        try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.revision, clock()); } catch { /* preserve durable recovery state */ }
+        try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock()); } catch { /* preserve durable recovery state */ }
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
       }
     }
@@ -659,6 +659,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       let inspectedAll = true;
       let settledAll = true;
+      let rolledBackAll = true;
       for (const intent of intents) {
         const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
         if (receipt === undefined) { inspectedAll = false; settledAll = false; continue; }
@@ -669,9 +670,16 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         try { inspectionPlan = await options.agentAccess.prepare(inspectionCommand); } catch { inspectedAll = false; settledAll = false; continue; }
         if (inspectionPlan.status !== "ready" || inspectionPlan.inspection === undefined) { inspectedAll = false; settledAll = false; continue; }
         updatePackageProjectionIntentInspection(options.database, { installationId: intent.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, inspectionPlan.inspection.state, clock());
-        settledAll = settledAll && inspectionPlan.inspection.state === "settled_exact";
+        // A settled rollback still holds the exact preimage. Recovery accepts
+        // that same proof, and it already wrote the state the owner sees.
+        const rolledBack = receipt.status === "rolled_back" && inspectionPlan.inspection.state === "not_applied";
+        rolledBackAll = rolledBackAll && rolledBack;
+        settledAll = settledAll && (inspectionPlan.inspection.state === "settled_exact" || rolledBack);
       }
-      if (intents.length > 0 && inspectedAll) setPackageInstallationState(options.database, installation.installationId, settledAll ? intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled" : "recovery_required", installation.revision, clock());
+      if (intents.length === 0 || !inspectedAll || (settledAll && rolledBackAll)) continue;
+      // An unfinished update keeps its old revision as the anchor recovery rolls back to.
+      if (!settledAll) setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock());
+      else setPackageInstallationState(options.database, installation.installationId, intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
     }
   };
   return { snapshot, searchSources: async (query) => query.source === "executor" ? searchPackageSourceCandidates(query) : searchPublishedIntegrationSources(query), prepare, apply, resolveRecipe, reconcile };
