@@ -25,12 +25,21 @@ const modelTableKeys = ["model", "base_url", "name", "env_key", "api_backend"] a
 // Grok selects a custom model by its table name. Connect's pick keeps the
 // plain name; every other model on in Connect gets a table of its own beside
 // it, named so `-m` and the picker can reach it. A model whose name has to
-// change to fit, and would then share a table with another, also carries a
-// short hash of its own name, so each keeps one table of its own.
+// change to fit always carries a short hash of its own name, and so does a
+// model whose own name equals such a hashed name, so each keeps one table.
 const plainTable = (key: string): string => `${modelTable}-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 const hashedTable = (key: string): string => `${plainTable(key)}-${createHash("sha256").update(key).digest("hex").slice(0, 8)}`;
-const modelTablesFor = (keys: readonly string[]): readonly string[] => keys.map((key, at) => at === 0 ? modelTable
-  : plainTable(key) !== `${modelTable}-${key}` && keys.some((other, place) => place > 0 && other !== key && plainTable(other) === plainTable(key)) ? hashedTable(key) : plainTable(key));
+const modelTablesFor = (keys: readonly string[]): readonly string[] => {
+  const rest = keys.slice(1);
+  const hashed = new Set(rest.filter((key) => plainTable(key) !== `${modelTable}-${key}`));
+  // Each pass hashes at least one more model or stops, so this ends.
+  for (let grew = true; grew;) {
+    const taken = new Set([...hashed].map(hashedTable));
+    const more = rest.filter((key) => !hashed.has(key) && taken.has(plainTable(key)));
+    more.forEach((key) => hashed.add(key)); grew = more.length > 0;
+  }
+  return keys.map((key, at) => at === 0 ? modelTable : hashed.has(key) ? hashedTable(key) : plainTable(key));
+};
 /** A model table exactly as Connect writes one, under the name Connect gives that model. */
 const connectTable = (name: string, table: Readonly<Record<string, unknown>>): boolean => typeof table.model === "string"
   && Object.keys(table).sort().join() === [...modelTableKeys].sort().join() && table.name === table.model && table.env_key === connectTokenEnvName && table.api_backend === "chat_completions"
