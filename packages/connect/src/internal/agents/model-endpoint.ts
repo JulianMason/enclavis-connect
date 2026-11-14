@@ -21,7 +21,6 @@ import { chatCompletionToSse, geminiNativeCall, geminiNativeUpstream, chatToGemi
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
-import { createMcpOAuthIssuer } from "./mcp-oauth.js";
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt } from "../persistence/invocation-store.js";
@@ -47,7 +46,6 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   let carrying = 0;
   const elicitations = createElicitationBroker();
   let reading = 0;
-  const mcpOAuth = createMcpOAuthIssuer(database, credentials, () => origin);
   const { hostedModels, hostedModelNamed, relayHostedModel } = createHostedModelRelay(enclavis, witness);
 
   /** The settled connection that serves this model, and the model's own name. */
@@ -225,24 +223,6 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       const scopedToolkitId = scopedToolkitMatch?.[1];
       const isMcpRequest = path === toolPath || scopedToolkitId !== undefined;
 
-      if (path === "/.well-known/oauth-protected-resource" || path === "/.well-known/oauth-protected-resource/mcp") {
-        const issued = mcpOAuth.protectedResource(); send(response, issued.status, issued.body); return;
-      }
-      if (path === "/.well-known/oauth-authorization-server") {
-        const issued = mcpOAuth.metadata(); send(response, issued.status, issued.body); return;
-      }
-      if (path === "/oauth/authorize" && request.method === "GET") {
-        let issued; try { issued = await mcpOAuth.authorize(askedUrl); } catch { send(response, 503, { error: "temporarily_unavailable" }); return; }
-        if (issued.redirect !== undefined) { response.writeHead(issued.status, { location: issued.redirect, "cache-control": "no-store" }); response.end(); }
-        else send(response, issued.status, issued.body);
-        return;
-      }
-      if (path === "/oauth/token" && request.method === "POST") {
-        let raw: string; try { raw = await readBody(request); } catch { send(response, 400, { error: "invalid_request" }); return; }
-        let issued; try { issued = await mcpOAuth.token(raw); } catch { send(response, 503, { error: "temporarily_unavailable" }); return; }
-        send(response, issued.status, issued.body); return;
-      }
-
       if (path === "/healthz" && (request.method === "GET" || request.method === "HEAD")) { send(response, 200, { status: "ok" }); return; }
 
       // Claude Code checks an Anthropic gateway with this unauthenticated HEAD
@@ -286,10 +266,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) };
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
-        // A tool client is told where to ask, in the words its protocol uses.
-        const advertise = isMcpRequest ? { "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"` } : {};
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));
-        response.writeHead(401, { ...headers, ...advertise, "content-length": Buffer.byteLength(body) });
+        response.writeHead(401, { ...headers, "content-length": Buffer.byteLength(body) });
         response.end(body);
         return;
       }

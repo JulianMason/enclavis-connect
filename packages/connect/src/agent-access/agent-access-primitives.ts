@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { dirname, isAbsolute, join } from "node:path";
-import { realpathSync, statSync } from "node:fs";
+import { constants, copyFileSync, realpathSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { Catalogue } from "../catalogue/index.js";
 import type { AgentAccess } from "./index.js";
@@ -13,6 +13,20 @@ import type { CanaryOutcomeV1 } from "../internal/persistence/attachment-store.j
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
+
+/**
+ * Copies the owner's file before Connect changes it, and returns where.
+ *
+ * An earlier copy is never written over. A name already taken, say by a retry
+ * in the same millisecond, gets the next free number instead.
+ */
+export const keepCopy = (from: string, wanted: string): string => {
+  for (let tried = 0; ; tried += 1) {
+    const to = tried === 0 ? wanted : `${wanted}-${tried}`;
+    try { copyFileSync(from, to, constants.COPYFILE_EXCL); return to; }
+    catch (error) { if (tried >= 99 || !(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error; }
+  }
+};
 
 /**
  * The digest of a configuration source.
@@ -113,6 +127,8 @@ interface PreparedPlan {
   readonly restoreBytes: string | undefined;
   /** Clean Connect baseline to restore after a stale owned fragment is repaired. */
   readonly restoreAfterApply?: string;
+  /** Where the file is copied, as it was, before lines an older Connect left are taken out. */
+  readonly backupPath?: string;
   /** Connect-owned changes only, in the words the owner is shown. */
   readonly changes: readonly string[];
   /**
@@ -169,8 +185,8 @@ export interface LocalAgentAccessOptions {
   readonly toolkits: Toolkits;
 }
 
-const rejectedPlan = (planId: string, reason: PlanRejectReasonV1): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason });
-const rejectedResult = (planId: string, reason: ResultRejectReasonV1): AgentResultV1 => ({ schema: "AgentResultV1", planId, status: "rejected", reason });
+const rejectedPlan = (planId: string, reason: PlanRejectReasonV1, detail?: string): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason, ...(detail === undefined ? {} : { detail }) });
+const rejectedResult = (planId: string, reason: ResultRejectReasonV1, detail?: string): AgentResultV1 => { const result: AgentResultV1 = { schema: "AgentResultV1", planId, status: "rejected", reason }; return detail === undefined ? result : { ...result, detail }; };
 
 /** Which canary failed, said the way the owner is told. */
 const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed" =>

@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
+import { existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { basename, join, dirname, isAbsolute, relative, sep, normalize } from "node:path";
 import type { AgentCommandV1, OwnerConfirmationV1, PackageDesiredStateV1 } from "../../contracts/types.js";
 import type { PackageEngineExtensionContributionV1, PackageManifestV1, PackageSkillContributionV1 } from "../../contracts/types.js";
+import { containedFilePath, portableRelativePath, readBoundedTree, type BoundedTreeFileV1 } from "../bounded-files.js";
 import { canonicalJson } from "../canonical-json.js";
 import { createCodexNativeSkillsLeaf, type NativeSkillsLeafV1 } from "./native-skills.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
@@ -187,7 +188,8 @@ export const verifyCanonicalProjectionTarget = (targetPath: string, target: Cano
 
 const ownershipMarkerName = ".enclavis-connect-ownership.json";
 const ownershipMarkerPath = (root: string): string => join(root, ownershipMarkerName);
-const markerBytes = (intent: ProjectionIntentV1): Buffer => Buffer.from(`${JSON.stringify(intent)}\n`, "utf8");
+/** The marker names the rollback by reference only; the bytes live in the store. */
+const markerBytes = (intent: ProjectionIntentV1): Buffer => Buffer.from(`${JSON.stringify({ ...intent, rollbackArtifact: undefined })}\n`, "utf8");
 interface ProjectionIntentMarkerCandidate {
   readonly schema?: string;
   readonly effectIdentity?: string;
@@ -302,6 +304,8 @@ export type PackageProjectionInspectionStateV1 = "not_applied" | "settled_exact"
 export interface PackageProjectionInspectionV1 {
   readonly state: PackageProjectionInspectionStateV1;
   readonly observedDigest: string;
+  /** Stage or backup folders Connect could not prove are its own; the owner decides. */
+  readonly leftoverPaths?: readonly string[];
 }
 
 export interface PackageProjectionEffectV1 {
@@ -343,22 +347,67 @@ const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): read
   if (artifact.reference !== digest(canonicalJson({ state: artifact.state, files: canonicalFiles }) ?? "")) throw new Error("Package rollback artifact reference changed");
   return files;
 };
-const safePath = (value: string): string => {
-  if (value.length === 0 || value.startsWith("/") || value.includes("\0") || value.split("/").some((part) => part === "" || part === "." || part === "..")) throw new Error("Package projection path escapes its managed root");
-  return value;
+const safePath = portableRelativePath;
+const readTree = (root: string): readonly BoundedTreeFileV1[] => readBoundedTree(root, ownershipMarkerName);
+/**
+ * Stage and backup folders named from the durable receipt and target. The
+ * receipt is stored before the first rename, so after a crash reconciliation
+ * can find both without a new record.
+ */
+const projectionScratchPaths = (targetRoot: string, receipt: Pick<PackageProjectionReceiptV1, "packageId" | "packageRevision" | "installationId" | "installationGeneration" | "contributionId">, canonicalTargetId: string) => {
+  const id = digest(canonicalJson({ packageId: receipt.packageId, packageRevision: receipt.packageRevision, installationId: receipt.installationId, installationGeneration: receipt.installationGeneration, contributionId: receipt.contributionId, canonicalTargetId }) ?? "").slice(0, 24);
+  return { stage: join(dirname(targetRoot), `.enclavis-stage-${id}`), backup: join(dirname(targetRoot), `.enclavis-backup-${id}`) };
 };
-const readTree = (root: string): readonly { readonly path: string; readonly bytes: Buffer; readonly executable: boolean }[] => {
-  if (!existsSync(root)) return [];
-  const files: { path: string; bytes: Buffer; executable: boolean }[] = [];
-  const visit = (current: string): void => {
-    const entry = lstatSync(current);
-    if (entry.isSymbolicLink()) throw new Error("Package projection contains a symbolic link");
-    const stat = statSync(current);
-    if (!stat.isDirectory()) { files.push({ path: relative(root, current).split(sep).join("/"), bytes: readFileSync(current), executable: (stat.mode & 0o111) !== 0 }); return; }
-    for (const child of readdirSync(current)) visit(join(current, child));
-  };
-  visit(root);
-  return files.sort(comparePaths);
+/** True only when the folder reads and holds exactly the expected tree. */
+const treeMatches = (root: string, expectedDigest: string): boolean => {
+  try {
+    return digestFiles(readTree(root)) === expectedDigest;
+  } catch {
+    return false;
+  }
+};
+/** True when every file in a stage folder is a file this change writes: a manifest file with its digest, or this change's marker. */
+const stageHoldsOnlyPreparedFiles = (stage: string, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, effectIdentity: string): boolean => {
+  try {
+    const prepared = new Map(contribution.files.map((file) => [file.path, file.sha256]));
+    return readTree(stage).every((file) => file.path === ownershipMarkerName ? markerIntent(stage)?.effectIdentity === effectIdentity : prepared.get(file.path) === digest(file.bytes));
+  } catch {
+    return false;
+  }
+};
+const legacyBackupSuffix = /^\.(rollback|remove)-\d+-\d+$/;
+/**
+ * Finish a change the process stopped inside, and return what is left for the
+ * owner. A stage folder goes only when it holds nothing but this change's own
+ * files. A backup, under the current or an older name, goes back when the
+ * target is missing and it holds the exact before tree, and goes away when the
+ * target holds the exact after tree. Anything else stays and is reported.
+ */
+const settleInterruptedChange = (targetRoot: string, receipt: PackageProjectionReceiptV1, canonicalTarget: CanonicalProjectionTargetV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, effectIdentity: string): readonly string[] => {
+  const scratch = projectionScratchPaths(targetRoot, receipt, canonicalTarget.canonicalTargetId);
+  const leftovers: string[] = [];
+  if (existsSync(scratch.stage)) {
+    if (stageHoldsOnlyPreparedFiles(scratch.stage, contribution, effectIdentity)) rmSync(scratch.stage, { recursive: true, force: true });
+    else leftovers.push(scratch.stage);
+  }
+  const parent = dirname(targetRoot);
+  const name = basename(targetRoot);
+  const legacyBackups = existsSync(parent) ? readdirSync(parent).filter((entry) => entry.startsWith(name) && legacyBackupSuffix.test(entry.slice(name.length))).sort().map((entry) => join(parent, entry)) : [];
+  for (const backup of [scratch.backup, ...legacyBackups].filter((path) => existsSync(path))) {
+    if (treeMatches(backup, receipt.beforeDigest)) {
+      if (!existsSync(targetRoot)) {
+        verifyCanonicalProjectionTarget(targetRoot, canonicalTarget);
+        renameSync(backup, targetRoot);
+        continue;
+      }
+      if (treeMatches(targetRoot, receipt.afterDigest)) {
+        rmSync(backup, { recursive: true, force: true });
+        continue;
+      }
+    }
+    leftovers.push(backup);
+  }
+  return leftovers;
 };
 
 /**
@@ -379,19 +428,22 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   const leaf = options.leaf;
   const sourceRoot = (manifest: PackageManifestV1): string => { if (!("rootPath" in manifest.source)) throw new Error("Native Package contribution has no local source root"); return manifest.source.rootPath; };
   const ensureDiscoveryRoot = (): void => { mkdirSync(leaf.discoveryRoot, { recursive: true, mode: 0o700 }); };
+  /** The immutable stored snapshot when present; otherwise the contained source files. */
+  const contributionFiles = (manifest: PackageManifestV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[]): BoundedTreeFileV1[] => snapshotFiles === undefined ? contribution.files.map((file) => {
+    const path = containedFilePath(sourceRoot(manifest), safePath(file.path));
+    if (lstatSync(path).size !== file.size) throw new Error(`Package source changed: ${file.path}`);
+    const bytes = readFileSync(path);
+    if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
+    return { path: file.path, bytes, executable: file.executable === true };
+  }) : snapshotFiles.filter((file) => file.contributionId === contribution.contributionId).map((file) => {
+    safePath(file.path);
+    if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
+    return { path: file.path, bytes: file.bytes, executable: file.executable === true };
+  });
   return {
     prepare: async (manifest, installationId, installationGeneration, snapshotFiles, rollbackArtifact) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
-      const files = rollbackArtifact !== undefined ? filesFromRollbackArtifact(rollbackArtifact) : snapshotFiles === undefined ? contribution.files.map((file) => {
-        safePath(file.path);
-        const bytes = readFileSync(join(sourceRoot(manifest), file.path));
-        if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
-        return { path: file.path, bytes, executable: file.executable };
-      }) : snapshotFiles.filter((file) => file.contributionId === contribution.contributionId).map((file) => {
-        safePath(file.path);
-        if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
-        return { path: file.path, bytes: file.bytes, executable: file.executable === true };
-      });
+      const files = rollbackArtifact !== undefined ? filesFromRollbackArtifact(rollbackArtifact) : contributionFiles(manifest, contribution, snapshotFiles);
       // The stable native discovery parent is not Package content. Establish it
       // before identity capture so first use and later recovery name one target.
       ensureDiscoveryRoot();
@@ -420,16 +472,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const beforeFiles = readTree(targetRoot);
       const beforeDigest = digestFiles(beforeFiles);
-      const expectedFiles = snapshotFiles === undefined ? contribution.files.map((file) => {
-        safePath(file.path);
-        const bytes = readFileSync(join(sourceRoot(manifest), file.path));
-        if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size) throw new Error(`Package source changed: ${file.path}`);
-        return { path: file.path, bytes, executable: file.executable === true };
-      }) : snapshotFiles.filter((file) => file.contributionId === contribution.contributionId).map((file) => {
-        safePath(file.path);
-        if (digest(file.bytes) !== file.sha256 || file.bytes.byteLength !== file.size) throw new Error(`Stored Package snapshot is corrupt: ${file.path}`);
-        return { path: file.path, bytes: file.bytes, executable: file.executable === true };
-      });
+      const expectedFiles = contributionFiles(manifest, contribution, snapshotFiles);
       // A byte-identical directory without Connect's marker is foreign. The
       // marker is the ownership proof that makes removal safe.
       const marker = markerIntent(targetRoot);
@@ -440,9 +483,11 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     },
     apply: async (prepared) => {
       if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
+      const scratch = projectionScratchPaths(prepared.targetRoot, prepared.receipt, prepared.canonicalTarget?.canonicalTargetId ?? "");
+      if (existsSync(scratch.backup)) throw new Error("Codex native Skill has a backup from an earlier change that did not finish");
       if (prepared.operation === "remove") {
         if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed during removal");
-        const backup = `${prepared.targetRoot}.remove-${process.pid}-${Date.now()}`;
+        const backup = scratch.backup;
         try {
           if (existsSync(prepared.targetRoot)) renameSync(prepared.targetRoot, backup);
           if (existsSync(prepared.targetRoot)) throw new Error("Codex native Skill removal did not complete");
@@ -458,8 +503,11 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       mkdirSync(parent, { recursive: true, mode: 0o700 });
       if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
       if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed before projection");
-      const temporary = mkdtempSync(join(parent, ".enclavis-skill-"));
-      const backup = `${prepared.targetRoot}.rollback-${process.pid}-${Date.now()}`;
+      const temporary = scratch.stage;
+      const backup = scratch.backup;
+      rmSync(temporary, { recursive: true, force: true });
+      mkdirSync(temporary, { mode: 0o700 });
+      let swapped = false;
       try {
         for (const file of prepared.files) {
           const destination = join(temporary, safePath(file.path));
@@ -468,24 +516,27 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         }
         if (existsSync(prepared.targetRoot)) renameSync(prepared.targetRoot, backup);
         renameSync(temporary, prepared.targetRoot);
+        swapped = true;
         const observed = readTree(prepared.targetRoot);
         if (digestFiles(observed) !== prepared.receipt.afterDigest) throw new Error("Codex native Skill projection verification failed");
         rmSync(backup, { recursive: true, force: true });
       return { ...prepared.receipt, status: "applied", receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: "applied" }) };
       } catch (error) {
         rmSync(temporary, { recursive: true, force: true });
-        if (existsSync(prepared.targetRoot)) rmSync(prepared.targetRoot, { recursive: true, force: true });
-        if (existsSync(backup)) renameSync(backup, prepared.targetRoot);
+        if (swapped && treeMatches(prepared.targetRoot, prepared.receipt.afterDigest)) rmSync(prepared.targetRoot, { recursive: true, force: true });
+        if (existsSync(backup) && !existsSync(prepared.targetRoot)) renameSync(backup, prepared.targetRoot);
         throw error;
       }
     },
     inspect: async (manifest, receipt, persistedCanonicalTarget) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
-      const observed = readTree(targetRoot);
-      const observedDigest = digestFiles(observed);
       const canonicalTarget = persistedCanonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
+      // Settle first so this pass judges the folder the owner will see.
+      const leftoverPaths = settleInterruptedChange(targetRoot, receipt, canonicalTarget, contribution, expectedEffectIdentity);
+      const observed = readTree(targetRoot);
+      const observedDigest = digestFiles(observed);
       const marker = markerIntent(targetRoot);
       const nativeFiles = observed.filter((file) => file.path !== ownershipMarkerName);
       const settledExactly = receipt.status === "removed"
@@ -497,11 +548,16 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         && marker.desiredDigest === digestFiles(nativeFiles)
         && marker.rollbackReference === receipt.rollbackDigest
         && observedDigest === receipt.afterDigest;
+      if (leftoverPaths.length !== 0) return { observedDigest, state: "conflict", leftoverPaths };
       return { observedDigest, state: settledExactly ? "settled_exact" : observedDigest === receipt.beforeDigest ? "not_applied" : "conflict" };
     },
     rollback: async (prepared) => {
       try {
-        if (existsSync(prepared.targetRoot)) rmSync(prepared.targetRoot, { recursive: true, force: true });
+        if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
+        const observed = digestFiles(readTree(prepared.targetRoot));
+        if (observed === prepared.receipt.beforeDigest) return "rolled_back";
+        if (observed !== prepared.receipt.afterDigest) return "recovery_required";
+        rmSync(prepared.targetRoot, { recursive: true, force: true });
         if (prepared.beforeFiles.length !== 0) {
           mkdirSync(prepared.targetRoot, { recursive: true, mode: 0o700 });
           for (const file of prepared.beforeFiles) {

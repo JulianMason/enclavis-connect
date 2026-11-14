@@ -6,12 +6,17 @@ const SAID: Record<string, string> = {
   plan_expired: "This change waited too long. Start it again.",
   generation_conflict: "Something changed while you were looking. Start again.",
   verification_failed: "Connect could not reach it. Check the address and that it is running, then try again.",
+  source_refused: "Connect read this source but cannot connect it, so it changed nothing.",
   credential_rejected: "The provider did not accept that key or sign in. Check it, then try again.",
   apply_failed: "Connect could not finish the change on this Mac. Try again. If it fails again, restart Connect first.",
   unsupported_in_c0: "This version of Connect cannot do that yet. Check for a Connect update, then try again.",
   invalid_command: "Connect could not accept this, because part of it is missing, too long or in the wrong form. Check what you entered, then try again.",
   conflict: "Something else is changing this. Wait a moment, then try again.",
   leftover_connect_lines: "This harness's settings still hold lines from an older Connect, and Connect cannot safely tell them from your own. Open the harness's settings file, delete the Enclavis Connect lines, then try again.",
+  agent_version_unproved: "Connect has not been tested with this version of the harness, so it changed nothing.",
+  agent_settings_too_large: "The harness's settings file is too large for Connect to keep a full copy to put back, so it changed nothing. Make the file smaller, then try again.",
+  agent_settings_conflict: "The harness's settings hold something Connect would have to replace, so it changed nothing. Open the file named below, take out that setting or fix the file, then try again.",
+  platform_not_supported: "Connect cannot install this harness on this kind of computer. Install it from its maker's site, then attach it here.",
   already_connected: "This plan already has a sign in on this Mac. To use another account, open the provider in Models and choose Sign in again.",
   not_authorized: "You are not signed in to Enclavis on this Mac, so Connect cannot change Enclavis. Sign in from Account, then try again.",
   source_changed: "It changed while you were looking. Start again.",
@@ -68,6 +73,12 @@ export const refused = (code: string): string => SAID[code] ?? "Connect could no
 export const plain = (reason: string | undefined | null): string => {
   if (!reason) return "Connect did not say what went wrong. Try again. If it happens again, open Diagnostics.";
   return SAID[reason] ?? `${reason.charAt(0).toUpperCase()}${reason.slice(1).replaceAll("_", " ")}.`;
+};
+
+/** A turned down plan said plainly. A Package plan detail already says what to fix, so it stands alone; other details add to the reason. */
+export const planRefusal = (reason: string, detail: string | undefined, packagePlan: boolean): string => {
+  if (detail === undefined || detail.length === 0) return plain(reason);
+  return packagePlan ? detail : `${plain(reason)} ${detail}`;
 };
 
 /** Enclavis turned down agents from this Mac. The code stays out of sight; the words say what to do. */

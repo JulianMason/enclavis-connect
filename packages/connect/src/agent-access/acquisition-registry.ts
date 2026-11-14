@@ -154,6 +154,8 @@ export const findAgentAcquisition = (agentId: string, platform = process.platfor
   const matching = records.filter((record) => record.agentId === agentId && record.platform === platform && record.architecture === architecture);
   return matching.find((record) => "acquisition" in record) ?? matching.filter((record): record is ConnectManagedAgentAcquisition => "installer" in record).at(-1);
 };
+/** Where Connect can install this agent at all, whatever machine this is. */
+export const acquisitionPlatforms = (agentId: string): readonly string[] => [...new Set(records.filter((record) => record.agentId === agentId && "installer" in record).map((record) => `${record.platform} ${record.architecture}`))];
 /** The last admitted release is the target; older exact records remain receipt-verification data. */
 export const findConnectManagedAgentAcquisition = (agentId: string, platform = process.platform, architecture = process.arch): ConnectManagedAgentAcquisition | undefined => records.filter((record): record is ConnectManagedAgentAcquisition => record.agentId === agentId && record.platform === platform && record.architecture === architecture && "installer" in record).at(-1);
 export const findConnectManagedAgentAcquisitionRelease = (agentId: string, receipt: AgentAcquisitionReleaseReceipt, platform = process.platform, architecture = process.arch): ConnectManagedAgentAcquisition | undefined => records.find((record): record is ConnectManagedAgentAcquisition => {

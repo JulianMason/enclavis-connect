@@ -10,7 +10,7 @@ import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
 import { ProductUpdate } from "./ProductUpdate";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
-import { plain } from "./plain";
+import { plain, planRefusal } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit } from "../data/types";
 
@@ -57,7 +57,7 @@ const disposition = (result: unknown): ResultDisposition => {
   if (status === "vendor_acquisition_pending" && typeof value.vendorJourneyUrl === "string") return { kind: "pending", url: value.vendorJourneyUrl, message: typeof value.detection === "string" ? value.detection : "Finish the install in your browser, then come back to Connect." };
   if (status === "external_configuration_pending") return { kind: "pending", message: "Copy these details into the other app. Then open it once so it can find its tools.", detail: value };
   if (status === "pending") return { kind: "pending", message: typeof value.reason === "string" ? plain(value.reason) : "Connect is still finishing this change." };
-  return { kind: "failure", message: `${plain(typeof value.reason === "string" ? value.reason : status)} Nothing changed.` };
+  return { kind: "failure", message: `${plain(typeof value.reason === "string" ? value.reason : status)} ${typeof value.detail === "string" ? value.detail : "Nothing changed."}` };
 };
 const plannedOf = (pending: Pending): Planned => {
   const value = record(pending.plan);
@@ -287,7 +287,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     const value = record(plan);
     if (!value) return undefined;
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
-      setMessage(intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? plain(value.reason) : "Connect could not get this change ready. Try again.");
+      setMessage(intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect could not get this change ready. Try again.");
       return undefined;
     }
     return { label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan };
@@ -313,7 +313,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
       const plan = await transport.prepareSkillImport();
       const value = record(plan);
       if (!value || typeof value.planId !== "string" || typeof value.planDigest !== "string") {
-        setMessage(typeof value?.reason === "string" ? plain(value.reason) : "Connect could not read that skill folder. Choose a folder with a SKILL.md file in it.");
+        setMessage(typeof value?.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect could not read that skill folder. Choose a folder with a SKILL.md file in it.");
         return;
       }
       const planLabel = typeof value.label === "string" ? value.label : "skill";

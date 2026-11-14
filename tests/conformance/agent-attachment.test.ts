@@ -801,7 +801,7 @@ describe("the one attachment transition", () => {
     const foreign = `${stage.ownSettings}foreign = "owner"\n`;
     writeFileSync(stage.configPath, foreign, { mode: 0o600 });
     const guarded: FakeAgent = { ...stage.adapter, compileManagedFragment: (installation, source, surface) => source?.includes("foreign") ? undefined : stage.adapter.compileManagedFragment(installation, source, surface) };
-    await expect(stage.access(guarded).prepare({ kind: "repair", agentId: "test-agent" })).resolves.toMatchObject({ status: "rejected", reason: "unsupported_in_c0" });
+    await expect(stage.access(guarded).prepare({ kind: "repair", agentId: "test-agent" })).resolves.toMatchObject({ status: "rejected", reason: "agent_settings_conflict", detail: expect.stringContaining(stage.configPath) });
     expect(readFileSync(stage.configPath, "utf8")).toBe(foreign);
   });
 

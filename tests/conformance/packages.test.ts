@@ -457,13 +457,15 @@ describe("C2 Package and native projection foundation", () => {
     expect(findPackageInstallation(owner.database, first.installationId)).toMatchObject({ revision: 1, currentRevision: undefined, generation: 2, lifecycleState: "enabled" });
   });
 
-  it("only claims the grounded Codex 0.145.0 native Skills leaf", () => {
+  it("only claims the Codex versions whose native Skills folder was proved", () => {
     const leaf = createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex");
     expect(leaf?.discoveryRoot).toBe("/tmp/codex/skills");
     expect(leaf?.reload).toBe("new_process");
     expect(leaf?.invocation).toBe("agent_prompt");
     expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/codex/skills/skill-portable/SKILL.md");
-    expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.146.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
+    expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.166.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")?.discoveryRoot).toBe("/tmp/codex/skills");
+    expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.144.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
+    expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "1.0.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
   });
 
   it("refuses foreign byte-identical content and parent symlink targets", async () => {

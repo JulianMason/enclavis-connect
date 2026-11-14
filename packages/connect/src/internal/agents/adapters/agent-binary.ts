@@ -32,6 +32,8 @@ export const versionOf = (text: string): readonly number[] | undefined => {
   return found === null ? undefined : [Number(found[1]), Number(found[2]), Number(found[3])];
 };
 
+/** The versions Connect has run, said as the owner reads them. */
+export const provedWindow = (from: readonly number[], below: readonly number[]): string => `${from.join(".")} or later, below ${below.join(".")}`;
 export const atLeast = (version: readonly number[], floor: readonly number[]): boolean => {
   for (let part = 0; part < 3; part += 1) {
     const left = version[part] ?? 0;

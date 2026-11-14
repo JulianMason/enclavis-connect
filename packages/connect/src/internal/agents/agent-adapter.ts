@@ -82,6 +82,8 @@ export interface AgentInstallationV1 {
   readonly configPath: string;
   /** False when this version is known about but not one Connect can safely edit. */
   readonly supported: boolean;
+  /** The versions Connect has proved, when the version alone decides `supported`. */
+  readonly provedRange?: string;
 }
 
 /** Capabilities an adapter has actually certified for this agent surface. */
@@ -116,8 +118,6 @@ export interface ConnectSurfaceV1 {
    * later tool upgrade is a separate, explicit transition.
    */
   readonly toolUrl?: string;
-  /** Codex's documented native MCP OAuth client registration. */
-  readonly mcpOAuth?: { readonly clientId: string; readonly callbackUrl: string };
   /** The stable Connect MCP tool that executes the canary operation. */
   readonly toolKey?: "invoke";
   /** The exact qualified operation the canary may invoke through that stable tool. */
@@ -165,6 +165,13 @@ export interface ManagedFragmentV1 {
   readonly redactedChanges: readonly string[];
 }
 
+/** The one setting of the owner's that stops Connect writing a file, and where it stands. */
+export interface SettingsClashV1 {
+  readonly file: string;
+  /** The setting's dotted name, such as `env.ANTHROPIC_BASE_URL`. None when the file cannot be read whole. */
+  readonly key?: string;
+}
+
 /** What the transition knows about the file that the adapter cannot see for itself. */
 export interface ManagedRemovalOptionsV1 {
   /** True when the owner already had this file before Connect wrote in it. */
@@ -189,6 +196,20 @@ export interface ManagedRemovalOptionsV1 {
 export interface ManagedRemovalV1 {
   readonly bytes: string | undefined;
   readonly redactedChanges: readonly string[];
+}
+
+/**
+ * Connect's lines an older Connect left, with no attachment on record.
+ *
+ * Each piece names the file and lines it sits on. It is exact when it is
+ * exactly what Connect writes, and only then may it go without asking.
+ */
+export interface ConnectLeftoversV1 {
+  readonly found: readonly { readonly what: string; readonly file: string; readonly from: number; readonly to: number; readonly exact: boolean }[];
+  /** The source with every piece taken out. Read only when every piece is exact. */
+  readonly bytes: string | undefined;
+  /** What the model setting becomes, when taking the pieces out changes it. */
+  readonly model?: string;
 }
 
 export type CanaryKindV1 = "model" | "tool";
@@ -301,7 +322,11 @@ export interface AgentAdapter {
   readSource(installation: AgentInstallationV1): Promise<string | undefined>;
   /** `generation` is the attachment on record, if any, whose entry the fragment may replace. */
   compileManagedFragment(installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1, generation?: number): ManagedFragmentV1 | undefined;
+  /** The owner's setting that made `compileManagedFragment` give nothing for these bytes, by the same rule. */
+  settingsClash?(installation: AgentInstallationV1, source: string | undefined, generation?: number): SettingsClashV1 | undefined;
   removeManagedFragment(installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined;
+  /** Connect's lines in a source no attachment on record owns, or nothing when none are there. */
+  leftovers?(installation: AgentInstallationV1, source: string | undefined): ConnectLeftoversV1 | undefined;
   /**
    * Whether these bytes hold anything Connect wrote.
    *

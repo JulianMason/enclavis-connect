@@ -2,10 +2,10 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import { join, resolve } from "node:path";
+import { BoundedFileRefusal, containedFilePath } from "../internal/bounded-files.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
-import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageRequirementSummaryV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
+import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRecoveryChoiceV1, PackageRequirementSummaryV1, PackageResultV1, PackageSnapshotV1, PackageSourceInputV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, RejectedPackagePlanV1 } from "../contracts/types.js";
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import type { Packages } from "./index.js";
@@ -23,7 +23,9 @@ import type { PackageExecutionHostV1 } from "../internal/host/package-execution-
 
 const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 const now = (): string => new Date().toISOString();
-const rejected = (planId: string, reason: "invalid_command" | "source_changed" | "conflict"): PackagePlanV1 => ({ schema: "PackagePlanV1", planId, status: "rejected", reason });
+const rejected = (planId: string, reason: RejectedPackagePlanV1["reason"], detail?: string): PackagePlanV1 => { const plan: RejectedPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "rejected", reason }; return detail === undefined ? plan : { ...plan, detail }; };
+const sourceRefused = (planId: string, cause: unknown): PackagePlanV1 => cause instanceof PublishedIntegrationSourceChangedError ? rejected(planId, "source_changed") : rejected(planId, "invalid_command", cause instanceof BoundedFileRefusal ? cause.message : undefined);
+const leftoverDetail = (paths: readonly string[] | undefined): string | undefined => paths === undefined || paths.length === 0 ? undefined : `Connect left ${paths.join(", ")} in place, because what is inside does not match what Connect wrote. Look inside, move any file you want to keep somewhere else, delete ${paths.length === 1 ? "it" : "them"}, then recover again.`;
 const canonicalProjectionTargets = (targets: readonly PackageProjectionTargetV1[]): readonly PackageProjectionTargetV1[] => Object.freeze([...targets].map((target) => Object.freeze({ ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations].sort((left, right) => left.attachmentId.localeCompare(right.attachmentId) || left.generation - right.generation)) })).sort((left, right) => left.contributionId.localeCompare(right.contributionId) || left.attachmentId.localeCompare(right.attachmentId) || left.attachmentGeneration - right.attachmentGeneration));
 interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string; readonly admittedExternal?: AdmittedExternalPackageV1 }
 const executableTrust = (manifest: PackageManifestV1, rootArtifactId: string, at: string) => {
@@ -133,7 +135,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       try {
         manifest = (await resolveSource(command.source, { label: command.label, license: command.license })).manifest;
       } catch (cause) {
-        return rejected(planId, cause instanceof PublishedIntegrationSourceChangedError ? "source_changed" : "invalid_command");
+        return sourceRefused(planId, cause);
       }
     } else if (command.kind === "update") {
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && (row.lifecycleState === "enabled" || row.lifecycleState === "disabled"));
@@ -141,7 +143,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       try {
         manifest = (await resolveSource(command.source, { packageId: command.packageId, label: command.label, license: command.license })).manifest;
       } catch (cause) {
-        return rejected(planId, cause instanceof PublishedIntegrationSourceChangedError ? "source_changed" : "invalid_command");
+        return sourceRefused(planId, cause);
       }
     } else {
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled");
@@ -158,7 +160,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
           if (projectionRevision === undefined) return rejected(planId, "conflict");
           const inspection = await options.agentAccess.prepare(sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity }));
-          if (inspection.status !== "ready" || inspection.inspection === undefined || inspection.inspection.state === "conflict") return rejected(planId, "conflict");
+          if (inspection.status !== "ready" || inspection.inspection === undefined || inspection.inspection.state === "conflict") return rejected(planId, "conflict", leftoverDetail(inspection.status === "ready" ? inspection.inspection?.leftoverPaths : undefined));
         }
         manifest = revision.manifest;
         const recoveryChoices: readonly PackageRecoveryChoiceV1[] = ["complete_original_generation", "rollback_original_generation"];
@@ -208,8 +210,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const resolved = await resolveSource(command.source, { packageId: command.kind === "update" ? command.packageId : undefined, label: command.label, license: command.license });
         const projectedSnapshots = contributions.flatMap((contribution) => contribution.files.map((file) => {
           const sourceRelativePath = file.sourcePath ?? file.path;
-          const sourcePath = join(sourceRootPath, sourceRelativePath);
+          const sourcePath = containedFilePath(sourceRootPath, sourceRelativePath);
           const sourceStat = lstatSync(sourcePath);
+          if (!sourceStat.isFile() || sourceStat.size !== file.size) throw new Error("source changed");
           const bytes = readFileSync(sourcePath);
           if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("source changed");
           return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable === true };
@@ -217,11 +220,12 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const executableSnapshots = executableContributions.flatMap((contribution) => {
           const root = resolved.admittedExternal?.executableRoots.get(contribution.contributionId);
           if (root === undefined) throw new Error("missing admitted executable root");
-          const manifestBytes = readFileSync(join(root, "manifest.json"));
+          const manifestBytes = readFileSync(containedFilePath(root, "manifest.json"));
           if (digest(manifestBytes) !== contribution.manifestDigest) throw new Error("admitted executable manifest changed");
           return [{ contributionId: contribution.contributionId, path: "manifest.json", bytes: manifestBytes, sha256: contribution.manifestDigest, size: manifestBytes.byteLength, executable: false }, ...contribution.admittedFiles.map((file) => {
-            const sourcePath = resolve(root, file.path);
+            const sourcePath = containedFilePath(root, file.path);
             const sourceStat = lstatSync(sourcePath);
+            if (!sourceStat.isFile() || sourceStat.size !== file.size) throw new Error("admitted executable source changed");
             const bytes = readFileSync(sourcePath);
             if (!sourceStat.isFile() || sourceStat.isSymbolicLink() || digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("admitted executable source changed");
             return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable };
@@ -309,7 +313,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState };
       } catch {
-        try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.revision, clock()); } catch { /* preserve durable recovery state */ }
+        try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock()); } catch { /* preserve durable recovery state */ }
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
       }
     }
@@ -655,6 +659,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       let inspectedAll = true;
       let settledAll = true;
+      let rolledBackAll = true;
       for (const intent of intents) {
         const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
         if (receipt === undefined) { inspectedAll = false; settledAll = false; continue; }
@@ -665,9 +670,16 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         try { inspectionPlan = await options.agentAccess.prepare(inspectionCommand); } catch { inspectedAll = false; settledAll = false; continue; }
         if (inspectionPlan.status !== "ready" || inspectionPlan.inspection === undefined) { inspectedAll = false; settledAll = false; continue; }
         updatePackageProjectionIntentInspection(options.database, { installationId: intent.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, inspectionPlan.inspection.state, clock());
-        settledAll = settledAll && inspectionPlan.inspection.state === "settled_exact";
+        // A settled rollback still holds the exact preimage. Recovery accepts
+        // that same proof, and it already wrote the state the owner sees.
+        const rolledBack = receipt.status === "rolled_back" && inspectionPlan.inspection.state === "not_applied";
+        rolledBackAll = rolledBackAll && rolledBack;
+        settledAll = settledAll && (inspectionPlan.inspection.state === "settled_exact" || rolledBack);
       }
-      if (intents.length > 0 && inspectedAll) setPackageInstallationState(options.database, installation.installationId, settledAll ? intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled" : "recovery_required", installation.revision, clock());
+      if (intents.length === 0 || !inspectedAll || (settledAll && rolledBackAll)) continue;
+      // An unfinished update keeps its old revision as the anchor recovery rolls back to.
+      if (!settledAll) setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock());
+      else setPackageInstallationState(options.database, installation.installationId, intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
     }
   };
   return { snapshot, searchSources: async (query) => query.source === "executor" ? searchPackageSourceCandidates(query) : searchPublishedIntegrationSources(query), prepare, apply, resolveRecipe, reconcile };

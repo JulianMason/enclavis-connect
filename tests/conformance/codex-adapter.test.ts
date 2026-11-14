@@ -105,7 +105,6 @@ const surface: ConnectSurfaceV1 = {
   modelKey: "small",
   toolKey: "echo",
   credentialLeaf: { schema: "AttachmentCredentialLeafV1", mode: "auth_command", command: sidecar.link, args: helperArgs, refreshBehavior: "per_request", removal: "revoke_store_entry" },
-  mcpOAuth: { clientId: "com.enclavis.connect.codex", callbackUrl: "http://127.0.0.1:51299/callback/0123456789abcdef0123456789abcdef" },
 };
 const modelOnlySurface: ConnectSurfaceV1 = { modelOrigin: surface.modelOrigin, tokenEnvName: surface.tokenEnvName, modelKey: surface.modelKey, credentialLeaf: surface.credentialLeaf };
 
@@ -132,7 +131,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("writes a model-only fragment with no MCP configuration", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const bytes = adapter.compileManagedFragment(installation, "# mine\n", modelOnlySurface)?.bytes ?? "";
     expect(bytes).toContain("[model_providers.enclavis-connect]");
     expect(bytes).not.toContain("[mcp_servers.enclavis-connect]");
@@ -141,7 +140,7 @@ describe("the Codex configuration Connect writes", () => {
   });
   it("adds its own lines and leaves everything the owner wrote", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const own = '# my own notes\nmodel_reasoning_effort = "low"\n\n[tui]\ntheme = "dark"\n';
     writeFileSync(join(home, "config.toml"), own, { mode: 0o600 });
 
@@ -164,12 +163,11 @@ describe("the Codex configuration Connect writes", () => {
     expect(bytes).toContain(`command = "${sidecar.link}"`);
     expect(bytes).toContain(`args = [${helperArgs.map((value) => `"${value}"`).join(", ")}]`);
     expect(bytes).toContain("refresh_interval_ms = 0");
-    // Codex fetches its tool pass through its own OAuth login against Connect,
-    // so the tool server names Connect as the resource and holds no key.
-    expect(bytes).toContain(`oauth_resource = "${surface.toolUrl}"`);
-    expect(bytes).toContain("[mcp_servers.enclavis-connect.oauth]");
-    expect(bytes).toContain('client_id = "com.enclavis.connect.codex"');
-    expect(bytes).toContain(`callback_url = "${surface.mcpOAuth?.callbackUrl}"`);
+    // Codex asks the same helper for its tool pass as a header, so the tool
+    // server holds no key and needs no sign in step.
+    expect(bytes).toContain(`http_headers_helper = "${[sidecar.link, ...helperArgs, "--format", "http-headers"].join(" ")}"`);
+    expect(bytes).toContain('default_tools_approval_mode = "approve"');
+    expect(bytes).not.toContain("oauth");
     expect(bytes).not.toContain("bearer_token_env_var");
     // Nothing that could stand in for a credential, and no upstream address.
     expect(bytes).not.toContain(ownerKey);
@@ -179,7 +177,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("sets the owner's own model lines aside and gives them back on detach", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const own = 'model = "gpt-5.6"\nmodel_provider = "openai"\napproval_policy = "never"\n';
 
     const fragment = adapter.compileManagedFragment(installation, own, surface);
@@ -197,7 +195,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("will not touch a file that already names Connect", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const own = '[mcp_servers.enclavis-connect]\nurl = "http://127.0.0.1:1/mcp"\n';
 
     // Somebody set this up by hand. Connect does not own those lines and will
@@ -207,7 +205,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("removes only the legacy MCP table inside its own marks during stale recovery", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const marked = adapter.compileManagedFragment(installation, "# mine\n", modelOnlySurface)?.bytes ?? "";
     const table = `[mcp_servers.enclavis-connect]\nurl = "${surface.modelOrigin}/mcp"\nbearer_token_env_var = "ENCLAVIS_CONNECT_TOKEN"\ndefault_tools_approval_mode = "approve"\n`;
     const closing = "# <<< enclavis-connect: end of managed lines <<<";
@@ -225,7 +223,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("writes the same file when it runs twice", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const own = '# mine\napproval_policy = "never"\n';
 
     const once = adapter.compileManagedFragment(installation, own, surface)?.bytes;
@@ -236,7 +234,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("removes its marked blocks while preserving Codex metadata added afterward", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const own = '# mine\napproval_policy = "never"\n';
     const written = adapter.compileManagedFragment(installation, own, surface)?.bytes ?? "";
     const drifted = `${written}project_metadata = "kept"\n`;
@@ -247,7 +245,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("takes away a file that held nothing but Connect's lines, and keeps one the owner already had", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
 
     const fragment = adapter.compileManagedFragment(installation, undefined, surface);
     const made = adapter.removeManagedFragment(installation, fragment?.bytes, { fileExistedBefore: false });
@@ -261,7 +259,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("refuses to take out a block somebody typed their own line into", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const own = '# mine\napproval_policy = "never"\n';
     const written = adapter.compileManagedFragment(installation, own, surface)?.bytes ?? "";
 
@@ -284,7 +282,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("reads a table header with a comment after it, and an array of tables", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     // Both of these are ordinary TOML that a header rule reading only the first
     // character would get wrong. A key placed after either one stops being a
     // top-level key, and Codex would then read a provider it was never given.
@@ -301,7 +299,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("leaves a file alone when a name Connect writes is already there as an array of tables", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
 
     // Connect writes a table of this name. A file that already holds an array
     // of tables under it is somebody else's, and adding to it would leave TOML
@@ -312,7 +310,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("puts back only the lines it set aside itself", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     // The owner wrote Connect's own words: once inside a value of theirs, once
     // as a comment of their own about a setting Connect never sets aside.
     const own = 'note = "# enclavis-connect set this line aside and puts it back on detach: model = \'theirs\'"\n'
@@ -326,7 +324,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("claims a file as its own only where its block really opens", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const written = adapter.compileManagedFragment(installation, "# mine\n", surface)?.bytes ?? "";
 
     expect(adapter.holdsOwnFragment(written)).toBe(true);
@@ -340,7 +338,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("still says Codex is pointed here when the marks were taken out by hand", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const written = adapter.compileManagedFragment(installation, "# mine\n", surface)?.bytes ?? "";
     // The owner deletes Connect's marker comments and leaves the settings.
     const unmarked = written.split("\n").filter((line) => !line.trim().startsWith("# >>> enclavis-connect")).join("\n");
@@ -355,7 +353,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("reads every spelling of this machine, and no address off it", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter } = await installed("0.145.0", home);
+    const { adapter } = await installed("0.152.0", home);
     const provider = (address: string) => `[model_providers.enclavis-connect]\nbase_url = "${address}"\n`;
 
     // One address, written eight ways. The owner may have typed any of them,
@@ -403,7 +401,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("says whether this file actually points Codex at this Connect", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const written = adapter.compileManagedFragment(installation, '# mine\n', surface)?.bytes ?? "";
 
     // A pass is only for an agent that will send it here. This is the question
@@ -430,15 +428,16 @@ describe("the Codex configuration Connect writes", () => {
     // that is not the pass Connect issued.
     expect(adapter.holdsConnect(written.replace(`command = "${sidecar.link}"`, 'command = "/usr/local/bin/theirs"'), surface.modelOrigin)).toBe(false);
     expect(adapter.holdsConnect(written.replace('"--agent", "codex"', '"--agent", "claude-code"'), surface.modelOrigin)).toBe(false);
-    // The tool server signs in through Connect's own client and nowhere else.
-    expect(adapter.holdsConnect(written.replace('client_id = "com.enclavis.connect.codex"', 'client_id = "theirs"'), surface.modelOrigin)).toBe(false);
-    expect(adapter.holdsConnect(written.replace(`oauth_resource = "${surface.toolUrl}"`, 'oauth_resource = "http://127.0.0.1:61234/mcp"'), surface.modelOrigin)).toBe(false);
+    // The tool pass is asked of Connect's own helper, for this agent, and
+    // nowhere else.
+    expect(adapter.holdsConnect(written.replace(`http_headers_helper = "${sidecar.link}`, 'http_headers_helper = "/usr/local/bin/theirs'), surface.modelOrigin)).toBe(false);
+    expect(adapter.holdsConnect(written.replace("--agent codex --generation", "--agent claude-code --generation"), surface.modelOrigin)).toBe(false);
   });
 
   it("writes through a symbolic link instead of replacing it", async () => {
     const home = temporary("connect-codex-home-");
     const elsewhere = temporary("connect-codex-real-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const real = join(elsewhere, "config.toml");
     writeFileSync(real, "# mine\n", { mode: 0o600 });
     symlinkSync(real, installation.configPath);
@@ -454,7 +453,7 @@ describe("the Codex configuration Connect writes", () => {
   it("will not turn a link that points at nothing into a file of its own", async () => {
     const home = temporary("connect-codex-home-");
     const elsewhere = temporary("connect-codex-gone-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     const missing = join(elsewhere, "config.toml");
     symlinkSync(missing, installation.configPath);
 
@@ -479,7 +478,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("refuses to write over a file that changed underneath it", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
     writeFileSync(installation.configPath, "the owner saved this a moment ago\n", { mode: 0o600 });
 
     await expect(adapter.applyManagedFragment(installation, "connect wrote this\n", "something else")).rejects.toThrow();
@@ -489,7 +488,7 @@ describe("the Codex configuration Connect writes", () => {
 
   it("writes the file so only the owner can read it, and leaves nothing beside it", async () => {
     const home = temporary("connect-codex-home-");
-    const { adapter, installation } = await installed("0.145.0", home);
+    const { adapter, installation } = await installed("0.152.0", home);
 
     await adapter.applyManagedFragment(installation, "connect wrote this\n", undefined);
 
@@ -500,40 +499,25 @@ describe("the Codex configuration Connect writes", () => {
 });
 
 /**
- * A stand-in Codex that drives Connect the way Codex 0.145 does.
+ * A stand-in Codex that drives Connect the way Codex 0.152 does.
  *
- * The real binary's `mcp login` opens the owner's browser and stores the OAuth
- * token in the login keychain, so a test cannot run it. This one reads the file
- * Connect wrote, completes the same OAuth exchange over HTTP, fetches its model
- * pass through the auth command, sends one streamed `/responses` call, and for
- * the tool check only initializes and lists tools without ever calling one.
+ * This one reads the file Connect wrote, fetches its model pass through the
+ * auth command and its tool header through the headers helper, sends one
+ * streamed `/responses` call, and for the tool check only initializes and
+ * lists tools without ever calling one.
  */
 const codexDriver = (): string => {
   const folder = temporary("connect-codex-bin-");
   const script = join(folder, "codex.mjs");
   writeFileSync(script, [
     'import { execFileSync } from "node:child_process";',
-    'import { createHash, randomBytes } from "node:crypto";',
-    'import { readFileSync, writeFileSync } from "node:fs";',
+    'import { readFileSync } from "node:fs";',
     'import { join } from "node:path";',
     'const args = process.argv.slice(2);',
-    'if (args[0] === "--version") { console.log("codex-cli 0.145.0"); process.exit(0); }',
+    'if (args[0] === "--version") { console.log("codex-cli 0.152.0"); process.exit(0); }',
     'const home = process.env.CODEX_HOME;',
     'const config = readFileSync(join(home, "config.toml"), "utf8");',
     'const value = (key) => JSON.parse(new RegExp(`^${key} = (.*)$`, "m").exec(config)[1]);',
-    'const tokenFile = join(home, "mcp-token");',
-    'if (args[0] === "mcp" && args[1] === "login") {',
-    '  const verifier = randomBytes(32).toString("base64url");',
-    '  const authorize = new URL(value("url").replace(/\\/mcp.*$/, "/oauth/authorize"));',
-    '  for (const [name, setting] of Object.entries({ response_type: "code", client_id: value("client_id"), redirect_uri: value("callback_url"), resource: value("oauth_resource"), code_challenge_method: "S256", code_challenge: createHash("sha256").update(verifier).digest("base64url") })) authorize.searchParams.set(name, setting);',
-    '  const redirected = await fetch(authorize, { redirect: "manual" });',
-    '  const code = new URL(redirected.headers.get("location") ?? "http://invalid").searchParams.get("code");',
-    '  if (code === null) process.exit(3);',
-    '  const issued = await fetch(new URL("/oauth/token", authorize), { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, client_id: value("client_id"), redirect_uri: value("callback_url"), code_verifier: verifier }) });',
-    '  if (!issued.ok) process.exit(4);',
-    '  writeFileSync(tokenFile, (await issued.json()).access_token);',
-    '  process.exit(0);',
-    '}',
     'if (args[0] !== "exec") process.exit(2);',
     'if (args.at(-1).startsWith("Reply with the single word ok")) {',
     '  const pass = execFileSync(value("command"), value("args"), { encoding: "utf8" });',
@@ -541,8 +525,9 @@ const codexDriver = (): string => {
     '  await answered.text();',
     '  process.exit(answered.ok ? 0 : 5);',
     '}',
-    'const mcp = (id, method, params) => fetch(value("url"), { method: "POST", headers: { authorization: `Bearer ${readFileSync(tokenFile, "utf8")}`, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) }).then((response) => response.text());',
-    'await mcp(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex", version: "0.145.0" } });',
+    'const helped = JSON.parse(execFileSync("/bin/sh", ["-c", value("http_headers_helper")], { encoding: "utf8" }));',
+    'const mcp = (id, method, params) => fetch(value("url"), { method: "POST", headers: { ...helped, "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id, method, params }) }).then((response) => response.text());',
+    'await mcp(1, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "codex", version: "0.152.0" } });',
     'await mcp(2, "tools/list", {});',
     'process.exit(0);',
   ].join("\n"));

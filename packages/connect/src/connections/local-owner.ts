@@ -142,7 +142,7 @@ export interface LocalConnectionsOptions {
 }
 
 const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected"): ConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
-const rejectedResult = (planId: string, reason: ResultRejectReasonV1): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason });
+const rejectedResult = (planId: string, reason: ResultRejectReasonV1, detail?: string): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason, ...(detail === undefined ? {} : { detail }) });
 
 const snapshotWithPending = (snapshot: ConnectionSnapshotV1, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[]): ConnectionSnapshotV1 => pendingAuthorizations.length === 0 ? snapshot : { ...snapshot, pendingAuthorizations };
 const snapshotOf = (database: DatabaseSync, state: AuthorityState, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[] = []): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? snapshotWithPending(EMPTY_CONNECTIONS, pendingAuthorizations) : (() => {
@@ -407,6 +407,7 @@ export const createLocalConnections = ({
       }
     }
     let failure: ResultRejectReasonV1 | undefined = "verification_failed";
+    let detail: string | undefined;
     try {
       if (locator !== undefined && change.secret !== undefined) await credentials.put(locator, change.secret);
       // The upstream is asked, with the material as it was stored, before
@@ -414,6 +415,7 @@ export const createLocalConnections = ({
       const credential = await readConnectionCredential(credentials, { connectionId, generation, credentialKind: change.credentialKind, credentialLocator: locator?.account, accountLabel: undefined });
       const verified = (locator === undefined || credential.secret !== undefined) && await write.verify(credential.secret, credential.accountId);
       if (verified === "credential_rejected") failure = verified;
+      if (typeof verified === "object") { failure = "source_refused"; detail = verified.refusal; }
       if (verified === true) {
         // A pinned model is the Desktop's one-step "connect and use this
         // model" flow.  Settling it without its route leaves a verified model
@@ -455,7 +457,7 @@ export const createLocalConnections = ({
         write.discard();
       } catch { /* the staging row is the durable retry */ }
       pending.delete(planId);
-      const failed = rejectedResult(planId, failure);
+      const failed = rejectedResult(planId, failure, detail);
       refused.set(planId, failed);
       return failed;
     }

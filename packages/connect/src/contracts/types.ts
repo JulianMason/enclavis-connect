@@ -497,7 +497,7 @@ export interface DegradedAgentSnapshotV1 {
 export type AgentSnapshotV1 = EmptyAgentSnapshotV1 | AvailableAgentSnapshotV1 | DegradedAgentSnapshotV1;
 
 export interface PlanChangeSummaryV1 { readonly redactedChanges: readonly string[] }
-export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | "leftover_connect_lines";
+export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | "leftover_connect_lines" | "agent_version_unproved" | "agent_settings_too_large" | "agent_settings_conflict" | "platform_not_supported";
 export type PlanExpiredReasonV1 = "expired";
 
 export interface ReadyConnectionPlanV1 {
@@ -568,15 +568,15 @@ export interface ReadyAgentPlanV1 {
   /** Present only for an approved official acquisition; attaching remains a separate approval. */
   readonly acquisition?: AgentAcquisitionPlanV1;
 }
-export interface RejectedAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1 }
+export interface RejectedAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string }
 export interface ExpiredAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
 export type AgentPlanV1 = ReadyAgentPlanV1 | RejectedAgentPlanV1 | ExpiredAgentPlanV1;
 
-export type ResultRejectReasonV1 = "invalid_confirmation" | "owner_denied" | "plan_expired" | "generation_conflict" | "verification_failed" | "credential_rejected" | "apply_failed" | "unsupported_in_c0";
+export type ResultRejectReasonV1 = "invalid_confirmation" | "owner_denied" | "plan_expired" | "generation_conflict" | "verification_failed" | "source_refused" | "credential_rejected" | "apply_failed" | "unsupported_in_c0";
 export interface AppliedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly currentStateDigest: string }
 /** The owner confirmed a connection change; a system browser must now finish its OAuth challenge. */
 export interface AuthorizationPendingConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "authorization_pending"; readonly planId: string; readonly planDigest: string; readonly operationId: string; readonly authorizationUrl: string; readonly expiresAt: string }
-export interface RejectedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }
+export interface RejectedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string }
 export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendingConnectionResultV1 | RejectedConnectionResultV1;
 
 /** What this generation actually proved.  A model-first attachment does not
@@ -584,7 +584,7 @@ export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendin
 export interface AgentVerificationV1 { readonly modelCanary: "pass" | "not_configured"; readonly mcpToolCanary: "pass" | "not_configured"; readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only" }
 export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1 }
 export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string; readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }> }
-export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1 }
+export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string }
 export interface AcquiredAgentResultV1 {
   readonly schema: "AgentResultV1";
   readonly status: "acquired";

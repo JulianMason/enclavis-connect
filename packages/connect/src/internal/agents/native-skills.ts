@@ -1,5 +1,7 @@
 import { join } from "node:path";
+import { isPortableSegment } from "../bounded-files.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
+import { atLeast, versionOf } from "./adapters/agent-binary.js";
 
 /** An exact, independently proved native Skills compatibility leaf. */
 export interface NativeSkillsLeafV1 {
@@ -16,8 +18,10 @@ export interface NativeSkillsLeafV1 {
   projectionPath(packageId: string, contributionId: string): string;
 }
 
+/** The one native folder name grammar: lowercase, portable, no trailing dot. */
+const nativeFolderName = /^[a-z0-9](?:[a-z0-9._-]{0,126}[a-z0-9_-])?$/;
 const safeSkillName = (value: string): string => {
-  if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
+  if (!nativeFolderName.test(value) || !isPortableSegment(value)) throw new Error("native Skill projection identity is not path-safe");
   return value;
 };
 
@@ -30,30 +34,21 @@ const nativeSkillLeaf = (agentId: string, binaryVersion: string, home: string, r
   });
 };
 
+/** The Codex versions a fresh process was seen to read `$CODEX_HOME/skills` on. */
+const codexSkillsFrom = [0, 145, 0] as const;
+const codexSkillsBelow = [1, 0, 0] as const;
+
 /**
- * Codex CLI 0.145.0 discovers Skills from `$CODEX_HOME/skills/<skill>/SKILL.md`.
- * Discovery happens when a new process starts; a running process is not
- * mutated. This leaf is intentionally exact-version and remains unsupported
- * until a later Codex version receives its own live canary.
+ * Codex discovers Skills from `$CODEX_HOME/skills/<skill>/SKILL.md` when a new
+ * process starts. A live canary showed it on 0.145.0, 0.153.3 and 0.166.0.
+ * Codex also reads `~/.agents/skills` and lists a Skill twice when both roots
+ * hold it, so Connect keeps to the one root.
  */
 export const createCodexNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
-  if (installation.agentId !== "codex" || installation.binaryVersion !== "0.145.0" || !installation.supported) return undefined;
-  const discoveryRoot = join(home, "skills");
-  const safe = (value: string): string => {
-    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
-    return value;
-  };
-  return Object.freeze({
-    schema: "NativeSkillsLeafV1" as const,
-    agentId: "codex" as const,
-    binaryVersion: "0.145.0",
-    discoveryRoot,
-    reload: "new_process" as const,
-    invocation: "agent_prompt" as const,
-    supportsManagedDirectory: true as const,
-    contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
-  });
+  const version = versionOf(installation.binaryVersion);
+  if (installation.agentId !== "codex" || !installation.supported || version === undefined) return undefined;
+  if (!atLeast(version, codexSkillsFrom) || atLeast(version, codexSkillsBelow)) return undefined;
+  return nativeSkillLeaf("codex", installation.binaryVersion, home, "new_process");
 };
 
 /**
@@ -70,10 +65,6 @@ export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, 
   if (version.length !== 3 || version.some((part) => !Number.isInteger(part) || part < 0)) return undefined;
   const [major, minor, patch] = version;
   if (major !== 2 || minor < 1 || (minor === 1 && patch < 235)) return undefined;
-  const safe = (value: string): string => {
-    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
-    return value;
-  };
   return Object.freeze({
     schema: "NativeSkillsLeafV1" as const,
     agentId: "claude-code",
@@ -83,7 +74,7 @@ export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, 
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
     contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(home, "skills", safe(contributionId), "SKILL.md"),
+    projectionPath: (_packageId: string, contributionId: string): string => join(home, "skills", safeSkillName(contributionId), "SKILL.md"),
   });
 };
 
@@ -93,10 +84,6 @@ export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, 
 export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   if (installation.agentId !== "claude-code" || installation.binaryVersion !== "2.1.238" || !installation.supported) return undefined;
   const discoveryRoot = join(home, "skills");
-  const safe = (value: string): string => {
-    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Claude plugin projection identity is not path-safe");
-    return value;
-  };
   return Object.freeze({
     schema: "NativeSkillsLeafV1" as const,
     agentId: "claude-code" as const,
@@ -106,8 +93,8 @@ export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstall
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
     contributionKind: "engine_extension" as const,
-    targetRoot: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId)),
-    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "agents", "agent.md"),
+    targetRoot: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId)),
+    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId), "agents", "agent.md"),
   });
 };
 
@@ -122,10 +109,6 @@ export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstall
 export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   if (installation.agentId !== "pi" || installation.binaryVersion !== "0.80.3" || !installation.supported) return undefined;
   const discoveryRoot = join(home, ".agents", "skills");
-  const safe = (value: string): string => {
-    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
-    return value;
-  };
   return Object.freeze({
     schema: "NativeSkillsLeafV1" as const,
     agentId: "pi" as const,
@@ -135,7 +118,7 @@ export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1, home
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
     contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
+    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId), "SKILL.md"),
   });
 };
 
@@ -148,10 +131,6 @@ export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1, home
 export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   if (installation.agentId !== "opencode" || installation.binaryVersion !== "1.18.20" || !installation.supported) return undefined;
   const discoveryRoot = join(home, ".agents", "skills");
-  const safe = (value: string): string => {
-    if (!/^[a-z0-9][a-z0-9._-]{0,127}$/.test(value)) throw new Error("native Skill projection identity is not path-safe");
-    return value;
-  };
   return Object.freeze({
     schema: "NativeSkillsLeafV1" as const,
     agentId: "opencode" as const,
@@ -161,7 +140,7 @@ export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
     contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safe(contributionId), "SKILL.md"),
+    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId), "SKILL.md"),
   });
 };
 

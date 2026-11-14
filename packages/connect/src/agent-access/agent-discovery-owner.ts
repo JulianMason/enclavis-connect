@@ -42,9 +42,6 @@ const discover = (adapter: AgentAdapter): Promise<void> => {
 const initialDiscovery = Promise.all(adapters.map(discover));
 type CachedAttachmentCredential = { readonly attachmentId: string; readonly generation: number; readonly verifierDigest: string; readonly managedDigest: string; readonly secret: string };
 const attachmentCredentials = new Map<string, CachedAttachmentCredential>();
-// The bytes Connect wrote for an attachment whose canary is running, so the
-// agent's own known rewrite during that check still reads as Connect's file.
-const canaryBytes = new Map<string, string | undefined>();
 
 const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | undefined> => {
   try {
@@ -55,10 +52,20 @@ const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | un
     // The stable helper link is resolved again at every delivery, so a link
     // moved since this daemon started no longer names its own sidecar.
     if (adapter.attachmentCredentialLeaf !== undefined && adapter.attachmentCredentialLeaf.command !== packagedHelperCommand()) return undefined;
-    const source = await adapter.readSource(installation);
-    const rewritten = row.lifecycleState === "staging" && canaryBytes.has(row.attachmentId) && adapter.acceptCanaryRewrite?.(canaryBytes.get(row.attachmentId), source, undefined) !== undefined;
-    return adapter.holdsConnect(source, modelOrigin(), row.generation) && (sourceDigest(source) === row.managedDigest || rewritten || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
+    // Every address that would carry the pass must still be this daemon's, for
+    // this generation. The owner's own settings beside Connect's lines are
+    // theirs to change, and changing one does not move where the pass goes.
+    return adapter.holdsConnect(await adapter.readSource(installation), modelOrigin(), row.generation) ? adapter : undefined;
   } catch { return undefined; }
+};
+
+/** Reads an attached row's pass from the store into the cache. */
+const remember = async (row: AttachmentRow, stage: "startup" | "request"): Promise<boolean> => {
+  if (credentials === undefined || row.verifierDigest === undefined) return false;
+  const secret = await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
+  if (secret === undefined) { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: row.agentId, generation: row.generation, stage })); return false; }
+  attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret });
+  return true;
 };
 
 const cachedAttachmentCredential = async (agentId: string, generation: number): Promise<string | undefined> => {
@@ -69,9 +76,13 @@ const cachedAttachmentCredential = async (agentId: string, generation: number): 
   // stopping, and that must not evict the current one.
   if (row === undefined) return undefined;
   try {
-    if (cached !== undefined && cached.attachmentId === row.attachmentId && cached.generation === row.generation && cached.verifierDigest === row.verifierDigest && cached.managedDigest === row.managedDigest && await attestedAttachment(row) !== undefined) {
+    const held = cached !== undefined && cached.attachmentId === row.attachmentId && cached.generation === row.generation && cached.verifierDigest === row.verifierDigest && cached.managedDigest === row.managedDigest;
+    // A pass dropped while the file did not hold Connect, say mid save, comes
+    // back from the store as soon as it does again, with no restart.
+    if ((held || row.lifecycleState === "attached") && await attestedAttachment(row) !== undefined && (held || await remember(row, "request"))) {
       const current = liveAttachments(database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.verifierDigest === row.verifierDigest && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
-      if (current?.lifecycleState === "attached" || current?.lifecycleState === "staging" && witness.isWatched(cached.secret)) return cached.secret;
+      const secret = attachmentCredentials.get(agentId)?.secret;
+      if (secret !== undefined && (current?.lifecycleState === "attached" || current?.lifecycleState === "staging" && witness.isWatched(secret))) return secret;
       // A staged helper can race its canary window opening or closing. It is
       // not a stale binding, so retain it for the watched request.
       if (current?.lifecycleState === "staging") return undefined;
@@ -119,10 +130,8 @@ const rehydrateAttachmentCredentials = async (): Promise<void> => {
     try {
       if (await attestedAttachment(listed) === undefined && !await reconcileAttachment(listed).catch(() => false)) continue;
       const row = liveAttachments(database).find((candidate) => candidate.attachmentId === listed.attachmentId && candidate.lifecycleState === "attached");
-      if (row?.verifierDigest === undefined || await attestedAttachment(row) === undefined) continue;
-      const secret = await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
-      if (secret === undefined) { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: row.agentId, generation: row.generation, stage: "startup" })); continue; }
-      attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret });
+      if (row === undefined || await attestedAttachment(row) === undefined) continue;
+      await remember(row, "startup");
     } catch { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: listed.agentId, generation: listed.generation, stage: "startup" })); }
   }
 };
@@ -166,5 +175,5 @@ const installationFor = async (adapter: AgentAdapter, retryFailed = true): Promi
 };
 
 
-  return { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, canaryBytes, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor };
+  return { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor };
 };

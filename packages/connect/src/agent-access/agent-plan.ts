@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentCommandV1, PlanRejectReasonV1 } from "../contracts/types.js";
 import { defaultToolkitId } from "../contracts/types.js";
-import type { AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
+import type { AgentInstallationV1, ConnectLeftoversV1 } from "../internal/agents/agent-adapter.js";
 import { externalMcpAgentId, externalMcpDisplayName, externalMcpMarker, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
@@ -13,6 +12,30 @@ import type { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
 import { binaryIdentity, longestRestorableSource, sourceDigest, type PreparedPlan } from "./agent-access-primitives.js";
 
 type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
+
+const linesOf = (piece: ConnectLeftoversV1["found"][number]): string => piece.from === piece.to ? `line ${piece.from}` : `lines ${piece.from} to ${piece.to}`;
+/**
+ * Lines an older Connect left, taken out as part of this attach when every one
+ * is exactly Connect's. One piece Connect cannot tell from the owner's own
+ * keeps the whole file as it is, and the owner is told where to look.
+ */
+const clearedLeftovers = (leftovers: ConnectLeftoversV1, configPath: string): { readonly reason: "leftover_connect_lines"; readonly detail: string } | { readonly bytes: string | undefined; readonly backupPath: string; readonly changes: readonly string[] } => {
+  const blocking = leftovers.found.filter((piece) => !piece.exact);
+  if (leftovers.found.length === 0) return { reason: "leftover_connect_lines", detail: `Connect found a mark of its own in ${configPath} but none of the lines it writes beside it.` };
+  if (blocking.length > 0) return { reason: "leftover_connect_lines", detail: `Connect cannot tell these lines from your own: ${blocking.map((piece) => `${piece.file} ${linesOf(piece)}, ${piece.what}`).join("; ")}.` };
+  const backupPath = `${configPath}.before-connect-${new Date().toISOString().replaceAll(/[:.]/g, "-")}`;
+  const elsewhere = [...new Set(leftovers.found.map((piece) => piece.file).filter((file) => file !== configPath))];
+  return {
+    bytes: leftovers.bytes,
+    backupPath,
+    changes: [
+      ...leftovers.found.map((piece) => `Takes out ${piece.what}, left by an older Connect in ${piece.file}, ${linesOf(piece)}.`),
+      ...(leftovers.model === undefined ? [] : [leftovers.model]),
+      `Keeps a copy of ${configPath} as it was, at ${backupPath}.`,
+      ...(elsewhere.length === 0 ? [] : [`The copy covers that file only. What comes out of ${elsewhere.join(" and ")} is exactly what an older Connect wrote, so no copy of it is kept.`]),
+    ],
+  };
+};
 interface AgentPlannerOptions extends Pick<AgentDiscoveryOwner, "byId" | "installationFor" | "capabilities"> {
   readonly database: DatabaseSync;
   readonly modelOrigin: () => string;
@@ -28,7 +51,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
    * Every reason a change cannot happen is found here, so a ready plan is a
   * plan that can actually be applied.
   */
-  const planned = async (command: AgentCommandV1): Promise<PreparedPlan | { readonly reason: PlanRejectReasonV1 }> => {
+  const planned = async (command: AgentCommandV1): Promise<PreparedPlan | { readonly reason: PlanRejectReasonV1; readonly detail?: string }> => {
     if (command.agentId === externalMcpAgentId) {
       if (command.kind !== "attach" && command.kind !== "repair" && command.kind !== "detach") return { reason: "invalid_command" };
       if (credentials === undefined || modelOrigin().length === 0) return { reason: "conflict" };
@@ -72,7 +95,11 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     const discovered = await installationFor(adapter);
     if ("reason" in discovered) return discovered;
     const installation = discovered;
-    if (!installation.supported) return { reason: "unsupported_in_c0" };
+    if (!installation.supported) {
+      return installation.provedRange === undefined
+        ? { reason: "unsupported_in_c0", detail: `Connect has no proved way to attach ${installation.displayName} yet, so it will not write its settings. Pick another harness in Connect.` }
+        : { reason: "agent_version_unproved", detail: `Found ${installation.displayName} ${installation.binaryVersion}. Connect is proved with ${installation.provedRange}. Install a ${installation.displayName} version in that range, or check for a Connect update, then attach again.` };
+    }
 
     const live = findLiveAttachment(database, command.agentId);
     const resumingVendorAcquisition = live?.lifecycleState === "staging" && live.binaryPath.startsWith("vendor-acquisition:");
@@ -96,7 +123,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
 
     const source = await adapter.readSource(installation);
     // Connect will not edit a file it could not put back byte for byte.
-    if (source !== undefined && source.length > longestRestorableSource) return { reason: "unsupported_in_c0" };
+    if (source !== undefined && source.length > longestRestorableSource) return { reason: "agent_settings_too_large", detail: `${installation.configPath} and the files beside it hold ${source.length} characters. Connect edits up to ${longestRestorableSource}.` };
     const expectedSourceDigest = sourceDigest(source);
     // A stale managed fragment is repairable when it is still exactly the
     // fragment Connect wrote. Restore the recorded owner preimage, then compile
@@ -109,18 +136,27 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       if (!adapter.holdsConnect(source, modelOrigin())) repairBaseline = live.restoreBytes;
     }
     const adapterCapabilities = capabilities(adapter);
-    if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0" };
-    if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0" };
+    if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0", detail: `${adapter.displayName} cannot take its models from Connect. Attach it for tools instead.` };
+    if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0", detail: `${adapter.displayName} cannot take models or tools from Connect yet, so there is nothing to attach. Pick another harness in Connect.` };
 
     let baseline = repairBaseline ?? source;
     let restoreAfterApply: string | undefined;
+    let leftoverChanges: readonly string[] = [];
+    let backupPath: string | undefined;
     if (repairBaseline !== undefined) restoreAfterApply = repairBaseline;
     if ((command.kind === "attach" || command.kind === "attach_model" || command.kind === "repair") && source !== undefined && adapter.holdsOwnFragment(source) && !adapter.holdsConnect(source, modelOrigin())) {
-      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false, generation: live?.generation });
       // Lines an older Connect left, with no attachment on record, are not a
-      // change in progress. Say so, so the owner knows what to clear.
-      if (removal === undefined) return { reason: live === undefined ? "leftover_connect_lines" : "conflict" };
-      baseline = removal.bytes;
+      // change in progress. They go when each is exactly Connect's.
+      const leftovers = live === undefined ? adapter.leftovers?.(installation, source) : undefined;
+      if (leftovers !== undefined) {
+        const cleared = clearedLeftovers(leftovers, installation.configPath);
+        if ("reason" in cleared) return cleared;
+        ({ bytes: baseline, changes: leftoverChanges, backupPath } = cleared);
+      } else {
+        const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false, generation: live?.generation });
+        if (removal === undefined) return { reason: live === undefined ? "leftover_connect_lines" : "conflict", detail: `Look in ${installation.configPath}.` };
+        baseline = removal.bytes;
+      }
       restoreAfterApply = baseline;
     }
     const installationIdentity = binaryIdentity(installation.binaryPath);
@@ -181,29 +217,35 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     const surface = await surfaceNow(command.kind !== "attach_model", capabilities(adapter).model);
     if (surface === "model_selection_required" || surface === "model_not_configured" || surface === "tools_not_configured" || surface === "tools_not_eligible") return { reason: surface };
     if (surface === undefined) return { reason: "conflict" };
+    // A harness runs Connect's own installed program to fetch its pass. A
+    // Connect started from anywhere else has no such program to name.
+    if (adapter.attachmentCredentialLeaf?.command === "") return { reason: "unsupported_in_c0", detail: "This Connect is not running from its installed place, so a harness has no Connect program to run for its pass. Start Connect from the Connect app." };
     const credentialLeafFor = (generation: number) => adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(generation), "--socket", controlSocketPath()] };
     const credentialLeaf = credentialLeafFor(shared.nextGeneration);
-    const mcpOAuth = adapter.agentId === "codex" && surface.toolUrl !== undefined
-      ? { clientId: "com.enclavis.connect.codex", callbackUrl: `http://127.0.0.1:${49152 + (Number.parseInt(randomUUID().slice(0, 4), 16) % 16384)}/callback/${randomUUID().replaceAll("-", "")}` }
-      : undefined;
-    const plannedSurface = mcpOAuth === undefined
-      ? { ...surface, credentialLeaf }
-      : { ...surface, credentialLeaf, mcpOAuth };
+    const plannedSurface = { ...surface, credentialLeaf };
     let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface, live?.generation);
-    if (fragment === undefined) return { reason: !adapter.holdsOwnFragment(source) ? "unsupported_in_c0" : live === undefined ? "leftover_connect_lines" : "conflict" };
+    if (fragment === undefined) {
+      if (adapter.holdsOwnFragment(baseline)) return { reason: live === undefined ? "leftover_connect_lines" : "conflict", detail: `Look in ${installation.configPath}.` };
+      const clash = adapter.settingsClash?.(installation, baseline, live?.generation);
+      return { reason: "agent_settings_conflict", detail: clash === undefined
+        ? `Connect cannot safely write ${installation.configPath} as it stands. It holds a setting of yours that Connect would have to replace, or text Connect cannot read whole.`
+        : clash.key === undefined
+          ? `Connect cannot read ${clash.file} whole, so it will not write over it. It may hold a comment or a trailing comma. Take that out, then attach again.`
+          : `Your setting ${clash.key} in ${clash.file} is one Connect would have to replace. Take it out of that file, then attach again.` };
+    }
     if (repairingExactManagedSource && repairBaseline === undefined) {
       // A restart deliberately leaves an accepted attachment alone. An owner
       // can explicitly repair it when the current deterministic projection no
       // longer matches the exact bytes Connect recorded as its own.
-      if (mcpOAuth !== undefined || live?.restoreBytes === undefined) return { reason: "conflict" };
+      if (live?.restoreBytes === undefined) return { reason: "conflict" };
       const current = adapter.compileManagedFragment(installation, live.restoreBytes, { ...surface, credentialLeaf: credentialLeafFor(live.generation) }, live.generation);
       if (current === undefined || sourceDigest(current.bytes) === expectedSourceDigest) return { reason: "conflict" };
       repairBaseline = live.restoreBytes;
       restoreAfterApply = repairBaseline;
       fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface, live.generation);
-      if (fragment === undefined) return { reason: "unsupported_in_c0" };
+      if (fragment === undefined) return { reason: "unsupported_in_c0", detail: `Connect cannot rebuild its lines in ${installation.configPath} from the copy of your file it kept. Detach ${installation.displayName}, then attach it again.` };
     }
-    const completedPlan = { ...shared, bytes: fragment.bytes, changes: [...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges], surface: plannedSurface };
+    const completedPlan = { ...shared, ...(backupPath === undefined ? {} : { backupPath }), bytes: fragment.bytes, changes: [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
   return planned;

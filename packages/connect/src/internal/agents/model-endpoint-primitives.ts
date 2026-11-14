@@ -357,14 +357,25 @@ const waitForRoom = (response: ServerResponse): Promise<void> => new Promise((re
 });
 
 /**
- * The upstream call address. The endpoint the owner approved is never
- * rewritten, only extended.
+ * The query names each upstream wire format defines on the paths Connect calls.
  *
- * The query is the agent's own: Claude Code names the parts of the API it wants
- * in one, and dropping it would send the upstream a call the agent did not
- * write.
+ * Anthropic's Messages API takes Claude Code's `beta`, and Gemini streams only
+ * when asked with `alt`. Chat Completions and Responses define none, so a name
+ * an agent sent for another API does not reach them.
  */
-const upstreamUrl = (endpoint: string, path: string, search: string): string => `${endpoint.replace(/\/+$/, "")}${path}${search}`;
+const upstreamQueryNames = (path: string): readonly string[] =>
+  path === "/messages" || path === "/messages/count_tokens" ? ["beta"] : path.endsWith(":streamGenerateContent") ? ["alt"] : [];
+
+/**
+ * The upstream call address. The endpoint the owner approved is never
+ * rewritten, only extended, and the query keeps only the names the path's own
+ * wire format defines.
+ */
+const upstreamUrl = (endpoint: string, path: string, search: string): string => {
+  const names = upstreamQueryNames(path);
+  const kept = new URLSearchParams([...new URLSearchParams(search)].filter(([name]) => names.includes(name))).toString();
+  return `${endpoint.replace(/\/+$/, "")}${path}${kept === "" ? "" : `?${kept}`}`;
+};
 
 /**
  * The calls an agent may make, and where each one goes upstream.
