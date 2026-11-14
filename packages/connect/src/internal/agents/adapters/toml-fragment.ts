@@ -147,10 +147,11 @@ export const tomlString = (value: string): string | undefined => {
  *
  * Nothing means the file cannot be read this way, and Connect leaves it alone.
  * That happens when a block was opened and never closed, which is a file
- * somebody has edited by hand in the middle of Connect's lines; and when a
- * marked block holds a line Connect does not write, which is a file where
- * somebody typed the markers themselves. Taking that block out would delete
- * their own settings, so Connect will not guess.
+ * somebody has edited by hand in the middle of Connect's lines; and when one of
+ * Connect's own tables holds a line Connect does not write there. Taking that
+ * block out would delete their own settings, so Connect will not guess. A whole
+ * table of somebody else's after Connect's tables is kept as it stands: only
+ * the markers and Connect's own lines go.
  */
 export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): string | undefined => {
   if (source === undefined) return "";
@@ -160,23 +161,33 @@ export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): 
   let inside = false;
   /** The keys allowed where the marked block is currently writing. */
   let within: ReadonlySet<string> | undefined;
+  /** Whether this block has already held one of Connect's tables. */
+  let ownTableSeen = false;
+  /** Whether the block is inside a table that is not Connect's. */
+  let foreign = false;
   for (const line of source.split("\n")) {
-    if (line.trim() === opens) { if (inside) return undefined; inside = true; within = undefined; continue; }
+    if (line.trim() === opens) { if (inside) return undefined; inside = true; within = undefined; ownTableSeen = false; foreign = false; continue; }
     if (line.trim() === closes) { if (!inside) return undefined; inside = false; continue; }
     if (inside) {
+      const table = tableOn(line);
+      if (table !== undefined) {
+        within = table.array || table.name === undefined ? undefined : tables.get(table.name);
+        if (within !== undefined) { if (foreign) return undefined; ownTableSeen = true; continue; }
+        // An agent appends its own tables at the end of the file, which is
+        // inside Connect's last block, after Connect's tables. Such a table is
+        // kept whole where it stands. Anywhere else, or under one of Connect's
+        // own names, it is not that, and the block is left alone.
+        if (!ownTableSeen || [...tables.keys()].some((name) => table.name === name || table.name?.startsWith(`${name}.`) === true)) return undefined;
+        foreign = true;
+        kept.push(line);
+        continue;
+      }
+      if (foreign) { kept.push(line); continue; }
       const trimmed = line.trim();
       if (trimmed.length === 0) continue;
       // Connect writes no comment of its own inside a block, so a comment here
       // is somebody's own words. Taking the block out would take them with it.
       if (trimmed.startsWith("#")) return undefined;
-      const table = tableOn(line);
-      if (table !== undefined) {
-        // An array of tables is never Connect's, whatever it is called.
-        if (table.array || table.name === undefined) return undefined;
-        within = tables.get(table.name);
-        if (within === undefined) return undefined;
-        continue;
-      }
       const key = keyOn(line);
       // Every line in the block has to be a line Connect writes, named where
       // Connect writes it. A key inside one of Connect's tables that Connect
