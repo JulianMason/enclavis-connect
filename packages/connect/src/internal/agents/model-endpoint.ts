@@ -1,43 +1,36 @@
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fsyncSync, fstatSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import { dirname } from "node:path";
-import type { DatabaseSync } from "node:sqlite";
-import type { CredentialStore } from "../credentials/os-credential-store.js";
+import { createServer, type Server } from "node:http";
 import { readConnectionCredential } from "../credentials/connection-secret.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
-import type { OAuthOperations } from "../credentials/oauth-operations.js";
-import { listCatalogueModels, listModelConnections, type ModelConnectionRow } from "../persistence/model-connection-store.js";
+import { listCatalogueModels, listModelConnections } from "../persistence/model-connection-store.js";
 import { readDefaultModelRoute } from "../persistence/model-route-store.js"; import { modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
 import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
-import type { Catalogue } from "../../catalogue/index.js";
-import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
-import type { EndpointWitness } from "./canary-witness.js";
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { anthropicToChatCompletion, chatToAnthropic, speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
-import { chatRequestToResponses, chatToMessage, chatToMessages, chatToResponse, chatToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasAdditionalTools, hasResponsesTerminal, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, responsesToChatCompletions, type ModelConversionFailure, type ModelConversionState, type ModelStreamRewriter } from "./opencode-responses-compat.js";
-import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
+import { chatRequestToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasResponsesTerminal, responsesToChatCompletions } from "./codex-chat-compat.js";
+import { chatToMessage, chatToMessages, chatToResponse, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, type ModelConversionFailure, type ModelConversionState } from "./opencode-responses-compat.js";
+import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { chatCompletionToSse, geminiNativeCall, geminiNativeUpstream, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
-import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
-import { createIncrementalModelEventParser, normalizeModelRequest } from "./model-contract.js";
-import { classifyStreamEvent, streamFailureOf, type StreamEventClass, type StreamFailureClass, type StreamSettlementClass } from "./model-stream-settlement.js";
-import { grantLifetimeMs, type GrantRegister } from "./grants.js";
+import { normalizeModelRequest } from "./model-contract.js";
+import { grantLifetimeMs } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { createMcpOAuthIssuer } from "./mcp-oauth.js";
 import { canonicalJson } from "../canonical-json.js";
-import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelOutputObserverV1, type ModelPhysicalResultV1, type ModelUsageV1 } from "../../catalogue/model-delivery.js";
+import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt } from "../persistence/invocation-store.js";
 import { externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
 
+import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
-import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, codexFailureStatus, codexFailureEvidence, asks, toolNamed, refuses, bodyRefuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, usageFromEventValue, mergeUsage, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, passShape, bearer, readBody, beforeDeadline, waitForRoom, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
+import { relayModelAnswer } from "./model-endpoint-relay.js";
+import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, codexFailureStatus, codexFailureEvidence, asks, toolNamed, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, bearer, readBody, beforeDeadline, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 export type { ModelEndpoint, ModelEndpointOptions } from "./model-endpoint-primitives.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
@@ -206,199 +199,6 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     // the end has to be said, not merely reached.
     if (streamed && !guard.complete()) throw new EndpointRefusal(502, "The model stopped part way through its answer.", "upstream_incomplete");
     return answer;
-  };
-
-  /** Relays a stream progressively while Catalogue captures its durable result. */
-  const relayAnswer = async (response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, rewrite?: ModelStreamRewriter, buffer = false, output?: ModelOutputObserverV1, assertDispatchable?: () => void): Promise<RelayAnswer> => {
-    // The status the upstream gave, and nothing else, is what this reports. A
-    // model that refuses in a tidy stream of events is still a model that
-    // refused, and calling that an answer would let Connect tell an owner
-    // their agent is working when it is not.
-    let given: number | undefined;
-    let rejected = false;
-    let started = false;
-    let contentType: string | undefined;
-    let committed = false;
-    let malformed = false;
-    let doneMarker = false;
-    let responseCompleted = false;
-    let validForwardedEventCount = 0;
-    let lastEventClass: StreamEventClass = "none";
-    let lastEventContractValid = false;
-    let responseDoneObserved = false;
-    let explicitFailure: StreamFailureClass | undefined;
-    let completedValid = false;
-    let completedForwarded = false;
-    let savedProviderRequestId: string | undefined;
-    let usage: ModelUsageV1 | undefined;
-    const chunks: Buffer[] = [];
-    const bodyChunks: Buffer[] = [];
-    const framed: Buffer[] = [];
-    const converted: Buffer[] = [];
-    let eventStream = false;
-      const incoming = createIncrementalModelEventParser((event) => {
-      if (event.kind === "comment") return;
-      if (event.kind === "malformed") { malformed = true; return; }
-      if (event.kind === "data" || event.kind === "terminal") {
-        const named = event.event ?? (isWireText(event.payload?.type) ? event.payload.type : undefined);
-        if (named === "response.done") responseDoneObserved = true;
-        ({ eventClass: lastEventClass, contractValid: lastEventContractValid } = classifyStreamEvent(named, event.payload));
-        const failed = streamFailureOf(named, event.payload);
-        if (failed !== undefined) { explicitFailure = failed; malformed = true; }
-      }
-      if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) usage = mergeUsage(usage, usageFromEventValue(event.payload));
-      if (event.kind === "terminal" && event.event === "response.completed") { responseCompleted = true; completedValid = lastEventContractValid; }
-      if (event.kind === "terminal" && event.event === undefined) doneMarker = true;
-      if (!malformed) {
-        validForwardedEventCount += 1;
-        if (rewrite !== undefined) converted.push(rewrite.pushEvent(event));
-        else framed.push(event.raw);
-      }
-    });
-    const write = (bytes: Buffer): boolean => {
-      if (bytes.byteLength === 0) return true;
-      if (buffer) { chunks.push(bytes); return true; }
-      const commit = (): void => {
-        if (!committed) {
-          response.writeHead(given ?? 200, { "content-type": contentType ?? "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
-          committed = true;
-        }
-      };
-      if (output === undefined) { commit(); return response.write(bytes); }
-      return output.emit(bytes, () => { commit(); return response.write(bytes); });
-    };
-    let settlementReported = false;
-    const reportSettlement = (settlementClass: StreamSettlementClass): void => {
-      if (settlementReported) return;
-      settlementReported = true;
-      console.error(JSON.stringify({
-        event: "model_stream_settlement",
-        settlementClass,
-        outputStarted: started,
-        responseHeadObserved: given !== undefined,
-        responseCompletedObserved: responseCompleted,
-        doneMarkerObserved: doneMarker,
-        downstreamClosed: response.destroyed,
-        validForwardedEventCount,
-        responseDoneObserved,
-        lastEventClass,
-        lastEventContractValid,
-      }));
-    };
-    try {
-      const answer = await forward(call, token, principal, stop, {
-        head: (status, upstreamContentType, providerRequestId) => {
-          given = status;
-          savedProviderRequestId = providerRequestId;
-          rejected = status < 200 || status > 299;
-          if (rejected) return;
-          if (upstreamContentType === undefined) return;
-          contentType = upstreamContentType;
-          eventStream = upstreamContentType.startsWith("text/event-stream");
-        },
-        chunk: (bytes) => {
-          if (rejected) return true;
-          const outgoingParts: Buffer[] = [];
-          const sse = contentType?.startsWith("text/event-stream") === true;
-          if (sse) {
-            incoming.push(bytes);
-            if (malformed) { stop.abort(); return true; }
-            // The shared parser frames input; compatibility conversion owns its
-            // own conversion state and receives only complete frames.
-            outgoingParts.push(...converted.splice(0));
-            // Native relay uses the framed bytes captured by the parser. The
-            // parser callback does not retain a second output queue, so native
-            // streams continue to use the original bytes only when the chunk is
-            // already a complete frame; partial frames wait for conversion.
-            if (rewrite === undefined) outgoingParts.push(...framed.splice(0));
-          } else {
-            bodyChunks.push(bytes);
-            return true;
-          }
-          const outgoing = Buffer.concat(outgoingParts);
-          // A partial SSE record is intentionally held until its delimiter
-          // arrives. That consumes no downstream capacity, so it must not
-          // tell the upstream to pause waiting for a drain event that cannot
-          // happen before this very record is completed.
-          if (outgoing.byteLength === 0) return true;
-          const open = !response.destroyed;
-          const accepted = write(outgoing);
-          started = true;
-          if (open && responseCompleted && completedValid) completedForwarded = true;
-          return accepted;
-        },
-        drain: () => waitForRoom(response),
-          done: () => call.path === "/responses" || call.path === "/responses/compact" ? responseCompleted && doneMarker : rewrite?.done() ?? doneMarker,
-      }, buffer, assertDispatchable);
-      if (rejected) {
-        if (output === undefined) send(response, given ?? 502, failure("The model upstream rejected the request.", "upstream_rejected"));
-        return { status: given, outputStarted: started, completed: false, body: Buffer.from(answer.body), providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage: mergeUsage(usage, usageFromBody(answer.body)), retryAfterMs: retryAfterMs(answer.headers) };
-      }
-      incoming.finish();
-      if (malformed) {
-        reportSettlement(explicitFailure ?? "malformed_frame");
-        return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
-      }
-      if (!eventStream && bodyChunks.length > 0) {
-        const body = Buffer.concat(bodyChunks);
-        if (bodyRefuses(body.toString("utf8"))) return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
-        const outgoing = rewrite === undefined ? body : rewrite.push(body);
-        if (outgoing.byteLength > 0) {
-          const accepted = write(outgoing);
-          started = true;
-          if (!accepted) await waitForRoom(response);
-        }
-      }
-      if (rewrite === undefined && framed.length > 0) {
-        const accepted = write(Buffer.concat(framed.splice(0)));
-        started = true;
-        if (!accepted) await waitForRoom(response);
-      }
-      const final = rewrite?.finish();
-      if (final !== undefined && final.byteLength > 0) {
-        if (buffer) chunks.push(final);
-        else {
-          const accepted = write(final);
-          started = true;
-          if (!accepted) await waitForRoom(response);
-        }
-      }
-      if (!buffer && output !== undefined) output.finishStream(contentType ?? "text/event-stream");
-      if ((call.path === "/responses" || call.path === "/responses/compact") && (explicitFailure !== undefined || !responseCompleted)) reportSettlement(explicitFailure ?? "upstream_eof_incomplete");
-      const completed: RelayAnswer = { status: given, outputStarted: started, completed: true, providerRequestId: savedProviderRequestId ?? providerRequestId(answer.headers), usage, retryAfterMs: retryAfterMs(answer.headers) };
-      if (buffer) {
-        completed.body = Buffer.concat(chunks);
-        completed.contentType = contentType;
-      }
-      return completed;
-    } catch (error) {
-      // Preserve failures proven before dispatch for Catalogue's bounded
-      // retry grammar. Once output has started, or once the request may have
-      // left Connect, the outer transport maps the error to effect_unknown.
-      if (!started && (error instanceof OutboundTransportError && error.dispatch === "not_sent" || error instanceof ModelDispatchabilityError || error instanceof EndpointRefusal && error.dispatch === "not_sent")) throw error;
-      // Codex hangs up once it holds a valid response.completed, while an
-      // upstream that sends no [DONE] is still open. That answer was whole.
-      if (completedForwarded && rewrite === undefined && (call.path === "/responses" || call.path === "/responses/compact") && explicitFailure === undefined && !malformed && response.destroyed && !(error instanceof EndpointRefusal)) {
-        try {
-          output?.finishStream(contentType ?? "text/event-stream");
-          reportSettlement("response_completed");
-          return { status: given, outputStarted: started, completed: true, providerRequestId: savedProviderRequestId, usage };
-        } catch { /* An answer that cannot be replayed is not settled. */ }
-      }
-      const settlementClass = explicitFailure
-        ?? (malformed ? "malformed_frame"
-          : error instanceof EndpointRefusal && error.kind === "upstream_incomplete" ? "upstream_eof_incomplete"
-            : error instanceof EndpointRefusal && error.kind === "invalid_grant" ? "authority_expired"
-              : error instanceof EndpointRefusal && error.kind === "upstream_unsafe" ? "guard_refusal"
-                : response.destroyed ? "downstream_closed"
-                  : error instanceof OutboundTransportError ? "transport_error"
-                    : "unexpected");
-      reportSettlement(settlementClass);
-      if (started && !buffer) response.destroy();
-      else if (output === undefined && error instanceof EndpointRefusal) send(response, error.status, failure(error.plain, error.kind));
-      else if (output === undefined) send(response, 502, failure("The model did not answer.", "upstream_unavailable"));
-      return { status: given, outputStarted: started, completed: false, providerRequestId: savedProviderRequestId, usage };
-    }
   };
 
   const server: Server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, async (request, response) => {
@@ -600,69 +400,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
 
       if (path === "/v1beta/models" && request.method === "GET") { send(response, 200, { models: [...new Set(listCatalogueModels(database).map((row) => row.operationKey))].map((name) => ({ name: `models/${name}`, displayName: name, supportedGenerationMethods: ["generateContent", "streamGenerateContent", "countTokens"] })) }); return; }
       if (path === "/v1/models" && request.method === "GET") {
-        // Native Codex accepts the OpenAI list envelope, but its provider
-        // catalogue uses a compact model card. These are presentation defaults
-        // for Connect's existing operation keys; they do not change upstream
-        // routing or advertise a second model identity.
-        const reasoningLevels = [
-          { effort: "low", description: "Faster responses with lighter reasoning." },
-          { effort: "medium", description: "Balanced speed and reasoning." },
-          { effort: "high", description: "More reasoning for complex work." },
-        ];
-        const codexCardDefaults = {
-          apply_patch_tool_type: "freeform",
-          web_search_tool_type: "text_and_image",
-          supports_image_detail_original: false,
-          tool_mode: "conductor_only",
-          multi_agent_version: "v1",
-          include_skills_usage_instructions: false,
-          auto_review_model_override: null,
-          auto_compact_token_limit: null,
-          comp_hash: "connect",
-          base_instructions: "You are Codex operating through Enclavis Connect.",
-          availability_nux: null,
-          upgrade: null,
-          experimental_supported_tools: [],
-          available_in_plans: [],
-          default_service_tier: null,
-          additional_speed_tiers: [],
-        };
         const hosted = await hostedModels();
         const modelRows = [
           ...listCatalogueModels(database).map((row) => ({ id: row.operationKey, label: row.operationKey, owner: "enclavis-connect" })),
           ...hosted.items.map((item) => ({ id: `enclavis/${item.address.operationKey}`, label: item.label, owner: "enclavis" })),
         ];
-        const models = modelRows.map((row, priority) => ({
-          ...codexCardDefaults,
-          id: row.id,
-          slug: row.id,
-          object: "model",
-          owned_by: row.owner,
-          display_name: row.label,
-          description: "Available through Enclavis Connect.",
-          default_reasoning_level: "medium",
-          supported_reasoning_levels: reasoningLevels,
-          service_tiers: [],
-          prefer_websockets: false,
-          support_verbosity: true,
-          default_verbosity: "low",
-          input_modalities: ["text"],
-          truncation_policy: { mode: "tokens", limit: 10_000 },
-          supports_parallel_tool_calls: true,
-          use_responses_lite: false,
-          context_window: 272_000,
-          max_context_window: 272_000,
-          reasoning_summary_format: "experimental",
-          default_reasoning_summary: "none",
-          shell_type: "shell_command",
-          visibility: "list",
-          minimal_client_version: "0.124.0",
-          supported_in_api: true,
-          supports_search_tool: false,
-          supports_reasoning_summary_parameter: true,
-          supports_reasoning_summaries: true,
-          priority: priority + 1,
-        }));
+        const models = modelCards(modelRows);
         // Codex reads its catalogue from `models`; OpenAI-compatible clients
         // read `data`. Both name the same immutable local catalogue.
         send(response, 200, { object: "list", data: models, models });
@@ -772,7 +515,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               if (native) {
                 if (nativeGeminiStreaming) {
                   const rewrite = createGeminiToChatStreamRewriter(model);
-                  const relayed = await relayAnswer(response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
+                  const relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
                   if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
                   if (relayed.completed && relayed.outputStarted && rewrite.succeeded()) { witness?.saw(token, "model", model); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
                   return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: relayed.providerRequestId, usage: relayed.usage };
@@ -836,7 +579,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               }
               if (asked.stream === true) {
                   const rewrite = codexChatCompatibility ? createResponsesToChatCompletionsStreamRewriter(asked) : targetConnection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
-                  const relayed = await relayAnswer(response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
+                  const relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
                   if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
                   if (relayed.completed && relayed.outputStarted && (rewrite === undefined || rewrite.succeeded())) { witness?.saw(token, "model", model); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
                   return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: relayed.providerRequestId, usage: relayed.usage };

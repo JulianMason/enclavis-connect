@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 /* Carries each catalogue service's own words from integrations.sh into
    apps/web/vendor/integrations.js: its display name and the line it writes
-   about itself, both in the registry's own letter case.
+   about itself, both in the registry's own letter case, and the name the
+   registry gives the one address the row opens. Run it after
+   scripts/catalogue-addresses.mjs, which writes that address bare.
 
    The first snapshot lowered every line and cut it at 76 characters, and named
    most services from their domain, so a row read "Legalzoom" and "into
@@ -24,6 +26,14 @@
    a comma, with no whole sentence before it), is dropped, and the app writes
    a plain line from how the service speaks and where it lives.
 
+   The address a row opens is often one product of a larger brand: the
+   Microsoft row opens Microsoft Learn. The registry names an MCP server for
+   the product it serves, and where that name is a fit one and not the row's
+   own, the address carries it, so a connection added from the row is named
+   for what it reaches. An OpenAPI or GraphQL address is named from its spec's
+   title, such as "API v1" or "Endpoints", which names no product, so it
+   carries none.
+
    node scripts/catalogue-words.mjs [path to a saved api.json] */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
@@ -42,7 +52,9 @@ const { SERVICES } = await import(`${vendorPath.href}?at=${Date.now()}`);
 
 const byDomain = new Map();
 const byName = new Map();
+const byAddress = new Map();
 for (const surface of registry.data) {
+  byAddress.set(surface.connectUrl, [...(byAddress.get(surface.connectUrl) ?? []), surface]);
   byDomain.set(surface.domain, [...(byDomain.get(surface.domain) ?? []), surface]);
   const name = surface.name.toLowerCase();
   byName.set(name, [...(byName.get(name) ?? []), surface]);
@@ -69,6 +81,8 @@ const builtFromDomain = (name, domain) => {
   return name === word.toUpperCase() || name === word.charAt(0).toUpperCase() + word.slice(1);
 };
 const fitName = (name) => name.length <= 40 && !/[a-z0-9-]\.[a-z]{2,}\b/i.test(name) && !/\s[–—-]\s/.test(name);
+/* A lower case word such as "clickup20" is the registry's file name, not a name. */
+const SLUG = /^[a-z0-9-]+$/;
 const sameService = (current, display) => {
   const mine = squash(current);
   const words = display.split(/\s+/).map(squash).filter(Boolean);
@@ -118,6 +132,7 @@ const taken = new Set(SERVICES.map(([name]) => name));
 let renamed = 0;
 let fromDomain = 0;
 let lined = 0;
+let doorsNamed = 0;
 let ownWord = 0;
 const rows = SERVICES.map(([name, domain, counts, mark, hint, aisle, door]) => {
   const surfaces = byDomain.get(domain) ?? byName.get(name.toLowerCase()) ?? [];
@@ -131,7 +146,7 @@ const rows = SERVICES.map(([name, domain, counts, mark, hint, aisle, door]) => {
     let pick = [...tally].sort((a, b) => b[1] - a[1])[0]?.[0];
     /* A preview host whose display name another row already holds is that
        brand's other way in, so it says which way. */
-    if (pick && taken.has(pick) && label(domain).includes("-")) pick = `${pick} ${["MCP", "API", "GraphQL", "CLI"][counts.findIndex((n) => n > 0)]}`;
+    if (pick && pick !== name && taken.has(pick) && label(domain).includes("-")) pick = `${pick} ${["MCP", "API", "GraphQL", "CLI"][counts.findIndex((n) => n > 0)]}`;
     if (pick && pick !== name && !taken.has(pick)) {
       taken.delete(name);
       taken.add(pick);
@@ -151,7 +166,10 @@ const rows = SERVICES.map(([name, domain, counts, mark, hint, aisle, door]) => {
     ?? surfaces.find((s) => lineOf(s.description));
   const line = source ? lineOf(source.description) : "";
   if (line) lined += 1;
-  return [next, domain, counts, mark, line, aisle, door];
+  const fit = door?.[0] === "mcp" && (byAddress.get(door[1]) ?? []).map((s) => s.name.trim()).find((n) => fitName(n) && !SLUG.test(n));
+  const reached = fit && fit !== next ? [fit] : [];
+  doorsNamed += reached.length;
+  return [next, domain, counts, mark, line, aisle, door && [door[0], door[1], ...reached]];
 });
 
 const write = ([name, domain, counts, mark, hint, aisle, door]) =>
@@ -161,4 +179,4 @@ const text = await readFile(vendorPath, "utf8");
 const start = text.indexOf("export const SERVICES = [\n");
 const end = text.lastIndexOf("];");
 await writeFile(vendorPath, `${text.slice(0, start)}export const SERVICES = [\n${rows.map(write).join("\n")}\n${text.slice(end)}`);
-console.log(`${renamed} names taken from the registry; ${fromDomain} of ${SERVICES.length} keep the domain word (${ownWord} of them because the registry's own name is that word); ${lined} carry the registry's own line`);
+console.log(`${renamed} names taken from the registry; ${fromDomain} of ${SERVICES.length} keep the domain word (${ownWord} of them because the registry's own name is that word); ${lined} carry the registry's own line; ${doorsNamed} addresses carry the name the registry gives them`);

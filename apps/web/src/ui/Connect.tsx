@@ -16,7 +16,7 @@ import { agentDeed, pickBenchFlow } from "../flows/agent-manage";
 import { attachAgentFlow, attachHeldFlow, installAgentFlow } from "../flows/attach-agent";
 import { agentWord } from "../data/agent-state";
 import { enableNamedFlow, enableSkillFlow } from "../flows/enable-skill";
-import { skillDeed } from "../flows/skill-manage";
+import { disableSkillFlow, skillDeed } from "../flows/skill-manage";
 import { installPackageFlow, packFileFlow, packLinkFlow } from "../flows/install-package";
 import { packDeed, packRecoverFlow, packUpdateFlow } from "../flows/package-manage";
 import { lifecycleFlow, limitTo, menuFor, type Action } from "../flows/lifecycle";
@@ -52,18 +52,18 @@ import { Spine } from "./Spine";
 import { useHold } from "./nav";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
-import { ProductionUsage } from "./ProductionUsage";
+import { ProductionUsage, type UsageQuery } from "./ProductionUsage";
 import { Activity, type ToolCallReader } from "./Activity";
 import type { ProductIntent } from "../product-control";
-import type { EnclavisAccountSnapshotV1, UsageRangeV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
+import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
-  { key: "skills", label: "Skills" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageRange, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -78,7 +78,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   accountWho?: Who | null;
   accountSnapshot?: EnclavisAccountSnapshotV1;
   usageSnapshot?: UsageSnapshotV1;
-  onUsageRange?: (from: string, to: string) => Promise<UsageRangeV1>;
+  onUsageQuery?: UsageQuery;
   onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled">;
   onToolCalls?: ToolCallReader;
   packageSources?: readonly PackageCatalogueItem[];
@@ -244,6 +244,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench } =
     useProductionIntents({ world, readOnly, desktop, onProductIntent });
+  const importSkillFolder = () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: inApp("This page cannot import a Skill folder, because a web page cannot open folders on this Mac.") });
   const packageAction = (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => {
     const control = thing.packageControl;
     if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source });
@@ -276,7 +277,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (readOnly && item.controlApproval) { onProductIntent?.({ kind: "resume_approval", ...item.controlApproval }); return; }
     if (readOnly && item.controlSignIn) { onProductIntent?.({ kind: "finish_sign_in", ...item.controlSignIn }); return; }
     if (readOnly && item.controlAction === "restart_connect") { onProductIntent?.({ kind: "lifecycle", action: "restart", ...(!desktop ? { unavailableReason: inApp("This page cannot restart Connect, because the page itself runs through Connect.") } : {}) }); return; }
-    if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion } : { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion, unavailableReason: inApp("This page cannot install or update the Workbench, because that changes programs on this Mac.") }); return; }
+    if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion } : { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion, unavailableReason: inApp("This page cannot install or update the Harness Orchestration Pane, because that changes programs on this Mac.") }); return; }
     const ask = askById(world, item.id);
     if (ask) { start(approveFlow(world, ask)); return; }
     if (item.to?.open === "update") { start(updateFlow(stage)); return; }
@@ -531,7 +532,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : activity ? (
           <Activity read={onToolCalls} />
         ) : usage ? (
-          usageSnapshot ? <ProductionUsage usage={usageSnapshot} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onRange={onUsageRange} onExport={onUsageExport} /> : <Usage
+          usageSnapshot ? <ProductionUsage usage={usageSnapshot} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}
             range={range} setRange={setRange}
             shadow={shadow} mood={stage.usage}
@@ -552,7 +553,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onAgentAction={agentControl} onAccessIntent={accessIntent}
             onPackageAction={packageAction}
             onSwitch={onModelSwitch}
-            usageSnapshot={usageSnapshot}
+            usageSnapshot={usageSnapshot} onUsageQuery={onUsageQuery}
             onWorkbench={readOnly ? openWorkbench : undefined}
           />
         ) : (
@@ -565,8 +566,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 || section.key === "agents" ? null : (
                 <button
                   className="add"
-                  onClick={() => start(addFlow(section.key))}
-                >{body.add}</button>
+                  onClick={() => readOnly && section.key === "skills" ? importSkillFolder() : start(addFlow(section.key))}
+                >{readOnly && section.key === "skills" ? "Add a skill folder" : body.add}</button>
               )}
             </div>
             {section.key === "models" ? (
@@ -611,23 +612,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                     </button>
                   ) : null}
                 />
-              ) : tab === "skills" ? (
-                <SkillList
-                  world={world}
-                  available={readOnly ? [] : undefined}
-                  onImport={readOnly ? () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: inApp("This page cannot import a Skill folder, because a web page cannot open folders on this Mac.") }) : undefined}
-                  onSkill={(name) => openThing("skills", name)}
-                  onDeed={(row) => {
-                    if (readOnly && row.packageControl) {
-                      const command = row.state === "Update available" ? "update" : row.state === "Needs attention" ? "recover" : row.state === "Off" ? "enable" : "disable";
-                      packageAction(row, command);
-                      return;
-                    }
-                    const deed = skillDeed(world, row, stage.skill, (t) => enableNamedFlow(world, t.name, stage.skill));
-                    if (deed) start(deed.flow());
-                  }}
-                  onAdd={(name) => start(enableNamedFlow(world, name, stage.skill))}
-                />
               ) : tab === "packages" ? (
                 <PackageList
                   world={world}
@@ -664,7 +648,28 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   ))}
                 </ul>
               )}
-            </>) : section.key === "agents" ? (
+            </>) : section.key === "skills" ? (
+              <SkillList
+                world={world}
+                available={readOnly ? [] : undefined}
+                onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
+                onSkill={(name) => openThing("skills", name)}
+                onSwitch={(row, on) => {
+                  if (readOnly) { if (row.packageControl) packageAction(row, on ? "enable" : "disable"); return; }
+                  start(on ? enableNamedFlow(world, row.name, stage.skill) : disableSkillFlow(row));
+                }}
+                onDeed={(row) => {
+                  if (readOnly) {
+                    if (row.state === "Update available" || row.state === "Needs attention") packageAction(row, row.state === "Update available" ? "update" : "recover");
+                    else openThing("skills", row.name);
+                    return;
+                  }
+                  const deed = skillDeed(world, row, stage.skill, (t) => enableNamedFlow(world, t.name, stage.skill));
+                  if (deed) start(deed.flow());
+                }}
+                onAdd={(name) => start(enableNamedFlow(world, name, stage.skill))}
+              />
+            ) : section.key === "agents" ? (
               <AgentList
                 world={world}
                 onAgent={(name) => openThing("agents", name)}
@@ -711,7 +716,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               onAgentAction={agentControl} onAccessIntent={accessIntent}
               onPackageAction={packageAction}
               onSwitch={onModelSwitch}
-              usageSnapshot={usageSnapshot}
+              usageSnapshot={usageSnapshot} onUsageQuery={onUsageQuery}
               onWorkbench={readOnly ? openWorkbench : undefined}
             />
           ) : null}

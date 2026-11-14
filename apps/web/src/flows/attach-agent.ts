@@ -340,7 +340,7 @@ export const settleAgent = (
           ["Tool access", tools, "Change"],
           ["Skills", skillLine(w)],
           ["Config", "Written and kept by Connect"],
-          ["Harness pane", paneLine({ pane, install: "Installed" })],
+          ["Harness Orchestration Pane", paneLine({ pane, install: "Installed" })],
           ["Last check", "Just now"],
           ["Update", "Up to date"],
         ],
@@ -367,7 +367,7 @@ export const settleAgent = (
   next = setFieldIn(next, "agents", name, "Tool access", tools, "Change");
   next = setFieldIn(next, "agents", name, "Skills", skillLine(next));
   next = setFieldIn(next, "agents", name, "Config", "Written and kept by Connect");
-  next = putFieldIn(next, "agents", name, "Harness pane",
+  next = putFieldIn(next, "agents", name, "Harness Orchestration Pane",
     paneLine({ pane, install: "Installed" }), null, "Config");
   next = setFieldIn(next, "agents", name, "Last check", "Just now");
   next = setFieldIn(next, "agents", name, "Update", "Up to date");

@@ -5,6 +5,12 @@
     "via": "site",
     "fetched": "2026-11-14"
   },
+  "accessoticketing.com.png": {
+    "name": "Accessoticketing",
+    "source": "https://me-twalton.tickets.altontowers.com/images/favicon-180.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
   "agentdomainsearch.com.svg": {
     "name": "Agentdomainsearch",
     "source": "https://integrations.sh/logo/agentdomainsearch.com",
@@ -15,6 +21,12 @@
     "name": "Aleph Alpha",
     "source": "https://aleph-alpha.com/apple-touch-icon.png",
     "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "allapp.net.svg": {
+    "name": "Allapp",
+    "source": "https://accuratescribe.ai/image/AccurateScribe.ai.svg",
+    "via": "linked site",
     "fetched": "2026-11-14"
   },
   "allenai.org.png": {
@@ -29,6 +41,18 @@
     "via": "site",
     "fetched": "2026-11-14"
   },
+  "apddev.com.png": {
+    "name": "Apddev",
+    "source": "https://images-kr.amoremall.com/favicon/favicon_192.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "api.aws.png": {
+    "name": "AWS",
+    "source": "https://docs.aws.amazon.com/apple-touch-icon.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
   "api.candor.money.svg": {
     "name": "Candor",
     "source": "https://candor.money/favicon.svg",
@@ -41,10 +65,28 @@
     "via": "site",
     "fetched": "2026-11-14"
   },
+  "barcelo-mcp.com.png": {
+    "name": "Barceló Hotel Group",
+    "source": "https://www.barcelo.com/etc.clientlibs/barcelo/clientlibs/clientlib-base/resources/images/app-icon/apple-touch-icon-180x180.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "bestsolo401k.app.svg": {
+    "name": "Solo 401k Calculator",
+    "source": "https://bestsolo401k.com/icon.svg?7ae0b0b4345bcc1d",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
   "bigquery.googleapis.com.svg": {
     "name": "Google BigQuery",
     "source": "https://fonts.gstatic.com/s/i/productlogos/google_cloud/v6/192px.svg",
     "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "bpcs-ad-broker.de.png": {
+    "name": "ADAC Mietwagen",
+    "source": "https://autovermietung.adac.de/favicon/adac/apple-touch-icon-180x180.png",
+    "via": "linked site",
     "fetched": "2026-11-14"
   },
   "brandlovers.com.png": {
@@ -87,6 +129,18 @@
     "name": "Continue",
     "source": "https://continue.dev/favicon.png",
     "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "crbonfree-mcp-server.vercel.app.png": {
+    "name": "Crbonfree MCP",
+    "source": "https://crbonfree.com/apple-icon.png?apple-icon.16moq1b7ohomh.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "cvpop-mcp-server.fly.dev.png": {
+    "name": "CVpop",
+    "source": "https://cvpop.com/apple-touch-icon.png",
+    "via": "linked site",
     "fetched": "2026-11-14"
   },
   "datesnrates.com.png": {
@@ -137,10 +191,28 @@
     "via": "registry",
     "fetched": "2026-11-14"
   },
+  "idoctor.md.png": {
+    "name": "Idoctor",
+    "source": "https://www.kokiko.md/favicon.ico",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
   "inboxroute.com.png": {
     "name": "Inboxroute",
     "source": "https://integrations.sh/logo/inboxroute.com",
     "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "komoot.net.svg": {
+    "name": "komoot",
+    "source": "https://www.komoot.com/assets/3906db45f16b0fb9.svg",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "ldccai.com.png": {
+    "name": "Ldccai",
+    "source": "https://www.lottechem.com/public/ko/images/common/favicon.png",
+    "via": "linked site",
     "fetched": "2026-11-14"
   },
   "liquid.ai.png": {
@@ -149,10 +221,22 @@
     "via": "site",
     "fetched": "2026-11-14"
   },
+  "netlify-mcp.netlify.app.png": {
+    "name": "Netlify MCP",
+    "source": "https://docs.netlify.com/apple-touch-icon.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
   "nousresearch.com.png": {
     "name": "Nous Research",
     "source": "https://nousresearch.com/assets/nous-web/favicon.png",
     "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "olx.io.png": {
+    "name": "OLX",
+    "source": "https://statics.imovirtual.com/static/imovirtualpt2/naspersclassifieds-regional/verticalsre-atlas-web-imovirtualpt2/static/img/app-icon.png",
+    "via": "linked site",
     "fetched": "2026-11-14"
   },
   "openapi.space.png": {
@@ -191,6 +275,18 @@
     "via": "registry",
     "fetched": "2026-11-14"
   },
+  "playdigital.com.ar.svg": {
+    "name": "Playdigital",
+    "source": "https://www.modo.com.ar/static/images/favicons/favicon.svg",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "ray-arceneaux-ai-agentic.replit.app.png": {
+    "name": "Ray Arceneaux",
+    "source": "https://rayarceneaux.org/favicon.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
   "searchconsole.googleapis.com.svg": {
     "name": "Google Search Console",
     "source": "https://fonts.gstatic.com/s/i/productlogos/googleg/v6/192px.svg",
@@ -215,10 +311,34 @@
     "via": "registry",
     "fetched": "2026-11-14"
   },
+  "stytch.dev.png": {
+    "name": "Stytch",
+    "source": "https://stytch.com/favicon.ico",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "tamg.cloud.png": {
+    "name": "Tamg",
+    "source": "https://www.tripadvisor.com/apple-touch-icon.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "taxheaven-chatgpt-app.vercel.app.png": {
+    "name": "TaxHeaven",
+    "source": "https://www.taxheaven.app/assets/logos/favicon/apple-touch-icon.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
   "tencent.com.png": {
     "name": "Tencent",
     "source": "https://www.tencent.com/wp-content/themes/tencent-web/assets/favicon/apple-touch-icon.png",
     "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "tickettailor.ai.png": {
+    "name": "Ticket Tailor",
+    "source": "https://www.tickettailor.com/apple-icon.png?a1a57577261517d7",
+    "via": "linked site",
     "fetched": "2026-11-14"
   },
   "tinyuid.com.png": {
@@ -231,6 +351,36 @@
     "name": "Toolpipe",
     "source": "https://integrations.sh/logo/toolpipe.ai",
     "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "tubi.io.png": {
+    "name": "Tubi",
+    "source": "https://mcdn.tubitv.com/web/apple-touch-icon.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "updatron.com.svg": {
+    "name": "Updatron",
+    "source": "https://internetstore.com/wp-content/uploads/2026/01/IS_Logo_Full_Color.svg",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "upplai-mcp-server-production.up.railway.app.png": {
+    "name": "Upplai",
+    "source": "https://www.uppl.ai/apple-icon.png?apple-icon.0y45kz-6dlx--.png?dpl=dpl_56tk2u9KiSK9DNm6myu3T5KXrf63",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "usgb.io.png": {
+    "name": "Usgb",
+    "source": "https://www.usgoldbureau.com/meta-icons/apple-touch-icon.png",
+    "via": "linked site",
+    "fetched": "2026-11-14"
+  },
+  "wepromise.tech.png": {
+    "name": "Wepromise",
+    "source": "https://www.weatherpromise.com/apple-touch-icon.png",
+    "via": "linked site",
     "fetched": "2026-11-14"
   }
 }

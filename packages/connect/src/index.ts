@@ -50,12 +50,6 @@ export type {
   InvocationOutcomeV1,
   OwnerConfirmationV1,
   ProductProjectionV1,
-  UsageSnapshotV1,
-  UsageWindowV1,
-  UsageCallV1,
-  UsageBreakdownV1,
-  UsageAmountV1,
-  UsageFactProvenanceV1,
   ResourceAddressV1,
   ResourceDescriptionV1,
   ResourceKindV1,
@@ -119,6 +113,7 @@ export type {
   EnclavisRemoteChannelStreamEvidenceV1,
   EnclavisSignInChallengeV1,
 } from "./contracts/types.js";
+export type { UsageSnapshotV1, UsageQueryV1, UsageReportV1, UsageGroupV1, UsageTimingV1, UsageDimensionV1, UsageFiltersV1, UsageCallV1, UsageAmountV1, UsageFactProvenanceV1 } from "./contracts/usage-types.js";
 export { C0BoundaryError } from "./contracts/errors.js";
 export { createApprovalResume, createOwnerConfirmation, validateApprovalResume, validateBrowserOpenReceipt, validateOwnerConfirmation, validateProductProjection } from "./contracts/validation.js";
 export { emptyProductProjection } from "./contracts/empty.js";

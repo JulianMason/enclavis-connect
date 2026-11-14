@@ -21,7 +21,7 @@ import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
-import type { UsageRangeQueryV1, UsageRangeV1 } from "../../contracts/types.js";
+import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 
 const valueTag = (value: string | undefined) => Object.prototype.toString.call(value);
@@ -114,7 +114,7 @@ export interface ControlServerParts {
   readonly credentials?: CredentialStore;
   readonly socketPath?: string;
   readonly enclavis?: EnclavisAuthorityAdapter;
-  readonly usage?: (query: UsageRangeQueryV1) => Promise<UsageRangeV1>;
+  readonly usage?: (query: UsageQueryV1) => Promise<UsageReportV1>;
   readonly toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
   /** A cheap liveness answer that reads no owner state. */
   readonly health?: () => { readonly schema: "ConnectHealthV1"; readonly status: "running"; readonly startedAt: string; readonly version: string; readonly processId: number };

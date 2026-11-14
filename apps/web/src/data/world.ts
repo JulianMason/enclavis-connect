@@ -29,11 +29,14 @@ export const ableOf = (world: World, m: Thing): string => {
 
 /* What Home shows for a set. An agent counts on Home once it is attached,
    which is the same test Diagnostics counts by; one that is only installed
-   waits on the Agents page. A circle's number counts what its name says. */
+   waits on the Agents page. A skill counts once it is turned on; one that is
+   off waits on the Skills page. A circle's number counts what its name says. */
 export const homeMarks = (world: World, key: SectionKey): Thing[] =>
-  key === "agents" ? marksOf(world, key).filter((t) => !t.idle) : marksOf(world, key);
+  key === "agents" ? marksOf(world, key).filter((t) => !t.idle)
+    : key === "skills" ? listOf(world, key).filter((t) => t.on)
+      : marksOf(world, key);
 export const homeCount = (world: World, key: SectionKey): number =>
-  key === "agents" ? homeMarks(world, key).length : countOf(world, key);
+  key === "agents" || key === "skills" ? homeMarks(world, key).length : countOf(world, key);
 
 /** A name is enough to find a thing, whether the click came from a mark on
  *  the canvas or a row in the list. */

@@ -266,8 +266,7 @@ export const createLocalAgentAccess = ({
           || (current.toolCanary !== "pass" && current.toolCanary !== "skipped")) return undefined;
         const executablePath = canonicalExecutablePath(installation.binaryPath);
         if (executablePath === undefined) return undefined;
-        const herdrKind = agentId === "claude-code" ? "claude" : agentId;
-        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(adapter.attachmentCredentialLeaf === undefined ? { connectTokenEnvironment: true as const } : { credentialHelper: true as const }) };
+        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(adapter.attachmentCredentialLeaf === undefined ? { connectTokenEnvironment: true as const } : { credentialHelper: true as const }) };
         const grantTokenEnvironmentVariable = agentGrantTokenEnvironment(agentId);
         const leaf = { ...launchLeaf, ...(environment === undefined ? {} : { environment }), ...(grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable }) };
         return launchLeafIsSound(leaf) ? leaf : undefined;
@@ -354,7 +353,7 @@ export const createLocalAgentAccess = ({
             schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt,
             expectedGeneration: existing?.generation ?? 0, nextGeneration: generation,
             expectedSourceDigest: sourceDigest(undefined),
-            changeSummary: { redactedChanges: [command.kind === "update" ? `Open ${vendorRecord.displayName}'s official vendor update journey. Connect will not install, own, update, or remove the vendor binary.` : `Open ${vendorRecord.displayName}'s official vendor journey. Connect will not install, own, update, or remove the vendor binary.`, vendorRecord.detection] },
+            changeSummary: { redactedChanges: [command.kind === "update" ? `Opens ${vendorRecord.displayName}'s own update page. Connect does not install, update or remove ${vendorRecord.displayName} itself.` : `Opens ${vendorRecord.displayName}'s own install page. Connect does not install, update or remove ${vendorRecord.displayName} itself.`, vendorRecord.detection] },
             acquisition,
           };
         }
@@ -372,7 +371,7 @@ export const createLocalAgentAccess = ({
           expectedGeneration: command.kind === "update" ? (findLiveAttachment(database, command.agentId)?.generation ?? 0) : 0,
           nextGeneration: command.kind === "update" ? (findLiveAttachment(database, command.agentId)?.generation ?? 0) : 1,
           expectedSourceDigest: sourceDigest(undefined),
-          changeSummary: { redactedChanges: [command.kind === "update" ? `Update the receipt-owned ${acquisitionPlan.displayName} to ${acquisitionPlan.distribution === "npm" ? acquisitionPlan.packageVersion : acquisitionPlan.archiveVersion} in a distinct Connect-owned directory. The verified prior directory remains available until settlement.` : `Install ${acquisitionPlan.displayName} ${acquisitionPlan.distribution === "npm" ? acquisitionPlan.packageVersion : acquisitionPlan.archiveVersion} from its pinned official distribution into Connect-owned data.`] },
+          changeSummary: { redactedChanges: [command.kind === "update" ? `Updates ${acquisitionPlan.displayName} to version ${acquisitionPlan.distribution === "npm" ? acquisitionPlan.packageVersion : acquisitionPlan.archiveVersion} in a new folder that Connect keeps. The version you have now stays until the update has finished.` : `Installs ${acquisitionPlan.displayName} version ${acquisitionPlan.distribution === "npm" ? acquisitionPlan.packageVersion : acquisitionPlan.archiveVersion} from its official source into a folder that Connect keeps.`] },
           acquisition: acquisitionPlan,
         };
       }

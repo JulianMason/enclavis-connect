@@ -66,7 +66,8 @@ import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import { liveAttachments } from "../persistence/attachment-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
-import { projectInvocationUsage, projectInvocationUsageRange } from "../projection/usage-projection.js";
+import { projectInvocationUsage } from "../projection/usage-projection.js";
+import { queryUsage } from "../projection/usage-query.js";
 import { projectToolCallLog } from "../projection/tool-call-log.js";
 
 export interface ProductionHost {
@@ -245,10 +246,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: createdPackageHost });
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
-    const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
+    const herdr = createHerdrHost({ panes: new Map(adapters.map((adapter) => [adapter.agentId, adapter.pane])), attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
     const usageContext = async () => ({ agents: await agentAccess.snapshot({}), connections: [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })] });
-    const usageSnapshot = async () => { const context = await usageContext(); return projectInvocationUsage(database.database, context.agents, context.connections); };
-    const usageRange = async (query: import("../../contracts/types.js").UsageRangeQueryV1) => { const context = await usageContext(); return projectInvocationUsageRange(database.database, context.agents, context.connections, new Date(query.from), new Date(query.to)); };
+    const usageSnapshot = async () => { const context = await usageContext(); return projectInvocationUsage(database.database, context); };
+    const usageQuery = async (query: import("../../contracts/usage-types.js").UsageQueryV1) => queryUsage(database.database, await usageContext(), query);
     const toolCalls = async (query: import("../../contracts/tool-call-types.js").ToolCallLogQueryV1) => { const context = await usageContext(); return projectToolCallLog(database.database, context.agents, context.connections, query); };
     const productControlQuery = createProductControlQuery({ connections, catalogue, agents: agentAccess, packages, herdr, toolkits, channels, productState, enclavisAccount: () => enclavis?.accountSnapshot() ?? ({ schema: "EnclavisAccountSnapshotV1", state: "unavailable", sessionGeneration: 0, accessTokenRefreshes: 0, reason: "deployment_invalid" }), usage: usageSnapshot });
     const projection = createProductProjection(productControlQuery, {
@@ -302,10 +303,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await registrationsChanged().catch(() => undefined);
     const imports = createAgentImports({ adapters, connections, packages });
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageRange, imports, updater, toolCalls);
+    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: runRoomWake, works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageRange, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
     control = startedControl;
 
     return {

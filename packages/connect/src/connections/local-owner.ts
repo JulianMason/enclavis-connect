@@ -15,17 +15,15 @@ import type {
   RedactedConnectionCommandV1,
   ResultRejectReasonV1,
 } from "../contracts/types.js";
-import { credentialLocator, type CredentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { isOAuthAccountLabel, oauthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { readConnectionCredential } from "../internal/credentials/connection-secret.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
 import {
-  clearModelConnectionCredential,
   deleteStagedModelConnection,
   findModelConnectionByPlan,
   listStagedModelConnections,
-  listUnpurgedModelConnections,
   listCatalogueModelsForConnection,
   modelDetail,
   modelSummary,
@@ -35,11 +33,8 @@ import {
   type ModelTargetEligibilityOwnerV1,
 } from "../internal/persistence/model-connection-store.js";
 import {
-  clearToolConnectionCredential,
   deleteStagedToolConnection,
   findToolConnectionByPlan,
-  listStagedToolConnections,
-  listUnpurgedToolConnections,
   listCatalogueToolsForConnection,
   toolSourceDetail,
   toolSourceSummary,
@@ -66,6 +61,7 @@ import {
   type DisconnectDraft,
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
+import { createCredentialRecovery, purgeTarget } from "./credential-recovery.js";
 import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
@@ -77,23 +73,6 @@ export const createExecutableIntegrationConnectionLifecycle = ({ database, now =
   retire: (binding) => markExecutableIntegrationsUnavailable(database, binding, now().toISOString()),
 });
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
-/**
- * The credential material a row is entitled to remove.
- *
- * A locator is derived from the row's own identity, so a row naming anything
- * else is not one this build wrote. Connect will not remove that material and
- * will not record its removal as done either: deleting it could take a key a
- * live connection still needs, and clearing the pointer would throw away the
- * one marker that says the work is unfinished.
- */
-const purgeTarget = (row: { readonly connectionId: string; readonly generation: number; readonly credentialLocator: string | undefined; readonly accountLabel: string | undefined }): { readonly locator: CredentialLocator | undefined; readonly ours: boolean } => {
-  if (row.credentialLocator === undefined) return { locator: undefined, ours: true };
-  const apiKey = credentialLocator(row.connectionId, "api_key", row.generation);
-  const oauthGrant = credentialLocator(row.connectionId, "oauth_grant", row.generation);
-  if (row.credentialLocator === apiKey.account) return { locator: apiKey, ours: true };
-  if (isOAuthAccountLabel(row.accountLabel) && row.credentialLocator === oauthGrant.account) return { locator: oauthGrant, ours: true };
-  return { locator: undefined, ours: false };
-};
 const planTimeToLiveMs = 5 * 60 * 1000;
 const oauthPlanTimeToLiveMs = 10 * 60 * 1000;
 const confirmationSkewMs = 60 * 1000;
@@ -137,15 +116,6 @@ interface PendingPlan {
   readonly expectedRevision: number;
   readonly change: PlannedChange;
 }
-/**
- * The two shapes of change a plan can hold.
- *
- * Adding a connection creates material and must verify it. Ending one removes
- * material and verifies nothing. They share the plan, the owner's confirmation
- * and the digest binding, and nothing else, so what each one carries is stated
- * apart rather than as optional fields on one record.
- */
-
 export interface LocalConnectionsOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
@@ -243,134 +213,7 @@ export const createLocalConnections = ({
     return run;
   };
 
-  const stagedRows = (): readonly { readonly row: { readonly connectionId: string; readonly generation: number; readonly credentialKind: "api_key" | "none"; readonly credentialLocator: string | undefined; readonly accountLabel: string | undefined }; readonly drop: () => void }[] => [
-    ...listStagedModelConnections(database).map((row) => ({ row, drop: () => deleteStagedModelConnection(database, row.connectionId) })),
-    ...listStagedToolConnections(database).map((row) => ({ row, drop: () => deleteStagedToolConnection(database, row.connectionId) })),
-  ];
-
-  /**
-   * Clears the unfinished writes of a previous run.
-   *
-   * A staging row means the daemon died between naming a credential and
-   * confirming it. The material may or may not exist; removing it is safe either
-   * way, because nothing has ever read it. The owner simply connects again.
-   *
-   * A locator is removed only when it is the one this row's own identity
-   * derives. A row that names some other row's material is cleared without
-   * touching the credential store, so a tampered row cannot delete a key that a
-   * live connection still needs.
-   */
-  const clearStagedWrites = async (): Promise<void> => {
-    for (const { row, drop } of stagedRows()) {
-      // A browser authorization is intentionally a staging connection until
-      // the provider callback finishes. It is not torn down by ordinary crash
-      // debris recovery while its durable OAuth operation is still pending.
-      if (isOAuthAccountLabel(row.accountLabel) && oauth !== undefined) {
-        const state = await oauth.statusForConnection(row.connectionId);
-        if (state.status === "authorization_pending" || state.status === "succeeded") continue;
-      }
-      // Read again, immediately before acting on what was read. A file swapped
-      // at the configured path while this pass runs would otherwise name a key
-      // this daemon then removes, and the row it names is not this daemon's.
-      //
-      // This narrows the window; it does not close it. The removal is a call to
-      // a store outside this database, so a swap during that call is still
-      // possible. What this refuses is the larger case: a daemon carrying rows
-      // read from a database that is no longer the one at its own path.
-      verifyDatabaseIdentity();
-      // A row this pass cannot clear is left for the next attempt rather than
-      // failing the daemon. Nothing reads a staging row, so keeping it costs the
-      // owner nothing.
-      try {
-        const target = purgeTarget(row);
-        if (target.locator !== undefined) await credentials.remove(target.locator);
-        drop();
-      } catch { /* retried at the next attempt */ }
-    }
-  };
-
-  /**
-   * The disconnects whose credential is not gone yet.
-   *
-   * A row that has been ended but still names material is the durable trace of
-   * a purge that did not finish. The locator is the trace itself, so clearing it
-   * is what makes the row stop asking to be finished.
-   */
-  const unpurgedRows = (): readonly { readonly row: { readonly connectionId: string; readonly generation: number; readonly credentialLocator: string | undefined; readonly accountLabel: string | undefined }; readonly purged: (at: string) => void }[] => [
-    ...listUnpurgedModelConnections(database).map((row) => ({ row, purged: (at: string) => clearModelConnectionCredential(database, row.connectionId, at) })),
-    ...listUnpurgedToolConnections(database).map((row) => ({ row, purged: (at: string) => clearToolConnectionCredential(database, row.connectionId, at) })),
-  ];
-
-  /** Finishes what a disconnect started. */
-  const purgeDisconnected = async (): Promise<void> => {
-    for (const { row, purged } of unpurgedRows()) {
-      // Checked here as well as at the top of the pass, for the same reason: a
-      // removal acts on the world outside this database, and it must act only
-      // on what this daemon's own database named.
-      verifyDatabaseIdentity();
-      // A row this pass cannot finish keeps its locator, so the next call tries
-      // again. Nothing can use the connection in the meantime.
-      const target = purgeTarget(row);
-      if (!target.ours) continue;
-      try {
-        if (target.locator !== undefined) await credentials.remove(target.locator);
-        purged(now().toISOString());
-      } catch { /* retried at the next call */ }
-    }
-  };
-
-  /**
-   * Ends the connections whose credential material is gone.
-   *
-   * An older copy of the database names material the owner has since removed.
-   * Restored, its rows would come back as connections: listed, offered in the
-   * catalogue and selectable, with the revision they carried before the ending.
-   * So every live row that names material is asked for once at start, and one
-   * whose material is absent is ended exactly as a disconnect ends it.
-   *
-   * Absent is not unavailable. A credential store that cannot answer leaves the
-   * row alone, because carrying a connection nobody can use until the next
-   * start is better than ending one the owner still has.
-   *
-   * Absent is also stable here. The material is a generic password this machine
-   * wrote and nothing synchronises, so the ways it can be missing are the ways
-   * that mean the connection is over: a purge that finished, a database from
-   * before one, or the owner removing the key themselves.
-   */
-  const endConnectionsWithoutMaterial = async (): Promise<void> => {
-    const state = currentState();
-    const drafts: readonly DisconnectDraft[] = [
-      ...state.models.map((row) => ({ kind: "model", row }) as const),
-      ...state.toolSources.map((row) => ({ kind: "tool_source", row }) as const),
-    ];
-    for (const draft of drafts) {
-      // A row naming material this build did not write is left as it is. Its
-      // credential is not the one its identity derives, so what the store says
-      // about that material says nothing about this row.
-      const target = purgeTarget(draft.row);
-      if (target.locator === undefined) continue;
-      let stored: boolean;
-      try {
-        stored = await credentials.present(target.locator);
-      } catch {
-        // Only this is turned into "leave the row alone", because only this is
-        // the store failing to answer. A database that is not the file at the
-        // configured path, or a write that fails, is a failure of the pass and
-        // is raised: swallowed, it would read as a keychain that said nothing.
-        continue;
-      }
-      if (stored) continue;
-      verifyDatabaseIdentity();
-      const stamp = now().toISOString();
-      // The ending is written under a plan of its own. Nothing here is a change
-      // the owner asked for, so nothing here may answer as one: keeping the
-      // row's original plan would let a repeat of that plan's confirmation be
-      // told it applied, and told so with a revision it never carried.
-      const write = disconnectWrite(draft, { database, planId: `recovered-${newId()}`, planDigest: digest(JSON.stringify({ recovered: draft.row.connectionId, generation: draft.row.generation })), revision: nextAuthorityRevision(database) });
-      write.end(stamp);
-      write.purged(stamp);
-    }
-  };
+  const { stagedRows, clearStagedWrites, unpurgedRows, purgeDisconnected, endConnectionsWithoutMaterial } = createCredentialRecovery({ database, credentials, oauth, verifyDatabaseIdentity, now, newId });
 
   /**
    * Recovery that keeps trying.
@@ -467,12 +310,6 @@ export const createLocalConnections = ({
     }
   };
 
-  /**
-   * The change the owner asked for, as Connect will record it.
-   *
-   * Nothing here writes. It either returns a draft, its redacted command and
-   * the lines the owner is shown, or the one reason the change was refused.
-   */
   /**
    * Creates a connection, in the owner's order.
    *

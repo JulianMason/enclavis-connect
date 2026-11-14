@@ -1,6 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import * as AjvModule from "ajv/dist/2020.js";
-import * as FormatsModule from "ajv-formats";
+import { createHash, randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ContractJsonObjectV1, ToolkitCapabilityV1 } from "../contracts/types.js";
 import type { Catalogue } from "./index.js";
@@ -39,6 +37,8 @@ import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
 import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 import { hostedProviderSettlement } from "../connections/hosted-provider-effect.js";
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
+import { cursorPayload, cursorSignature, decodeConductorResourceAddress, decodeConductorSearchQuery, parseCursor, parsedSchema, prepareInput, type MutableSearchQueryV1 } from "./catalogue-input.js";
+import { frozenAttachmentBound, frozenPolicyAction, frozenPolicyDigest, noToolkitPolicyContext, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
 
 /**
  * What the owner's connected upstreams offer, read from the database.
@@ -185,153 +185,9 @@ const matches = (item: ResourceSummaryV1, text: string): boolean =>
   || item.sourceLabel?.toLowerCase().includes(text) === true
   || item.address.operationKey.toLowerCase().includes(text);
 
-interface SearchCursorV1 {
-  readonly schema: "SearchCursorV1";
-  readonly revision: number;
-  readonly text: string;
-  readonly resourceKind: SearchQueryV1["resourceKind"];
-  readonly sourceLabel?: string;
-  readonly offset: number;
-}
-type MutableSearchQueryV1 = { -readonly [Key in keyof SearchQueryV1]: SearchQueryV1[Key] };
-
-const cursorPayload = (value: SearchCursorV1): string => Buffer.from(JSON.stringify(value)).toString("base64url");
-const cursorSignature = (key: Buffer, payload: string): Buffer => createHash("sha256").update(key).update(payload).digest();
-
-const parseCursor = (value: string, key: Buffer): SearchCursorV1 | undefined => {
-  const [payload, received] = value.split(".");
-  if (payload === undefined || received === undefined || value.split(".").length !== 2) return undefined;
-  let signature: Buffer;
-  let decoded: unknown;
-  try {
-    signature = Buffer.from(received, "base64url");
-    decoded = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as unknown;
-  } catch { return undefined; }
-  const expected = cursorSignature(key, payload);
-  if (signature.length !== expected.length || !timingSafeEqual(signature, expected) || typeof decoded !== "object" || decoded === null) return undefined;
-  const candidate = decoded as Partial<SearchCursorV1>;
-  const revision = candidate.revision;
-  const offset = candidate.offset;
-  if (candidate.schema !== "SearchCursorV1" || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 0 || typeof candidate.text !== "string" || (candidate.resourceKind !== undefined && candidate.resourceKind !== "model" && candidate.resourceKind !== "tool") || (candidate.sourceLabel !== undefined && typeof candidate.sourceLabel !== "string") || typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0) return undefined;
-  return candidate as SearchCursorV1;
-};
-
 const ordered = (items: readonly ResourceSummaryV1[]): readonly ResourceSummaryV1[] => [...items].sort((left, right) => addressText(left.address).localeCompare(addressText(right.address)));
 const compactSearchSummary = (item: ResourceSummaryV1): ResourceSummaryV1 =>
   item.description.length <= 320 ? item : { ...item, description: `${item.description.slice(0, 317)}...` };
-
-const parsedSchema = (value: string): Readonly<Record<string, unknown>> => {
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
-  } catch {
-    return {};
-  }
-};
-
-type InputValidator = (input: unknown) => boolean;
-const inputValidators = new Map<string, InputValidator>();
-const maximumCachedValidators = 128;
-const ajvConstructor = AjvModule.default as unknown as new (options: { allErrors: boolean; strict: boolean }) => { compile(value: Readonly<Record<string, unknown>>): InputValidator };
-const ajv = new ajvConstructor({ allErrors: false, strict: false });
-(FormatsModule.default as unknown as (value: unknown) => void)(ajv);
-
-const conductorInputAjv = new ajvConstructor({ allErrors: false, strict: false });
-const conductorSearchQueryValidator = conductorInputAjv.compile({
-  type: "object",
-  properties: {
-    text: { type: "string" },
-    resourceKind: { enum: ["model", "tool"] },
-    sourceLabel: { type: "string" },
-    cursor: { type: "string" },
-  },
-});
-const conductorResourceAddressValidator = conductorInputAjv.compile({
-  type: "object",
-  required: ["schema", "authorityId", "connectionId", "connectionGeneration", "resourceKind", "operationKey"],
-  properties: {
-    schema: { const: "ResourceAddressV1" },
-    authorityId: { enum: ["local", "enclavis"] },
-    connectionId: { type: "string", minLength: 1 },
-    connectionGeneration: { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER },
-    resourceKind: { enum: ["model", "tool"] },
-    operationKey: { type: "string", minLength: 1 },
-  },
-});
-const decodeConductorSearchQuery = (record: ReturnType<typeof asRecord>): SearchQueryV1 | undefined => {
-  if (record === undefined) return undefined;
-  const canonical = { ...record };
-  if (!conductorSearchQueryValidator(canonical)) return undefined;
-  const query: MutableSearchQueryV1 = {};
-  if (canonical.text !== undefined) query.text = String(canonical.text);
-  if (canonical.resourceKind === "model" || canonical.resourceKind === "tool") query.resourceKind = canonical.resourceKind;
-  if (canonical.sourceLabel !== undefined) query.sourceLabel = String(canonical.sourceLabel);
-  if (canonical.cursor !== undefined) query.cursor = String(canonical.cursor);
-  return query;
-};
-const decodeConductorResourceAddress = (record: ReturnType<typeof asRecord>): ResourceAddressV1 | undefined => {
-  if (record === undefined) return undefined;
-  const canonical = { ...record };
-  if (!conductorResourceAddressValidator(canonical)) return undefined;
-  return {
-    schema: "ResourceAddressV1",
-    authorityId: canonical.authorityId === "local" ? "local" : "enclavis",
-    connectionId: String(canonical.connectionId),
-    connectionGeneration: Number(canonical.connectionGeneration),
-    resourceKind: canonical.resourceKind === "model" ? "model" : "tool",
-    operationKey: String(canonical.operationKey),
-  };
-};
-
-const prepareInput = (input: Readonly<Record<string, unknown>>, schema: string): string | undefined => {
-  try {
-    const contract = parsedSchema(schema);
-    if (contract.type !== "object") return "the tool input schema is not an object schema";
-    const key = digest(schema);
-    const cached = inputValidators.get(key);
-    const validate = cached ?? ajv.compile(contract);
-    if (cached !== undefined) inputValidators.delete(key);
-    inputValidators.set(key, validate);
-    while (inputValidators.size > maximumCachedValidators) inputValidators.delete(inputValidators.keys().next().value as string);
-    return validate(input) ? undefined : "the tool input does not match the declared schema";
-  } catch { return "the tool input schema could not be validated"; }
-};
-
-interface FrozenPolicyContextV1 {
-  readonly schema: "InvocationPolicyContextV1";
-  readonly version: "no_toolkit" | "toolkit";
-  readonly action: "allow" | "require_approval" | "block";
-  readonly sourceMinimum: ToolPolicy;
-  readonly policyDigest: string;
-  /** Whether this invocation began through a durable agent attachment. */
-  readonly attachmentBound?: boolean;
-  readonly toolkitId?: string;
-  readonly toolkitGeneration?: number;
-  readonly matchedRuleId?: string;
-}
-
-interface AttachmentPolicyV1 { readonly action: FrozenPolicyContextV1["action"]; readonly context: string; }
-const policyContext = (value: Omit<FrozenPolicyContextV1, "policyDigest">): string => {
-  const canonical = JSON.stringify(value);
-  return JSON.stringify({ ...value, policyDigest: digest(canonical) } satisfies FrozenPolicyContextV1);
-};
-const noToolkitPolicyContext = policyContext({ schema: "InvocationPolicyContextV1", version: "no_toolkit", action: "require_approval", sourceMinimum: "require_approval" });
-const frozenPolicyAction = (context: string): FrozenPolicyContextV1["action"] | undefined => {
-  try {
-    const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>;
-    return parsed.schema === "InvocationPolicyContextV1" && (parsed.action === "allow" || parsed.action === "require_approval" || parsed.action === "block") ? parsed.action : undefined;
-  } catch { return undefined; }
-};
-const frozenPolicyDigest = (context: string): string | undefined => {
-  try { const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>; return parsed.schema === "InvocationPolicyContextV1" && typeof parsed.policyDigest === "string" && /^[0-9a-f]{64}$/.test(parsed.policyDigest) ? parsed.policyDigest : undefined; } catch { return undefined; }
-};
-/** Older rows did not record this fact, so keep their conservative release check. */
-const frozenAttachmentBound = (context: string): boolean => {
-  try {
-    const parsed = JSON.parse(context) as Partial<FrozenPolicyContextV1>;
-    return parsed.schema !== "InvocationPolicyContextV1" || parsed.attachmentBound !== false;
-  } catch { return true; }
-};
 
 export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });

@@ -7,8 +7,8 @@ import { SECTION_KEYS, type SectionKey } from "../data/types";
 
    Two things therefore scale, and they scale differently. The pages take all
    the room they are given, because a longer list and a wider chart are simply
-   better. The inventory does not: five circles spread across a large display
-   stop being one set the eye can take in and become five separate things. So
+   better. The inventory does not: four circles spread across a large display
+   stop being one set the eye can take in and become four separate things. So
    the circles grow to a ceiling and then stop, centred, and the extra room
    becomes air around them. */
 
@@ -17,7 +17,7 @@ export interface Box {
   h: number;
 }
 
-/** Under this nothing shrinks. Three circles with their marks and their action
+/** Under this nothing shrinks. Four circles with their marks and their action
  *  labels have a size below which they stop being readable. It sits under the
  *  desktop window, 980 by 760 less the bar, so the corner controls are never
  *  scrolled out of a window somebody did not resize. */
@@ -28,8 +28,8 @@ export const MIN = { w: 800, h: 600 };
 const BASE = { w: 980, h: 780 };
 
 /** Where the inventory stops growing. A big display should make the circles
- *  bigger, not push them apart: past about half again over the minimum the five
- *  stop reading as one set and start reading as five separate things. */
+ *  bigger, not push them apart: past about half again over the minimum the four
+ *  stop reading as one set and start reading as four separate things. */
 export const GROW_MAX = 1.4;
 
 /** How much wider a page is allowed to get. Past this a line of text is
@@ -58,7 +58,7 @@ export const cx = (box: Box): number => Math.round(box.w / 2);
    centre, and the mark moves with everything else it belongs to.
 
    It is a scaled number like every other vertical in the group. Home is a
-   diamond: the mark at the point, the three circles across the middle, the plus
+   diamond: the mark at the point, the four circles across the middle, the plus
    at the bottom, all on one centre line. A diamond only stays a diamond if the
    gap above the middle row and the gap below it grow at the same rate, so the
    mark cannot sit at a fixed height while the rows move with the window. */
@@ -83,17 +83,11 @@ export const coreY = (box: Box, layout: Layout): number =>
 export const bead = (box: Box, layout: Layout) =>
   ({ left: cx(box) - 4.5, top: coreY(box, layout) - 4.5, ...BEAD });
 
-/* ---------------- the five inventory nodes ---------------- */
+/* ---------------- the four inventory nodes ---------------- */
 
-/* Five nodes, not three. Models, Agents, Skills, Apps & data and Packages are
-   the same kind of thing: a set you own, and the one action that adds to it.
-   Giving two of them a different shape would say they were a different kind of
-   thing, and they are not. So they share one component, one motion and one
-   geometry, and only their places differ.
-
-   Two arrangements are kept because five circles do not obviously want one
-   shape. They are switched live rather than argued about, since an arc reads
-   very differently moving than it does sitting still. */
+/* Models, Harnesses, Connections and Skills are the same kind of thing: a set
+   you own, and the one action that adds to it. So they share one component,
+   one motion and one geometry, and only their places differ. */
 
 export interface Seat {
   left: number;
@@ -112,26 +106,33 @@ export interface Layout {
   lift: (box: Box) => number;
 }
 
-/* Three circles and nothing else. Models, Agents and Connections are the whole
-   of what somebody sets up, and Connections holds the apps, the skills and the
-   packages, because all three are the same answer to the same question: what
-   else may an agent reach. A fourth control that opened two more circles was
-   asking somebody to find the set before they could use it.
+/* Four circles and nothing else. Models, Harnesses, Connections and Skills
+   are the whole of what somebody sets up. Packages stay inside Connections,
+   because a package is a way to bring in connections and skills together and
+   not a set of its own.
 
-   The three sit on one row under the mark, on the one centre line Home has. */
+   The four sit on one row under the mark, evenly spaced about the one centre
+   line Home has. The pitch is the natural one until the window is too narrow
+   for it, and then it closes up evenly, so the outer circles and the words
+   under them never reach the edge. */
 const ROW = Math.round((CORE_Y + 508) / 2) - 56;
-const TRIO = [-320, 0, 320];
+const PITCH = 240;
+/** Room kept between an outer circle's centre and the window edge, enough for
+ *  the widest action label under it. */
+const EDGE = 100;
+const pitchOf = (box: Box, k: number): number =>
+  Math.min(Math.round(PITCH * k), Math.floor((box.w - 2 * EDGE) / (NAV.length - 1)));
 /* The line under the lowest thing on the canvas: the circles, the name under
    them and the action under that. Everything below is the floor. */
 const FLOOR = 452;
 const ROWS: Layout = {
   key: "row",
-  title: "Three across",
+  title: "Four across",
   seat: (i, box) => {
     const k = growth(box);
     const size = Math.round(112 * k);
     return {
-      left: Math.round(cx(box) + TRIO[i]! * k - size / 2),
+      left: Math.round(cx(box) + (i - (NAV.length - 1) / 2) * pitchOf(box, k) - size / 2),
       top: Math.round(ROW * k) + ROWS.lift(box) - Math.round(shortBy(box, Math.round(FLOOR * k)) * 0.45),
       size,
     };
@@ -168,17 +169,17 @@ export const SHADOW = {
    tracks the crisp layer instead of ringing after it. */
 export const MORPH = { shape: true, bounce: 0, speed: 1.15 };
 
-/* The three circles on Home, and the three rail buttons under them. Skills and
-   Packages are not here: they live inside Connections, which is the one page
-   that answers what an agent may reach beyond a model. */
+/* The four circles on Home, and the four rail buttons under them. Packages
+   is not here: it lives inside Connections. */
 export const NAV = [
   { key: "models", label: "Models" },
   { key: "agents", label: "Harnesses" },
   { key: "connections", label: "Connections" },
+  { key: "skills", label: "Skills" },
 ] as const;
 
-/* Every set still has a page of its own, including the two that no longer have
-   a circle. A page needs a title whether or not Home shows the way in, so the
+/* Every set still has a page of its own, including Packages, which has no
+   circle. A page needs a title whether or not Home shows the way in, so the
    name of a set is written once here rather than found through NAV. */
 export const SECTION_LABEL: Record<SectionKey, string> = {
   models: "Models",

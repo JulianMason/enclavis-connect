@@ -1,6 +1,7 @@
 import type { Option } from "../flows/types";
 import type { Place } from "../data/places";
 import type { Service } from "../data/catalogue";
+import type { Row } from "../data/registry";
 import type { Thing, World } from "../data/types";
 import type { AccessControl } from "../data/types";
 import type { ProductIntent } from "../product-control";
@@ -35,8 +36,8 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
   const toolIntent = (option: Option): ProductIntent => {
     if (option.manual === true) return { kind: "add_tool_source" };
     const { kind, address, protocol } = toolDoorOf(option);
-    const domain = (option as Option & { dom?: string }).dom;
-    if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, ...(domain ? { domain } : {}) } : {}), label: option.name };
+    const { dom: domain, reaches } = option as Option & Pick<Row, "dom" | "reaches">;
+    if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, ...(domain ? { domain } : {}) } : {}), label: reaches ?? option.name };
     /* With no address on record the row is added by hand, its name already filled in. */
     if (kind !== "Command line") return { kind: "add_tool_source", label: option.name };
     return { kind: "add_tool_source", label: option.name, unavailableReason: "Connect cannot add a command line tool from this list yet. Add it to one of your harnesses first, then bring it in with Import from your harnesses." };
@@ -57,7 +58,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
   const openWorkbench = (selected?: Thing) => {
     if (!onProductIntent) return;
     const candidates = (selected ? [selected] : world.agents.marks).flatMap((thing) => thing.agentControl?.attached && thing.agentControl.workbenchEligible ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
-    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open a Workbench, because the Workbench opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "None of your attached harnesses can open in the Workbench. Attach a harness that can, then try again." });
+    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open the Harness Orchestration Pane, because it opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "None of your attached harnesses can open in the Harness Orchestration Pane. Attach a harness that can, then try again." });
   };
   return { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench };
 }

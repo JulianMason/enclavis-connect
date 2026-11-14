@@ -33,6 +33,7 @@
 /* At the foot of the floor it wants air over it, so it never reads as the
    last line of the paragraph above it. */
 .say-do.low { margin-top: 12px; }
+.say-do-note { margin: 8px 0 0; font-size: 12px; color: var(--ink3); }
 
 /* ---------------- the action under each node ---------------- */
 
