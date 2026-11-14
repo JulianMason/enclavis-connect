@@ -2551,7 +2551,7 @@ export const SERVICES = [
   ["Treblle","treblle.com",[0, 0, 0, 1],"treblle.com.jpg","Treblle is an API intelligence and observability platform for monitoring, documenting, and governing APIs. It provides tooling around API analytics, security, compliance, and OpenAPI-based insights.",7],
   ["Tredict","tredict.com",[1, 0, 0, 0],"tredict.com.png","Tredict is a platform for endurance training planning, structured workouts, and workout analysis for athletes and coaches.",10],
   ["Trello","trello.com",[0, 1, 0, 0],"trello.com.jpg","This document describes the REST API of Trello as published by Trello.com.",11,["openapi-3.0","https://api.apis.guru/v2/specs/trello.com/1.0/openapi.json"]],
-  ["Trevorblades","trevorblades.com",[0, 0, 1, 0],0,"Information about countries, continents, and languages.",17,["graphql","https://countries.trevorblades.com"]],
+  ["Countries GraphQL API","trevorblades.com",[0, 0, 1, 0],0,"Information about countries, continents, and languages.",17,["graphql","https://countries.trevorblades.com"]],
   ["TRIGGERcmd","triggercmd.com",[1, 0, 0, 0],"triggercmd.com.png","TRIGGERcmd is a cloud service that allows you to run commands on your computers. You install the agent, then create a set of commands you want to be able run on the computer.",0],
   ["Trimble","trimble.com",[0, 1, 0, 0],"trimble.com.jpg","Trimble exposes HTTP APIs for Trimble Connect (authenticate with Trimble ID OAuth bearer tokens from a registered app), the Vista API (use an X-Application-Key API key plus subscriber code), Unity Construct…",8],
   ["Tripadvisor","tripadvisor.com",[0, 1, 0, 0],"tripadvisor.com.jpg","Tripadvisor is a travel platform that publishes travel content such as location details, reviews, photos, and geographic data.",3],

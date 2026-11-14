@@ -267,9 +267,15 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
 
 /** The catalogue row a connection's address stands for, read from the
  *  catalogue once it has loaded (data/registry.ts rowAt). */
-export type CatalogueRowAt = (address: string) => { name: string; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined; letters?: string | undefined } | undefined;
+export type CatalogueRowAt = (address: string) => { name: string; dom?: string | undefined; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined; letters?: string | undefined } | undefined;
 const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "logo" | "letters"> =>
   row?.mark ? { mark: row.mark } : row?.logo ? { logo: row.logo } : row?.letters ? { letters: row.letters } : {};
+
+/* A connection added before its catalogue row was named for the product it
+   reaches still carries the brand's name, or a name made from its domain. It
+   reads as the catalogue names it now. A name somebody typed stays. */
+const catalogueName = (label: string, row: ReturnType<CatalogueRowAt>): string =>
+  row !== undefined && (label === row.name || label.toLowerCase() === row.dom?.split(".")[0]) ? row.reaches ?? row.name : label;
 
 const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
   name: source.label,
@@ -450,7 +456,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     asks: [],
   };
   const models = [...product.connections.models, ...product.enclavisConnections.models];
-  const tools = [...product.connections.toolSources, ...product.enclavisConnections.toolSources];
+  const tools = [...product.connections.toolSources, ...product.enclavisConnections.toolSources].map((source) => ({ ...source, label: catalogueName(source.label, source.detail && rowAt?.(source.detail.source)) }));
   /* One provider per name, however many times it was signed in to. Its page
      lists each sign in when there is more than one. */
   const providers = new Map<string, ModelConnection[]>();
