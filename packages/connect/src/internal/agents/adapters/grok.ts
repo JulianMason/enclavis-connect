@@ -28,11 +28,13 @@ const modelTableKeys = ["model", "base_url", "name", "env_key", "api_backend"] a
 // change to fit carries a short hash of its own name. Wherever two models
 // would still share a table, every model in that clash takes a longer hash,
 // then the whole one, until each has its own. The names depend only on which
-// models are on, never on their order.
+// models are on, never on their order. A model named twice is one model and
+// gets one table.
 const plainTable = (key: string): string => `${modelTable}-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
 const HASH_LENGTHS = [8, 16, 64] as const;
 const tableAt = (key: string, level: number): string => level === 0 ? plainTable(key) : `${plainTable(key)}-${createHash("sha256").update(key).digest("hex").slice(0, HASH_LENGTHS[level - 1])}`;
-const modelTablesFor = (keys: readonly string[]): readonly string[] => {
+const modelTablesFor = (named: readonly string[]): ReadonlyMap<string, string> => {
+  const keys = [...new Set(named)];
   const level = new Map(keys.slice(1).map((key) => [key, plainTable(key) === `${modelTable}-${key}` ? 0 : 1]));
   // Each pass lengthens at least one name or stops, and no name grows past
   // the whole hash, so this ends.
@@ -45,7 +47,7 @@ const modelTablesFor = (keys: readonly string[]): readonly string[] => {
       for (const key of clash) if (level.get(key)! < HASH_LENGTHS.length) { level.set(key, level.get(key)! + 1); grew = true; }
     }
   }
-  return keys.map((key, at) => at === 0 ? modelTable : tableAt(key, level.get(key)!));
+  return new Map(keys.map((key, at) => [key, at === 0 ? modelTable : tableAt(key, level.get(key)!)]));
 };
 /** A model table exactly as Connect writes one, under the name Connect gives that model. */
 const connectTable = (name: string, table: Readonly<Record<string, unknown>>): boolean => typeof table.model === "string"
@@ -108,8 +110,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
     if (surface.toolUrl !== undefined && toolUrl === undefined) return undefined;
     const models = new Map<string, string>();
-    const keys = connectModelKeys(surface); const names = modelTablesFor(keys);
-    for (const [at, key] of keys.entries()) { const value = tomlString(key); if (!models.has(names[at]) && value !== undefined) models.set(names[at], value); }
+    for (const [key, name] of modelTablesFor(connectModelKeys(surface))) { const value = tomlString(key); if (!models.has(name) && value !== undefined) models.set(name, value); }
     const tables = [
       ...[...models].flatMap(([name, value], at) => [
         ...(at === 0 ? [] : [""]),
