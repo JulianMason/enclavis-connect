@@ -2,6 +2,7 @@ import { request as insecureRequest } from "node:http";
 import { request as secureRequest } from "node:https";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientRequest } from "node:http";
+import type { LookupFunction } from "node:net";
 import { outboundAgent } from "./outbound-proxy.js";
 
 export type OutboundDispatchState = "not_sent" | "possibly_sent";
@@ -88,9 +89,15 @@ export interface OutboundRequest {
   readonly complete?: (soFar: string) => boolean;
   /** Stops the call from outside, for a caller whose own reader has gone. */
   readonly stop?: AbortSignal;
+  /**
+   * Resolves the host for a direct call, such as `publicLookup`, so the
+   * connection goes only to an address it accepted. Behind a proxy the proxy
+   * resolves the host, so this has nothing to act on there.
+   */
+  readonly lookup?: LookupFunction;
 }
 
-export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop }: OutboundRequest): Promise<OutboundResponse> =>
+export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, lookup }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new OutboundTransportError("the address is not a URL", "not_sent")); return; }
@@ -113,6 +120,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
       : { "user-agent": "Enclavis-Connect/0.1", ...headers };
     const outboundHeaders = { ...requestHeaders };
     if (body !== undefined) outboundHeaders["content-length"] = String(Buffer.byteLength(body));
+    const agent = outboundAgent(target.protocol);
     let request: ClientRequest;
     try {
       // A synchronous constructor failure happens before request.end() and
@@ -129,7 +137,8 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         path: `${target.pathname}${target.search}`,
         method,
         headers: outboundHeaders,
-        agent: outboundAgent(target.protocol),
+        agent,
+        ...(lookup === undefined || agent !== undefined ? {} : { lookup }),
       },
       (response) => {
         dispatch = "possibly_sent";

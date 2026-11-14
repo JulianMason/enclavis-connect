@@ -1,6 +1,7 @@
 import { load } from "js-yaml";
 import { loopbackHost } from "../agents/adapters/local-address.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
+import { hostIsPublic, publicLookup } from "../upstream/public-address.js";
 import type { ProtocolAdapter } from "./registry.js";
 
 const methods = new Set<string>(["get", "put", "post", "delete", "patch", "head", "options"]);
@@ -180,28 +181,39 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
 };
 
 /**
+ * How Connect may go on to an address a server named, from a call the owner
+ * started at `start`: why it may not, or the resolver the next call must use.
+ *
+ * Only https is followed. A call that started at a public host goes on only to
+ * a host whose every address is public, and connects only to the address that
+ * was checked, so neither a redirect nor a second answer from the name server
+ * can turn it toward this machine or the owner's own network. A call that
+ * started on that network already reaches it with the owner's yes.
+ */
+const onward = async (start: URL, to: URL): Promise<{ readonly refusal: string } | { readonly lookup?: typeof publicLookup }> => {
+  if (to.protocol !== "https:") return { refusal: "it is not an https address" };
+  if (await hostIsPublic(start.hostname) === false) return {};
+  if (await hostIsPublic(to.hostname) !== true) return { refusal: "it points at an address that is not public" };
+  return { lookup: publicLookup };
+};
+
+/**
  * A spec that names a public server over plain http is asked once over https on
  * the same host. Many such servers moved to https and now answer the old
  * address with a redirect, so the https address is kept whenever it answers.
+ * The server is named by the spec, so the probe goes only where `onward` lets
+ * a call from the spec's own address go.
  */
-const secureServer = async (server: string): Promise<string> => {
+const secureServer = async (server: string, source: string): Promise<string> => {
   const address = new URL(server);
   if (address.protocol !== "http:" || loopbackHost(address.hostname)) return server;
   address.protocol = "https:";
   try {
-    await sendOutbound({ url: address.toString(), method: "HEAD", timeoutMs: 5_000, overallTimeoutMs: 5_000, maximumBytes: 64 * 1024 });
+    const route = await onward(new URL(source), address);
+    if ("refusal" in route) return server;
+    await sendOutbound({ url: address.toString(), method: "HEAD", timeoutMs: 5_000, overallTimeoutMs: 5_000, maximumBytes: 64 * 1024, lookup: route.lookup });
     return address.toString().replace(/\/$/, "");
   } catch { return server; }
-};
-
-/**
- * Why a call may not follow a redirect to this address, if it may not. Only
- * https is followed, and never to this machine unless the call started here.
- */
-const redirectRefusal = (from: URL, to: URL): string | undefined => {
-  if (to.protocol !== "https:") return "it is not an https address";
-  if (to.hostname !== from.hostname && loopbackHost(to.hostname)) return "it points at this machine";
-  return undefined;
 };
 const maximumRedirects = 3;
 
@@ -218,7 +230,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     if (document === undefined) return undefined;
     const operations = read(source, document);
     if (operations === undefined) return undefined;
-    const server = await secureServer(operations[0]!.server);
+    const server = await secureServer(operations[0]!.server, source);
     // A key for a server that only speaks plain http could never be sent.
     if (secret !== undefined && !mayCarryCredential(server)) return undefined;
     return { serverLabel: text(record(document.info)?.title) ?? "OpenAPI", protocolVersion: text(document.openapi) ?? "", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor({ ...operation, server }) })) };
@@ -272,10 +284,10 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       for (let hop = 0; (operation.method === "GET" || operation.method === "HEAD") && answer.status >= 300 && answer.status <= 399 && answer.headers.location !== undefined; hop += 1) {
         let next: URL;
         try { next = new URL(answer.headers.location, address); } catch { return { outcome: "refused", message: "The OpenAPI server sent this call on to an address that is not a URL. Ask the API's owner for its current address." }; }
-        const refusal = hop >= maximumRedirects ? `it is more than ${maximumRedirects} redirects away` : redirectRefusal(address, next);
-        if (refusal !== undefined) return { outcome: "refused", message: `The OpenAPI server sent this call on to ${next.host}, and Connect did not follow because ${refusal}. Ask the API's owner for its current https address, then add the source again with it.` };
+        const route = hop >= maximumRedirects ? { refusal: `it is more than ${maximumRedirects} redirects away` } : await onward(target, next);
+        if ("refusal" in route) return { outcome: "refused", message: `The OpenAPI server sent this call on to ${next.host}, and Connect did not follow because ${route.refusal}. Ask the API's owner for its current https address, then add the source again with it.` };
         address = next;
-        answer = await sendOutbound({ url: address.toString(), method: operation.method, headers: address.host === target.host ? headers : withoutCredential, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024 });
+        answer = await sendOutbound({ url: address.toString(), method: operation.method, headers: address.host === target.host ? headers : withoutCredential, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, lookup: route.lookup });
       }
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.` };
       const result = parse(answer.body);
