@@ -22,6 +22,8 @@ const channelArguments = (agentId: string, message: string, idempotencyKey: stri
   return undefined;
 };
 
+const inheritedWithoutPass = (): NodeJS.ProcessEnv => { const inherited = { ...process.env }; delete inherited.ENCLAVIS_CONNECT_TOKEN; return inherited; };
+
 /** AgentAccess owns the only portable Channel start; ChannelDelivery never launches a CLI itself. */
 export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agentId: string, cwd?: string, supplied?: readonly string[]) => Promise<AgentAttachmentLeafV1 | undefined>; readonly grants: GrantRegister; readonly agentId: string; readonly attachmentGeneration: number; readonly message: string; readonly idempotencyKey: string }): Promise<{ readonly status: "completed"; readonly text: string } | { readonly status: "unsupported" | "failed"; readonly reason: string }> => {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(input.idempotencyKey) || input.message.length === 0 || input.message.length > 12_000) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
@@ -34,7 +36,7 @@ export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agen
   const grant = input.grants.issue(input.agentId);
   try {
     const result = await new Promise<{ readonly code: number | null; readonly output: string }>((resolve) => {
-      const child = spawn(leaf.executablePath, leaf.argv.slice(1), { cwd: leaf.cwd, env: { ...process.env, ...leaf.environment, ENCLAVIS_CONNECT_TOKEN: grant.token }, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(leaf.executablePath, leaf.argv.slice(1), { cwd: leaf.cwd, env: { ...inheritedWithoutPass(), ...leaf.environment, ...(leaf.connectTokenEnvironment === true ? { ENCLAVIS_CONNECT_TOKEN: grant.token } : {}), ...(leaf.grantTokenEnvironmentVariable === undefined ? {} : { [leaf.grantTokenEnvironmentVariable]: grant.token }) }, stdio: ["ignore", "pipe", "pipe"] });
       let output = ""; const receive = (value: Buffer) => { if (output.length < 16_384) output += value.toString("utf8").slice(0, 16_384 - output.length); };
       child.stdout.on("data", receive); child.stderr.on("data", receive);
       const timer = setTimeout(() => child.kill("SIGTERM"), 120_000); timer.unref();

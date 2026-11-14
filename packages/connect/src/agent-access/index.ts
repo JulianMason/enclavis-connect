@@ -46,4 +46,6 @@ export interface AgentAttachmentLeafV1 {
   readonly cwd: string;
   readonly environment?: Readonly<Record<string, string>>;
   readonly grantTokenEnvironmentVariable?: string;
+  /** Only an agent whose config reads the pass by variable name gets it in its environment. */
+  readonly connectTokenEnvironment?: true;
 }

@@ -37,12 +37,11 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
   else { try { const value = await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
 } else if (command === "run") {
-  // Starts an attached agent with its pass in its environment.
-  //
-  // This exists for agents that read a credential from a named environment
-  // variable and have no way to ask for one. The pass is never written to a
-  // file: it is put into the child's environment here and it lasts exactly as
-  // long as this command runs. Close this, and the pass is gone.
+  // Starts an attached agent. An agent that reads a credential from a named
+  // environment variable and has no way to ask for one gets the pass in its
+  // environment; an agent with Connect's credential helper never sees it there.
+  // The pass is never written to a file and lasts exactly as long as this
+  // command runs. Close this, and the pass is gone.
   const agentId = process.argv[3];
   const displayName = agentId === undefined ? undefined : agentDisplayName(agentId);
   if (displayName === undefined || agentId === undefined) {
@@ -72,7 +71,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
                   const child = spawn(launch.argv[0], launch.argv.slice(1), {
                     stdio: "inherit",
                     cwd: launch.cwd,
-                    env: (() => { const inherited = { ...process.env }; delete inherited.ENCLAVIS_CONNECT_PI_EXTENSION; return { ...inherited, ...additions, ENCLAVIS_CONNECT_TOKEN: held.token, ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }), ...(grantEnvironmentVariable === undefined ? {} : { [grantEnvironmentVariable]: held.token }) }; })(),
+                    env: (() => { const inherited = { ...process.env }; delete inherited.ENCLAVIS_CONNECT_PI_EXTENSION; delete inherited.ENCLAVIS_CONNECT_TOKEN; return { ...inherited, ...additions, ...(launch.connectTokenEnvironment === true ? { ENCLAVIS_CONNECT_TOKEN: held.token } : {}), ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }), ...(grantEnvironmentVariable === undefined ? {} : { [grantEnvironmentVariable]: held.token }) }; })(),
                   });
                   handedOver = true;
                   child.on("error", () => { held.release(); console.error(`Connect could not start ${displayName}.`); process.exitCode = 1; });

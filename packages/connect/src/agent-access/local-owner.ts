@@ -256,8 +256,7 @@ export const createLocalAgentAccess = ({
         if (agentId === "pi" && runtime === undefined) return undefined;
         const argv = adapter.launchArguments?.(installation, source, supplied, runtime);
         if (argv === undefined) return undefined;
-        const credential = await cachedAttachmentCredential(agentId, row.generation);
-        const environment = adapter.launchEnvironment?.({ installation, source, modelOrigin: modelOrigin(), grantToken: agentGrantTokenEnvironment(agentId) === undefined ? credential ?? "" : "" });
+        const environment = adapter.launchEnvironment?.({ installation, source, modelOrigin: modelOrigin(), grantToken: "" });
         if (adapter.launchEnvironment !== undefined && environment === undefined) return undefined;
         const current = findLiveAttachment(database, agentId);
         if (current?.attachmentId !== row.attachmentId
@@ -268,7 +267,7 @@ export const createLocalAgentAccess = ({
         const executablePath = canonicalExecutablePath(installation.binaryPath);
         if (executablePath === undefined) return undefined;
         const herdrKind = agentId === "claude-code" ? "claude" : agentId;
-        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir() };
+        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(adapter.attachmentCredentialLeaf === undefined ? { connectTokenEnvironment: true as const } : {}) };
         const withEnvironment = environment === undefined ? launchLeaf : { ...launchLeaf, environment };
         const grantTokenEnvironmentVariable = agentGrantTokenEnvironment(agentId);
         return grantTokenEnvironmentVariable === undefined

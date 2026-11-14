@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchEnvironmentV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
@@ -103,9 +103,6 @@ const canaryEnvironment = (codexHome: string, request: CanaryRequestV1): NodeJS.
   CODEX_HOME: codexHome,
   ...(process.env.ENCLAVIS_CONNECT_DATA_DIR === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: process.env.ENCLAVIS_CONNECT_DATA_DIR }),
   ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
-  // Codex's process-local API mode consults this before it will honour a
-  // command-auth custom provider. The value is Connect's short-lived local
-  // pass, never an upstream OpenAI key.
 });
 
 /** Keep a failed disposable probe useful without retaining credential-shaped output. */
@@ -357,7 +354,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  const launchEnvironment = ({ grantToken }: { readonly grantToken: string }): AgentLaunchEnvironmentV1 => ({ OPENAI_API_KEY: grantToken });
-
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, launchEnvironment, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };
