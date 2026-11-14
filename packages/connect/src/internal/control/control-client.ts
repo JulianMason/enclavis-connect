@@ -5,6 +5,7 @@ import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
+import { launchLeafIsSound } from "../agents/agent-adapter.js";
 
 export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
@@ -114,8 +115,8 @@ export interface AgentGrantV1 {
  */
 const refusal = (status: number, body: string): Error => {
   const reason = ((): unknown => { try { return (JSON.parse(body) as { error?: unknown }).error; } catch { return undefined; } })();
-  if (reason === "unknown_agent") return new Error("connectd does not know an agent by that name");
-  if (reason === "agent_not_attached") return new Error("that agent is not connected, so there is no pass for it. Connect it first.");
+  if (reason === "unknown_agent") return new Error("connectd does not know a harness by that name");
+  if (reason === "agent_not_attached") return new Error("that harness is not connected, so there is no pass for it. Connect it first.");
   if (reason === "too_many_launchers") return new Error("connectd is holding as many launcher passes as it can");
   return new Error(`connectd returned HTTP ${status}`);
 };
@@ -157,7 +158,7 @@ export interface HeldAgentGrant {
   release(): void;
 }
 const isRecord = (value: unknown): value is Record<string, unknown> => value !== null && Object.prototype.toString.call(value) === "[object Object]";
-const decodeLaunch = (value: unknown): AgentAttachmentLeafV1 | undefined => {
+const decodeLaunch = (value: unknown, token: string): AgentAttachmentLeafV1 | undefined => {
   if (!isRecord(value)) return undefined;
   const candidate = value;
   const argv = candidate.argv;
@@ -166,7 +167,8 @@ const decodeLaunch = (value: unknown): AgentAttachmentLeafV1 | undefined => {
   if (environment !== undefined && (!isRecord(environment) || !Object.values(environment).every((item) => typeof item === "string"))) return undefined;
   if (candidate.grantTokenEnvironmentVariable !== undefined && (typeof candidate.grantTokenEnvironmentVariable !== "string" || candidate.grantTokenEnvironmentVariable.length === 0)) return undefined;
   const environmentRecord = environment === undefined ? undefined : Object.fromEntries(Object.entries(environment).map(([key, item]) => [key, String(item)]));
-  return { attachmentGeneration: candidate.attachmentGeneration, installationVersion: candidate.installationVersion, herdrKind: candidate.herdrKind, executablePath: candidate.executablePath, configPath: candidate.configPath, cwd: candidate.cwd, argv: argv.map((item) => String(item)), ...(environmentRecord === undefined ? {} : { environment: environmentRecord }), ...(candidate.grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable: candidate.grantTokenEnvironmentVariable }) };
+  const leaf: AgentAttachmentLeafV1 = { attachmentGeneration: candidate.attachmentGeneration, installationVersion: candidate.installationVersion, herdrKind: candidate.herdrKind, executablePath: candidate.executablePath, configPath: candidate.configPath, cwd: candidate.cwd, argv: argv.map((item) => String(item)), ...(environmentRecord === undefined ? {} : { environment: environmentRecord }), ...(candidate.grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable: candidate.grantTokenEnvironmentVariable }), ...(candidate.connectTokenEnvironment === true ? { connectTokenEnvironment: true } : {}), ...(candidate.credentialHelper === true ? { credentialHelper: true } : {}) };
+  return launchLeafIsSound(leaf, token) ? leaf : undefined;
 };
 
 export const holdGrant = (agentId: string, supplied: readonly string[] = [], socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {
@@ -202,7 +204,7 @@ export const holdGrant = (agentId: string, supplied: readonly string[] = [], soc
         res.once("end", () => { current = false; });
         req.once("close", () => { current = false; });
         req.once("error", () => { current = false; });
-        const launch = decodeLaunch(value.launch);
+        const launch = decodeLaunch(value.launch, value.token);
         resolve({ model_origin: value.model_origin, token: value.token, ...(typeof value.pi_extension_path === "string" ? { pi_extension_path: value.pi_extension_path } : {}), ...(launch === undefined ? {} : { launch }), isCurrent: () => current && !released, release: () => { if (released) return; released = true; current = false; req.destroy(); agent.destroy(); } });
       } catch { fail(new Error("connectd returned an invalid session grant")); }
     });

@@ -25,7 +25,7 @@ const port: Flow = {
       kind: "note", title: "Connect will listen somewhere else.",
       lines: [
         "Connect will use 127.0.0.1:8788 instead, still on this Mac only",
-        "Your agents are given the new address the next time Connect drives them",
+        "Your harnesses are given the new address the next time Connect drives them",
         "Nothing else changes, and whatever is holding 8787 is left alone",
       ],
       cta: "Use 8788",
@@ -72,7 +72,7 @@ const repair: Flow = {
       lines: [
         "The whole file is copied aside first, and the copy is kept",
         "Only the damaged index on the call log is rebuilt",
-        "Your keys, connections, agents, skills and packages are not touched",
+        "Your keys, connections, harnesses, skills and packages are not touched",
         "Usage before 3 August is already readable and stays as it is",
       ],
       cta: "Repair it",
@@ -172,8 +172,8 @@ export const doctorFlow = (fails?: boolean): Flow => ({
       moreWord: "What it never holds",
       more: [
         "No key, token or password, from the keychain or anywhere else",
-        "No file an agent read and no file it wrote",
-        "No prompt, no reply and no message you or an agent wrote",
+        "No file a harness read and no file it wrote",
+        "No prompt, no reply and no message you or a harness wrote",
         "No connection account name and no address you have connected to",
       ],
     },

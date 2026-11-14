@@ -5,6 +5,8 @@ import { LOCAL_COST } from "./ways-in";
 export interface Place {
   name: string;
   logo?: string;
+  /** A colour mark from assets/marks, for a place with no flat logo. */
+  mark?: string;
   icon?: string;
   note: string;
   address?: string;
@@ -83,25 +85,25 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
       kit: [["sonar", "128k"], ["sonar-pro", "200k"], ["sonar-reasoning-pro", "128k"]] },
     { name: "Meta", note: "Needs a key", address: "https://api.llama.com/compat/v1", also: "llama", cost: "$0.60 per million output tokens",
       kit: [["llama-4-maverick", "1M"], ["llama-4-scout", "10M"], ["llama-3.3-70b", "128k"]] },
-    { name: "Writer", note: "Needs a key", address: "https://api.writer.com/v1", also: "palmyra", cost: "$8 per million output tokens",
+    { name: "Writer", mark: "writer.com.jpg", note: "Needs a key", address: "https://api.writer.com/v1", also: "palmyra", cost: "$8 per million output tokens",
       kit: [["palmyra-x5", "1M"], ["palmyra-x4", "128k"], ["palmyra-med", "32k"]] },
-    { name: "AI21 Labs", note: "Needs a key", address: "https://api.ai21.com/studio/v1", also: "jamba", cost: "$3.50 per million output tokens",
+    { name: "AI21 Labs", mark: "ai21.com.jpg", note: "Needs a key", address: "https://api.ai21.com/studio/v1", also: "jamba", cost: "$3.50 per million output tokens",
       kit: [["jamba-large", "256k"], ["jamba-mini", "256k"]] },
     { name: "Reka AI", note: "Needs a key", address: "https://api.reka.ai/v1", cost: "$2 per million output tokens",
       kit: [["reka-core", "128k"], ["reka-flash", "128k"], ["reka-edge", "64k"]] },
-    { name: "IBM watsonx", note: "Needs a key", address: "https://us-south.ml.cloud.ibm.com/ml/v1", unavailable: "Connect cannot add IBM watsonx yet. It needs a short lived IBM Cloud token, not a key.", also: "granite", cost: "$0.60 per million output tokens",
+    { name: "IBM watsonx", mark: "ibm.com.jpg", note: "Needs a key", address: "https://us-south.ml.cloud.ibm.com/ml/v1", unavailable: "Connect cannot add IBM watsonx yet. It needs a short lived IBM Cloud token, not a key.", also: "granite", cost: "$0.60 per million output tokens",
       kit: [["granite-4-h-small", "128k"], ["granite-3.3-8b", "128k"], ["granite-vision", "128k"]] },
-    { name: "Liquid AI", note: "Needs a key", address: "https://inference-1.liquid.ai/v1", also: "lfm", cost: "$0.30 per million output tokens",
+    { name: "Liquid AI", mark: "liquid.ai.png", note: "Needs a key", address: "https://inference-1.liquid.ai/v1", also: "lfm", cost: "$0.30 per million output tokens",
       kit: [["lfm-2-8b", "32k"], ["lfm-1.3b", "32k"]] },
-    { name: "Ai2", note: "Needs a key", address: "https://api.allenai.org/v1", unavailable: "Ai2 has no public address for its models.", also: "olmo tulu allen institute", cost: "$0.50 per million output tokens",
+    { name: "Ai2", mark: "allenai.org.png", note: "Needs a key", address: "https://api.allenai.org/v1", unavailable: "Ai2 has no public address for its models.", also: "olmo tulu allen institute", cost: "$0.50 per million output tokens",
       kit: [["olmo-3-32b", "64k"], ["tulu-3-70b", "128k"]] },
-    { name: "Nous Research", note: "Needs a key", address: "https://inference-api.nousresearch.com/v1", also: "hermes", cost: "$1.20 per million output tokens",
+    { name: "Nous Research", mark: "nousresearch.com.png", note: "Needs a key", address: "https://inference-api.nousresearch.com/v1", also: "hermes", cost: "$1.20 per million output tokens",
       kit: [["hermes-4-405b", "128k"], ["hermes-4-70b", "128k"]] },
     { name: "Inception", note: "Needs a key", address: "https://api.inceptionlabs.ai/v1", also: "mercury diffusion", cost: "$1 per million output tokens",
       kit: [["mercury-coder", "128k"], ["mercury", "128k"]] },
     { name: "Upstage", note: "Needs a key", address: "https://api.upstage.ai/v1", also: "solar", cost: "$0.50 per million output tokens",
       kit: [["solar-pro-2", "64k"], ["solar-mini", "32k"]] },
-    { name: "Aleph Alpha", note: "Needs a key", address: "https://api.aleph-alpha.com/v1", also: "pharia luminous", cost: "$4 per million output tokens",
+    { name: "Aleph Alpha", mark: "aleph-alpha.com.png", note: "Needs a key", address: "https://api.aleph-alpha.com/v1", also: "pharia luminous", cost: "$4 per million output tokens",
       kit: [["pharia-1-7b", "8k"]] },
     { name: "TII", note: "Needs a key", address: "https://api.falconllm.tii.ae/v1", unavailable: "TII has no public address for its models.", also: "falcon", cost: "$0.40 per million output tokens",
       kit: [["falcon-h1-34b", "256k"], ["falcon-3-10b", "32k"]] },
@@ -109,11 +111,11 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
       kit: [["ernie-5.0", "128k"], ["ernie-4.5-turbo", "128k"]] },
     { name: "ByteDance", note: "Needs a key", address: "https://ark.cn-beijing.volces.com/api/v3", also: "doubao seed volcano", cost: "$0.80 per million output tokens",
       kit: [["doubao-seed-1.6", "256k"], ["doubao-pro", "32k"]] },
-    { name: "Tencent", note: "Needs a key", address: "https://api.hunyuan.cloud.tencent.com/v1", also: "hunyuan", cost: "$1 per million output tokens",
+    { name: "Tencent", mark: "tencent.com.png", note: "Needs a key", address: "https://api.hunyuan.cloud.tencent.com/v1", also: "hunyuan", cost: "$1 per million output tokens",
       kit: [["hunyuan-turbos", "256k"], ["hunyuan-large", "128k"]] },
     { name: "StepFun", note: "Needs a key", address: "https://api.stepfun.com/v1", also: "step", cost: "$1.30 per million output tokens",
       kit: [["step-3", "64k"], ["step-2-16k", "16k"]] },
-    { name: "01.AI", note: "Needs a key", address: "https://api.lingyiwanwu.com/v1", unavailable: "01.AI has closed its model service.", also: "yi lingyiwanwu", cost: "$0.90 per million output tokens",
+    { name: "01.AI", mark: "01.ai.png", note: "Needs a key", address: "https://api.lingyiwanwu.com/v1", unavailable: "01.AI has closed its model service.", also: "yi lingyiwanwu", cost: "$0.90 per million output tokens",
       kit: [["yi-lightning", "16k"], ["yi-large", "32k"]] },
     ],
   },
@@ -199,7 +201,7 @@ const letterFace = (name: string): string =>
 
 export const PLACES: Place[] = SHELVES.flatMap((s) => s.of.map((p) => ({
   ...p, aisle: s.name,
-  ...(p.logo || p.icon ? {} : { letters: letterFace(p.name) }),
+  ...(p.logo || p.mark || p.icon ? {} : { letters: letterFace(p.name) }),
 })));
 
 /* What the check reports and what lands on the shelf are the same number,

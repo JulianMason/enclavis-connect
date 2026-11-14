@@ -101,7 +101,7 @@ export const runCredentialsCommand = async (args: readonly string[]): Promise<nu
   const lines = [
     `Keychain service ${credentialServiceName()} holds ${plural(found.total, "item", "items")}.`,
     `In use: ${found.inUse}.`,
-    `Not used by any connection, agent or sign in: ${found.unused.length}.`,
+    `Not used by any connection, harness or sign in: ${found.unused.length}.`,
     ...found.unused.map((account) => `  ${account}`),
   ];
   if (found.unknown > 0) lines.push(`Kept because Connect does not write names like these: ${found.unknown}.`);

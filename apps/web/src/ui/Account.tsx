@@ -24,7 +24,7 @@ const QUIET = new Set([undefined, "ready", "idle"]);
 const CONNECTING = new Set<string | undefined>(["connecting", "handshaking", "replaying", "reconnecting", "refreshing_auth"]);
 const ADDS = [
   { icon: "models", say: `Models ${HOST} hosts join your Models list.` },
-  { icon: "agents", say: "Your agents can answer teammates in Enclavis rooms." },
+  { icon: "agents", say: "Your harnesses can answer teammates in Enclavis rooms." },
   { icon: "connections", say: `Connections ${HOST} manages join your Connections list.` },
 ] as const;
 
@@ -182,7 +182,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
         </div>
       ) : (
         <div className="acct-who">
-          <span className="acct-named"><span>Connect works fully without an account. Your models, agents and files stay on this Mac.</span></span>
+          <span className="acct-named"><span>Connect works fully without an account. Your models, harnesses and files stay on this Mac.</span></span>
           <span className={`state${waiting ? " idle" : " off"}`}>{waiting ? "Waiting" : "Signed out"}</span>
         </div>
       )}
@@ -235,14 +235,14 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
             </> : null}
             {roomWake ? <Landings landings={roomWake.landings} agentName={agentName} busy={busy} hidden={(item) => hiddenId(item.projectId, item.projectName)} run={live ? run : undefined} /> : null}
 
-            <h4 className="a-head">Your agents in Enclavis rooms</h4>
-            {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach this Mac right now. Your agents answer again once Connect reconnects.</span></p> : null}
+            <h4 className="a-head">Your harnesses in Enclavis rooms</h4>
+            {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach this Mac right now. Your harnesses answer again once Connect reconnects.</span></p> : null}
             {noteAt("agents")}
             {roomWake?.deviceName ? <p className="acct-say">Teammates see this Mac as {roomWake.deviceName}.</p> : null}
             {roomWake === undefined ? (
-              <p className="acct-say" role="status">{live ? "Loading your agents." : "Your agents appear here once Connect is running."}</p>
+              <p className="acct-say" role="status">{live ? "Loading your harnesses." : "Your harnesses appear here once Connect is running."}</p>
             ) : roomWake.agents.length === 0 ? (
-              <p className="acct-say">No agent on this Mac can answer in rooms yet. Agents you add to Connect appear here.</p>
+              <p className="acct-say">No harness on this Mac can answer in rooms yet. Harnesses you add to Connect appear here.</p>
             ) : (
               <AgentRows agents={roomWake.agents} busy={busy} onToggle={live ? (agent) => void toggle(agent) : undefined}
                 levels={(agent) => <AgentLevels agent={agent} teammates={roomWake.teammates} busy={busy} run={live ? run : undefined} />} />
@@ -250,10 +250,10 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
 
             {roomWake ? <>
               <h4 className="a-head">Project folders</h4>
-              <p className="acct-say">Agents work on a separate copy of the folder. What happens when they finish is set for each agent above. Nothing is pushed. The agent runs as you on this Mac.</p>
+              <p className="acct-say">Harnesses work on a separate copy of the folder. What happens when they finish is set for each harness above. Nothing is pushed. The harness runs as you on this Mac.</p>
               {noteAt("folders")}
               {roomWake.links.length === 0
-                ? <p className="acct-say">No Project folders yet. Link one so your agents can work on it when someone asks.</p>
+                ? <p className="acct-say">No Project folders yet. Link one so your harnesses can work on it when someone asks.</p>
                 : <FolderRows
                     links={roomWake.links} desktop={desktop} hidden={(item) => hiddenId(item.projectId, item.name)} onReveal={reveal}
                     onChange={live ? (item, from) => void openFolders(from, item.projectId) : undefined}
@@ -290,13 +290,13 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
       {open?.kind === "remove" ? (
         <Confirm
           title={`Remove the folder for ${open.link.name}?`}
-          say={`Your agents stop working on ${open.link.name} from this Mac. The folder and its branches stay as they are.`}
+          say={`Your harnesses stop working on ${open.link.name} from this Mac. The folder and its branches stay as they are.`}
           act="Remove" onConfirm={() => void remove(open.link)} onClose={shut}
         />
       ) : null}
       {open?.kind === "review" && proposal ? (
         <ChangesSheet
-          proposal={proposal} agent={agentName(proposal.agentKey) ?? "your agent"} project={proposal.projectName} busy={busy === proposal.proposalId} refused={refused}
+          proposal={proposal} agent={agentName(proposal.agentKey) ?? "your harness"} project={proposal.projectName} busy={busy === proposal.proposalId} refused={refused}
           onAccept={live ? () => void decide(proposal, true) : undefined}
           onDiscard={live ? () => setOpen({ kind: "discard", proposalId: proposal.proposalId, fromReview: true }) : undefined}
           onClose={shut}

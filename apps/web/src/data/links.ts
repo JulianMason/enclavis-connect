@@ -167,7 +167,7 @@ export const readyIf = (found: number | undefined): LinkState =>
  *  nothing", and those are opposite repairs. */
 export const whyOf = (thing: Thing): string => {
   const link = thing.link;
-  if (link?.off) return "No agent may use it until you turn it back on. Nothing was handed back.";
+  if (link?.off) return "No harness may use it until you turn it back on. Nothing was handed back.";
   if (thing.state === "Needs attention" && faultOf(thing)?.works) {
     return "It still works, but not for everything it used to. Look at what changed";
   }
@@ -459,9 +459,9 @@ export const linkFields = (thing: Thing, agents: string): Field[] => {
   }
   out.push(["Permissions", scopeLine(link.scopes), "Manage"]);
   out.push(["Actions", acts.length ? actLine(acts) : foundLine(link), "Manage"]);
-  out.push(["Agent access", agents, "Change"]);
+  out.push(["Harness access", agents, "Change"]);
   out.push(["Your label", link.label ? link.label : "None. Shown as " + serviceOf(thing), "Rename"]);
-  out.push(["Agents call it", link.alias || aliasFor(serviceOf(thing), signed?.mail), "Rename"]);
+  out.push(["Harnesses call it", link.alias || aliasFor(serviceOf(thing), signed?.mail), "Rename"]);
   out.push(["Where the profile came from", fromLine(link)]);
   return out;
 };
@@ -510,7 +510,7 @@ export const aConnection = (o: {
   /* The line is provisional here, because who is attached is a fact about the
      world and a connection is made before the world exists. settleAccess
      writes the true one over the seed and after every change. */
-  return { ...base, meta: metaOf(base), fields: linkFields(base, "Every attached agent") };
+  return { ...base, meta: metaOf(base), fields: linkFields(base, "Every attached harness") };
 };
 
 export const WORKSPACES: Record<string, string[]> = {

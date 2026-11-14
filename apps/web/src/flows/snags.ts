@@ -53,7 +53,7 @@ export const snagFor = (mood: Mood | undefined, p: Place, address?: string): Sna
     case "empty":
       return {
         say: `${name} answered, and has no models on it`,
-        why: "The way in works. There is nothing yet for your agents to reach for.",
+        why: "The way in works. There is nothing yet for your harnesses to reach for.",
         tech: `200 from ${host} · 0 models listed`,
         fix: "Try another key",
         on: "Add it anyway",

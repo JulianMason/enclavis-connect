@@ -37,7 +37,7 @@ const SNAGS: Record<string, Snag> = {
   },
   restart: {
     say: `Connect ${UPDATE.to} is installed, but it did not start`,
-    why: "The new version is on this Mac and will run when you start it. Your agents have no models and no connections until then.",
+    why: "The new version is on this Mac and will run when you start it. Your harnesses have no models and no connections until then.",
     tech: "The new application was written and verified. connectd exited immediately on first start with status 1 and wrote nothing to its log.",
     fix: "Start Connect",
   },
@@ -62,9 +62,9 @@ export const updateFlow = (stage: Stage): Flow => {
           /* The line the whole screen exists for. It sits with the changes
              rather than under a fold, because it is the thing most likely to
              be assumed wrongly. */
-          "Only Connect is updated. Your models, your agents, your skills and your packages are left exactly as they are",
+          "Only Connect is updated. Your models, your harnesses, your skills and your packages are left exactly as they are",
           UPDATE.restarts
-            ? "Connect restarts to swap itself over. Anything an agent is doing at that moment stops"
+            ? "Connect restarts to swap itself over. Anything a harness is doing at that moment stops"
             : "Connect does not need to restart",
         ],
         cta: "Install update",

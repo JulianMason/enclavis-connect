@@ -82,7 +82,7 @@ const place = (well: boolean): Thing => ({
     ["Credential", "The account, not a key. Nothing was written to this Mac"],
     ["Runs", "On Enclavis hosts, not on this Mac"],
     ["Models", "3 available", "Manage"],
-    ["Agent access", "Every attached agent", "Change"],
+    ["Harness access", "Every attached harness", "Change"],
   ] as Field[],
 });
 
@@ -95,7 +95,7 @@ const hostedFacts = (sends: string): Field[] => [
   ["Provided by", `Your ${HOST} Account`],
   ["Runs", `On ${HOST} hosts, not on this Mac`],
   ["What leaves this Mac", sends],
-  ["Approval", "Whatever its Agent access says. Nothing hosted carries a rule of its own"],
+  ["Approval", "Whatever its Harness access says. Nothing hosted carries a rule of its own"],
 ];
 
 const hosted = (t: Thing, sends: string): Thing => ({
@@ -105,11 +105,11 @@ const hosted = (t: Thing, sends: string): Thing => ({
 
 const HOSTED_MODELS: Thing[] = [
   hosted(model("enclavis-reason-1", HOST, undefined, "400k tokens", "Included in your Enclavis Account"),
-    "The prompt an agent sends it, and nothing else. Your files stay here unless an agent puts one in a prompt"),
+    "The prompt a harness sends it, and nothing else. Your files stay here unless a harness puts one in a prompt"),
   hosted(model("enclavis-code-1", HOST, undefined, "256k tokens", "Included in your Enclavis Account"),
-    "The code an agent sends it. Nothing is read from this Mac on its own"),
+    "The code a harness sends it. Nothing is read from this Mac on its own"),
   hosted(model("enclavis-embed-1", HOST, undefined, "8k tokens", "Included in your Enclavis Account", null),
-    "The text an agent sends it to be indexed"),
+    "The text a harness sends it to be indexed"),
 ];
 
 /** One managed integration. It is a connection, in the Connections list, with
@@ -136,7 +136,7 @@ const hostedLink = (well: boolean): Thing => {
     authority: HOST,
     fields: [
       ...(base.fields ?? []),
-      ...hostedFacts("The address or the document an agent asks about. Nothing is uploaded on its own"),
+      ...hostedFacts("The address or the document a harness asks about. Nothing is uploaded on its own"),
     ],
   };
 };
@@ -244,7 +244,7 @@ export const accountWorry = (mood: AccountMood | undefined, world: World): Atten
     title: reauth ? `Sign in again to use ${HOST} resources` : `${HOST} hosted resources are unavailable`,
     body: `${why} ${stuck.length
       ? `${stuck.join(" and ")} ${stuck.length > 1 ? "have" : "has"} nothing local to fall back on and will stop.`
-      : "Every agent with a local model carries on unaffected."}`,
+      : "Every harness with a local model carries on unaffected."}`,
     level: reauth ? "Degraded" : "Blocked",
     act: reauth ? "Sign in again" : "Open the account",
     to: { open: "account" },

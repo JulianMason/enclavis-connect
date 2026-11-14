@@ -307,11 +307,11 @@ export const pauseFlow = (world: World, thing: Thing): Flow => {
     title: off ? `Turn ${titleOf(thing)} back on?` : `Pause ${titleOf(thing)}?`,
     lines: off
       ? [
-        "Every agent that could use it before can use it again.",
+        "Every harness that could use it before can use it again.",
         "Connect will check the credentials still work before it says Ready.",
       ]
       : [
-        "No agent will be able to use it, starting now.",
+        "No harness will be able to use it, starting now.",
         "The pass stays where it is. Nothing is handed back and nothing is revoked.",
         "Turning it on again takes one press and no signing in.",
       ],
@@ -364,7 +364,7 @@ export const labelFlow = (thing: Thing): Flow => ({
     label: "Label",
     value: thing.link?.label ?? "",
     placeholder: serviceOf(thing),
-    note: "Yours alone. The provider never sees it, and no agent is told about it. Empty it to go back to the account.",
+    note: "Yours alone. The provider never sees it, and no harness is told about it. Empty it to go back to the account.",
     mayBeBlank: true,
     cta: "Save",
   }],
@@ -383,15 +383,15 @@ export const aliasFlow = (world: World, thing: Thing): Flow => {
   const spare = freeAlias(world.connections.marks.filter((t) => t !== thing), serviceOf(thing), thing.link?.signed?.mail);
   const now = thing.link?.alias || spare;
   return {
-    title: `${titleOf(thing)} · what agents call it`,
+    title: `${titleOf(thing)} · what harnesses call it`,
     land: thing.name,
     steps: [{
       id: "alias", kind: "field",
-      title: "What should agents call this connection?",
-      label: "Agent name",
+      title: "What should harnesses call this connection?",
+      label: "Harness name",
       value: now,
       placeholder: now,
-      note: `Agents see this name and prompts are written against it. Changing it can break a prompt that used the old one. Empty it to go back to ${spare}.`,
+      note: `Harnesses see this name and prompts are written against it. Changing it can break a prompt that used the old one. Empty it to go back to ${spare}.`,
       mayBeBlank: true,
       cta: "Save",
     }],

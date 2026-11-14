@@ -29,6 +29,8 @@ interface BrowseProps {
    *  only while you are looking around: once you type, the answer is the list
    *  and nothing above it. */
   head?: ReactNode;
+  /** A control that stands under the list, above the tail. */
+  foot?: ReactNode;
   onPick: (o: Option) => void;
 }
 
@@ -42,7 +44,7 @@ interface BrowseProps {
    It lives here rather than in the flow panel because the catalogue is now
    read in two places, and a catalogue that behaves differently depending on
    which door you came through is two catalogues. */
-export function Browse({ options, shelves, seat, tail, page: size, wide, act, menuFor, head, onPick }: BrowseProps) {
+export function Browse({ options, shelves, seat, tail, page: size, wide, act, menuFor, head, foot, onPick }: BrowseProps) {
   const [text, setText] = useState("");
   const [picked, setPicked] = useState<Set<string>>(() => new Set());
   const [shown, setShown] = useState(false);
@@ -68,6 +70,10 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
   /* What the head already lists is not shown again on a shelf below it. A
      search still finds it, because there the list is the answer. */
   const shelved = head ? options.filter((o) => !o.got) : options;
+  /* A shelf's count is the rows it holds where the count stands: on the shelf
+     below the head, the ones not already listed above it; in the shelf list,
+     every row ticking it shows. */
+  const onShelf = (name: string) => options.filter((o) => o.aisle === name).length;
   const onMac = browsing ? shelved.filter((o) => o.here) : [];
 
   const held = size || met.length || 1;
@@ -188,7 +194,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
                     onClick={() => tickShelf(a.name)}
                   >
                     <span className="tick" aria-hidden={true} />
-                    <span>{a.name}</span><em>{commas(a.held)}</em>
+                    <span>{a.name}</span><em>{commas(onShelf(a.name))}</em>
                   </button>
                 ))}
               </div>
@@ -220,7 +226,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
                     doing the same thing is one promise made twice. */}
                 <div className="shelf-top">
                   <button type="button" className="shelf-name" onClick={() => openShelf(a.name)}>
-                    <h4>{a.name}<span className="count num">{commas(a.held)}</span></h4>
+                    <h4>{a.name}<span className="count num">{commas(stock.length)}</span></h4>
                   </button>
                 </div>
                 <ul className="rows wide open">
@@ -233,7 +239,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
                     control already on the screen. */}
                 {stock.length > FRONT ? (
                   <button type="button" className="see-all" onClick={() => openShelf(a.name)}>
-                    See all {commas(a.held)}
+                    See all
                   </button>
                 ) : null}
               </section>
@@ -268,6 +274,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
 
       {/* The door that is never filtered away, because the thing it opens is
           the thing no list contains. */}
+      {foot}
       {tail ? <ul className="rows last">{tail.map(row)}</ul> : null}
     </>
   );

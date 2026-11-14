@@ -5,14 +5,18 @@ import type { Thing, World } from "../data/types";
 import type { AccessControl } from "../data/types";
 import type { ProductIntent } from "../product-control";
 import { inApp } from "../product-control/plain";
+import { catalogueAddress } from "../data/catalogue-address";
 
 /* A registry row carries the door Connect knows for it on `known`, so the row
    and the service it stands for are read as one. No protocol means Connect
-   cannot add the row from the list as it stands. */
+   cannot add the row from the list as it stands. Only the exact kinds below
+   map to a protocol, so "OpenAPI 2.0" or any other OpenAPI is refused, and an
+   address from the list passes the catalogue rule again here, at use. */
 export const toolDoorOf = (option: Option) => {
   const known = (option as Option & { known?: Pick<Service, "kind" | "address"> }).known;
   const kind = option.kind ?? known?.kind;
-  const address = option.address ?? known?.address;
+  const listed = option.address ?? known?.address;
+  const address = catalogueAddress(typeof listed === "string" ? listed : undefined);
   const protocol = kind === "MCP over HTTP" ? "mcp" as const : kind === "OpenAPI 3.0" || kind === "OpenAPI 3.1" ? "openapi" as const : kind === "GraphQL" ? "graphql" as const : kind === "Google Discovery" ? "discovery" as const : undefined;
   return { kind, address, protocol };
 };
@@ -31,10 +35,11 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
   const toolIntent = (option: Option): ProductIntent => {
     if (option.manual === true) return { kind: "add_tool_source" };
     const { kind, address, protocol } = toolDoorOf(option);
-    if (protocol) return { kind: "add_tool_source", protocol, ...(typeof address === "string" ? { source: address } : {}), label: option.name };
+    const domain = (option as Option & { dom?: string }).dom;
+    if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, ...(domain ? { domain } : {}) } : {}), label: option.name };
     /* With no address on record the row is added by hand, its name already filled in. */
     if (kind !== "Command line") return { kind: "add_tool_source", label: option.name };
-    return { kind: "add_tool_source", label: option.name, unavailableReason: "Connect cannot add a command line tool from this list yet. Add it to one of your agents first, then bring it in with Import from your agents." };
+    return { kind: "add_tool_source", label: option.name, unavailableReason: "Connect cannot add a command line tool from this list yet. Add it to one of your harnesses first, then bring it in with Import from your harnesses." };
   };
   const connectionControl = readOnly && onProductIntent ? (kind: "reauthorize" | "disconnect", thing: Thing, keeps?: string) => { if (thing.control) onProductIntent({ kind, authorityId: thing.control.authorityId, connectionId: thing.control.connectionId, label: thing.name, ...(kind === "disconnect" && keeps ? { keeps } : {}) }); } : undefined;
   const agentIntent = (thing: Thing, requested?: "attach" | "detach" | "update"): ProductIntent => {
@@ -52,7 +57,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
   const openWorkbench = (selected?: Thing) => {
     if (!onProductIntent) return;
     const candidates = (selected ? [selected] : world.agents.marks).flatMap((thing) => thing.agentControl?.attached && thing.agentControl.workbenchEligible ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
-    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open a Workbench, because the Workbench opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "None of your attached agents can open in the Workbench. Attach an agent that can, then try again." });
+    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open a Workbench, because the Workbench opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "None of your attached harnesses can open in the Workbench. Attach a harness that can, then try again." });
   };
   return { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench };
 }

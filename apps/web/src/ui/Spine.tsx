@@ -2,17 +2,19 @@ import { Liquid } from "liquid-gooey";
 
 import { homeCount, homeMarks } from "../data/world";
 import { LENSES } from "../data/ways";
-import { MENU, menuTop, type Action } from "../flows/lifecycle";
+import type { Action } from "../flows/lifecycle";
 import type { World } from "../data/types";
 import { BEAD, bead, type Box, coreY, cx, MORPH, NAV, type Layout } from "./geometry";
 import { markIn } from "./icons";
 
-/** What the unavailable rows point at, named once so the rows and the note
- *  cannot drift apart. */
-const OFF_NOTE = "menu-unavailable-why";
 import { hasReal, realLogo } from "./logos";
 import { ICONS } from "./icons";
 import { FACE_MARKS, wears } from "./faces";
+import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "./Menu";
+
+/** What the unavailable rows point at, named once so the rows and the note
+ *  cannot drift apart. */
+const OFF_NOTE = "menu-unavailable-why";
 
 /** Everything the goo holds as one body: Connect itself at the core, the three
  *  inventory nodes, the usage button with its lenses, and the application menu.
@@ -50,7 +52,7 @@ export function Spine({
   onFold: () => void;
   onUsage: () => void;
   onLens: (key: string) => void;
-  onMenu: () => void;
+  onMenu: (open: boolean) => void;
   onAction: (action: Action) => void;
 }) {
   /* Reduced motion is not a slower morph, it is no morph. The engine is told
@@ -103,30 +105,14 @@ export function Spine({
     };
   };
 
-  /* One reason, not one per row: all three unavailable rows are unavailable
-     for the same reason, and saying it three times would be three lines of the
-     same sentence in a seven line menu. */
+  /* One reason, not one per row: all the unavailable rows are unavailable
+     for the same reason, so it is said once, at the head of the menu. */
   const off = actions.find((a) => a.off)?.off ?? null;
-
-  /* The note stands above the column, on the same left edge. */
-  const whyStyle = () => {
-    if (!ready || !menu) return { left: MENU.left, top: menuTop(0, actions.length, box.h) - 34, width: MENU.width, opacity: 0 };
-    return { left: MENU.left, top: menuTop(0, actions.length, box.h) - 34, width: MENU.width, opacity: 1 };
-  };
-
-  const actStyle = (i: number) => {
-    if (!ready || !menu) return { ...trigStyle, opacity: 0 };
-    return {
-      left: MENU.left, top: menuTop(i, actions.length, box.h),
-      width: MENU.width, height: MENU.height, borderRadius: 17, opacity: 1,
-    };
-  };
 
   /* Each item wrapper is an inline block with a transform, so it is the box its
      node is placed in. On a line of text those boxes sat on the baseline, 15px
      under the canvas top. A flex row puts every one of them at the corner. */
   return (
-    <>
     <Liquid
       style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none", display: "flex" }}
       blur={13} contrast={19} fill="var(--liquid)" shadow={shadow} filterPadding={56}
@@ -197,27 +183,6 @@ export function Spine({
         ></div>
       </Liquid.Item>
 
-      {/* Why some rows cannot be used, written once, where they are. It used
-          to live in `title` on a natively disabled button, which is the one
-          place nobody can reach: a disabled control takes no focus, so keyboard
-          and screen reader users met three dead rows and no reason. The rows
-          now say they are unavailable and stay reachable, and this line is what
-          they point at. */}
-      {actions.map((action, i) => (
-        <Liquid.Item key={action.label} morph={morph}>
-          <button
-            className={`node act on-liquid${action.danger ? " danger" : ""}${action.off ? " out" : ""}`}
-            style={actStyle(i)}
-            tabIndex={menu ? 0 : -1}
-            aria-disabled={action.off ? true : undefined}
-            aria-describedby={action.off ? OFF_NOTE : undefined}
-            onClick={() => onAction(action)}
-          >
-            <span className="act-face">{ICONS[action.icon]}<span>{action.label}</span></span>
-          </button>
-        </Liquid.Item>
-      ))}
-
       {LENSES.map((l, i) => (
         <Liquid.Item key={l.key} morph={morph}>
           <button
@@ -247,19 +212,32 @@ export function Spine({
         >{ICONS.usage}</button>
       </Liquid.Item>
 
+      {/* The menu is one surface hung on the window beside the button, not a
+          column of pills in the goo: pills over the page read as part of it
+          and could not be read over a busy list. */}
       <Liquid.Item morph={morph}>
-        <button
-          className="node trig on-liquid" style={trigStyle} onClick={onMenu}
-          aria-expanded={menu} aria-label={menu ? "Close the Connect menu" : "Connect menu"}
-          title={menu ? "Close the Connect menu" : "Connect menu: account, activity and updates"}
-        >
-          {menu ? ICONS.close : ICONS.dots}
-        </button>
+        <Menu open={menu} onOpenChange={onMenu}>
+          <MenuTrigger asChild>
+            <button
+              className="node trig on-liquid" style={trigStyle}
+              aria-label="Connect menu" title="Connect menu: account, activity and updates"
+            >{ICONS.dots}</button>
+          </MenuTrigger>
+          <MenuContent side="top" align="start" className="corner-menu"
+            onEscapeKeyDown={(e) => e.stopPropagation()}
+          >
+            {off ? <><MenuLabel id={OFF_NOTE}>{off}</MenuLabel><MenuSeparator /></> : null}
+            {actions.map((action) => (
+              <MenuItem
+                key={action.label} danger={!!action.danger} out={!!action.off}
+                aria-disabled={action.off ? true : undefined}
+                aria-describedby={action.off ? OFF_NOTE : undefined}
+                onSelect={() => onAction(action)}
+              >{ICONS[action.icon]}<span>{action.label}</span></MenuItem>
+            ))}
+          </MenuContent>
+        </Menu>
       </Liquid.Item>
     </Liquid>
-    {/* Plain words over the column, outside the goo. Inside it the goo
-        painted the note as one more pill, and it read as a button. */}
-    {off ? <p className="act-why" id={OFF_NOTE} role="note" style={whyStyle()}>{off}</p> : null}
-    </>
   );
 }

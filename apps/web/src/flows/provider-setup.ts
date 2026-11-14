@@ -190,7 +190,7 @@ export const dropClientFlow = (world: World, thing: Thing): Flow => {
           ? `${rows[0]!.name} stops working until you register an app again.`
           : `These stop working until you register an app again: ${rows.map((r) => r.name).join(", ")}.`,
         "Whatever is signed in through that app is signed out with it. The app was how the sign in happened, so it cannot outlive it.",
-        "Nothing else changes. Your other connections, your models and your agents are untouched.",
+        "Nothing else changes. Your other connections, your models and your harnesses are untouched.",
         `The app itself stays on ${service}. Removing it here only stops Connect using it.`,
       ],
       cta: "Remove it",

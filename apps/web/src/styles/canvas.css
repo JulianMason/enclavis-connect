@@ -67,41 +67,6 @@
 .trig:hover { color: var(--ink); }
 .trig .icon { width: 18px; height: 18px; }
 .trig.usage.on { color: var(--accent); }
-/* A menu row is a labelled line, not a pill with a word in it. Every row is
-   the same width, so the goo holds the seven of them as one body rather than a
-   chain of different-sized beads. */
-.act { font-size: 12.5px; white-space: nowrap; color: var(--ink); justify-content: stretch; }
-/* Icons and words start on one left edge, so the column reads down like a
-   list and not as a stack of centred buttons. */
-.act-face { display: flex; align-items: center; gap: 10px; padding: 0 18px; width: 100%; }
-.act-face .icon { width: 15px; height: 15px; flex: none; color: var(--ink3); }
-.act:hover .act-face .icon { color: var(--ink); }
-/* Removing Connect is not painted red on the way in. The confirmation is where
-   the weight of it belongs; here it is simply set apart. */
-.act.danger .act-face { color: var(--bad); }
-.act.danger:hover .act-face .icon { color: var(--bad); }
-/* A row that cannot be used stays in its place, stays reachable and says why
-   in the line above the column. It is not `disabled`: a disabled control takes
-   no focus, so its explanation is unreachable by keyboard and unread by a
-   screen reader. */
-/* Unavailable outranks dangerous. A row that cannot be pressed has nothing to
-   warn about, and Remove Connect was keeping its red while saying it belonged
-   somewhere else: the one colour on the menu that means act carefully, worn by
-   the one row that cannot be acted on at all. */
-.act.out { color: var(--ink3); cursor: not-allowed; }
-.act.out .act-face,
-.act.out.danger .act-face { color: var(--ink3); }
-.act.out .act-face .icon,
-.act.out:hover .act-face .icon,
-.act.out.danger:hover .act-face .icon { color: var(--ink3); }
-/* The one line the unavailable rows point at. */
-.act-why {
-  position: absolute; z-index: 3; margin: 0; padding: 0 18px; box-sizing: border-box;
-  font-size: 11.5px; line-height: 28px; color: var(--ink3);
-  white-space: nowrap; text-align: left; pointer-events: none;
-  transition: opacity var(--move) var(--ease);
-}
-
 /* One lens off the usage button. It is a smaller sat: same icon, no count. */
 .lens { cursor: pointer; color: var(--ink2); }
 .lens:hover { color: var(--accent); }
@@ -194,6 +159,13 @@
    whole reason to carry two thousand of them. Rows below the fold fetch theirs
    only when they are reached. */
 .mark { width: 18px; height: 18px; border-radius: 4px; object-fit: contain; }
+/* A mark drawn for a light page is often dark ink on nothing, and on the
+   dark theme it would vanish. There each one sits on a pale tile, the ground
+   it was drawn for. */
+:root[data-theme="dark"] img.mark { background: #f2f2ef; padding: 2px; box-sizing: border-box; }
+@media (prefers-color-scheme: dark) {
+  :root[data-theme="auto"] img.mark { background: #f2f2ef; padding: 2px; box-sizing: border-box; }
+}
 
 /* With no morph there is no goo, and with no goo the white body of every node
    goes with it. Reduced motion is meant to remove the movement, not the shape,

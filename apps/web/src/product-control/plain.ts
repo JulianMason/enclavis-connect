@@ -11,15 +11,15 @@ const SAID: Record<string, string> = {
   unsupported_in_c0: "This version of Connect cannot do that yet. Check for a Connect update, then try again.",
   invalid_command: "Connect could not accept this, because part of it is missing, too long or in the wrong form. Check what you entered, then try again.",
   conflict: "Something else is changing this. Wait a moment, then try again.",
-  leftover_connect_lines: "This agent's settings still hold lines from an older Connect, and Connect cannot safely tell them from your own. Open the agent's settings file, delete the Enclavis Connect lines, then try again.",
+  leftover_connect_lines: "This harness's settings still hold lines from an older Connect, and Connect cannot safely tell them from your own. Open the harness's settings file, delete the Enclavis Connect lines, then try again.",
   already_connected: "This plan already has a sign in on this Mac. To use another account, open the provider in Models and choose Sign in again.",
   not_authorized: "You are not signed in to Enclavis on this Mac, so Connect cannot change Enclavis. Sign in from Account, then try again.",
   source_changed: "It changed while you were looking. Start again.",
   model_selection_required: "Turn on a model first. Open Models and turn on at least one, then try again.",
-  model_disabled: "This model is turned off in Models, so Connect did not send the call. Turn it on in Models, or have the agent use another model.",
-  model_not_configured: "This agent has no model to use yet. Open Models and add one, then try again.",
+  model_disabled: "This model is turned off in Models, so Connect did not send the call. Turn it on in Models, or have the harness use another model.",
+  model_not_configured: "This harness has no model to use yet. Open Models and add one, then try again.",
   tools_not_configured: "Add a tool first. Open Connections and add the app or service it should use.",
-  tools_not_eligible: "Connect could not find a tool it can safely try without details from you, so it cannot test this agent. Add a tool that runs without any details, then try again.",
+  tools_not_eligible: "Connect could not find a tool it can safely try without details from you, so it cannot test this harness. Add a tool that runs without any details, then try again.",
   herdr_not_installed: "The Workbench is not installed. Install it from the Connect app to use it.",
   herdr_incompatible: "This version of the Workbench does not work with Connect. Install the Workbench again from the Connect app.",
   herdr_protocol_unsupported: "This version of the Workbench does not work with Connect. Install the Workbench again from the Connect app.",
@@ -32,14 +32,14 @@ const SAID: Record<string, string> = {
   verification_required: "A connection needs you to sign in again.",
   partial_catalogue: "Some models are still loading. They appear on their own when their provider answers.",
   authority_unavailable: "Enclavis is not answering, so its models and tools are paused. Connect tries again on its own.",
-  agent_unavailable: "An agent is not answering. Open Agents to see which one, then repair it.",
+  agent_unavailable: "A harness is not answering. Open Harnesses to see which one, then repair it.",
   not_stored: "Not saved",
   not_verified: "Not checked yet",
   malformed: "Not readable",
-  invalid_request: "The tool call was not valid, so the tool did not run. The agent can ask again with different input.",
+  invalid_request: "The tool call was not valid, so the tool did not run. The harness can ask again with different input.",
   stale_address: "The tool moved. Ask again.",
   dispatch_failed: "The tool did not answer, so nothing came back. Check its connection in Connections, then ask again.",
-  permission_denied: "This agent's access does not allow that tool. Change its access on the agent page to allow it.",
+  permission_denied: "This harness's access does not allow that tool. Change its access on the harness page to allow it.",
   policy_changed: "The access rules changed before it ran, so it did not run. Ask again to run it under the new rules.",
   cancelled: "It was cancelled before it finished. Ask again to run it.",
   process_crash: "Connect stopped while this was running. Check whether it finished before you run it again.",
@@ -74,6 +74,6 @@ export const plain = (reason: string | undefined | null): string => {
 export const refusalSays = (code: string, names: string[] = []): { readonly title: string; readonly body: string } => {
   const them = names.length === 1 ? "it" : "them";
   return code === "hosted_grant_required"
-  ? { title: `${names.length > 0 ? listed(names) : "Your agents"} cannot use Enclavis yet`, body: `Your Enclavis models and tools stay off for ${them} until you allow ${them} in Enclavis. Everything else on this Mac and your room answers keep working.` }
-  : { title: "Enclavis turned down an agent from this Mac", body: "Select Try again. If it happens again, ask your Enclavis admin. Everything on this Mac keeps working." };
+  ? { title: `${names.length > 0 ? listed(names) : "Your harnesses"} cannot use Enclavis yet`, body: `Your Enclavis models and tools stay off for ${them} until you allow ${them} in Enclavis. Everything else on this Mac and your room answers keep working.` }
+  : { title: "Enclavis turned down a harness from this Mac", body: "Select Try again. If it happens again, ask your Enclavis admin. Everything on this Mac keeps working." };
 };

@@ -173,7 +173,7 @@ export const MORPH = { shape: true, bounce: 0, speed: 1.15 };
    that answers what an agent may reach beyond a model. */
 export const NAV = [
   { key: "models", label: "Models" },
-  { key: "agents", label: "Agents" },
+  { key: "agents", label: "Harnesses" },
   { key: "connections", label: "Connections" },
 ] as const;
 
@@ -182,7 +182,7 @@ export const NAV = [
    name of a set is written once here rather than found through NAV. */
 export const SECTION_LABEL: Record<SectionKey, string> = {
   models: "Models",
-  agents: "Agents",
+  agents: "Harnesses",
   skills: "Skills",
   connections: "Connections",
   packages: "Packages",

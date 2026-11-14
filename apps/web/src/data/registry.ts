@@ -1,6 +1,7 @@
 import { AISLES, SERVICES } from "../../vendor/integrations.js";
 import { CATALOGUE, type Service } from "./catalogue";
 import { hostOf } from "./say-more";
+import { catalogueAddress } from "./catalogue-address";
 import { SPEAKS } from "./doors";
 import { shapeOf } from "./acts";
 import type { Area } from "./types";
@@ -65,42 +66,41 @@ const KNOWN = new Map<string, Service>(CATALOGUE.map((s) => [s.name, s]));
    the eye finds in a list of thousands. Where the registry published none,
    Connect falls back to the flat mark it already carries, and then to two
    letters, so no row is ever blank. */
-/* The registry writes its own line about every service, in lower case, and it
-   was cut to a length rather than to a sentence, so a good many of them end
-   mid clause on "and" or "to". Printed raw, that reads as a bug. So the tail
-   is cut back to the last whole sentence, or failing that to the last word
-   that can end one, and the first letter is raised. Nothing is rewritten:
-   what is left is the registry's own words, stopped somewhere they make
-   sense. */
-const HANGS = /\s+(?:and|or|to|the|a|an|of|in|on|for|with|from|by|as|at|that|which|you|your|so|but|it|its|is|are|be|can|will|then|into|across|about|over|under|via|per|if|when|while|there|their|this|these|those|has|have|had|was|were|s)$/i;
-
-const ACRONYMS = /\b(mcp|api|ai|crm|sql|url|ui|sdk|cli|llm|aws|gcp|seo|pdf|csv|json|http)(s?)\b/g;
-const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-export const oneLine = (hint?: string, name?: string): string | undefined => {
-  let raw = (hint || "").trim().replace(ACRONYMS, (_, word: string, plural: string) => word.toUpperCase() + plural).replace(/\b(\w+) s\b/g, "$1's");
-  if (name) raw = raw.replace(new RegExp(`\\b${escaped(name)}\\b`, "gi"), name);
-  if (!raw) return undefined;
-  /* A full stop with words after it means the line held more than one
-     sentence and the last one was cut. Keep the whole ones. */
-  const stop = raw.lastIndexOf(".");
-  let said = stop > 20 ? raw.slice(0, stop) : raw.replace(/[.,;:]+$/, "");
-  while (HANGS.test(said)) said = said.replace(HANGS, "");
-  said = said.replace(/[.,;:]+$/, "").trim();
-  if (said.length < 12) return undefined;
-  return said[0]!.toUpperCase() + said.slice(1) + ".";
+/* The line a row says about itself is the registry's own, in its own letter
+   case, already tidied by scripts/catalogue-words.mjs: whole sentences, or a
+   long first sentence cut at a word with an ellipsis, and two lines at most on
+   screen. Where the registry wrote nothing worth showing, the row says plainly
+   how the service speaks and where it lives. */
+const PLAIN_KIND = ["MCP", "OpenAPI", "GraphQL", "Command line"];
+const plainLine = (counts: number[], door: string | undefined, dom: string): string => {
+  const kind = door?.startsWith("OpenAPI") ? "OpenAPI" : door?.startsWith("MCP") ? "MCP" : door ?? PLAIN_KIND[counts.findIndex((n) => n > 0)];
+  return dom ? `${kind ?? "A"} service at ${dom}` : `${kind ?? "A"} service`;
 };
 
-const placeRow = ([name, dom, counts, mark, hint, aisle]: ServiceRow): Row => {
+/* The address the registry itself gives for a service, carried over by
+   scripts/catalogue-addresses.mjs. It wins over a hand written entry, because
+   the registry is where the address was published. The catalogue rule runs
+   again here, so a row whose address fails it carries none and is added by
+   hand. An OpenAPI row names its exact version. */
+const DOOR_KIND = { mcp: "MCP over HTTP", "openapi-3.0": "OpenAPI 3.0", "openapi-3.1": "OpenAPI 3.1", graphql: "GraphQL" } satisfies Record<NonNullable<ServiceRow[6]>[0], string>;
+const doorOf = (door: ServiceRow[6]): { kind: string; address: string } | undefined => {
+  const kind = door && Object.hasOwn(DOOR_KIND, door[0]) ? DOOR_KIND[door[0]] : undefined;
+  const address = door ? catalogueAddress(door[1]) : undefined;
+  return kind && address ? { kind, address } : undefined;
+};
+
+const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row => {
   const known = KNOWN.get(name);
   const logo = known ? known.logo ?? undefined : undefined;
   const shelf = AISLES[aisle] ?? "Everything else";
+  const opens = doorOf(door);
   return {
     name, mark: mark || undefined, logo, dom, counts, known, hint, aisle: shelf,
-    said: oneLine(hint, name),
+    said: hint || plainLine(counts, opens?.kind, dom),
     letters: mark || logo ? undefined : initial(name),
     also: `${dom} ${hint} ${(known && known.also) || ""}`,
     note: shelf,
+    ...opens,
   };
 };
 
@@ -115,9 +115,10 @@ const countsFor = (kind: string): number[] => {
 const OFF_LIST: Row[] = CATALOGUE.filter((s) => !REGISTRY.some((r) => r.name === s.name))
   .map((s) => {
     const counts = countsFor(s.kind);
+    const dom = s.address ? hostOf(s.address) : "";
     const row = {
-      ...s, dom: hostOf(s.address), counts, known: s,
-      said: oneLine(s.also, s.name),
+      ...s, dom, counts, known: s,
+      said: plainLine(counts, undefined, dom),
       aisle: s.aisle || AISLES[AISLES.length - 1],
     };
     row.note = row.aisle;

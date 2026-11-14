@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { EnclavisRoomWakeAgentV1, EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import { factsFor } from "../data/agents";
+import { agentFace } from "../data/agents";
 import { Face } from "./Cluster";
 import { ICONS } from "./icons";
 
@@ -25,7 +25,7 @@ export const initials = (name: string): string => {
 };
 export const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 export const lastPart = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || path;
-export const AgentFace = ({ name }: { name?: string }) => <Face item={{ logo: name ? factsFor(name)?.logo : undefined, letters: name ? initials(name) : undefined, icon: "agents" }} />;
+export const AgentFace = ({ name }: { name?: string }) => <Face item={{ icon: "agents", ...(name ? { ...agentFace(name), letters: initials(name) } : {}) }} />;
 
 const agentState = (agent: EnclavisRoomWakeAgentV1): { word: string; tone: string } =>
   !agent.enabled ? { word: "Turned off on this Mac", tone: " off" }
@@ -140,7 +140,7 @@ export function ProposalCards({ proposals, agentName, hidden, busy, onReview, on
             <span className="row-face">
               <AgentFace name={agent} />
               <span className="row-say">
-                <h4>{proposalTitle(proposal, agent ?? "your agent", shut ? "a Project you cannot open" : proposal.projectName)}</h4>
+                <h4>{proposalTitle(proposal, agent ?? "your harness", shut ? "a Project you cannot open" : proposal.projectName)}</h4>
                 {!shut && asked ? <p className="acct-asked" title={asked}>“{asked}”</p> : null}
                 <p>{plural(proposal.files.length, "file")} changed, {ago(proposal.createdAt)}</p>
               </span>

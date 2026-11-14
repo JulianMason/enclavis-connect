@@ -25,7 +25,7 @@ const whoStep = (world: World): FlowStep[] => {
   if (!agents.length) return [];
   return [{
     id: "who", kind: "multi",
-    title: "Which agents can use it?",
+    title: "Which harnesses can use it?",
     options: asOptions(agents, (a) => (a.idle ? "Not attached" : "Attached")),
     cta: "Next",
   }];
@@ -34,7 +34,7 @@ const whoStep = (world: World): FlowStep[] => {
 /** What the "Agent access" line says, in the words the rest of the app uses. */
 const openTo = (world: World, who: unknown): string => {
   const all = marksOf(world, "agents");
-  if (!all.length || !Array.isArray(who)) return "Every attached agent";
+  if (!all.length || !Array.isArray(who)) return "Every attached harness";
   return pickSummary(who, all, "agent");
 };
 
@@ -49,8 +49,8 @@ const kitStep = (p: Place): FlowStep[] => {
   if (!kit.length) return [];
   return [{
     id: "kit", kind: "multi",
-    title: `${kit.length} models came back. Which should your agents see?`,
-    options: kit.map(([name, ctx]) => ({ name, logo: p.logo, icon: p.icon, note: `${ctx} context` })),
+    title: `${kit.length} models came back. Which should your harnesses see?`,
+    options: kit.map(([name, ctx]) => ({ name, logo: p.logo, mark: p.mark, icon: p.icon, note: `${ctx} context` })),
     cta: "Next",
   }];
 };
@@ -139,7 +139,7 @@ export const addModelFlow = (world: World, mood?: Mood): Flow => ({
     }));
     const on = kit.filter((m) => m.offer).length;
     const item: Thing = {
-      name, logo: p.logo, icon: p.icon, keys,
+      name, logo: p.logo, mark: p.mark, icon: p.icon, keys,
       state: snag ? "Needs attention" : "Ready",
       ...(snag ? { warn: true } : {}),
       meta: snag
@@ -156,7 +156,7 @@ export const addModelFlow = (world: World, mood?: Mood): Flow => ({
             : ["Keys", keyLine(keys ?? []), "Manage"],
         ...(p.local || signed ? [] : [["Rotation", turnOf("limit").word, "Change"] as Field]),
         ["Models", snag ? "None came back" : `${on} of ${kit.length} on`, "Manage"],
-        ["Agent access", openTo(world, v.who), "Change"],
+        ["Harness access", openTo(world, v.who), "Change"],
         ["Added", "Just now"],
       ],
     };
@@ -219,7 +219,7 @@ export const usePlanFlow = (thing: Thing, p: Place): Flow => {
             kind: "note", title: `Sign in instead of using ${held === 1 ? "a key" : "keys"}?`,
             lines: [
               `Connect forgets the ${held === 1 ? "key" : `${held} keys`} it holds for ${thing.name}`,
-              "Your agents keep working, on your subscription instead",
+              "Your harnesses keep working, on your subscription instead",
             ],
             cta: "Sign in",
           } as FlowStep]

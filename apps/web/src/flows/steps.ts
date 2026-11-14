@@ -55,9 +55,9 @@ export const connHand = (
   const name = typeof w === "string" ? w : w.name;
   const got = who.got ?? who.want;
   return handStep(name, typeof w === "string" ? null : w, {
-    not: `${ops} actions, only from this Mac, only when an agent asks.`,
+    not: `${ops} actions, only from this Mac, only when a harness asks.`,
     ...(who.want ? { head: `Sign in with ${name} · ${who.want}` } : {}),
-    ...(who.want ? {} : { not: `Choose the account on the ${name} page. Connect uses whichever one comes back. ${ops} actions, only from this Mac, only when an agent asks.` }),
+    ...(who.want ? {} : { not: `Choose the account on the ${name} page. Connect uses whichever one comes back. ${ops} actions, only from this Mac, only when a harness asks.` }),
     /* Which account came back is the provider's answer, not Connect's guess.
        Where the mock can show the provider's own chooser, the line is written
        from what was handed over; the two agree on a good day and are the whole
@@ -100,8 +100,8 @@ export const pickSummary = (
   word: "agent" | "connection",
 ): string =>
   chosen.length === all.length
-    ? (word === "agent" ? "Every attached agent" : "Every connection")
-    : `${chosen.length} of ${all.length} ${word}s`;
+    ? (word === "agent" ? "Every attached harness" : "Every connection")
+    : `${chosen.length} of ${all.length} ${word === "agent" ? "harnesses" : "connections"}`;
 
 /* A field name is a heading, so it keeps its capital. Inside a sentence it
    goes quiet, unless the name is a name in every sentence. */

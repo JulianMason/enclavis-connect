@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import type { ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
+import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
@@ -20,7 +21,7 @@ type Pending = { readonly label: string; readonly actionId: string; readonly pla
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
   | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly unavailableReason?: string }
-  | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
+  | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string }
@@ -102,12 +103,12 @@ const intentTitle = (intent: ProductIntent): string => {
     case "finish_sign_in": return `Finish adding ${intent.label}`;
     case "disconnect": return `Remove ${intent.label}`;
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
-    case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Agent access"}`;
-    case "resume_approval": return "An agent is asking";
+    case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Harness access"}`;
+    case "resume_approval": return "A harness is asking";
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Workbench";
     case "workbench_update": return intent.operation === "install" ? "Install the Workbench" : intent.operation === "repair" ? "Repair the Workbench" : "Update the Workbench";
     case "skill_import": return "Add a skill";
-    case "agent_import": return "Import from your agents";
+    case "agent_import": return "Import from your harnesses";
     case "product_update": return "Updates";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
@@ -146,12 +147,12 @@ const raisedAccess = (access: AccessControl, selected: Readonly<Record<string, b
 }))];
 
 const PACKAGE_SAY: Record<"install" | "update" | "enable" | "disable" | "recover" | "uninstall", (label: string) => string> = {
-  install: (label) => `Connect installs ${label} on this Mac. Your agents can use it once it is on.`,
+  install: (label) => `Connect installs ${label} on this Mac. Your harnesses can use it once it is on.`,
   update: (label) => `Connect updates ${label} to its newest version.`,
-  enable: (label) => `Your agents can use ${label} again.`,
-  disable: (label) => `Your agents stop using ${label}. It stays installed, so you can turn it on again.`,
+  enable: (label) => `Your harnesses can use ${label} again.`,
+  disable: (label) => `Your harnesses stop using ${label}. It stays installed, so you can turn it on again.`,
   recover: (label) => `Connect puts ${label} back the way it was installed.`,
-  uninstall: (label) => `Connect removes ${label} from this Mac. Your agents can no longer use it.`,
+  uninstall: (label) => `Connect removes ${label} from this Mac. Your harnesses can no longer use it.`,
 };
 
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
@@ -335,7 +336,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
       {message ? warn(message) : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
       {pending ? <section className="scroll">
-        {say(`${pending.label} comes from the folder you chose. Once you add it, your agents can use it.`)}
+        {say(`${pending.label} comes from the folder you chose. Once you add it, your harnesses can use it.`)}
         <div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide(pending, "approve")}>Add {pending.label}</button><button className="pill" type="button" disabled={busy} onClick={() => void decide(pending, "deny")}>Cancel</button></div>
       </section> : raised ? <section className="scroll">
         {say("After you save:")}
@@ -353,13 +354,14 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
             {select("cer-kind", "Kind", protocol, (value) => setProtocol(value as ToolProtocolV1), [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Find it from its address"], ["website", "Website"], ["custom", "Custom"]])}
             <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} placeholder={protocol === "openapi" ? "https://example.com/openapi.json" : "https://example.com/mcp"} autoComplete="url" spellCheck={false} /></Box>
+            {elsewhere(source, intent.domain)}
             <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
           </>}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
-          : intent.kind === "disconnect" ? say(intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Agents stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
-          : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this agent your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this agent. The agent stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this agent." : intent.command === "repair" ? "Connect puts its settings in this agent back the way it wrote them." : "Connect adds its settings to this agent so it can use your models and tools.")
+          : intent.kind === "disconnect" ? say(intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
+          : intent.kind === "agent_action" ? note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")
           : intent.kind === "access_change" ? <>
-            {say(`Choose which ${intent.access.kind === "agent" ? "connections this agent can use" : "agents can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
+            {say(`Choose which ${intent.access.kind === "agent" ? "connections this harness can use" : "harnesses can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
             <ul className="rows">{intent.access.targets.map((target) => {
               const id = targetKey(target);
               const checked = accessSelected[id] ?? target.selected;
@@ -374,17 +376,17 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
             }, [["mixed", "Keep each as it is"], ["read", "Read only"], ["ask", "Ask first before changes"], ["write", "Make changes"]])}
           </>
           : intent.kind === "resume_approval" ? say(intent.prompt)
-          : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Agent", agentId, setAgentId, [["", "Choose an attached agent"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the agent there."))
-          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "The Workbench lets your agents work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Workbench." : `Connect updates the Workbench${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
+          : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))
+          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "The Workbench lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Workbench." : `Connect updates the Workbench${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
           : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and names the skill before you add it.")
-          : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Agents lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
+          : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Harnesses lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")
           : intent.kind === "finish_sign_in" ? null
-          : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your agents can use it once it is on.`)
+          : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your harnesses can use it once it is on.`)
           : note(intent.unavailableReason, PACKAGE_SAY[intent.command](intent.label))}
         {(intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>
           {select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]])}
-          <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Agents never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
+          <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}
         <div className="note-acts">
           <button className="cta" type="submit" disabled={busy || going || !valid}>{actLabel(intent, signIn?.profile)}</button>
@@ -395,6 +397,14 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     </div>
   </Sheet>;
 }
+
+/* An address from the catalogue may live on another host than the service it
+   is listed under, such as a spec mirror. The owner sees that host, in plain
+   words, before Connect adds it. */
+const elsewhere = (source: string, domain: string | undefined): ReactNode => {
+  const host = domain ? hostOfAddress(source.trim()) : undefined;
+  return host && domain && !atOwnDomain(host, domain) ? <p className="field-note">This address is at {host}, not {domain}.</p> : null;
+};
 
 const Box = ({ id, label, note, children }: { id: string; label: string; note?: string; children: ReactNode }) => <>
   <div className="field"><label htmlFor={id}>{label}</label>{children}</div>

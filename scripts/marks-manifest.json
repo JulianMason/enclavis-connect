@@ -1,0 +1,236 @@
+{
+  "01.ai.png": {
+    "name": "01.AI",
+    "source": "https://www.01.ai/branding/apple-touch-icon.3bb243e8.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "agentdomainsearch.com.svg": {
+    "name": "Agentdomainsearch",
+    "source": "https://integrations.sh/logo/agentdomainsearch.com",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "aleph-alpha.com.png": {
+    "name": "Aleph Alpha",
+    "source": "https://aleph-alpha.com/apple-touch-icon.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "allenai.org.png": {
+    "name": "Ai2",
+    "source": "https://allenai.org/apple-icon.png?c1d111c3e4ad49a6",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "ampcode.com.svg": {
+    "name": "Amp",
+    "source": "https://ampcode.com/favicon.svg?v=2",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "api.candor.money.svg": {
+    "name": "Candor",
+    "source": "https://candor.money/favicon.svg",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "app.rock8.cloud.svg": {
+    "name": "Rock8",
+    "source": "https://app.rock8.cloud/favicon-unknown.svg",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "bigquery.googleapis.com.svg": {
+    "name": "Google BigQuery",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/google_cloud/v6/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "brandlovers.com.png": {
+    "name": "Brandlovers",
+    "source": "https://integrations.sh/logo/brandlovers.com",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "calendar-json.googleapis.com.svg": {
+    "name": "Google Calendar",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/calendar_2020q4/v8/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "chat.google.com.svg": {
+    "name": "Google Chat",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/chat_2020q4/v8/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "cloud.google.com.png": {
+    "name": "Google",
+    "source": "https://integrations.sh/logo/google.com",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "cloudresourcemanager.googleapis.com.svg": {
+    "name": "Google Cloud Resource Manager",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/google_cloud/v6/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "contacts.google.com.svg": {
+    "name": "Google Contacts",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/contacts_2022/v2/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "continue.dev.png": {
+    "name": "Continue",
+    "source": "https://continue.dev/favicon.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "datesnrates.com.png": {
+    "name": "Datesnrates",
+    "source": "https://datesnrates.com/media/brand/apple-touch-icon.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "digitransit.fi.png": {
+    "name": "Digitransit",
+    "source": "https://digitransit.fi/favicon.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "dotflowy.com.png": {
+    "name": "Dotflowy",
+    "source": "https://integrations.sh/logo/dotflowy.com",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "drive.google.com.svg": {
+    "name": "Google Drive",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/drive_2020q4/v8/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "dropboxapi.com.png": {
+    "name": "Dropboxapi",
+    "source": "https://integrations.sh/logo/dropboxapi.com",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "etmdb.com.png": {
+    "name": "Etmdb",
+    "source": "https://etmdb.com/pwa/icons/apple-touch-icon.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "forms.googleapis.com.svg": {
+    "name": "Google Forms",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/forms_2020q4/v6/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "gmail.googleapis.com.png": {
+    "name": "Gmail",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/gmail_2020q4/v8/web-96dp/logo_gmail_2020q4_color_2x_web_96dp.png",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "inboxroute.com.png": {
+    "name": "Inboxroute",
+    "source": "https://integrations.sh/logo/inboxroute.com",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "liquid.ai.png": {
+    "name": "Liquid AI",
+    "source": "https://www.liquid.ai/apple-icon.png?apple-icon.3242q9u7hvs55.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "nousresearch.com.png": {
+    "name": "Nous Research",
+    "source": "https://nousresearch.com/assets/nous-web/favicon.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "openapi.space.png": {
+    "name": "Openapi",
+    "source": "https://integrations.sh/logo/openapi.space",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "openclaw.ai.svg": {
+    "name": "OpenClaw",
+    "source": "https://openclaw.ai/favicon.svg",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "openlinksw.com.png": {
+    "name": "Openlinksw",
+    "source": "https://www.openlinksw.com/DAV/oplweb3/images/logos/openlink_128x128.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "openstf.io.png": {
+    "name": "Openstf",
+    "source": "https://integrations.sh/logo/openstf.io",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "os1221.com.png": {
+    "name": "Os1221",
+    "source": "https://os1221.com/apple-touch-icon.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "people.googleapis.com.svg": {
+    "name": "Google People",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/contacts_2022/v2/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "searchconsole.googleapis.com.svg": {
+    "name": "Google Search Console",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/googleg/v6/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "setu.co.svg": {
+    "name": "Setu",
+    "source": "https://integrations.sh/logo/setu.co",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "sheets.google.com.svg": {
+    "name": "Google Sheets",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/sheets_2020q4/v8/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "slides.google.com.svg": {
+    "name": "Google Slides",
+    "source": "https://fonts.gstatic.com/s/i/productlogos/slides_2020q4/v12/192px.svg",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "tencent.com.png": {
+    "name": "Tencent",
+    "source": "https://www.tencent.com/wp-content/themes/tencent-web/assets/favicon/apple-touch-icon.png",
+    "via": "site",
+    "fetched": "2026-11-14"
+  },
+  "tinyuid.com.png": {
+    "name": "Tinyuid",
+    "source": "https://integrations.sh/logo/tinyuid.com",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  },
+  "toolpipe.ai.png": {
+    "name": "Toolpipe",
+    "source": "https://integrations.sh/logo/toolpipe.ai",
+    "via": "registry",
+    "fetched": "2026-11-14"
+  }
+}

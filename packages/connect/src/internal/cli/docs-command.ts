@@ -26,7 +26,7 @@ export const runDocsCommand = async (args: readonly string[]): Promise<number> =
   const lines = origin === undefined || origin.length === 0
     ? ["Connect is not running, so it has no local address yet. Start it with enclavis-connect start, then run enclavis-connect docs again."]
     : [
-      `Connect serves agents on this Mac at ${origin}. Nothing outside this Mac can reach it.`,
+      `Connect serves harnesses on this Mac at ${origin}. Nothing outside this Mac can reach it.`,
       "",
       "Models",
       `  OpenAI Chat Completions and Responses: ${origin}/v1`,
@@ -36,18 +36,18 @@ export const runDocsCommand = async (args: readonly string[]): Promise<number> =
       "Tools",
       `  MCP over streamable HTTP: ${origin}/mcp, one address for each Toolkit. Connect shows the full address when you attach a client.`,
       "",
-      "Every request needs the pass Connect issues to that agent. A request without one is refused.",
+      "Every request needs the pass Connect issues to that harness. A request without one is refused.",
     ];
   lines.push(
     "",
-    "Attach an agent",
-    "  Open Connect with enclavis-connect open, choose Agents, then Attach. Connect writes the agent's settings and checks that a model call and a tool call work before it reports the agent as attached.",
+    "Attach a harness",
+    "  Open Connect with enclavis-connect open, choose Harnesses, then Attach. Connect writes the harness's settings and checks that a model call and a tool call work before it reports the harness as attached.",
     ...AGENT_METADATA.map(([agentId, name]) => attachLine(agentId, name, agents.get(agentId))),
     "  Any other MCP app: choose Other MCP app in Connect and pick a Toolkit. Connect shows the address and the pass once.",
     "",
     "Other commands",
-    "  enclavis-connect token <agent> prints a pass for an agent that asks for its key by running a command.",
-    "  enclavis-connect run <agent> starts an attached agent with its pass in its environment. The pass ends when the agent ends.",
+    "  enclavis-connect token <harness> prints a pass for a harness that asks for its key by running a command.",
+    "  enclavis-connect run <harness> starts an attached harness with its pass in its environment. The pass ends when the harness ends.",
     "  enclavis-connect doctor says whether Connect is running and whether it starts at login.",
     "  enclavis-connect log shows recent tool calls.",
   );

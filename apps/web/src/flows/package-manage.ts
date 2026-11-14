@@ -67,14 +67,14 @@ export const packEnableFlow = (world: World, thing: Thing): Flow => {
       title: off ? `${thing.name} starts working again.` : `${thing.name} stops working, and stays on this Mac.`,
       lines: off
         ? [
-          `Its skills are written back to ${listed(who) || "the agents you choose"}.`,
+          `Its skills are written back to ${listed(who) || "the harnesses you choose"}.`,
           f?.needs.length ? `It reads ${readsWord(world, thing)} again, at the limits you set.` : "It reads nothing outside this Mac.",
           "The revision you already approved is the one that comes back. Nothing is downloaded and nothing is approved again.",
         ]
         : [
-          `Its skills are withdrawn from ${listed(who) || "every agent"}, and its access to ${readsWord(world, thing)} stops.`,
+          `Its skills are withdrawn from ${listed(who) || "every harness"}, and its access to ${readsWord(world, thing)} stops.`,
           "The reviewed revision stays saved, so turning it back on asks you nothing.",
-          "Your connections, your agents and anything you enabled yourself are untouched.",
+          "Your connections, your harnesses and anything you enabled yourself are untouched.",
         ],
       cta: off ? "Enable it" : "Disable it",
     }],
@@ -107,11 +107,11 @@ export const packAgentsFlow = (world: World, thing: Thing): Flow => {
   const plan = planOf(thing);
   const able = marksOf(world, "agents").filter((a) => f?.agents.includes(a.name));
   return {
-    title: `${thing.name} · agents`,
+    title: `${thing.name} · harnesses`,
     land: thing.name,
     steps: [{
       id: "who", kind: "multi",
-      title: `Which agents should ${thing.name} write to?`,
+      title: `Which harnesses should ${thing.name} write to?`,
       options: able.map((a) => ({
         name: a.name, logo: a.logo, mark: a.mark, letters: a.letters, icon: a.icon,
         note: agentAttached(a) ? a.state : "Not attached, so nothing can be written to it",
@@ -251,7 +251,7 @@ export const packUpdateFlow = (_world: World, thing: Thing): Flow => {
             ? [
               `New authority: ${listed(wants)}.`,
               `Version ${f.version} cannot do that, and it is the version still running. Nothing changes until you answer this.`,
-              `The agents this would apply to are ${listed(Object.keys(plan.gave)) || "none yet"}.`,
+              `The harnesses this would apply to are ${listed(Object.keys(plan.gave)) || "none yet"}.`,
             ]
             : ["It asks for nothing version " + f.version + " does not already have."]),
           `${next.changed.length} ${next.changed.length === 1 ? "file changes" : "files change"}: ${listed(next.changed)}.`,
@@ -296,7 +296,7 @@ export const packUpdateFlow = (_world: World, thing: Thing): Flow => {
           ]
           : [
             `${next.changed.length} files were replaced, and the revision is saved.`,
-            `${listed(wants)} is now something it may do, for ${listed(Object.keys(plan.gave)) || "the agents you name"}.`,
+            `${listed(wants)} is now something it may do, for ${listed(Object.keys(plan.gave)) || "the harnesses you name"}.`,
             "Everything else about it is what you approved when you installed it.",
           ]),
         cta: "Done",
@@ -436,12 +436,12 @@ export const packRemoveFlow = (world: World, thing: Thing): Flow => {
         `The saved revision ${f?.commit ?? ""} and everything this package wrote: ${listed(f?.skills ?? [])}${here.length ? `, and ${listed(here)}` : ""}.`,
         ...(lost.length
           ? [`The access it gave ${listed([...new Set(goes.map((p) => p.agent))])} to ${listed(lost)} is withdrawn.`]
-          : [`It gave ${listed(who) || "your agents"} nothing that is still only its to take back, so no access is withdrawn.`]),
+          : [`It gave ${listed(who) || "your harnesses"} nothing that is still only its to take back, so no access is withdrawn.`]),
         ...(stays.length
           ? [`Access to the same accounts that you granted yourself, or that another package still needs, is not this package's to take and stays exactly as it is.`]
           : []),
         `Your ${reads === "nothing" ? "connections" : reads} stay connected, with their passes, their permissions and their labels.`,
-        `${listed(who) || "Your agents"} ${who.length === 1 ? "stays" : "stay"} attached, and ${who.length === 1 ? "keeps" : "keep"} everything ${who.length === 1 ? "it" : "they"} had before this package arrived.`,
+        `${listed(who) || "Your harnesses"} ${who.length === 1 ? "stays" : "stay"} attached, and ${who.length === 1 ? "keeps" : "keep"} everything ${who.length === 1 ? "it" : "they"} had before this package arrived.`,
         "Skills you enabled yourself, files you wrote and anything another package brought are not touched.",
       ],
       more: [

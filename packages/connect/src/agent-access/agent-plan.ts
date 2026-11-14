@@ -203,7 +203,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface, live.generation);
       if (fragment === undefined) return { reason: "unsupported_in_c0" };
     }
-    const completedPlan = { ...shared, bytes: fragment.bytes, changes: [...(toolkitLabel === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges], surface: plannedSurface };
+    const completedPlan = { ...shared, bytes: fragment.bytes, changes: [...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
   return planned;

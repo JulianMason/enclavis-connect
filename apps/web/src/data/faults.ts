@@ -45,7 +45,7 @@ export const FAULTS: Record<FaultKind, Fault> = {
     fix: "sign",
     lines: [
       "Nothing has been using it since it stopped working.",
-      "Signing in again is the whole of the repair. The label, the alias and the agent access all stay as they are.",
+      "Signing in again is the whole of the repair. The label, the alias and the harness access all stay as they are.",
     ],
   },
 
@@ -56,7 +56,7 @@ export const FAULTS: Record<FaultKind, Fault> = {
     fix: "sign",
     works: true,
     lines: [
-      "Reading still works. Writing does not, so an agent asking to change something is refused rather than left to fail halfway.",
+      "Reading still works. Writing does not, so a harness asking to change something is refused rather than left to fail halfway.",
       "Connect did not do this and cannot undo it. The next sign in asks for what went.",
       "Whoever administers the workspace may have set a rule that takes them away again.",
     ],
@@ -80,7 +80,7 @@ export const FAULTS: Record<FaultKind, Fault> = {
     word: "Choose the workspace",
     fix: "place",
     lines: [
-      "A connection holds one workspace. Changing it changes which one every agent using this connection can read.",
+      "A connection holds one workspace. Changing it changes which one every harness using this connection can read.",
       "What it can do is read again afterwards, because a different workspace is a different list.",
       "The account stays the same. Only the workspace moves.",
     ],
@@ -107,7 +107,7 @@ export const FAULTS: Record<FaultKind, Fault> = {
     after: { done: "Still not answering. Nothing changed here, and the pass is still whole." },
     lines: [
       "The pass is untouched. Nothing was revoked and nothing needs signing in again.",
-      "Agents asking for it are told it is unavailable, rather than handed something that will fail halfway.",
+      "Harnesses asking for it are told it is unavailable, rather than handed something that will fail halfway.",
       "It comes back on its own when the service does.",
     ],
   },

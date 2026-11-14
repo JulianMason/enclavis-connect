@@ -93,7 +93,7 @@ export const askNow = (world: World, ask: Ask): AskNow => {
          agent. Naming the wrong one sends the reader to the wrong screen. */
       say: limitRule(limit, ask.act) === SHUT
         ? `${ask.act} is blocked for ${ask.agent} on this account now, under ${LIMIT_WORD[limit]}. Nothing ran.`
-        : `${ask.act} is blocked on this account now, for every agent. Nothing ran.`,
+        : `${ask.act} is blocked on this account now, for every harness. Nothing ran.`,
     };
   }
   if (ask.late) {

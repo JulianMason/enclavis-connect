@@ -123,7 +123,7 @@ export function Diagnostics({ self, trouble, limited, onExport, onAct }: {
 
         <p className="own-note">
           An export holds versions, timings and the shape of any error, with addresses and accounts taken out.
-          It holds no keys, no file contents, no prompt and no message you or an agent wrote.
+          It holds no keys, no file contents, no prompt and no message you or a harness wrote.
         </p>
       </div>
     </div>

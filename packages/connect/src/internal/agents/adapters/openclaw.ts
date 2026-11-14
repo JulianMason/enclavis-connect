@@ -131,11 +131,11 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     // lets the adapter prove the actual provider route without touching a
     // user's ordinary conversation history.
     const child = spawn(request.installation.binaryPath, ["agent", "--local", "--json", "--session-key", "agent:main:enclavis-connect-canary", "--message", prompt, "--model", `${ownName}/${request.surface.modelKey}`], { cwd: tmpdir(), stdio: ["ignore", "pipe", "ignore"], env: { PATH: process.env.PATH ?? "/usr/bin:/bin", HOME: homedir(), TMPDIR: tmpdir(), OPENCLAW_STATE_DIR: dirname(request.installation.configPath), OPENCLAW_CONFIG_PATH: request.installation.configPath, [connectTokenEnvName]: request.grantToken } });
-    const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the agent did not finish in the time allowed" }); }, request.budgetMs);
+    const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
-    child.on("error", () => finish({ ran: false, detail: "the agent would not start" }));
-    child.on("close", (code) => finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the agent returned a model reply" } : { ran: false, detail: `the agent exited without a model reply (code ${String(code ?? -1)})` }));
+    child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+    child.on("close", (code) => finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the harness returned a model reply" } : { ran: false, detail: `the harness exited without a model reply (code ${String(code ?? -1)})` }));
   });
   return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments, runCanary };
 };

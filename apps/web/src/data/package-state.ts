@@ -105,7 +105,7 @@ export const partsFor = (world: World, f: PackFacts, plan: PackPlan): Part[] => 
     { what: "Revision", say: `Revision ${f.commit} of ${f.name} saved`, end: "done" },
     ...f.skills.map((s): Part => (who.length
       ? { what: s, say: `${s} written to ${listed(who)}`, end: "done" }
-      : { what: s, say: s, end: "skipped", why: "No agent was chosen for it" })),
+      : { what: s, say: s, end: "skipped", why: "No harness was chosen for it" })),
     ...f.exts.map((e) => extPart(world, e, plan.gave)),
     ...f.needs.map((service) => connPart(world, service, plan.uses[service])),
     ...f.unsupported.map((u): Part => ({
@@ -216,7 +216,7 @@ export const packFields = (
     ...(f.needs.length
       ? [["Reads", readsLine(world, f, plan.uses), "Change accounts"] as Field]
       : [["Reads", "Nothing on this Mac. It brings writing only"] as Field]),
-    ["Agents", gaveLine(plan.gave), "Change agents"],
+    ["Harnesses", gaveLine(plan.gave), "Change harnesses"],
     /* What it always stops for. Empty is two different answers, and the page
        used to give only one of them: a package that reads is a package that
        stops for nothing because there is nothing to stop for, and a package

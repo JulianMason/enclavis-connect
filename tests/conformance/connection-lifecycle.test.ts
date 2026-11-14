@@ -129,7 +129,7 @@ describe("a connection the owner ends", () => {
         "disconnect vllm at models.example",
         `endpoint ${endpoint}`,
         "remove its API key from the macOS credential store",
-        "your agents stop seeing the models it serves",
+        "your harnesses stop seeing the models it serves",
       ]);
 
       // The number that describes the whole authority moves forward, never back,

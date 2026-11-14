@@ -119,7 +119,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         inherited: process.env,
         piExtensionPath: bridgePath(),
       });
-      if (environment === undefined) return { ran: false, detail: "the agent launch environment was refused" };
+      if (environment === undefined) return { ran: false, detail: "the harness launch environment was refused" };
       return await new Promise((resolve) => {
         let done = false;
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
@@ -149,12 +149,12 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         };
         const completed = (): CanaryReportV1 => {
           const output = canaryError(stdout.toString("utf8"), request.grantToken);
-          return { ran: true, detail: `the agent ran and finished${output.length === 0 ? "" : `: ${output}`}` };
+          return { ran: true, detail: `the harness ran and finished${output.length === 0 ? "" : `: ${output}`}` };
         };
-        const timer = setTimeout(() => { child.kill("SIGKILL"); finish(failed("the agent did not finish in the time allowed")); }, request.budgetMs);
+        const timer = setTimeout(() => { child.kill("SIGKILL"); finish(failed("the harness did not finish in the time allowed")); }, request.budgetMs);
         timer.unref();
-        child.on("error", () => finish(failed("the agent would not start")));
-        child.on("close", (code) => finish(code === 0 ? completed() : failed(`the agent exited with code ${String(code ?? -1)}`)));
+        child.on("error", () => finish(failed("the harness would not start")));
+        child.on("close", (code) => finish(code === 0 ? completed() : failed(`the harness exited with code ${String(code ?? -1)}`)));
       });
   };
   const adapter: AgentAdapter = { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary: holdsConnect, launchArguments, runCanary };

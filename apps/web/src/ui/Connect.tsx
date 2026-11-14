@@ -108,6 +108,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const [mTab, setMTab] = useState<ModelTab>("providers");
   const [shop, setShop] = useState<Shop | null>(null);
   const [noShop, setNoShop] = useState(false);
+  const [showByHand, setShowByHand] = useState(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [range, setRange] = useState<Range>(RANGES[2]!);
   const [fan, setFan] = useState(false);
@@ -212,18 +213,23 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       note: r.state,
       said: underOf(r),
     }));
-  const stock = useMemo(() => {
-    if (!shop) return [];
+  const { stock, byHandCount } = useMemo(() => {
+    if (!shop) return { stock: [], byHandCount: 0 };
     const got = new Set(mine.map((r) => r.name));
     const rows = shop.options.filter((o) => !got.has(o.name));
-    if (!readOnly) return rows;
+    if (!readOnly) return { stock: rows, byHandCount: 0 };
     /* A service Connect has no address for is added by hand, and its row says
-       so before it is pressed. Rows Connect can add from the list stand first. */
+       so before it is pressed. Those rows wait behind one control, so the list
+       you look around first is the list Connect can add. */
     const addable = (o: Option) => o.here === true || toolDoorOf(o).protocol !== undefined;
     const byHand = (o: Option): Option => o.act !== undefined || toolDoorOf(o).kind === "Command line" ? o
       : { ...o, act: "Add it manually", said: "No known address" };
-    return [...rows.filter(addable), ...rows.filter((o) => !addable(o)).map(byHand)];
-  }, [shop, held, readOnly]);
+    const rest = rows.filter((o) => !addable(o));
+    return { stock: [...rows.filter(addable), ...(showByHand ? rest.map(byHand) : [])], byHandCount: rest.length };
+  }, [shop, held, readOnly, showByHand]);
+  const stockShelves = shop ? shop.shelves
+    .map((a) => ({ ...a, held: stock.filter((o) => o.aisle === a.name).length }))
+    .filter((a) => a.held) : undefined;
   const deedsOnPlace = (name: string): Deed[] | null => {
     const held = findThing(world, "models", name);
     if (!held) return null;
@@ -446,7 +452,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         onFold={() => { setMenu(false); setOpen(null); }}
         onUsage={() => { setFan(false); openList("usage"); }}
         onLens={(key) => openUsage({ kind: "lens", key: key as SectionKey, name: key })}
-        onMenu={() => setMenu(!menu)}
+        onMenu={setMenu}
         onAction={runAction}
       />
       <div
@@ -589,7 +595,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 <Browse
                   key="shop"
                   options={[...mine, ...stock]}
-                  shelves={shop ? shop.shelves : undefined}
+                  shelves={stockShelves}
                   seat={shop ? `Search ${commas(mine.length + stock.length)} services`
                     : noShop ? "Search your own. Reload for the catalogue"
                       : "Reading the catalogue"}
@@ -599,6 +605,11 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   menuFor={deedsFor}
                   onPick={(o) => (o.got ? openSheet(o.name) : addService(o))}
                   head={mine.length ? <ConnectedShelf list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} /> : null}
+                  foot={byHandCount ? (
+                    <button type="button" className="see-all by-hand" aria-pressed={showByHand} onClick={() => setShowByHand(!showByHand)}>
+                      {showByHand ? "Hide" : "Show"} services without a known address ({commas(byHandCount)})
+                    </button>
+                  ) : null}
                 />
               ) : tab === "skills" ? (
                 <SkillList

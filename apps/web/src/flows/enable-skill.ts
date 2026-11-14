@@ -23,8 +23,8 @@ import type { Flow, FlowStep, Option, Values } from "./types";
 export const ENABLE_TICKS = [
   "Checking the skill",
   "Saving this revision",
-  "Adding it to the agents you chose",
-  "Checking each agent",
+  "Adding it to the harnesses you chose",
+  "Checking each harness",
   "Enabled",
 ];
 
@@ -56,7 +56,7 @@ export const reviewStep = (world: World, f: SkillFacts): FlowStep => ({
     ...f.files.map((file) => (f.helpers.includes(file) ? `${file} · runs` : file)),
   ],
   moreWord: "Technical details",
-  cta: "Choose agents",
+  cta: "Choose harnesses",
 });
 
 /** Every agent, with the reason it cannot take this one where there is one.
@@ -64,7 +64,7 @@ export const reviewStep = (world: World, f: SkillFacts): FlowStep => ({
  *  into "this one does not exist", and the person goes looking for it. */
 export const agentStep = (world: World, name: string): FlowStep => ({
   id: "who", kind: "multi",
-  title: `Which agents get ${name}?`,
+  title: `Which harnesses get ${name}?`,
   options: marksOf(world, "agents").map((a: Thing) => {
     const bar = skillBar(a);
     return {
@@ -74,7 +74,7 @@ export const agentStep = (world: World, name: string): FlowStep => ({
     } as Option;
   }),
   least: 1,
-  needs: "Pick at least one agent. A skill written to nobody does nothing.",
+  needs: "Pick at least one harness. A skill written to nobody does nothing.",
   cta: "Enable it",
 });
 
@@ -82,12 +82,12 @@ export const agentStep = (world: World, name: string): FlowStep => ({
  *  agents were looked at and why each one was passed over. */
 const nowhereStep = (world: World): FlowStep => ({
   kind: "note",
-  title: "No agent here can take a skill yet",
+  title: "No harness here can take a skill yet",
   lines: marksOf(world, "agents").map((a) => `${a.name} · ${skillBar(a) ?? "ready, but nothing to write yet"}`),
   /* A skill needs somewhere to be written, so the way out of here is
      attaching an agent. It used to end on Close, which left somebody who had
      read a good explanation with nothing to do about it. */
-  cta: "Attach an agent",
+  cta: "Attach a harness",
   go: "agents",
   shut: "Close",
 });
@@ -95,12 +95,12 @@ const nowhereStep = (world: World): FlowStep => ({
 /** What the write found, when it did not go well. */
 const enableSnag = (mood: SkillMood | undefined, v: Values) => {
   if (mood !== "denied") return null;
-  const who = (Array.isArray(v.who) ? v.who[0] : null) ?? "the first agent";
+  const who = (Array.isArray(v.who) ? v.who[0] : null) ?? "the first harness";
   return {
     say: `Connect could not write it to ${who}`,
     why: `${who} has no copy of the skill on disk. Nothing else on this Mac changed.`,
     tech: `EACCES writing ~/.${String(who).toLowerCase().replace(/\s+/g, "")}/skills/`,
-    fix: "Choose agents again",
+    fix: "Choose harnesses again",
     on: "Turn it on anyway",
   };
 };
@@ -109,7 +109,7 @@ export const enableTicks = (mood?: SkillMood): FlowStep => ({
   id: "done", kind: "wait",
   title: "Enabling",
   working: (v: Values) => `Reading ${v.skill?.name ?? "the skill"}`,
-  done: "Enabled. It reaches nothing your agents could not already reach.",
+  done: "Enabled. It reaches nothing your harnesses could not already reach.",
   list: ENABLE_TICKS,
   snag: (v: Values) => enableSnag(mood, v),
   cta: "Done",
@@ -156,8 +156,8 @@ export const enableEnd = (world: World, v: Values): { world: World; land?: strin
           ? `Imported from ${f?.source ?? "a folder on this Mac"}`
           : `${f.who} · ${f.source}`, "Technical details"],
         ["Reaches", reachLine(world, { needs: f?.needs }, true)],
-        ["Agent access", "Nobody yet", "Change"],
-        ["Written to", "0 of 0 agents", "Manage"],
+        ["Harness access", "Nobody yet", "Change"],
+        ["Written to", "0 of 0 harnesses", "Manage"],
         ["Enabled", "Not yet"],
         ["Update", f ? `Revision ${f.revision}, up to date` : "Revision 1, up to date"],
       ],
@@ -165,7 +165,7 @@ export const enableEnd = (world: World, v: Values): { world: World; land?: strin
 
   const held2 = findThing(next, "skills", name);
   const fields = (held2?.fields ?? []).map((row) => {
-    if (row[0] === "Agent access") return ["Agent access", copyNames(copies), "Change"] as typeof row;
+    if (row[0] === "Harness access") return ["Harness access", copyNames(copies), "Change"] as typeof row;
     if (row[0] === "Written to") return ["Written to", writtenLine(copies), "Manage"] as typeof row;
     if (row[0] === "Enabled") return ["Enabled", "Just now"] as typeof row;
     if (row[0] === "Reaches") {

@@ -926,11 +926,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   const giveBack = async (): Promise<void> => { await new Promise<void>((resolve) => server.close(() => resolve())); };
   if (!kept && liveAttachments(database).length > 0) {
     await giveBack();
-    throw new Error("Connect could not recover the remembered agent endpoint while live attachments still exist; detach and reattach those agents to recover safely");
+    throw new Error("Connect could not recover the remembered harness endpoint while live attachments still exist; detach and reattach those harnesses to recover safely");
   }
-  if (!kept && !(await bindLoopback(server, 0))) throw new Error("connectd could not open the agent model endpoint");
+  if (!kept && !(await bindLoopback(server, 0))) throw new Error("connectd could not open the harness model endpoint");
   const address = server.address();
-  if (address === null || typeof address === "string") { await giveBack(); throw new Error("connectd could not open the agent model endpoint"); }
+  if (address === null || typeof address === "string") { await giveBack(); throw new Error("connectd could not open the harness model endpoint"); }
   try {
     rememberPort(addressFile, address.port);
   } catch (error) {

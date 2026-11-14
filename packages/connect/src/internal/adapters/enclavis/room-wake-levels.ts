@@ -67,7 +67,7 @@ export const changeLevels = (current: RoomWakeAgentLevelsV1, works: readonly Wor
   if (!works.includes(next.work)) return `${agentName} cannot work at that level on this Mac.`;
   if (audience === "teammates" && next.work === "full") return "Full access is only for a teammate you name. Add a rule for that teammate instead.";
   const name = accountId === undefined ? undefined : current.rules[accountId]?.name ?? teammateName(accountId);
-  if (accountId !== undefined && name === undefined) return "Connect only knows teammates who have asked your agents in a room.";
+  if (accountId !== undefined && name === undefined) return "Connect only knows teammates who have asked your harnesses in a room.";
   const before = accountId !== undefined ? current.rules[accountId] : audience === "own" ? current.own : current.teammates;
   const risky = (next.work === "full" && before?.work !== "full") || (next.finish === "merge" && before?.finish !== "merge");
   if (risky && !confirmed) return "Confirm this level first. In the command line add --yes.";

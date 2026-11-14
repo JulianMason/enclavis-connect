@@ -5,6 +5,7 @@ import { basename, join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { DatabaseSync } from "node:sqlite";
 import type { GrantRegister } from "../internal/agents/grants.js";
+import { launchLeafIsSound, launchEnvironmentFor } from "../internal/agents/agent-adapter.js";
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import type { EnclavisRoomWakeWorkV1 } from "../contracts/types.js";
 import type { AgentAttachmentLeafV1 } from "./index.js";
@@ -31,10 +32,11 @@ export const wakeCertifiedAgent = async (input: { readonly attachmentLeaf: (agen
   if (supplied === undefined) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
   const leaf = await input.attachmentLeaf(input.agentId, undefined, supplied);
   if (leaf === undefined || leaf.attachmentGeneration !== input.attachmentGeneration) return { status: "unsupported", reason: "attachment_not_current" };
+  if (!launchLeafIsSound(leaf)) return { status: "unsupported", reason: "agent_channel_wake_not_certified" };
   const grant = input.grants.issue(input.agentId);
   try {
     const result = await new Promise<{ readonly code: number | null; readonly output: string }>((resolve) => {
-      const child = spawn(leaf.executablePath, leaf.argv.slice(1), { cwd: leaf.cwd, env: { ...process.env, ...leaf.environment, ENCLAVIS_CONNECT_TOKEN: grant.token }, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(leaf.executablePath, leaf.argv.slice(1), { cwd: leaf.cwd, env: launchEnvironmentFor(leaf, grant.token), stdio: ["ignore", "pipe", "pipe"] });
       let output = ""; const receive = (value: Buffer) => { if (output.length < 16_384) output += value.toString("utf8").slice(0, 16_384 - output.length); };
       child.stdout.on("data", receive); child.stderr.on("data", receive);
       const timer = setTimeout(() => child.kill("SIGTERM"), 120_000); timer.unref();

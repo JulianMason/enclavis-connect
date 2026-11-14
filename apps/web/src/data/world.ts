@@ -48,7 +48,7 @@ export const isMark = (world: World, key: SectionKey, thing: Thing): boolean =>
  *  the same as taking away one model. */
 export const leaveWord = (world: World, key: SectionKey, thing: Thing): string =>
   key === "agents"
-    ? "Detach this agent"
+    ? "Detach this harness"
     : key === "connections"
       ? "Remove this connection"
       : key === "skills"
@@ -93,7 +93,7 @@ const withField = (
 export const offerIn = (world: World, name: string, offer: Thing["offer"]): World => {
   const m = findThing(world, "models", name);
   if (!m) return world;
-  return reworld(world, "models", name, { offer, ...withField(m, "Agent access", offerWord(offer)) });
+  return reworld(world, "models", name, { offer, ...withField(m, "Harness access", offerWord(offer)) });
 };
 
 /** Every change to a place's keys goes through one door, so the list, the line
@@ -288,7 +288,7 @@ export const linkIn = (world: World, name: string, patch: Partial<Link>, also: P
   const link: Link = { ...(c.link ?? { by: "sign" }), ...patch };
   /* Who may use it is the one fact on the page that is nobody's business but
      yours, so it is carried across rather than worked out again. */
-  const agents = c.fields.find((f) => f[0] === "Agent access")?.[1] ?? "Every attached agent";
+  const agents = c.fields.find((f) => f[0] === "Harness access")?.[1] ?? "Every attached harness";
   const next: Thing = { ...c, ...also, link };
   return reworld(world, "connections", name, {
     ...also,

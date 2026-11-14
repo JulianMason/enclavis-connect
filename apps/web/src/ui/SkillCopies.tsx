@@ -40,7 +40,7 @@ export const SkillCopies = ({ thing, start }: {
           })}
         </ul>
       ) : (
-        <p className="k-note">No agent holds a copy of this skill.</p>
+        <p className="k-note">No harness holds a copy of this skill.</p>
       )}
       {/* One line, and it is the whole reason a skill is safe to take from a
           stranger. It sits under the copies because that is where somebody is

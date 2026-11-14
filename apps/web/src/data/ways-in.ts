@@ -101,8 +101,8 @@ export const tail = (text?: string | null): string => (text || "").replace(/\s/g
  *  a line of seven names is a paragraph. */
 export const offerWord = (offer: Thing["offer"]): string =>
   !offer ? "Not offered"
-    : offer === "all" ? "Every agent"
-      : offer.length > 2 ? `${offer.length} agents`
+    : offer === "all" ? "Every harness"
+      : offer.length > 2 ? `${offer.length} harnesses`
         : offer.join(" · ");
 
 /** A model reads the same way every time, so it is written once. It wears
@@ -121,7 +121,7 @@ export const model = (
     ["Comes from", from],
     ["Context", context],
     ["Cost", cost],
-    ["Agent access", offerWord(offer), "Change"],
+    ["Harness access", offerWord(offer), "Change"],
   ] as Field[],
 });
 

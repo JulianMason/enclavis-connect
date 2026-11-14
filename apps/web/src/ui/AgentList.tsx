@@ -129,10 +129,10 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
       <div className="hunt">
         <input
           type="search" value={text}
-          placeholder="Search agents" spellCheck={false} autoComplete="off"
+          placeholder="Search harnesses" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
-        {onImport ? <button type="button" className="add" onClick={onImport}>Import from your agents</button> : null}
+        {onImport ? <button type="button" className="add" onClick={onImport}>Import from your harnesses</button> : null}
       </div>
       <div className="shelves agents">
         {mine.length ? (
@@ -146,7 +146,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
         {more.length ? (
           <section className="shelf">
             <div className="shelf-top">
-              <h4>More agents<span className="count num">{more.length}</span></h4>
+              <h4>More harnesses<span className="count num">{more.length}</span></h4>
             </div>
             <ul className="rows wide open">{more.map(spare)}</ul>
           </section>

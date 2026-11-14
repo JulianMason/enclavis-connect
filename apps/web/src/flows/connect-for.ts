@@ -19,7 +19,7 @@ export const connectForFlow = (world: World, thing: Thing, service: string): Pro
       lines: [
         `${thing.name} did not add this connection and cannot give itself one`,
         "What you add here belongs to the connection, and everything waiting on it reads again",
-        "You choose which agents may use it before anything is written down",
+        "You choose which harnesses may use it before anything is written down",
       ],
     },
   });

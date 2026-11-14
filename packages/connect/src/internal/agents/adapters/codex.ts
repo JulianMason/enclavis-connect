@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type AgentLaunchEnvironmentV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
@@ -103,9 +103,6 @@ const canaryEnvironment = (codexHome: string, request: CanaryRequestV1): NodeJS.
   CODEX_HOME: codexHome,
   ...(process.env.ENCLAVIS_CONNECT_DATA_DIR === undefined ? {} : { ENCLAVIS_CONNECT_DATA_DIR: process.env.ENCLAVIS_CONNECT_DATA_DIR }),
   ...(process.env.ENCLAVIS_CONNECT_SOCKET === undefined ? {} : { ENCLAVIS_CONNECT_SOCKET: process.env.ENCLAVIS_CONNECT_SOCKET }),
-  // Codex's process-local API mode consults this before it will honour a
-  // command-auth custom provider. The value is Connect's short-lived local
-  // pass, never an upstream OpenAI key.
 });
 
 /** Keep a failed disposable probe useful without retaining credential-shaped output. */
@@ -204,7 +201,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         namesPick
           ? "Your own model is not one Connect serves, and Codex must name one, so Codex starts on Connect's default model. Your model line is set aside as a comment and put back when you detach."
           : ownerLine === undefined ? "Names no model. Codex starts on the first model in Connect's list until you pick another." : "Keeps your own model line, because Connect serves that model.",
-        "Sets your own model provider line aside as a comment, and puts it back when you detach.",
+        ...(tomlValueAt(base, "model_provider") === undefined ? [] : ["Sets your own model provider line aside as a comment, and puts it back when you detach."]),
         "Holds no key. Codex reads its active credential through Connect's native auth command.",
       ],
     };
@@ -237,7 +234,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       writeFileSync(join(codexHome, "config.toml"), readFileSync(request.installation.configPath), { mode: 0o600 });
     } catch {
       rmSync(workDir, { recursive: true, force: true });
-      return { ran: false, detail: "the agent configuration could not be staged for the canary" };
+      return { ran: false, detail: "the harness configuration could not be staged for the canary" };
     }
     try {
       if (kind === "tool" && request.surface.mcpOAuth !== undefined) {
@@ -270,15 +267,15 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           ["exec", ...providerModeArguments, ...effort, "--skip-git-repo-check", ...canaryOptions, "-m", request.surface.modelKey, "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
-        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
+        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the harness did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
         clock.unref?.();
         child.stderr.on("data", (chunk: Buffer | string) => {
           if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length);
         });
-        child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
+        child.on("error", () => finish({ ran: false, detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
         // The canary's result is still decided by what connectd witnessed. Its
         // bounded stderr is only a redacted diagnosis when the probe fails.
-        child.on("close", (code) => finish({ ran: true, detail: failureDetail(`the agent ran and finished with code ${String(code ?? -1)}`, stderr, request.grantToken), turnedDown: code !== 0 && /unexpected status (400|422)\b/.test(stderr) }));
+        child.on("close", (code) => finish({ ran: true, detail: failureDetail(`the harness ran and finished with code ${String(code ?? -1)}`, stderr, request.grantToken), turnedDown: code !== 0 && /unexpected status (400|422)\b/.test(stderr) }));
       });
       // A provider that refuses the request with the low effort (Codex prints its
       // status) gets it once more as the owner's file sets it, when the time
@@ -357,7 +354,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  const launchEnvironment = ({ grantToken }: { readonly grantToken: string }): AgentLaunchEnvironmentV1 => ({ OPENAI_API_KEY: grantToken });
-
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, launchEnvironment, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

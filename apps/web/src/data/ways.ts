@@ -30,7 +30,7 @@ export interface Reading {
    one column of the call log, so the same list answers each of them and the
    page gets a switch instead of a second chart. */
 const MODELS_WAY: Reading = { label: "Models", of: "model", kind: "model", icon: "models" };
-const AGENTS_WAY: Reading = { label: "Agents", of: "agent", kind: "agent", icon: "agents" };
+const AGENTS_WAY: Reading = { label: "Harnesses", of: "agent", kind: "agent", icon: "agents" };
 const CONN_WAY: Reading = { label: "Connections", of: "conn", kind: "conn", icon: "connections" };
 /* A connection is a door. A tool is the thing asked through it. Some tools come
    through no door at all: the agent carries them. Both are shown wherever the
@@ -107,7 +107,7 @@ export const LENSES: Lens[] = [
     also: [DOOR_TOOLS_WAY, AGENTS_WAY, MODELS_WAY],
   },
   {
-    key: "agents", title: "Coding agents", of: "agent", kind: "agent", icon: "agents",
+    key: "agents", title: "Harnesses", of: "agent", kind: "agent", icon: "agents",
     also: [MODELS_WAY, CONN_WAY, TOOLS_WAY],
   },
 ];

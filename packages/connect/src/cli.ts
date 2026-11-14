@@ -4,7 +4,7 @@ import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
 import { holdGrant, requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
-import { AGENT_METADATA, agentDisplayName } from "./internal/agents/agent-adapter.js";
+import { AGENT_METADATA, agentDisplayName, launchEnvironmentFor } from "./internal/agents/agent-adapter.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "./contracts/types.js";
 import { runLogCommand } from "./internal/cli/log-command.js";
 import { runDoctorCommand } from "./internal/cli/doctor-command.js";
@@ -19,7 +19,7 @@ const command = process.argv[2] ?? "open";
  * owner's normal agent login.
  */
 if (!["open", "status", "token", "run", "credential-helper", "install", "start", "stop", "uninstall", "import", "room-wake", "log", "doctor", "credentials", "docs"].includes(command)) {
-  console.error("Usage: enclavis-connect [open|status|docs|doctor|log|credentials prune [--apply]|token|run <agent> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|stop|uninstall --preserve|--remove]");
+  console.error("Usage: enclavis-connect [open|status|docs|doctor|log|credentials prune [--apply]|token|run <harness> [arguments]|import [--all|<item>...]|room-wake [...]|install|start|stop|uninstall --preserve|--remove]");
   process.exitCode = 2;
 } else if (command === "log") {
   try { process.exitCode = await runLogCommand(process.argv.slice(3)); } catch (error) { console.error(error instanceof Error ? error.message : "connectd log failed"); process.exitCode = 1; }
@@ -37,16 +37,15 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
   else { try { const value = await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
 } else if (command === "run") {
-  // Starts an attached agent with its pass in its environment.
-  //
-  // This exists for agents that read a credential from a named environment
-  // variable and have no way to ask for one. The pass is never written to a
-  // file: it is put into the child's environment here and it lasts exactly as
-  // long as this command runs. Close this, and the pass is gone.
+  // Starts an attached agent. An agent that reads a credential from a named
+  // environment variable and has no way to ask for one gets the pass in its
+  // environment; an agent with Connect's credential helper never sees it there.
+  // The pass is never written to a file and lasts exactly as long as this
+  // command runs. Close this, and the pass is gone.
   const agentId = process.argv[3];
   const displayName = agentId === undefined ? undefined : agentDisplayName(agentId);
   if (displayName === undefined || agentId === undefined) {
-    console.error(`Usage: enclavis-connect run <agent> [arguments]\nAgents Connect can start: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+    console.error(`Usage: enclavis-connect run <harness> [arguments]\nHarnesses Connect can start: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
     process.exitCode = 2;
   } else {
       try {
@@ -64,16 +63,10 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
           const launch = held.launch;
           if (launch === undefined) { console.error(`${displayName} is not attached to Connect. Attach it in Connect first.`); process.exitCode = 1; }
           else {
-                if (!held.isCurrent()) throw new Error("connectd session grant ended before the agent could start");
+                if (!held.isCurrent()) throw new Error("connectd session grant ended before the harness could start");
                 try {
-                  const additions = launch.environment ?? {};
-                  const grantEnvironmentVariable = launch.grantTokenEnvironmentVariable;
-                  if (["ENCLAVIS_CONNECT_TOKEN", "ENCLAVIS_CONNECT_MODEL_ORIGIN", "ENCLAVIS_CONNECT_PI_EXTENSION"].some((name) => Object.prototype.hasOwnProperty.call(additions, name))) throw new Error("Connect launch environment attempted to replace its session grant");
-                  const child = spawn(launch.argv[0], launch.argv.slice(1), {
-                    stdio: "inherit",
-                    cwd: launch.cwd,
-                    env: (() => { const inherited = { ...process.env }; delete inherited.ENCLAVIS_CONNECT_PI_EXTENSION; return { ...inherited, ...additions, ENCLAVIS_CONNECT_TOKEN: held.token, ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }), ...(grantEnvironmentVariable === undefined ? {} : { [grantEnvironmentVariable]: held.token }) }; })(),
-                  });
+                  const env = launchEnvironmentFor(launch, held.token, { ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }) }, ["ENCLAVIS_CONNECT_PI_EXTENSION"]);
+                  const child = spawn(launch.argv[0], launch.argv.slice(1), { stdio: "inherit", cwd: launch.cwd, env });
                   handedOver = true;
                   child.on("error", () => { held.release(); console.error(`Connect could not start ${displayName}.`); process.exitCode = 1; });
                   child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
@@ -107,7 +100,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   // than handed a pass no detach could take back.
   const agentId = process.argv[3];
   if (agentId === undefined || AGENT_METADATA.every(([id]) => id !== agentId)) {
-    console.error(`Usage: enclavis-connect token <agent>\nAgents Connect can issue a pass for: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+    console.error(`Usage: enclavis-connect token <harness>\nHarnesses Connect can issue a pass for: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
     process.exitCode = 2;
   } else {
     try {
@@ -144,7 +137,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
     : verb === "levels" && first && second && third && fourth ? { agentKey: first, audience: second, work: third, finish: fourth, ...(confirmed ? { confirmed: true } : {}) }
     : verb === "undo" && first ? { landingId: first, undo: true } : undefined;
   if (change === undefined && verb !== "status" && verb !== "proposals" && !(verb === "levels" && first && !second)) {
-    console.error("Usage: enclavis-connect room-wake [status|proposals|on <agent>|off <agent>|proposals <agent> on|off|link <projectId> <folder>|unlink <projectId>|accept <proposalId>|discard <proposalId>|levels <agent>|levels <agent> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <agent> account:<id> remove|undo <landingId>]");
+    console.error("Usage: enclavis-connect room-wake [status|proposals|on <harness>|off <harness>|proposals <harness> on|off|link <projectId> <folder>|unlink <projectId>|accept <proposalId>|discard <proposalId>|levels <harness>|levels <harness> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <harness> account:<id> remove|undo <landingId>]");
     process.exitCode = 2;
   } else {
     try {
@@ -154,7 +147,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
       else if (verb === "levels") {
         const agent = wake.agents.find((item) => item.agentKey === first);
         const line = (who: string, levels: { readonly work: string; readonly finish: string }) => `${who}: while it works ${levels.work}, when it finishes ${levels.finish}`;
-        process.stdout.write(agent === undefined ? "That agent is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this agent can use for teammates: ${agent.works.join(", ")}\nLevels this agent can use for my own requests: ${agent.ownWorks.join(", ")}\n`);
+        process.stdout.write(agent === undefined ? "That harness is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this harness can use for teammates: ${agent.works.join(", ")}\nLevels this harness can use for my own requests: ${agent.ownWorks.join(", ")}\n`);
       } else if (verb === "proposals") process.stdout.write(wake.proposals.length === 0 ? "No proposals are waiting.\n" : wake.proposals.map((proposal) => `Proposal ${proposal.proposalId} in ${proposal.projectName} from ${proposal.requestedBy || "a teammate"} on branch ${proposal.branch}\nChanged files: ${proposal.files.join(", ")}\n\n${proposal.diff}\n`).join("\n"));
       else process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
     } catch (error) {

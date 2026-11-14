@@ -14,7 +14,7 @@ import type {
   OwnerConfirmationV1,
 } from "../contracts/types.js";
 import { defaultToolkitId } from "../contracts/types.js";
-import { agentGrantTokenEnvironment, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
+import { agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
 import { grantLifetimeMs } from "../internal/agents/grants.js";
 import {
   findAttachmentByPlan,
@@ -256,8 +256,7 @@ export const createLocalAgentAccess = ({
         if (agentId === "pi" && runtime === undefined) return undefined;
         const argv = adapter.launchArguments?.(installation, source, supplied, runtime);
         if (argv === undefined) return undefined;
-        const credential = await cachedAttachmentCredential(agentId, row.generation);
-        const environment = adapter.launchEnvironment?.({ installation, source, modelOrigin: modelOrigin(), grantToken: agentGrantTokenEnvironment(agentId) === undefined ? credential ?? "" : "" });
+        const environment = adapter.launchEnvironment?.({ installation, source, modelOrigin: modelOrigin(), grantToken: "" });
         if (adapter.launchEnvironment !== undefined && environment === undefined) return undefined;
         const current = findLiveAttachment(database, agentId);
         if (current?.attachmentId !== row.attachmentId
@@ -268,12 +267,10 @@ export const createLocalAgentAccess = ({
         const executablePath = canonicalExecutablePath(installation.binaryPath);
         if (executablePath === undefined) return undefined;
         const herdrKind = agentId === "claude-code" ? "claude" : agentId;
-        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir() };
-        const withEnvironment = environment === undefined ? launchLeaf : { ...launchLeaf, environment };
+        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(adapter.attachmentCredentialLeaf === undefined ? { connectTokenEnvironment: true as const } : { credentialHelper: true as const }) };
         const grantTokenEnvironmentVariable = agentGrantTokenEnvironment(agentId);
-        return grantTokenEnvironmentVariable === undefined
-          ? withEnvironment
-          : { ...withEnvironment, grantTokenEnvironmentVariable };
+        const leaf = { ...launchLeaf, ...(environment === undefined ? {} : { environment }), ...(grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable }) };
+        return launchLeafIsSound(leaf) ? leaf : undefined;
       } catch { return undefined; }
     },
 
@@ -697,7 +694,7 @@ export const createLocalAgentAccess = ({
                 const current = await surfaceNow(true, capabilities(adapter).model);
                 if (typeof current !== "object" || current.toolKey === undefined
                   || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
-                  canaryDetail.tool = "the current tool surface was unavailable before the agent check";
+                  canaryDetail.tool = "the current tool surface was unavailable before the harness check";
                   return "fail";
                 }
                 const toolSurface = {

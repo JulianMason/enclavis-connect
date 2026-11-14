@@ -54,8 +54,8 @@ export const TROUBLE: Record<string, Trouble> = {
   "slow-start": {
     id: "slow-start",
     title: "Connect is taking longer than usual to start",
-    works: "Nothing is broken. Your models, keys and agents are where you left them.",
-    lost: "Agents cannot reach their models or connections until it finishes.",
+    works: "Nothing is broken. Your models, keys and harnesses are where you left them.",
+    lost: "Harnesses cannot reach their models or connections until it finishes.",
     safe: "Nothing has been changed or deleted.",
     act: "Give it a moment",
     tech: "connectd has been starting for 6s. It is re-reading 214 records and checking 9 connections it left open.",
@@ -64,8 +64,8 @@ export const TROUBLE: Record<string, Trouble> = {
   "daemon-stopped": {
     id: "daemon-stopped",
     title: "Connect stopped on its own",
-    works: "Everything on this Mac is still here. Agents you opened yourself keep running without it.",
-    lost: "Those agents have no models and no connections until Connect is back.",
+    works: "Everything on this Mac is still here. Harnesses you opened yourself keep running without it.",
+    lost: "Those harnesses have no models and no connections until Connect is back.",
     safe: "Nothing was deleted. The last thing it wrote finished before it went.",
     act: "Start Connect",
     tech: "connectd exited with signal 9 at 14:02, 41 minutes after it started. No crash report was written.",
@@ -74,8 +74,8 @@ export const TROUBLE: Record<string, Trouble> = {
   "port-taken": {
     id: "port-taken",
     title: "Something else is already using Connect's address",
-    works: "Your keys, connections, agents and skills are untouched and Connect can read all of them.",
-    lost: "Connect cannot listen, so nothing can reach it, and no agent gets a model.",
+    works: "Your keys, connections, harnesses and skills are untouched and Connect can read all of them.",
+    lost: "Connect cannot listen, so nothing can reach it, and no harness gets a model.",
     safe: "Nothing has been changed. Connect stopped before writing anything.",
     act: "Use another port",
     tech: "Binding 127.0.0.1:8787 returned EADDRINUSE. It is held by pid 6612, 'node', started at 08:51.",
@@ -104,7 +104,7 @@ export const TROUBLE: Record<string, Trouble> = {
   "data-repairable": {
     id: "data-repairable",
     title: "Connect can rebuild the part of its records that is damaged",
-    works: "Your keys, connections, agents, skills and packages were all read back whole.",
+    works: "Your keys, connections, harnesses, skills and packages were all read back whole.",
     lost: "Usage history since 3 August cannot be read and will be missing until this is done.",
     safe: "The repair copies the file aside first and rewrites only the damaged index. Nothing else is touched.",
     act: "Repair the records",
@@ -124,7 +124,7 @@ export const TROUBLE: Record<string, Trouble> = {
   "part-unhealthy": {
     id: "part-unhealthy",
     title: "Connect restarted, and one part did not come back",
-    works: "Connect, your models, your agents and every other connection came back and are working.",
+    works: "Connect, your models, your harnesses and every other connection came back and are working.",
     lost: "The connection to PostgreSQL is down, so anything that reads that database does nothing.",
     safe: "Nothing was lost in the restart. The connection's settings and its password are unchanged.",
     act: "Look at PostgreSQL",
@@ -221,7 +221,7 @@ export const UPDATE: Update = {
   from: VERSION,
   to: NEXT_VERSION,
   changed: [
-    "A connection that stops answering now says so on Home instead of failing quietly the next time an agent reaches for it",
+    "A connection that stops answering now says so on Home instead of failing quietly the next time a harness reaches for it",
     "Usage can be exported for one range of days you choose",
     "Fixes a case where restarting left one connection down without saying which",
   ],
@@ -267,9 +267,9 @@ const partsOf = (stage: Stage, t: Trouble | null): Part[] => {
           : net ? "Local only. The rest need the network" : "20 connections active",
     },
     {
-      name: "Agents",
+      name: "Harnesses",
       state: down ? "Unavailable" : "Working",
-      note: down ? "6 attached, none driven" : "6 agents attached and running",
+      note: down ? "6 attached, none driven" : "6 harnesses attached and running",
     },
   ];
 };
@@ -292,7 +292,7 @@ export const selfOf = (stage: Stage, limited: boolean): Self => {
       ["Version", `Connect ${VERSION} (build ${BUILD})`],
       ["Records", "~/Library/Application Support/Enclavis/Connect/connect.db"],
       ["Credential store", t?.id === "store-denied" ? "macOS keychain, login, access refused" : "macOS keychain, login"],
-      ["Agents attached", "6"],
+      ["Harnesses attached", "6"],
     ];
   return {
     health: stage.health,

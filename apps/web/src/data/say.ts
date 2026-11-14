@@ -42,3 +42,8 @@ export const listed = (list: string[]): string =>
  *  "Codex on this Mac" came back as "codex on this mac". */
 export const unCap = (said: string): string =>
   (said ? said.charAt(0).toLowerCase() + said.slice(1) : said);
+
+/** A count with its noun, in the singular when there is one: "1 call",
+ *  "2 calls". The plural is the noun with an s unless one is given. */
+export const count = (n: number, one: string, many = `${one}s`): string =>
+  `${n.toLocaleString("en-GB")} ${n === 1 ? one : many}`;

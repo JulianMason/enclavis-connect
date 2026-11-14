@@ -117,7 +117,7 @@ export const agentAttached = (t: Thing): boolean =>
  *  available are two facts and the line says whichever one is missing. */
 export const paneLine = (t: Pick<Thing, "pane" | "install">): string =>
   (t.pane !== "certified"
-    ? "Not certified for this agent"
+    ? "Not certified for this harness"
     : (t.install ?? "Installed") === "Not installed"
         ? "Certified after installation"
         : "Certified for this Mac");

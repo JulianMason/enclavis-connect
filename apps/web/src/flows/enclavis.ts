@@ -35,7 +35,7 @@ const standing = (world: World): string[] => {
       : []),
     ...(thins.length
       ? [thins.length > 3
-        ? `${thins.length} agents keep working on what is on this Mac, with less to reach for.`
+        ? `${thins.length} harnesses keep working on what is on this Mac, with less to reach for.`
         : `${named(thins)} ${thins.length > 1 ? "keep" : "keeps"} working on what is on this Mac, with less to reach for.`]
       : []),
   ];
@@ -52,14 +52,14 @@ export const signOutFlow = (world: World): Flow => {
       danger: true,
       lines: [
         `${held.models.length} hosted models and ${held.links.length === 1 ? "1 managed integration" : `${held.links.length} managed integrations`} become unavailable straight away.`,
-        "Your local models, Connections, Skills, Packages and every agent attachment stay exactly as they are.",
+        "Your local models, Connections, Skills, Packages and every harness attachment stay exactly as they are.",
         ...standing(world),
         `Nothing is deleted from your ${HOST} Account. Signing back in brings all of it back.`,
       ],
       more: [
         "Hosted rows leave the Models and Connections lists. Nothing local moves.",
-        "No agent is rewritten. An agent that was granted a hosted model keeps that grant, waiting.",
-        "Connect will not put a different model in its place. A silent substitution would change who reads that agent's work without asking you.",
+        "No harness is rewritten. A harness that was granted a hosted model keeps that grant, waiting.",
+        "Connect will not put a different model in its place. A silent substitution would change who reads that harness's work without asking you.",
         "The application menu goes back to reading Sign in to Enclavis.",
       ],
       moreWord: "Exactly what changes",

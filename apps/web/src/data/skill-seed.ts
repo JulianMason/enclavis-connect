@@ -90,7 +90,7 @@ const skillFields = (world: World, seed: Seed): Field[] => {
        so the line says the publisher and the fold behind it says the rest. */
     ["Comes from", f.who === "Imported" ? `Imported from ${f.source}` : `${f.who} · ${f.source}`, "Technical details"],
     ["Reaches", reachLine(world, { needs: f.needs }, seed.on), gap ? gapField(world, gap)[2] : "Change"],
-    ["Agent access", seed.on ? copyNames(seed.copies) : "Nobody yet", "Change"],
+    ["Harness access", seed.on ? copyNames(seed.copies) : "Nobody yet", "Change"],
     /* Enabled is one word over as many agents as took a copy, and the one
        whose copy never landed used to be invisible behind it. */
     ["Written to", writtenLine(seed.copies), "Manage"],

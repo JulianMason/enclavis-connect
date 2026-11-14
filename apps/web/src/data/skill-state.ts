@@ -45,7 +45,7 @@ export const copyLine = (c: Copy): string => {
     case "edited": return "Its copy here was edited";
     case "clash": return "Another skill of that name is already here";
     case "failed": return "Connect could not write it";
-    case "withdrawn": return "Withdrawn from this agent";
+    case "withdrawn": return "Withdrawn from this harness";
   }
 };
 
@@ -56,7 +56,7 @@ export const copyLine = (c: Copy): string => {
  *  three over a copy that had never been written. */
 export const writtenLine = (copies: Copy[]): string => {
   const ok = copies.filter((c) => c.state === "written").length;
-  return `${ok} of ${copies.length} ${copies.length === 1 ? "agent" : "agents"}`;
+  return `${ok} of ${copies.length} ${copies.length === 1 ? "harness" : "harnesses"}`;
 };
 
 /** Every agent that holds a copy, named. The row says "and three others"
@@ -132,7 +132,7 @@ export const skillMeta = (t: Pick<Thing, "who" | "on" | "copies" | "fresh" | "ne
 export const copyWho = (copies: Copy[]): string => {
   const names = copies.filter((copy) => copy.state !== "withdrawn").map((copy) => copy.agent);
   if (!names.length) return "Nobody yet";
-  if (names.length > 3) return `${names.length} agents`;
+  if (names.length > 3) return `${names.length} harnesses`;
   if (names.length === 1) return names[0] as string;
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 };

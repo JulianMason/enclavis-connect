@@ -219,8 +219,8 @@ const heldNote = (w: any, mail: string, row: Thing): FlowStep => ({
   title: `${w.name} is already connected as ${mail}`,
   lines: [
     `You connected it ${row.link?.checked ?? "earlier"}, and it is ${String(row.state).toLowerCase()}.`,
-    "Signing in again would make a second row saying the same thing, and nothing would be able to tell you which of them an agent had used.",
-    "Its permissions, its agent access and its label are all on the connection you already have.",
+    "Signing in again would make a second row saying the same thing, and nothing would be able to tell you which of them a harness had used.",
+    "Its permissions, its harness access and its label are all on the connection you already have.",
   ],
   cta: "Open it",
   stop: row.name,
@@ -255,12 +255,12 @@ const sameNote = (world: World, w: any, mail: string, row: Thing): FlowStep => (
   lines: [
     `You connected ${w.name} as ${mail} ${row.link?.checked ?? "earlier"}, and it is ${String(row.state).toLowerCase()}.`,
     "Connect threw away the pass this sign in came back with. It was never written to this Mac.",
-    "The connection you already have is kept, with its permissions, its agent access and its label.",
+    "The connection you already have is kept, with its permissions, its harness access and its label.",
     `Your connection count stays at ${marksOf(world, "connections").length}.`,
   ],
   more: [
     `Kept: ${row.name}`,
-    "A second row would say the same thing, and nothing afterwards could tell you which of them an agent had used.",
+    "A second row would say the same thing, and nothing afterwards could tell you which of them a harness had used.",
   ],
   moreWord: "What was kept",
   cta: "Open it",
@@ -351,7 +351,7 @@ const whoStep = (world: World): FlowStep[] => {
   if (!agents.length) return [];
   return [{
     id: "who", kind: "multi",
-    title: "Which agents can use it?",
+    title: "Which harnesses can use it?",
     options: asOptions(agents, (a) => (a.idle ? "Not attached" : "Attached"))
       .map((o, i) => ({ ...o, off: !!agents[i]?.idle })),
     cta: "Next",
@@ -369,13 +369,13 @@ const whoNames = (world: World, who: unknown): string[] => {
 /** What the "Agent access" line says, in the words the rest of the app uses for it. */
 const openTo = (world: World, who: unknown): string => {
   const all = marksOf(world, "agents");
-  if (!all.length || !Array.isArray(who)) return "Every attached agent";
+  if (!all.length || !Array.isArray(who)) return "Every attached harness";
   /* Every attached one is the phrase this app uses for that answer, and it is
      the answer the screen now opens on. Reading it back as "3 of 5 agents"
      would make the default look like a partial choice somebody had made. */
   const on = all.filter((a) => !a.idle);
   const same = who.length === on.length && on.every((a) => who.includes(a.name));
-  return same ? "Every attached agent" : pickSummary(who, all, "agent");
+  return same ? "Every attached harness" : pickSummary(who, all, "agent");
 };
 
 /* ---------------- what is being agreed to ---------------- */
@@ -443,7 +443,7 @@ const reviewStep = (world: World, held?: Thing): FlowStep => ({
       ...(placeIn(v) ? [`In the ${placeIn(v)} workspace, and no other`] : []),
       scopes.length ? scopeLine(scopes) : "Its actions are read from the service itself",
       `${openTo(world, v.who)} may use it, and ${LIMIT_WORD[DEFAULT_LIMIT].toLowerCase()}`,
-      `Agents will call it ${aliasIn(world, String(w.name), who?.mail, mineIn(world, w, held))}. You can rename that later.`,
+      `Harnesses will call it ${aliasIn(world, String(w.name), who?.mail, mineIn(world, w, held))}. You can rename that later.`,
     ];
   },
   more: (v) => {
