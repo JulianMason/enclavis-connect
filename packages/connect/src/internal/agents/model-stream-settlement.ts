@@ -22,6 +22,15 @@ const eventClasses: ReadonlyMap<string, StreamEventClass> = new Map(Object.entri
   error: "error",
 } satisfies Record<string, StreamEventClass>));
 
+/* A completion is only whole when the response inside it says so. OpenAI and
+   ChatGPT Codex both send status "completed" with error and
+   incomplete_details empty, and the payload type repeats the event name. */
+const reallyCompleted = (named: string, payload: WireObject | undefined): boolean => {
+  const response = payload?.response;
+  return isWireObject(response) && response.status === "completed" && (response.error ?? null) === null
+    && (response.incomplete_details ?? null) === null && (payload?.type === undefined || payload.type === named);
+};
+
 /** The class of one relayed stream event, and whether it has the shape its name promises. */
 export const classifyStreamEvent = (named: string | undefined, payload: WireObject | undefined): { readonly eventClass: StreamEventClass; readonly contractValid: boolean } => {
   const outputIndex = payload?.output_index;
@@ -32,16 +41,26 @@ export const classifyStreamEvent = (named: string | undefined, payload: WireObje
     : named === "response.output_item.added" || named === "response.output_item.done" ? isWireNumber(outputIndex) && isWireObject(item) && isWireText(item.type)
       : named === "response.function_call_arguments.done" ? isWireNumber(outputIndex) && isWireText(payload?.arguments)
         : named?.endsWith(".delta") === true ? isWireNumber(outputIndex) && isWireText(payload?.delta)
-          : named === "response.completed" || named === "response.done" || named === "response.incomplete" || named === "response.failed" ? isWireObject(responseValue)
+          : named === "response.completed" ? reallyCompleted(named, payload)
+            : named === "response.done" || named === "response.incomplete" || named === "response.failed" ? isWireObject(responseValue)
             : named === "error" || named === "response.error" ? true
               : named !== undefined;
   return { eventClass, contractValid };
 };
 
-/** The failure an event states outright, if it states one. */
-export const streamFailureOf = (named: string | undefined, payload: WireObject | undefined): StreamFailureClass | undefined =>
+const failureNamed = (named: unknown): StreamFailureClass | undefined =>
   named === "response.incomplete" ? "response_incomplete"
     : named === "response.failed" ? "response_failed"
       : named === "response.error" ? "response_error"
-        : named === "error" || payload?.error !== undefined ? "error"
+        : named === "error" ? "error"
           : undefined;
+
+/** The failure an event states outright, if it states one. A completed event
+    whose response reports another status, an error or missing parts states it too. */
+export const streamFailureOf = (named: string | undefined, payload: WireObject | undefined): StreamFailureClass | undefined => {
+  const response = payload?.response;
+  const stated = failureNamed(named) ?? failureNamed(payload?.type) ?? (payload?.error !== undefined ? "error" : undefined);
+  if (stated !== undefined || named !== "response.completed" || !isWireObject(response)) return stated;
+  if (response.status === "incomplete" || (response.incomplete_details ?? null) !== null) return "response_incomplete";
+  return (response.error ?? null) !== null || response.status !== undefined && response.status !== "completed" ? "response_failed" : undefined;
+};

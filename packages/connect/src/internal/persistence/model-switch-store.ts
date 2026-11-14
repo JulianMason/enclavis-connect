@@ -75,11 +75,15 @@ const switchedOff = (db: DatabaseSync, modelId: string): boolean =>
  * The route a call to this model takes, or "off" when the owner switched it off.
  * A route the owner named comes first. The old default route is only the way
  * to a model no connection lists, since every listed model now has its own way.
+ * A named route whose every copy is switched off gives way to a connection
+ * that still has the model on, or is off itself.
  */
 export const modelRouteFor = (db: DatabaseSync, modelId: string): ModelRouteGenerationRow | "off" | undefined => {
   if (switchedOff(db, modelId)) return "off";
   const named = listCurrentModelRoutes(db).filter((route) => route.modelId === modelId);
-  return named.find((route) => route.routeId !== "default") ?? catalogueRoute(db, modelId) ?? named[0];
+  const own = named.find((route) => route.routeId !== "default");
+  if (own !== undefined && !own.targets.some((target) => modelIsOn(db, target.connectionId, target.upstreamModelId))) return catalogueRoute(db, modelId) ?? "off";
+  return own ?? catalogueRoute(db, modelId) ?? named[0];
 };
 
 /** The same route again, by the id the door gave it. */

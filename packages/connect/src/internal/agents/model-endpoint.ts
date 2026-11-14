@@ -243,11 +243,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const named = event.event ?? (isWireText(event.payload?.type) ? event.payload.type : undefined);
         if (named === "response.done") responseDoneObserved = true;
         ({ eventClass: lastEventClass, contractValid: lastEventContractValid } = classifyStreamEvent(named, event.payload));
-        explicitFailure = streamFailureOf(named, event.payload) ?? explicitFailure;
+        const failed = streamFailureOf(named, event.payload);
+        if (failed !== undefined) { explicitFailure = failed; malformed = true; }
       }
       if ((event.kind === "data" || event.kind === "terminal") && event.payload !== undefined) usage = mergeUsage(usage, usageFromEventValue(event.payload));
       if (event.kind === "terminal" && event.event === "response.completed") { responseCompleted = true; completedValid = lastEventContractValid; }
-      if ((event.kind === "data" || event.kind === "terminal") && (event.event === "error" || event.event === "response.incomplete" || event.event === "response.failed" || event.event === "response.error" || event.payload?.error !== undefined)) malformed = true;
       if (event.kind === "terminal" && event.event === undefined) doneMarker = true;
       if (!malformed) {
         validForwardedEventCount += 1;

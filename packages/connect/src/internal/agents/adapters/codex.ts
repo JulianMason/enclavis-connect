@@ -235,9 +235,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         });
         if (!login.ran) return login;
       }
-      const printed = await new Promise<{ ran: boolean; detail: string }>((resolve) => {
+      const exec = (effort: readonly string[], budgetMs: number) => new Promise<{ ran: boolean; detail: string; turnedDown?: boolean }>((resolve) => {
         let done = false;
-        const finish = (value: { ran: boolean; detail: string }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
+        const finish = (value: { ran: boolean; detail: string; turnedDown?: boolean }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
         let stderr = "";
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.`
@@ -250,10 +250,10 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           : ["--ephemeral", "--sandbox", "read-only"];
         const child = spawn(
           request.installation.binaryPath,
-          ["exec", ...providerModeArguments, ...canaryEffortArguments, "--skip-git-repo-check", ...canaryOptions, "-C", workDir, prompt],
+          ["exec", ...providerModeArguments, ...effort, "--skip-git-repo-check", ...canaryOptions, "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
-        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs);
+        const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
         clock.unref?.();
         child.stderr.on("data", (chunk: Buffer | string) => {
           if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length);
@@ -261,9 +261,16 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         child.on("error", () => finish({ ran: false, detail: failureDetail("the agent would not start", stderr, request.grantToken) }));
         // The canary's result is still decided by what connectd witnessed. Its
         // bounded stderr is only a redacted diagnosis when the probe fails.
-        child.on("close", (code) => finish({ ran: true, detail: failureDetail(`the agent ran and finished with code ${String(code ?? -1)}`, stderr, request.grantToken) }));
+        child.on("close", (code) => finish({ ran: true, detail: failureDetail(`the agent ran and finished with code ${String(code ?? -1)}`, stderr, request.grantToken), turnedDown: code !== 0 && /unexpected status (400|422)\b/.test(stderr) }));
       });
-      return printed;
+      // A provider that refuses the request with the low effort (Codex prints its
+      // status) gets it once more as the owner's file sets it, when the time
+      // left is at least what the first try took. A timeout is not a refusal.
+      const started = Date.now();
+      const first = await exec(canaryEffortArguments, request.budgetMs);
+      const took = Date.now() - started;
+      const printed = first.turnedDown === true && request.budgetMs - took >= took ? await exec([], request.budgetMs - took) : first;
+      return { ran: printed.ran, detail: printed.detail };
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
