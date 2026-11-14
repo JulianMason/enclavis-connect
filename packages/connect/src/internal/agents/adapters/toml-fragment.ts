@@ -2,8 +2,9 @@
  * Connect's own lines inside somebody else's TOML file.
  *
  * The file belongs to the owner. Their comments, their spacing and their
- * settings all stay exactly as they wrote them. Connect adds two marked blocks
- * and, on detach, takes back exactly those blocks and nothing else.
+ * settings all stay exactly as they wrote them. Connect adds one marked block
+ * (files written by older builds hold two) and, on detach, takes back exactly
+ * its blocks and nothing else.
  *
  * A whole-file TOML parser is not used, and is not wanted: parsing and
  * re-printing a file rewrites every line in the printer's style, and the owner
@@ -44,7 +45,7 @@ export interface TomlOwnV1 {
 export interface TomlFragmentPlanV1 {
   /** Top-level keys. TOML reads these only before the first table, so that is where they go. */
   readonly preamble: readonly string[];
-  /** Whole tables, written at the end of the file. */
+  /** Whole tables, written after the top-level keys in the same block. */
   readonly tables: readonly string[];
   /** Tables Connect owns. One of these already in the file, unmanaged, is somebody else's. */
   readonly ownedTables: readonly TomlOwnedTableV1[];
@@ -172,12 +173,13 @@ export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): 
       const table = tableOn(line);
       if (table !== undefined) {
         within = table.array || table.name === undefined ? undefined : tables.get(table.name);
-        if (within !== undefined) { if (foreign) return undefined; ownTableSeen = true; continue; }
-        // An agent appends its own tables at the end of the file, which is
-        // inside Connect's last block, after Connect's tables. Such a table is
-        // kept whole where it stands. Anywhere else, or under one of Connect's
-        // own names, above them or below them, it is not that, and the block is
-        // left alone: a dotted key under a table above can still set Connect's.
+        if (within !== undefined) { ownTableSeen = true; foreign = false; continue; }
+        // An agent that rewrites the file prints a table it adds after the last
+        // table it read, which can be inside Connect's block, after or between
+        // Connect's tables. Such a table is the agent's and is kept whole; the
+        // next write puts it below the block. Above Connect's tables, or under
+        // one of Connect's own names, it is not that, and the block is left
+        // alone: a dotted key under a table above can still set Connect's.
         if (!ownTableSeen || [...tables.keys()].some((name) => table.name === name || table.name?.startsWith(`${name}.`) === true || name.startsWith(`${table.name}.`))) return undefined;
         foreign = true;
         kept.push(line);
@@ -259,15 +261,16 @@ export const writeTomlFragment = (source: string | undefined, plan: TomlFragment
   //
   // The last line is where a file that ends in a newline shows it. Connect's
   // block goes before it, so the file it gives back ends the way it started.
+  //
+  // The one block sits before the first table, and its tables go there too.
+  // An agent that rewrites the file through a TOML printer keeps a comment
+  // that ends the file at the end, after every table it adds, so a block
+  // ending the file would take in the agent's next table. A closing marker
+  // followed by a table travels with that table instead, and what the agent
+  // adds lands after it.
   const tail = body.at(-1) === "" ? 1 : 0;
   const insertAt = Math.min(firstTable, body.length - tail);
-  const composed = [
-    ...body.slice(0, insertAt),
-    opens, ...plan.preamble, closes,
-    ...body.slice(insertAt, body.length - tail),
-    opens, ...plan.tables, closes,
-    ...body.slice(body.length - tail),
-  ];
+  const composed = [...body.slice(0, insertAt), opens, ...plan.preamble, ...plan.tables, closes, ...body.slice(insertAt)];
   return composed.join("\n");
 };
 
