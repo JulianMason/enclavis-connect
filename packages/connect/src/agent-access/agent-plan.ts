@@ -224,7 +224,12 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface, live?.generation);
     if (fragment === undefined) {
       if (adapter.holdsOwnFragment(baseline)) return { reason: live === undefined ? "leftover_connect_lines" : "conflict", detail: `Look in ${installation.configPath}.` };
-      return { reason: "agent_settings_conflict", detail: `Connect cannot safely write ${installation.configPath} as it stands. It holds a setting of yours that Connect would have to replace, or text Connect cannot read whole.` };
+      const clash = adapter.settingsClash?.(installation, baseline, live?.generation);
+      return { reason: "agent_settings_conflict", detail: clash === undefined
+        ? `Connect cannot safely write ${installation.configPath} as it stands. It holds a setting of yours that Connect would have to replace, or text Connect cannot read whole.`
+        : clash.key === undefined
+          ? `Connect cannot read ${clash.file} whole, so it will not write over it. It may hold a comment or a trailing comma. Take that out, then attach again.`
+          : `Your setting ${clash.key} in ${clash.file} is one Connect would have to replace. Take it out of that file, then attach again.` };
     }
     if (repairingExactManagedSource && repairBaseline === undefined) {
       // A restart deliberately leaves an accepted attachment alone. An owner

@@ -165,6 +165,13 @@ export interface ManagedFragmentV1 {
   readonly redactedChanges: readonly string[];
 }
 
+/** The one setting of the owner's that stops Connect writing a file, and where it stands. */
+export interface SettingsClashV1 {
+  readonly file: string;
+  /** The setting's dotted name, such as `env.ANTHROPIC_BASE_URL`. None when the file cannot be read whole. */
+  readonly key?: string;
+}
+
 /** What the transition knows about the file that the adapter cannot see for itself. */
 export interface ManagedRemovalOptionsV1 {
   /** True when the owner already had this file before Connect wrote in it. */
@@ -285,6 +292,8 @@ export interface AgentAdapter {
   readSource(installation: AgentInstallationV1): Promise<string | undefined>;
   /** `generation` is the attachment on record, if any, whose entry the fragment may replace. */
   compileManagedFragment(installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1, generation?: number): ManagedFragmentV1 | undefined;
+  /** The owner's setting that made `compileManagedFragment` give nothing for these bytes, by the same rule. */
+  settingsClash?(installation: AgentInstallationV1, source: string | undefined, generation?: number): SettingsClashV1 | undefined;
   removeManagedFragment(installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined;
   /** Connect's lines in a source no attachment on record owns, or nothing when none are there. */
   leftovers?(installation: AgentInstallationV1, source: string | undefined): ConnectLeftoversV1 | undefined;

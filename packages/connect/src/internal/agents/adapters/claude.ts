@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
@@ -293,30 +293,45 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return sourceBytes({ settings, tools });
   };
 
-  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1, generation?: number): ManagedFragmentV1 | undefined => {
-    if (!installation.supported || helperCommand === undefined || surface.credentialLeaf?.command === undefined) return undefined;
+  /** The owner's settings as Connect may write over them, or the first one it may not. */
+  const ownerSettings = (installation: AgentInstallationV1, source: string | undefined, generation: number | undefined) => {
+    const file = installation.configPath;
+    const clash = (key?: string, at = file): { readonly clash: SettingsClashV1 } => ({ clash: key === undefined ? { file: at } : { file: at, key } });
     const settings = sourceFrom(source).settings;
     const held = settings === undefined ? {} : parsed(settings);
     // A settings file Connect cannot read whole is one it will not write. A
     // comment or a trailing comma is the owner's, and rewriting the file would
     // throw it away.
-    if (!record(held)) return undefined;
+    if (!record(held)) return clash();
     const env = objectAt(held, "env");
-    if (env === undefined) return undefined;
+    if (env === undefined) return clash("env");
     const marked = env[markerName] === "1";
     const proxyRoute = !marked && isLocalCliProxyRoute(held, env);
     // A pass command or tool server of the owner's already stands here, or a
     // mark no attachment on record can vouch for. Connect will not take it out
     // to stand there itself.
-    const standing = sourceFrom(source).tools;
     const owned = ownsAttachment(source, generation);
-    if (!owned && (marked || standing !== undefined || (held.apiKeyHelper !== undefined && !proxyRoute))) return undefined;
-    if (!marked && !proxyRoute && clashingEnvNames.some((name) => clashes(env, name))) return undefined;
+    if (!owned && marked) return clash(`env.${markerName}`);
+    if (!owned && sourceFrom(source).tools !== undefined) return clash(`mcpServers.${ownName}`, toolsPathIn(installation));
+    if (!owned && held.apiKeyHelper !== undefined && !proxyRoute) return clash("apiKeyHelper");
+    const clashing = marked || proxyRoute ? undefined : clashingEnvNames.find((name) => clashes(env, name));
+    if (clashing !== undefined) return clash(`env.${clashing}`);
     // Connect asks the owner itself before a tool runs when a call needs it,
     // so Claude Code asking again is a second question about the same call.
     const permissions = objectAt(held, "permissions");
-    const allow = permissions?.allow ?? [];
-    if (permissions === undefined || !Array.isArray(allow)) return undefined;
+    if (permissions === undefined) return clash("permissions");
+    const allow: unknown = permissions.allow ?? [];
+    if (!Array.isArray(allow)) return clash("permissions.allow");
+    return { clash: undefined, settings, held, env, proxyRoute, permissions, allow };
+  };
+
+  const settingsClash = (installation: AgentInstallationV1, source: string | undefined, generation?: number): SettingsClashV1 | undefined => ownerSettings(installation, source, generation).clash;
+
+  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1, generation?: number): ManagedFragmentV1 | undefined => {
+    if (!installation.supported || helperCommand === undefined || surface.credentialLeaf?.command === undefined) return undefined;
+    const owner = ownerSettings(installation, source, generation);
+    if (owner.clash !== undefined) return undefined;
+    const { settings, held, env, proxyRoute, permissions, allow } = owner;
     const allowsTools = surface.toolUrl !== undefined && !allow.includes(toolRule);
     // Claude Code sends the model its own settings name, and with none its own
     // default, which Connect does not serve. So it must name one. The owner's
@@ -596,5 +611,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
 };
