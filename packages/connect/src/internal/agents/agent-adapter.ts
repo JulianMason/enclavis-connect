@@ -81,6 +81,21 @@ export interface ConnectSurfaceV1 {
   readonly toolCanaryRetrySafe?: boolean;
 }
 
+/**
+ * Every model on in Connect for an agent that holds a list, Connect's own pick
+ * first: an agent that has to start on one starts on the first it was given.
+ */
+export const connectModelKeys = (surface: ConnectSurfaceV1): readonly string[] => [...new Set([surface.modelKey, ...[...(surface.modelKeys ?? [])].sort()])];
+
+/**
+ * The one model an owner named on the command line with these flags. Nothing
+ * when they named none, and null when it is not exactly one readable value.
+ */
+export const namedModel = (supplied: readonly string[], flags: readonly string[]): string | null | undefined => {
+  const named = supplied.flatMap((value, at) => flags.includes(value) ? [supplied[at + 1] ?? ""] : flags.filter((flag) => flag.startsWith("--") && value.startsWith(`${flag}=`)).map((flag) => value.slice(flag.length + 1)));
+  return named.length === 0 ? undefined : named.length === 1 && named[0].length > 0 ? named[0] : null;
+};
+
 /** JSON values are the only values an agent can send as tool arguments. */
 export type ToolInvocationValueV1 = null | boolean | number | string | readonly ToolInvocationValueV1[] | ToolInvocationInputV1;
 export interface ToolInvocationInputV1 { readonly [key: string]: ToolInvocationValueV1 }

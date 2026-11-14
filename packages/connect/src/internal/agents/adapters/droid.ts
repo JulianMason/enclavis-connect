@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { dirname, join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { mkdtempSync, rmSync } from "node:fs";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -51,9 +51,18 @@ const pretty = (value: JsonRecord, source: string | undefined): string => `${JSO
 const originAt = (value: JsonValue | undefined, origin: string): boolean => { try { return isString(value) && new URL(value).origin === new URL(origin).origin; } catch { return false; } };
 const asModels = (value: JsonValue | undefined): JsonValue[] | undefined => value === undefined ? [] : Array.isArray(value) ? value : undefined;
 const isUnknownRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+// Connect's pick keeps the plain name it has always had; every other model on
+// in Connect is listed beside it under its own name.
+const modelName = (model: string, first: boolean): string => first ? ownName : `${ownName} ${model}`;
+const namedOurs = (value: JsonValue | undefined): boolean => isRecord(value) && isString(value.displayName) && (value.displayName === ownName || value.displayName.startsWith(`${ownName} `));
 const modelContract = (value: JsonValue | undefined, surface?: ConnectSurfaceV1): value is DroidModel => {
-  if (!isRecord(value) || value.displayName !== ownName || value.apiKey !== apiKeyValue || value.provider !== "generic-chat-completion-api" || !isString(value.model) || !isString(value.baseUrl)) return false;
-  return surface === undefined || (value.model === surface.modelKey && value.baseUrl === `${surface.modelOrigin}/v1`);
+  if (!isRecord(value) || value.apiKey !== apiKeyValue || value.provider !== "generic-chat-completion-api" || !isString(value.model) || !isString(value.baseUrl) || (value.displayName !== ownName && value.displayName !== modelName(value.model, false))) return false;
+  return surface === undefined || value.baseUrl === `${surface.modelOrigin}/v1`;
+};
+/** The id Droid gives a custom model: its name with spaces as dashes, then how many before it share that name. */
+const droidModelId = (models: readonly JsonValue[], entry: DroidModel): string => {
+  const slug = (value: JsonValue | undefined): string => isString(value) ? value.trim().replace(/\s+/g, "-") : "";
+  return `custom:${slug(entry.displayName)}-${String(models.slice(0, models.indexOf(entry)).filter((other) => isRecord(other) && slug(other.displayName) === slug(entry.displayName)).length)}`;
 };
 const ownedModel = (value: JsonValue | undefined): DroidModel | undefined => {
   if (!modelContract(value) || !isString(value.baseUrl) || !addressOnThisMachine(value.baseUrl)) return undefined;
@@ -168,25 +177,25 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     if (!isRecord(settings) || !isRecord(mcp)) return undefined;
     const models = asModels(settings.customModels); const servers = mcp.mcpServers === undefined ? {} : (isRecord(mcp.mcpServers) ? mcp.mcpServers : undefined);
     if (models === undefined || servers === undefined) return undefined;
-    const existingModel = models.find((entry) => isRecord(entry) && entry.displayName === ownName);
-    if (existingModel !== undefined && !modelContract(existingModel, surface)) return undefined;
+    const wanted: DroidModel[] = connectModelKeys(surface).map((key, at) => ({ model: key, displayName: modelName(key, at === 0), baseUrl: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue, provider: "generic-chat-completion-api" }));
+    const existing = models.filter(namedOurs);
+    if (existing.length > 0 && (existing.length !== wanted.length || existing.some((entry, at) => !modelContract(entry, surface) || entry.model !== wanted[at].model || entry.displayName !== wanted[at].displayName))) return undefined;
     const existingServer = servers[ownServer];
     if (existingServer !== undefined && (surface.toolUrl === undefined || !mcpContract(existingServer, surface))) return undefined;
-    const model: DroidModel = { model: surface.modelKey, displayName: ownName, baseUrl: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue, provider: "generic-chat-completion-api" };
-    const nextModels = existingModel === undefined ? [...models, model] : models.map((entry) => entry === existingModel ? model : entry);
+    const nextModels = existing.length === 0 ? [...models, ...wanted] : models;
     const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
     const nextMcp: DroidMcp = surface.toolUrl === undefined ? { ...mcp } : { ...mcp, mcpServers: { ...servers, [ownServer]: { type: "http", url: surface.toolUrl, headers: { Authorization: bearer }, disabled: false } } };
-    return { bytes: sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: surface.toolUrl === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) }), redactedChanges: ["Adds Droid's documented user-level custom model, selected only by the Connect launcher.", ...(surface.toolUrl === undefined ? ["Leaves Droid MCP tools unconfigured until you explicitly add them."] : ["Adds one authenticated HTTP MCP server to Droid's user-level mcp.json."]), "Stores no upstream key; Droid expands the short-lived Connect pass from ENCLAVIS_CONNECT_TOKEN at launch."] };
+    return { bytes: sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: surface.toolUrl === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) }), redactedChanges: ["Adds Droid's documented user-level custom models, one for every model you have on in Connect. Pick one with /model.", ...(surface.toolUrl === undefined ? ["Leaves Droid MCP tools unconfigured until you explicitly add them."] : ["Adds one authenticated HTTP MCP server to Droid's user-level mcp.json."]), "Stores no upstream key; Droid expands the short-lived Connect pass from ENCLAVIS_CONNECT_TOKEN at launch."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const heldSource = parseSource(source); const settings = parse(heldSource.settings); const mcp = parse(heldSource.mcp);
     if (!isRecord(settings) || !isRecord(mcp)) return undefined;
     const models = asModels(settings.customModels); const servers = mcp.mcpServers === undefined ? {} : (isRecord(mcp.mcpServers) ? mcp.mcpServers : undefined);
     if (models === undefined || servers === undefined) return undefined;
-    const model = models.find((entry) => ownedModel(entry) !== undefined); const server = servers[ownServer];
-    if (model === undefined || (server !== undefined && !ownedMcp(server))) return undefined;
+    const owned = models.filter((entry) => ownedModel(entry) !== undefined); const server = servers[ownServer];
+    if (owned.length === 0 || (server !== undefined && !ownedMcp(server))) return undefined;
     if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Droid user configuration from before Connect attached it."] };
-    const nextModels = models.filter((entry) => entry !== model); const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
+    const nextModels = models.filter((entry) => !owned.includes(entry)); const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
     const nextMcp: DroidMcp = { ...mcp }; if (server !== undefined) { const nextServers = { ...servers }; delete nextServers[ownServer]; nextMcp.mcpServers = nextServers; }
     const next = sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: server === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) });
     return { bytes: next.trim().length === 0 && !removal.fileExistedBefore ? undefined : next, redactedChanges: ["Takes out Droid's Connect custom model and user MCP server."] };
@@ -195,7 +204,14 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = current(source); if (held === undefined) return false; const models = asModels(held.settings.customModels); const servers = isRecord(held.mcp.mcpServers) ? held.mcp.mcpServers : {}; return models?.some((entry) => ownedModel(entry) !== undefined) === true || ownedMcp(servers[ownServer]); };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
   const holdsConnect = (source: string | undefined, modelOrigin: string): boolean => { const held = current(source); if (held === undefined) return false; const models = asModels(held.settings.customModels); const model = models?.find((entry) => ownedModel(entry) !== undefined); const servers = isRecord(held.mcp.mcpServers) ? held.mcp.mcpServers : {}; const server = servers[ownServer]; return model !== undefined && isRecord(model) && originAt(model.baseUrl, modelOrigin) && (server === undefined || (ownedMcp(server) && isRecord(server) && originAt(server.url, modelOrigin))); };
-  const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => { if (supplied.some((value) => value === "--model" || value.startsWith("--model=") || value === "-m")) return undefined; const held = current(source); const models = held === undefined ? undefined : asModels(held.settings.customModels); const index = models?.findIndex((entry) => ownedModel(entry) !== undefined) ?? -1; return index < 0 ? undefined : ["exec", "--model", `custom:${ownName.replaceAll(" ", "-")}-${index}`, ...supplied]; };
+  const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
+    // The process holds a Connect pass, so a model named here has to be one of Connect's.
+    const held = current(source); const models = held === undefined ? undefined : asModels(held.settings.customModels);
+    const listed = models?.flatMap((entry) => { const owned = ownedModel(entry); return owned === undefined ? [] : [droidModelId(models, owned)]; }) ?? [];
+    const named = namedModel(supplied, ["--model", "-m"]);
+    if (listed.length === 0 || named === null || (named !== undefined && !listed.includes(named))) return undefined;
+    return named === undefined ? ["exec", "--model", listed[0], ...supplied] : ["exec", ...supplied];
+  };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
     // A one-shot Droid command cannot answer its MCP permission request. Use
     // the CLI's documented host protocol for the tool half only; model proof
