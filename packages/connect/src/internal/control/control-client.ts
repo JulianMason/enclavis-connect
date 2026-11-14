@@ -5,6 +5,7 @@ import { validateProductProjection } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import type { BrowserReceiptStatus, IssuedBrowserTicket } from "./browser-server.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
+import { launchLeafIsSound } from "../agents/agent-adapter.js";
 
 export const controlSocketPath = (): string =>
   process.env.ENCLAVIS_CONNECT_SOCKET ??
@@ -166,7 +167,8 @@ const decodeLaunch = (value: unknown): AgentAttachmentLeafV1 | undefined => {
   if (environment !== undefined && (!isRecord(environment) || !Object.values(environment).every((item) => typeof item === "string"))) return undefined;
   if (candidate.grantTokenEnvironmentVariable !== undefined && (typeof candidate.grantTokenEnvironmentVariable !== "string" || candidate.grantTokenEnvironmentVariable.length === 0)) return undefined;
   const environmentRecord = environment === undefined ? undefined : Object.fromEntries(Object.entries(environment).map(([key, item]) => [key, String(item)]));
-  return { attachmentGeneration: candidate.attachmentGeneration, installationVersion: candidate.installationVersion, herdrKind: candidate.herdrKind, executablePath: candidate.executablePath, configPath: candidate.configPath, cwd: candidate.cwd, argv: argv.map((item) => String(item)), ...(environmentRecord === undefined ? {} : { environment: environmentRecord }), ...(candidate.grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable: candidate.grantTokenEnvironmentVariable }), ...(candidate.connectTokenEnvironment === true ? { connectTokenEnvironment: true } : {}) };
+  const leaf: AgentAttachmentLeafV1 = { attachmentGeneration: candidate.attachmentGeneration, installationVersion: candidate.installationVersion, herdrKind: candidate.herdrKind, executablePath: candidate.executablePath, configPath: candidate.configPath, cwd: candidate.cwd, argv: argv.map((item) => String(item)), ...(environmentRecord === undefined ? {} : { environment: environmentRecord }), ...(candidate.grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable: candidate.grantTokenEnvironmentVariable }), ...(candidate.connectTokenEnvironment === true ? { connectTokenEnvironment: true } : {}), ...(candidate.credentialHelper === true ? { credentialHelper: true } : {}) };
+  return launchLeafIsSound(leaf) ? leaf : undefined;
 };
 
 export const holdGrant = (agentId: string, supplied: readonly string[] = [], socketPath = controlSocketPath(), timeoutMs = sessionGrantTimeoutMs): Promise<HeldAgentGrant> => new Promise((resolve, reject) => {

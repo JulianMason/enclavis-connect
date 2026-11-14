@@ -28,6 +28,45 @@ export const agentGrantTokenEnvironment = (agentId: string): string | undefined 
  */
 export const connectTokenEnvName = "ENCLAVIS_CONNECT_TOKEN";
 
+const LAUNCH_RESERVED = [connectTokenEnvName, "ENCLAVIS_CONNECT_MODEL_ORIGIN", "ENCLAVIS_CONNECT_PI_EXTENSION"];
+interface PassCarrier {
+  readonly environment?: Readonly<Record<string, string>>;
+  readonly grantTokenEnvironmentVariable?: string;
+  readonly connectTokenEnvironment?: true;
+  readonly credentialHelper?: true;
+}
+
+/**
+ * Whether a launch leaf hands out the pass the one way its harness reads it.
+ *
+ * A harness that fetches its pass through `connectd credential-helper` gets
+ * it by no variable at all, so a leaf that marks it so and also names a pass
+ * variable is refused. Only a leaf that reads the pass by name may add a
+ * second name for it, and no leaf may set Connect's own variables itself.
+ */
+export const launchLeafIsSound = (leaf: PassCarrier): boolean =>
+  !(leaf.credentialHelper === true && (leaf.connectTokenEnvironment === true || leaf.grantTokenEnvironmentVariable !== undefined))
+  && !(leaf.grantTokenEnvironmentVariable !== undefined && leaf.connectTokenEnvironment !== true)
+  && !LAUNCH_RESERVED.some((name) => Object.prototype.hasOwnProperty.call(leaf.environment ?? {}, name));
+
+/**
+ * The environment one harness launch runs with: what this process inherited
+ * less the pass and `drop`, then the leaf's additions, then `fixed`. The pass
+ * goes in only where the leaf reads it by name. Any other leaf ends with no
+ * pass in its environment, whatever it inherited or added.
+ */
+export const launchEnvironmentFor = (leaf: PassCarrier, token: string, fixed: Readonly<Record<string, string>> = {}, drop: readonly string[] = []): NodeJS.ProcessEnv => {
+  if (!launchLeafIsSound(leaf)) throw new Error("Connect launch environment attempted to replace its session grant");
+  const environment: NodeJS.ProcessEnv = { ...process.env };
+  for (const name of [connectTokenEnvName, ...drop]) delete environment[name];
+  Object.assign(environment, leaf.environment, fixed);
+  const byName = leaf.connectTokenEnvironment === true && leaf.credentialHelper !== true;
+  if (byName) environment[connectTokenEnvName] = token;
+  if (byName && leaf.grantTokenEnvironmentVariable !== undefined) environment[leaf.grantTokenEnvironmentVariable] = token;
+  if (!byName) delete environment[connectTokenEnvName];
+  return environment;
+};
+
 export interface AgentInstallationV1 {
   readonly agentId: string;
   readonly displayName: string;

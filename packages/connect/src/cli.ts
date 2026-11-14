@@ -4,7 +4,7 @@ import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
 import { holdGrant, requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
-import { AGENT_METADATA, agentDisplayName } from "./internal/agents/agent-adapter.js";
+import { AGENT_METADATA, agentDisplayName, launchEnvironmentFor } from "./internal/agents/agent-adapter.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "./contracts/types.js";
 import { runLogCommand } from "./internal/cli/log-command.js";
 import { runDoctorCommand } from "./internal/cli/doctor-command.js";
@@ -65,14 +65,8 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
           else {
                 if (!held.isCurrent()) throw new Error("connectd session grant ended before the harness could start");
                 try {
-                  const additions = launch.environment ?? {};
-                  const grantEnvironmentVariable = launch.grantTokenEnvironmentVariable;
-                  if (["ENCLAVIS_CONNECT_TOKEN", "ENCLAVIS_CONNECT_MODEL_ORIGIN", "ENCLAVIS_CONNECT_PI_EXTENSION"].some((name) => Object.prototype.hasOwnProperty.call(additions, name))) throw new Error("Connect launch environment attempted to replace its session grant");
-                  const child = spawn(launch.argv[0], launch.argv.slice(1), {
-                    stdio: "inherit",
-                    cwd: launch.cwd,
-                    env: (() => { const inherited = { ...process.env }; delete inherited.ENCLAVIS_CONNECT_PI_EXTENSION; delete inherited.ENCLAVIS_CONNECT_TOKEN; return { ...inherited, ...additions, ...(launch.connectTokenEnvironment === true ? { ENCLAVIS_CONNECT_TOKEN: held.token } : {}), ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }), ...(grantEnvironmentVariable === undefined ? {} : { [grantEnvironmentVariable]: held.token }) }; })(),
-                  });
+                  const env = launchEnvironmentFor(launch, held.token, { ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }) }, ["ENCLAVIS_CONNECT_PI_EXTENSION"]);
+                  const child = spawn(launch.argv[0], launch.argv.slice(1), { stdio: "inherit", cwd: launch.cwd, env });
                   handedOver = true;
                   child.on("error", () => { held.release(); console.error(`Connect could not start ${displayName}.`); process.exitCode = 1; });
                   child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
