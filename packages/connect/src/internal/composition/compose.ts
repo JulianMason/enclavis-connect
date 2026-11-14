@@ -245,7 +245,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const packages: Packages = createLocalPackages({ database: database.database, agentAccess, artifacts, executionHost: createdPackageHost });
     // Workbench observes the user's running Herdr session and remains fail-closed
     // when its pinned version or protocol is not available.
-    const herdr = createHerdrHost({ attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
+    const herdr = createHerdrHost({ panes: new Map(adapters.map((adapter) => [adapter.agentId, adapter.pane])), attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
     const usageContext = async () => ({ agents: await agentAccess.snapshot({}), connections: [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })] });
     const usageSnapshot = async () => { const context = await usageContext(); return projectInvocationUsage(database.database, context.agents, context.connections); };
     const usageRange = async (query: import("../../contracts/types.js").UsageRangeQueryV1) => { const context = await usageContext(); return projectInvocationUsageRange(database.database, context.agents, context.connections, new Date(query.from), new Date(query.to)); };

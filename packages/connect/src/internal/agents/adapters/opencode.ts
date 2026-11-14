@@ -338,5 +338,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       });
     } finally { void rm(directory, { recursive: true, force: true }).catch(() => undefined); }
   };
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

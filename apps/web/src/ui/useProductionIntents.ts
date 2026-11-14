@@ -57,7 +57,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
   const openWorkbench = (selected?: Thing) => {
     if (!onProductIntent) return;
     const candidates = (selected ? [selected] : world.agents.marks).flatMap((thing) => thing.agentControl?.attached && thing.agentControl.workbenchEligible ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
-    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open a Workbench, because the Workbench opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "None of your attached harnesses can open in the Workbench. Attach a harness that can, then try again." });
+    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open the Harness Orchestration Pane, because it opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates } : { kind: "workbench_open", unavailableReason: "None of your attached harnesses can open in the Harness Orchestration Pane. Attach a harness that can, then try again." });
   };
   return { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench };
 }

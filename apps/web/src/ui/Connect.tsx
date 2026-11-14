@@ -276,7 +276,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (readOnly && item.controlApproval) { onProductIntent?.({ kind: "resume_approval", ...item.controlApproval }); return; }
     if (readOnly && item.controlSignIn) { onProductIntent?.({ kind: "finish_sign_in", ...item.controlSignIn }); return; }
     if (readOnly && item.controlAction === "restart_connect") { onProductIntent?.({ kind: "lifecycle", action: "restart", ...(!desktop ? { unavailableReason: inApp("This page cannot restart Connect, because the page itself runs through Connect.") } : {}) }); return; }
-    if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion } : { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion, unavailableReason: inApp("This page cannot install or update the Workbench, because that changes programs on this Mac.") }); return; }
+    if (readOnly && item.controlAction === "workbench_update") { onProductIntent?.(desktop ? { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion } : { kind: "workbench_update", operation: item.controlOperation, targetVersion: item.controlTargetVersion, unavailableReason: inApp("This page cannot install or update the Harness Orchestration Pane, because that changes programs on this Mac.") }); return; }
     const ask = askById(world, item.id);
     if (ask) { start(approveFlow(world, ask)); return; }
     if (item.to?.open === "update") { start(updateFlow(stage)); return; }

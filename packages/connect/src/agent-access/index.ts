@@ -39,7 +39,6 @@ export interface AgentAccess {
 export interface AgentAttachmentLeafV1 {
   readonly attachmentGeneration: number;
   readonly installationVersion: string;
-  readonly herdrKind: string;
   readonly executablePath: string;
   readonly configPath: string;
   readonly argv: readonly string[];

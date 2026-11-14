@@ -493,7 +493,7 @@ export const STAGES: Stage[] = [
     },
   },
   {
-    ...base, key: "pane-unavailable", title: "Harness: harness pane unavailable",
+    ...base, key: "pane-unavailable", title: "Harness: Harness Orchestration Pane unavailable",
     health: "Needs attention", signed: "in", who: "jay@enclavis.ai", agent: "no-bench",
     attend: [AGENT_TROUBLE["no-bench"]!],
   },

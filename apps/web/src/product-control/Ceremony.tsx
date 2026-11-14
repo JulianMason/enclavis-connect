@@ -105,8 +105,8 @@ const intentTitle = (intent: ProductIntent): string => {
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Harness access"}`;
     case "resume_approval": return "A harness is asking";
-    case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Workbench";
-    case "workbench_update": return intent.operation === "install" ? "Install the Workbench" : intent.operation === "repair" ? "Repair the Workbench" : "Update the Workbench";
+    case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Harness Orchestration Pane";
+    case "workbench_update": return intent.operation === "install" ? "Install the Harness Orchestration Pane" : intent.operation === "repair" ? "Repair the Harness Orchestration Pane" : "Update the Harness Orchestration Pane";
     case "skill_import": return "Add a skill";
     case "agent_import": return "Import from your harnesses";
     case "product_update": return "Updates";
@@ -230,7 +230,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
     if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId } };
     if (intent.kind === "access_change") return { actionId: "toolkits.configure", label: intent.access.ownerLabel, input: accessCommand(intent.access, accessSelected, accessLimits) };
-    if (intent.kind === "workbench_update") return { actionId: "workbench.update", label: "Workbench", input: {} };
+    if (intent.kind === "workbench_update") return { actionId: "workbench.update", label: "Harness Orchestration Pane", input: {} };
     if (intent.kind === "package_install") return { actionId: "packages.install", label: intent.label, input: { kind: "install", source: intent.source, label: intent.label, license: intent.license, desiredState: intent.desiredState ?? "enabled" } };
     if (intent.kind === "package_action") {
       const input: Record<string, unknown> = { kind: intent.command, packageId: intent.packageId, revision: intent.revision };
@@ -377,7 +377,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           </>
           : intent.kind === "resume_approval" ? say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))
-          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "The Workbench lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Workbench." : `Connect updates the Workbench${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
+          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Harness Orchestration Pane." : `Connect updates the Harness Orchestration Pane${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
           : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and names the skill before you add it.")
           : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Harnesses lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")

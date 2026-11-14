@@ -266,8 +266,7 @@ export const createLocalAgentAccess = ({
           || (current.toolCanary !== "pass" && current.toolCanary !== "skipped")) return undefined;
         const executablePath = canonicalExecutablePath(installation.binaryPath);
         if (executablePath === undefined) return undefined;
-        const herdrKind = agentId === "claude-code" ? "claude" : agentId;
-        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, herdrKind, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(adapter.attachmentCredentialLeaf === undefined ? { connectTokenEnvironment: true as const } : { credentialHelper: true as const }) };
+        const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(adapter.attachmentCredentialLeaf === undefined ? { connectTokenEnvironment: true as const } : { credentialHelper: true as const }) };
         const grantTokenEnvironmentVariable = agentGrantTokenEnvironment(agentId);
         const leaf = { ...launchLeaf, ...(environment === undefined ? {} : { environment }), ...(grantTokenEnvironmentVariable === undefined ? {} : { grantTokenEnvironmentVariable }) };
         return launchLeafIsSound(leaf) ? leaf : undefined;

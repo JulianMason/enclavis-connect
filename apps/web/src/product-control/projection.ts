@@ -79,7 +79,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
       ["Records", diagnostics.database.path],
       ["Credential store", credentials === "Ready" ? "Saved and deleted a test item" : "Could not save a test item"],
       ["Build", identity === undefined ? "Not checked" : identity.commit],
-      ["Workbench", status.product.workbench.status === "ready" ? `Version ${status.product.workbench.observedVersion ?? "unknown"}` : plain(status.product.workbench.reason)],
+      ["Harness Orchestration Pane", status.product.workbench.status === "ready" ? `Version ${status.product.workbench.observedVersion ?? "unknown"}` : plain(status.product.workbench.reason)],
     ],
     lastError: null,
     support: diagnostics.supportId,
@@ -294,7 +294,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
   ),
 });
 
-const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean, access?: AccessControl): Thing => {
+const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean, access?: AccessControl, paneRefusal?: { cause: string; fix: string }): Thing => {
   const install = item.installed ? item.supported === false ? "Unsupported" : "Installed" : "Not installed";
   const attached = item.attached ? "Attached" : "Detached";
   const version = item.binaryVersion?.match(/\d+(\.\d+)+/)?.[0];
@@ -311,7 +311,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     drift: item.needsRepair,
     idle: !item.attached,
     warn: agentHurt(status),
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible },
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix } }) },
     usageControl: { kind: "agent" as const, label: item.displayName },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
@@ -406,8 +406,8 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : product.workbench.reason === "herdr_integration_unavailable" ? "repair" as const : "update" as const;
     items.push({
       id: "workbench-update",
-      title: operation === "install" ? "Install the Workbench" : operation === "repair" ? "Repair the Workbench" : "A Workbench update is ready",
-      body: operation === "install" ? "The Workbench lets your harnesses work side by side in one window." : operation === "repair" ? "OpenCode needs the current Workbench setup to open in it." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
+      title: operation === "install" ? "Install the Harness Orchestration Pane" : operation === "repair" ? "Repair the Harness Orchestration Pane" : "A Harness Orchestration Pane update is ready",
+      body: operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window." : operation === "repair" ? "OpenCode needs the current Harness Orchestration Pane setup to open in it." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
       level: "Waiting",
       act: operation === "install" ? "Install" : operation === "repair" ? "Repair" : "Update",
       to: { open: "agents" },
@@ -415,8 +415,8 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
       controlOperation: operation,
       ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
     });
-  } else if (product.workbench.status === "unavailable") add("workbench", "The Workbench cannot open", `${plain(product.workbench.reason)} Your harnesses still work without it.`, "Degraded", "diagnostics");
-  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Workbench update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Update", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
+  } else if (product.workbench.status === "unavailable") add("workbench", "The Harness Orchestration Pane cannot open", `${plain(product.workbench.reason)} Your harnesses still work without it.`, "Degraded", "diagnostics");
+  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Harness Orchestration Pane update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Update", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
   for (const { planId, planDigest, connectionId, label, state } of product.connections.pendingAuthorizations ?? []) {
     const signedIn = state === "authorized";
     items.push({ id: `authorization-${connectionId}`, title: signedIn ? `${label} is ready to finish` : `${label} is waiting for you to sign in`, body: signedIn ? "You signed in. Finish the setup to use its models." : "Sign in on the page in your browser. You can open it again or cancel.", level: "Waiting", act: signedIn ? "Finish" : "Open", controlSignIn: { planId, planDigest, connectionId, label } });
@@ -502,7 +502,8 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
   }));
   world.connections.marks = tools.map((source) => toolSource(source, accessByConnection.get(`${source.authorityId}:${source.connectionId}`)));
   const workbenchAgents = product.workbench.status === "ready" ? new Set(product.workbench.compatibleAgentIds) : new Set<string>();
-  world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId)));
+  const paneRefusals = new Map(product.workbench.status === "ready" ? product.workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : []);
+  world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId)));
   world.agents.marks = world.agents.rows.filter(onThisMac);
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
   world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));

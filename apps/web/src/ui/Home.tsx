@@ -181,7 +181,10 @@ export function Home({
         {down ? (
           <button className="say-do low" onClick={onStart}>{ICONS["power"]}<span>Start Connect</span></button>
         ) : ready ? (
-          <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open harness pane</span></button>
+          <>
+            <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open Harness Orchestration Pane</span></button>
+            <p className="say-do-note">Runs your attached harnesses side by side in one window, each in a folder you choose.</p>
+          </>
         ) : null}
       </div>
     </div>
