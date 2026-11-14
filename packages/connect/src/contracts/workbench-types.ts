@@ -63,3 +63,35 @@ export type WorkbenchUpdatePlanV1 = {
 export type WorkbenchUpdateResultV1 =
   | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "settled"; readonly version: string; readonly digest: string }
   | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "pending" | "failed"; readonly reason: string };
+/** One harness in a saved workspace and how many panes it runs in. */
+export interface WorkspaceHarnessV1 { readonly agentId: string; readonly count: number }
+/** A folder and the harnesses that open in it side by side, kept so the owner can resume it. */
+export interface WorkspaceV1 {
+  readonly workspaceId: string;
+  readonly name: string;
+  /** The folder with the home part shown as "~". */
+  readonly folder: string;
+  readonly folderState: "present" | "missing";
+  readonly harnesses: readonly WorkspaceHarnessV1[];
+  readonly lastOpenedAt: string;
+}
+export interface WorkspaceListV1 {
+  readonly schema: "WorkspaceListV1";
+  /** Newest first, at most 30. */
+  readonly workspaces: readonly WorkspaceV1[];
+  /** The folder the owner chose last, for the folder chooser to start in. */
+  readonly lastFolderPath?: string;
+}
+/** What happened to one pane of a workspace open. */
+export interface WorkspacePaneOutcomeV1 {
+  readonly ordinal: number;
+  readonly agentId: string;
+  readonly status: "started" | "running" | "failed" | "skipped";
+  readonly cause?: string;
+  readonly fix?: string;
+  /** What the owner can do next for this pane. */
+  readonly next?: "attach" | "retry";
+}
+export type WorkspaceOpenResultV1 =
+  | { readonly schema: "WorkspaceOpenResultV1"; readonly status: "opened"; readonly workspace: WorkspaceV1; readonly panes: readonly WorkspacePaneOutcomeV1[] }
+  | { readonly schema: "WorkspaceOpenResultV1"; readonly status: "refused"; readonly message: string; readonly panes: readonly WorkspacePaneOutcomeV1[] };

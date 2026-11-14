@@ -13,6 +13,8 @@ import { handlePackageRecipePrepare } from "./package-recipe-commands.js";
 import { handleToolkitApply, handleToolkitPrepare } from "./toolkit-commands.js";
 import type { HerdrHost } from "../host/herdr-host.js";
 import { handleWorkbenchFolder, handleWorkbenchOpen, handleWorkbenchUpdateApply, handleWorkbenchUpdatePrepare } from "./workbench-commands.js";
+import type { Workspaces } from "../host/herdr-workspaces.js";
+import { handleWorkspaces } from "./workspace-commands.js";
 import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
@@ -40,6 +42,7 @@ type DispatcherParts = {
   readonly toolkits?: Toolkits;
   readonly channels?: ChannelDelivery;
   readonly herdr?: HerdrHost;
+  readonly workspaces?: Workspaces;
   readonly productState?: ProductState;
   readonly status?: () => Promise<ControlStatusV1>;
   readonly usage?: (query: UsageQueryV1) => Promise<UsageReportV1>;
@@ -78,9 +81,10 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database }: DispatcherParts) => {
   const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply"].includes(path)) return undefined;
+    if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if (path === "/workbench/open" && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
     if (path === "/workbench/update/prepare") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdatePrepare(herdr);

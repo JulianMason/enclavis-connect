@@ -30,6 +30,10 @@ export interface HerdrHost {
   applyUpdate(planId: string, confirmation: { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }): Promise<HerdrUpdateResult>;
   issueFolderHandle(folderPath: string): Promise<HerdrFolderHandleResult>;
   openAgentPane(input: { readonly folderHandle: string; readonly agentKind: string }): Promise<HerdrOpenOutcome>;
+  /** Spends a folder handle: the folder it names, if it is still the same folder. */
+  takeFolder(folderHandle: string): Promise<string | HerdrRefusal>;
+  /** Clears a harness to open in a pane in this folder, with the pane server it opens in. */
+  preparePane(agentKind: string, folder: string): Promise<PreparedPane | HerdrRefusal>;
 }
 
 const agentLaunchEnvironment = async (harness: PaneHarness, leaf: HerdrAttachmentLeaf): Promise<Readonly<Record<string, string>> | undefined> => {
@@ -88,7 +92,6 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     return serverStartAttempt;
   };
   const purgeExpiredHandles = () => { const now = Date.now(); for (const [key, handle] of handles) if (handle.expiresAt <= now) handles.delete(key); };
-  /** Spends a folder handle: the folder it names, if it is still the same folder. */
   const takeFolder = async (folderHandle: string): Promise<string | HerdrRefusal> => {
     purgeExpiredHandles();
     const handle = handles.get(folderHandle);
@@ -102,7 +105,6 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     catch (error) { const code = (error as { code?: string }).code; return { status: "unavailable", reason: code === "EACCES" || code === "EPERM" ? "folder_access_denied" : "folder_missing_or_replaced" }; }
     return handle.path;
   };
-  /** Everything a harness needs before it may open in a pane in this folder. */
   const preparePane = async (agentKind: string, folder: string): Promise<PreparedPane | HerdrRefusal> => {
     const harness = options.panes.get(agentKind);
     if (harness === undefined) return { status: "unsupported", reason: "native_session_incompatible" };
@@ -253,5 +255,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       if (!("binaryPath" in prepared)) return prepared;
       return openInPane(prepared.binaryPath, folder, prepared.harness, prepared.leaf, prepared.environment, async () => prepared.readiness);
     },
+    takeFolder,
+    preparePane,
   };
 };
