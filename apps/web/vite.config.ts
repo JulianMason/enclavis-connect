@@ -1,4 +1,4 @@
-import { cpSync, createReadStream, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { cpSync, createReadStream, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 
 import react from "@vitejs/plugin-react";
@@ -15,6 +15,9 @@ import { SERVICES } from "./vendor/integrations.js";
    `src/ui/marks.ts`. */
 const MARKS_DIR = resolve(import.meta.dirname, "assets/marks");
 const MARKS_PATH = "/vendor/marks/";
+/* A mark is a plain file in that folder: a link, which could point anywhere
+   on the disk, or anything else that is not a regular file is no mark. */
+const isMarkFile = (file: string): boolean => lstatSync(file, { throwIfNoEntry: false })?.isFile() === true;
 
 const TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -44,7 +47,7 @@ const marksInDev = (): Plugin => ({
         return res.end();
       }
       const file = join(MARKS_DIR, name);
-      if (!existsSync(file)) {
+      if (!isMarkFile(file)) {
         res.statusCode = 404;
         return res.end();
       }
@@ -58,8 +61,8 @@ const marksInDev = (): Plugin => ({
 /* The production tree carries exactly the marks something names: the mark of
    each catalogue row in vendor/integrations.js, and the hand set the data
    files name as `mark: "<file>"`. A file in assets/marks that nothing names
-   is not shipped, and a name with no file, or one that is not a bare mark
-   file name, stops the build. */
+   is not shipped, and a name with no plain file, or one that is not a bare
+   mark file name, stops the build. */
 const MARK_FILE = /^[a-z0-9][a-z0-9.-]*\.(?:svg|png|jpg|ico)$/;
 const HAND_MARK = /\bmark: "([^"]+)"/g;
 const namedMarks = (): Set<string> => {
@@ -81,7 +84,7 @@ const stageMarks = (): Plugin => ({
     for (const name of namedMarks()) {
       if (!MARK_FILE.test(name) || name.includes("..")) throw new Error(`not a mark file name: ${name}`);
       const source = join(MARKS_DIR, name);
-      if (!existsSync(source)) throw new Error(`a mark is named but missing: ${name}`);
+      if (!isMarkFile(source)) throw new Error(`a mark is named but missing, or not a plain file: ${name}`);
       cpSync(source, join(output, name));
     }
   },
