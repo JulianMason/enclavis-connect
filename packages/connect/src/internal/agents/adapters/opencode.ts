@@ -106,6 +106,14 @@ const sourceFrom = (source: string | undefined): OpenCodeSourceV1 | undefined =>
 };
 const pluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.js");
 const legacyPluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.mjs");
+/**
+ * A plugin file in the shape every Connect build wrote: the mark (older builds
+ * had none), one line that defines the plugin, and the end of the file. The
+ * body changed between builds, so the shape is what is checked; a line of the
+ * owner's anywhere breaks it.
+ */
+const connectPluginShape = /^(?:\/\/ ENCLAVIS_CONNECT_PLUGIN_V1\n)?export const EnclavisConnect = async \(\) => \(\{ config: async \(config\) => \{[^\n]* \} \}\);\n$/;
+const ownPlugin = (bytes: string | undefined): boolean => bytes !== undefined && connectPluginShape.test(bytes);
 const providerModel = (value: unknown): { readonly baseURL: string; readonly modelKeys: readonly string[]; readonly legacy: boolean } | undefined => {
   if (!record(value) || !exactKeys(value, ["name", "npm", "options", "models"]) || value.name !== "Enclavis Connect" || value.npm !== providerPackage || !record(value.options) || !record(value.models) || typeof value.options.baseURL !== "string") return undefined;
   const legacy = exactKeys(value.options, ["baseURL", "apiKey"]) && value.options.apiKey === legacyApiKey;
@@ -295,7 +303,12 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       ...(server === undefined ? [] : [{ path: ["mcp", ownName], what: "the enclavis-connect tool server", exact: ownedMcpShape(server) }]),
       ...(model === undefined ? [] : [{ path: ["model"], what: `the model line naming ${model}`, exact: true }]),
     ];
-    const found = pieces.flatMap((piece) => { const lines = jsonMemberLines(text, piece.path); return lines === undefined ? [] : [{ what: piece.what, file: installation.configPath, ...lines, exact: piece.exact }]; });
+    const found = [
+      ...pieces.flatMap((piece) => { const lines = jsonMemberLines(text, piece.path); return lines === undefined ? [] : [{ what: piece.what, file: installation.configPath, ...lines, exact: piece.exact }]; }),
+      // The plugin goes with the config lines, so it goes only when it is
+      // exactly Connect's. A file the owner changed stops the attach.
+      ...(prior.plugin === undefined ? [] : [{ what: "the Connect plugin", file: pluginPathFor(installation), from: 1, to: Math.max(1, prior.plugin.split("\n").length - (prior.plugin.endsWith("\n") ? 1 : 0)), exact: ownPlugin(prior.plugin) }]),
+    ];
     const next: Record<string, unknown> = { ...held };
     if (model !== undefined) delete next.model;
     for (const [table, entry] of [["provider", provider], ["mcp", server]] as const) {
@@ -320,7 +333,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const configPath = installation.configPath; const pluginPath = pluginPathFor(installation);
     if (readOwnedFile(configPath) !== before.config || readOwnedFile(pluginPath) !== before.plugin) throw new Error("the OpenCode source changed underneath this write");
     replaceOwnedFile(configPath, after.config, before.config);
-    try { replaceOwnedFile(pluginPath, after.plugin, before.plugin); const legacy = readOwnedFile(legacyPluginPathFor(installation)); if (legacy?.startsWith("export const EnclavisConnect = async () =>")) unlinkSync(legacyPluginPathFor(installation)); }
+    try { replaceOwnedFile(pluginPath, after.plugin, before.plugin); if (ownPlugin(readOwnedFile(legacyPluginPathFor(installation)))) unlinkSync(legacyPluginPathFor(installation)); }
     catch (error) { try { replaceOwnedFile(configPath, before.config, after.config); } catch { /* retain the original failure */ } throw error; }
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {

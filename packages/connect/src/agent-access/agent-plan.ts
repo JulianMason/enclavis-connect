@@ -24,6 +24,7 @@ const clearedLeftovers = (leftovers: ConnectLeftoversV1, configPath: string): { 
   if (leftovers.found.length === 0) return { reason: "leftover_connect_lines", detail: `Connect found a mark of its own in ${configPath} but none of the lines it writes beside it.` };
   if (blocking.length > 0) return { reason: "leftover_connect_lines", detail: `Connect cannot tell these lines from your own: ${blocking.map((piece) => `${piece.file} ${linesOf(piece)}, ${piece.what}`).join("; ")}.` };
   const backupPath = `${configPath}.before-connect-${new Date().toISOString().replaceAll(/[:.]/g, "-")}`;
+  const elsewhere = [...new Set(leftovers.found.map((piece) => piece.file).filter((file) => file !== configPath))];
   return {
     bytes: leftovers.bytes,
     backupPath,
@@ -31,6 +32,7 @@ const clearedLeftovers = (leftovers: ConnectLeftoversV1, configPath: string): { 
       ...leftovers.found.map((piece) => `Takes out ${piece.what}, left by an older Connect in ${piece.file}, ${linesOf(piece)}.`),
       ...(leftovers.model === undefined ? [] : [leftovers.model]),
       `Keeps a copy of ${configPath} as it was, at ${backupPath}.`,
+      ...(elsewhere.length === 0 ? [] : [`The copy covers that file only. What comes out of ${elsewhere.join(" and ")} is exactly what an older Connect wrote, so no copy of it is kept.`]),
     ],
   };
 };
