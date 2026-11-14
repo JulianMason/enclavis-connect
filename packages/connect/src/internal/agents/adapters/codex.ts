@@ -41,6 +41,8 @@ const helperCommandShape = (value: string): boolean => /^\/[^\0]* credential-hel
  * provider contract authoritative without changing the owner's login state.
  */
 const providerModeArguments = ["-c", 'forced_login_method = "api"', "-c", 'preferred_auth_method = "apikey"'] as const;
+/** The canary copies the owner's file, effort included. A one word test call needs no deep thought. */
+const canaryEffortArguments = ["-c", 'model_reasoning_effort = "low"'] as const;
 /**
  * The lines Connect writes into this file, named rather than matched.
  *
@@ -248,7 +250,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           : ["--ephemeral", "--sandbox", "read-only"];
         const child = spawn(
           request.installation.binaryPath,
-          ["exec", ...providerModeArguments, "--skip-git-repo-check", ...canaryOptions, "-C", workDir, prompt],
+          ["exec", ...providerModeArguments, ...canaryEffortArguments, "--skip-git-repo-check", ...canaryOptions, "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the agent did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs);

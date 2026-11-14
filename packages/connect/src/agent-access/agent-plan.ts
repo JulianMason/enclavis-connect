@@ -117,7 +117,9 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     if (repairBaseline !== undefined) restoreAfterApply = repairBaseline;
     if ((command.kind === "attach" || command.kind === "attach_model" || command.kind === "repair") && source !== undefined && adapter.holdsOwnFragment(source) && !adapter.holdsConnect(source, modelOrigin())) {
       const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false, generation: live?.generation });
-      if (removal === undefined) return { reason: "conflict" };
+      // Lines an older Connect left, with no attachment on record, are not a
+      // change in progress. Say so, so the owner knows what to clear.
+      if (removal === undefined) return { reason: live === undefined ? "leftover_connect_lines" : "conflict" };
       baseline = removal.bytes;
       restoreAfterApply = baseline;
     }
@@ -188,7 +190,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       ? { ...surface, credentialLeaf }
       : { ...surface, credentialLeaf, mcpOAuth };
     let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface, live?.generation);
-    if (fragment === undefined) return { reason: adapter.holdsOwnFragment(source) ? "conflict" : "unsupported_in_c0" };
+    if (fragment === undefined) return { reason: !adapter.holdsOwnFragment(source) ? "unsupported_in_c0" : live === undefined ? "leftover_connect_lines" : "conflict" };
     if (repairingExactManagedSource && repairBaseline === undefined) {
       // A restart deliberately leaves an accepted attachment alone. An owner
       // can explicitly repair it when the current deterministic projection no
