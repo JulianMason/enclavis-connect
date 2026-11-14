@@ -452,7 +452,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         onFold={() => { setMenu(false); setOpen(null); }}
         onUsage={() => { setFan(false); openList("usage"); }}
         onLens={(key) => openUsage({ kind: "lens", key: key as SectionKey, name: key })}
-        onMenu={() => setMenu(!menu)}
+        onMenu={setMenu}
         onAction={runAction}
       />
       <div
