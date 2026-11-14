@@ -10,7 +10,7 @@
 .home.in { opacity: 1; pointer-events: none; }
 /* The layer passes the pointer through; each control takes its own clicks
    back, the same bargain the liquid sheet makes. */
-.home.in button, .home.in .cluster, .home.in .attend { pointer-events: auto; }
+.home.in button, .home.in .attend { pointer-events: auto; }
 
 /* ---------------- what Home says ---------------- */
 
@@ -99,7 +99,6 @@
 .at-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .at .row-face { align-items: center; }
 .at .ava.solo { width: 26px; height: 26px; cursor: default; }
-.at .ava:hover { translate: 0 0; }
 .at .ava .logo, .at .ava .icon { width: 15px; height: 15px; }
 .at .ava .mark { width: 17px; height: 17px; }
 .at-say { min-width: 0; }

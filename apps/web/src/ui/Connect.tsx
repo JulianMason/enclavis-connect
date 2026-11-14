@@ -54,6 +54,7 @@ import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage, type UsageQuery } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
+import { recencyOf } from "./faces";
 import { Activity, type ToolCallReader } from "./Activity";
 import type { ProductIntent } from "../product-control";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
@@ -103,7 +104,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
-  const [zoom, setZoom] = useState<string | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [tab, setTab] = useState<SectionKey>("connections");
   const [mTab, setMTab] = useState<ModelTab>("providers");
@@ -145,7 +145,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   useEffect(() => {
     setOpen(stage.shows?.key ?? stage.opens ?? null);
     setDetail(stage.shows?.name ?? null); setSpot(null); returnFocus.current = null; setFlow(null);
-    setMenu(false); setZoom(null); setPast([]); setFuture([]);
+    setMenu(false); setPast([]); setFuture([]);
     if (stage.removing) {
       const built = lifecycleFlow("Remove Connect", { as: stage.removing });
       setFlow({ step: 0, ...built, value: {} });
@@ -155,7 +155,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const [future, setFuture] = useState<Place[]>([]);
   const land = (p: Place) => { setOpen(p.open); setDetail(p.detail); setSpot(p.spot); };
   const here = (): Place => ({ open, detail, spot });
-  const shut = () => { setMenu(false); setZoom(null); setFlow(null); };
+  const shut = () => { setMenu(false); setFlow(null); };
   const go = (place: Place) => {
     shut();
     setPast((p) => [...p.slice(-39), here()]);
@@ -214,6 +214,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       note: r.state,
       said: underOf(r),
     }));
+  const recency = useMemo(() => recencyOf(world, usageSnapshot), [world, usageSnapshot]);
   const { stock, byHandCount } = useMemo(() => {
     if (!shop) return { stock: [], byHandCount: 0 };
     const got = new Set(mine.map((r) => r.name));
@@ -253,7 +254,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const addPlace = (o: Option) => {
     if (readOnly) { onProductIntent?.(modelIntent(o)); return; }
     setMenu(false);
-    setZoom(null);
+   
     setSheet(true);
     const built = addModelFlow(world, stage.check);
     const first = built.steps[0] as PickStep;
@@ -299,7 +300,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (readOnly) return;
     returnFocus.current = document.activeElement as HTMLElement | null;
     setMenu(false);
-    setZoom(null);
+   
     void Promise.resolve(built).then((flow) => setFlow({ step: 0, ...flow, value: { ...flow.seed } }));
   };
   const getAgent = (o: Option) => {
@@ -308,7 +309,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       return;
     }
     setMenu(false);
-    setZoom(null);
+   
     const built = attachAgentFlow(world, stage.agent, !!stage.limited);
     const first = built.steps[0] as PickStep;
     setFlow({
@@ -321,7 +322,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const addService = (o: Option) => {
     if (readOnly) { onProductIntent?.(toolIntent(o)); return; }
     setMenu(false);
-    setZoom(null);
+   
     setSheet(true);
     void Promise.resolve(addConnectionFlow(world)).then((built) => setFlow({
       ...built,
@@ -445,7 +446,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   return (
     <div className="canvas" style={{ width: box.w, height: box.h }}>
       <Spine
-        world={world} shadow={shadow} ready={ready} spine={spine}
+        world={world} recency={recency} shadow={shadow} ready={ready} spine={spine}
         layout={layout} box={box} still={still} stale={!!stage.stale}
         open={open} detail={detail} flow={!!flow} usage={usage} index={index}
         menu={menu} actions={actions} fan={fan} holdFan={holdFan} setHover={setHover}
@@ -475,10 +476,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       </div>
       <Home
         world={world} layout={layout} box={box} stage={stage} wants={wants}
-        shown={ready && !spine && !menu} still={still} shadow={shadow}
-        zoom={spine ? null : zoom} hover={hover}
-        setZoom={setZoom} setHover={setHover}
-        onThing={openThing} onList={openList}
+        shown={ready && !spine && !menu} still={still}
+        hover={hover} setHover={setHover} onList={openList}
         /* Live, every Add opens its own list, where you pick what to add and
            the way to add it by hand waits at the foot. Connect apps & data
            lands on apps and data, whichever tab was open last. */
@@ -490,7 +489,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         onAttend={onAttend}
         onStart={onStart}
         onUpdate={() => start(updateFlow(stage))}
-        onBench={() => { setMenu(false); setZoom(null); if (readOnly) openWorkbench(); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
+        onBench={() => { setMenu(false); if (readOnly) openWorkbench(); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
       />
       <div
         inert={!spine}

@@ -149,16 +149,9 @@ const ROWS: Layout = {
 
 export const LAYOUTS: Layout[] = [ROWS];
 
-/* Under the circle: the marks the section holds, then the one action that adds
-   to it. Both hang off the seat, so moving a node moves everything it carries. */
-export const clusterTop = (seat: Seat): number => seat.top + seat.size + 10;
+/* Under the circle: the one action that adds to it. It hangs off the seat, so
+   moving a node moves what it carries. */
 export const actTop = (seat: Seat): number => seat.top + seat.size + 48;
-
-/* How far each disc rides over the one before it. The disc itself is 34px,
-   sized in the stylesheet. At rest the stack laps by 8px, which still clears
-   the 17px glyph inside. Under the pointer the stack opens to a 4px lap: far
-   enough apart to count, close enough that the goo stays one pill. */
-export const LAP = { rest: 8, open: 4 };
 
 export const SHADOW = {
   light: "0 1px 2px rgba(16,17,16,.07), 0 10px 28px rgba(16,17,16,.09)",

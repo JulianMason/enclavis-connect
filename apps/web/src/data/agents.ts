@@ -235,7 +235,7 @@ const SHELVES: Array<{ name: string; of: Agent[] }> = [
 /* Two letters of its own name, for the rows with no mark to wear. The same
    rule the providers catalogue uses, so a row without a logo looks the same
    wherever it stands. */
-const letterFace = (name: string): string =>
+export const letterFace = (name: string): string =>
   name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase();
 
 const faced = (a: Agent, aisle?: string): Agent => ({

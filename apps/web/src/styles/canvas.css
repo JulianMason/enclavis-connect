@@ -105,21 +105,10 @@
 .wordmark.left { align-items: flex-start; }
 .wordmark.left .wm-sub { text-indent: 0; }
 
-/* ---------------- the logo clusters ---------------- */
+/* ---------------- a mark ---------------- */
 
-/* One cluster per circle, hung from its own centre line so it opens evenly
-   to both sides. Width is left to the content: the discs animate their own
-   boxes and the row follows them frame by frame. */
-.cluster {
-  position: absolute; z-index: 2;
-  display: flex; align-items: center;
-  transform: translateX(-50%);
-  transition: opacity 0.32s var(--ease);
-}
-
-/* No disc, no ring. The goo pill IS the surface, so the marks sit straight
-   on it at full ink and nothing outlines anything. Each box is 34px, which
-   is what the engine measures to build the pill. */
+/* No disc, no ring. A mark sits straight on the surface at full ink and
+   nothing outlines it. */
 .ava {
   display: grid; place-items: center; flex: none;
   width: 34px; height: 34px; border-radius: 50%;
@@ -127,19 +116,8 @@
   border: 0; background: none; padding: 0; appearance: none; -webkit-appearance: none;
   cursor: pointer;
   color: var(--ink);
-  transition:
-    width 0.34s var(--ease),
-    margin-left 0.34s var(--ease),
-    translate 0.24s var(--ease),
-    color 0.24s linear;
+  transition: color 0.24s linear;
 }
-/* A folded mark keeps its place in the row at no width. A zero-width box
-   paints no goo and clips its own logo, so the pill closes over it cleanly.
-   Opacity would not work here: the engine cannot see it, and the blob would
-   stay behind with nothing in it. */
-.ava.off { width: 0; }
-/* A morph item is measured from its box, so the goo lifts with it. */
-.ava:hover { translate: 0 -4px; }
 
 /* The one mark that wants a human keeps its colour. */
 .ava.warn { color: var(--warn); }
@@ -194,8 +172,8 @@
 .sat.more:hover { color: var(--ink); }
 
 /* ==================== marks on the face ====================
-   A set whose things are pictures puts up to three of them where the icon
-   stands, in one row, at the icon's height, so every circle keeps one stack.
+   A set puts up to three of its things where the icon stands, in one row, at
+   the icon's height, then "+N" for the rest, so every circle keeps one stack.
    A row reads left to right like everything else on the screen, where a
    square of four asks to be read in two directions. */
 .sat-grid {
@@ -219,7 +197,9 @@
   :root[data-theme="auto"] .sat-grid .real.day { display: none; }
   :root[data-theme="auto"] .sat-grid .real.night { display: block; }
 }
-.sat-grid .ava:hover { translate: 0 0; }
+/* The rest of the set is a count in the same row, at the same height, so the
+   row reads as marks and then how many more. */
+.sat-grid .ava.more { width: auto; min-width: 17px; overflow: visible; }
 /* Colour on a face means one thing: connected and approved. A mark that was
    found but never attached, or that is still waiting on an answer, keeps its
    shape and loses its colour, so a glance at a circle is a glance at what is

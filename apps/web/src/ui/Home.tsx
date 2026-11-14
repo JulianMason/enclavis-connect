@@ -3,15 +3,13 @@ import { canOpenPane } from "../data/agent-state";
 import { homeMarks, marksOf } from "../data/world";
 import { SECTION_KEYS, type Attend, type SectionKey, type Stage, type World } from "../data/types";
 import { Attention } from "./Attention";
-import { Cluster } from "./Cluster";
-import { actTop, type Box, clusterTop, growth, type Layout, NAV } from "./geometry";
+import { actTop, type Box, growth, type Layout, NAV } from "./geometry";
 import { ICONS } from "./icons";
-import { wears } from "./faces";
 
 /* ==================== everything on Home but the goo ====================
    The four circles are liquid and live in the spine, because they morph into
-   the rail. Everything that hangs off them is here: the marks under each one,
-   the action that adds to it, the reassurance over the top of the set, the one
+   the rail, marks and all. Everything that hangs off them is here: the action
+   that adds to it, the reassurance over the top of the set, the one
    suggestion under it, and the band of things that want you.
 
    The shape is deliberately the same whether this is the first launch or the
@@ -24,8 +22,8 @@ import { wears } from "./faces";
 const SIDE = ["packages"] as const;
 
 export function Home({
-  world, layout, box, stage, wants, shown, still, shadow, zoom, hover,
-  setZoom, setHover, onThing, onList, onAct, onAttend, onStart, onUpdate, onBench,
+  world, layout, box, stage, wants, shown, still, hover,
+  setHover, onList, onAct, onAttend, onStart, onUpdate, onBench,
 }: {
   world: World;
   layout: Layout;
@@ -38,12 +36,8 @@ export function Home({
   wants: Attend[];
   shown: boolean;
   still: boolean;
-  shadow: string;
-  zoom: string | null;
   hover: string | null;
-  setZoom: (key: string | null) => void;
   setHover: (key: string | null) => void;
-  onThing: (key: SectionKey, name: string) => void;
   onList: (key: string) => void;
   onAct: (key: SectionKey) => void;
   onAttend: (item: Attend) => void;
@@ -102,25 +96,8 @@ export function Home({
         const seat = layout.seat(i, box);
         const all = homeMarks(world, nav.key);
         const section = world[nav.key];
-        /* When the marks are on the circle, the row under it would be the same
-           marks twice, so the row stands back. */
-        const inside = wears(world, nav.key);
         return (
           <div key={nav.key}>
-            <Cluster
-              all={all}
-              cx={seat.left + seat.size / 2}
-              top={clusterTop(seat)}
-              shown={shown && !inside && all.length > 0}
-              expanded={zoom === nav.key}
-              dimmed={!!zoom && zoom !== nav.key}
-              onEnter={() => { setZoom(nav.key); setHover(nav.key); }}
-              onLeave={() => { setZoom(null); setHover(null); }}
-              onPick={(name) => onThing(nav.key, name)}
-              onMore={() => onList(nav.key)}
-              shadow={shadow}
-              still={still}
-            />
             {/* The action, always under its own set. Empty, it is the whole
                 point of the node and says so in words; full, it shrinks to a
                 plus and lets the inventory speak. A stopped Connect cannot add

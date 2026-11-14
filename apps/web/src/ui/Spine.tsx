@@ -1,6 +1,6 @@
 import { Liquid } from "liquid-gooey";
 
-import { homeCount, homeMarks } from "../data/world";
+import { homeCount } from "../data/world";
 import { LENSES } from "../data/ways";
 import type { Action } from "../flows/lifecycle";
 import type { World } from "../data/types";
@@ -9,7 +9,7 @@ import { markIn } from "./icons";
 
 import { hasReal, realLogo } from "./logos";
 import { ICONS } from "./icons";
-import { FACE_MARKS, wears } from "./faces";
+import { faceOf, type Recency } from "./faces";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "./Menu";
 
 /** What the unavailable rows point at, named once so the rows and the note
@@ -23,10 +23,12 @@ const OFF_NOTE = "menu-unavailable-why";
  *  action that adds to it, so none of them may be drawn as a lesser kind of
  *  thing than the others. */
 export function Spine({
-  world, shadow, ready, spine, layout, box, still, open, detail, flow, usage, index, stale,
+  world, recency, shadow, ready, spine, layout, box, still, open, detail, flow, usage, index, stale,
   menu, actions, fan, holdFan, setHover, onCore, onList, onFold, onUsage, onLens, onMenu, onAction,
 }: {
   world: World;
+  /** Which things were used last, so a circle shows those first. */
+  recency: Recency;
   shadow: string;
   ready: boolean;
   spine: boolean;
@@ -130,6 +132,7 @@ export function Spine({
       {NAV.map((nav, i) => {
         const active = open === nav.key;
         const count = homeCount(world, nav.key);
+        const face = spine ? undefined : faceOf(world, nav.key, recency);
         return (
           <Liquid.Item key={nav.key} morph={morph}>
             <button
@@ -148,12 +151,12 @@ export function Spine({
 
                   On the canvas every circle is one stack: what is in the set,
                   how many, and the name. The top line is the marks of what is
-                  in the set when they are pictures, which can be recognised
-                  without being read, and the icon of the section otherwise. */}
+                  in the set, the ones used last first, and the icon of the
+                  section when the set is empty. */}
               <span className="sat-face">
-                {!spine && wears(world, nav.key) ? (
+                {face ? (
                   <span className="sat-grid">
-                    {homeMarks(world, nav.key).slice(0, FACE_MARKS).map((item) => (
+                    {face.shown.map((item) => (
                       /* Colour is the signal, and it says one thing: this is
                          connected and approved. Anything found but not
                          attached, or still waiting on your answer, keeps its
@@ -165,6 +168,7 @@ export function Spine({
                         {hasReal(item.name) ? realLogo(item.name) : markIn(item)}
                       </span>
                     ))}
+                    {face.rest > 0 ? <span className="ava more"><span className="ava-text">+{face.rest}</span></span> : null}
                   </span>
                 ) : ICONS[nav.key]}
                 <span className="n num">{count}</span>

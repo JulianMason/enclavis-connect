@@ -397,8 +397,3 @@ export const renameFieldIn = (
     fields: thing.fields.map((f): Field => (f[0] === from ? [to, value] : f)),
   });
 };
-
-/** Four marks is what a 140px circle can carry at rest without the stacks
- *  touching. Past that the set folds behind one count, which opens again
- *  under the pointer. */
-export const MAX_DISCS = 4;
