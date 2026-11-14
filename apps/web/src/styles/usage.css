@@ -271,3 +271,8 @@
 .rows.activity .row-face { align-items: flex-start; }
 .rows.activity .end { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; flex: none; padding-top: 2px; }
 .rows.activity .end .s { font-size: 11px; color: var(--ink3); }
+
+/* Which kind of call a row is, said in the section's own icon beside the word. */
+.rows.activity .kind { display: inline-flex; align-items: center; gap: 4px; }
+.rows.activity .kind .icon { width: 11px; height: 11px; }
+.meters .ava.solo { width: 18px; height: 18px; }

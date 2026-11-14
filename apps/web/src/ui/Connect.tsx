@@ -53,6 +53,7 @@ import { useHold } from "./nav";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage, type UsageQuery } from "./ProductionUsage";
+import { usageFacesOf } from "./usage-faces";
 import { Activity, type ToolCallReader } from "./Activity";
 import type { ProductIntent } from "../product-control";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
@@ -532,7 +533,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : activity ? (
           <Activity read={onToolCalls} />
         ) : usage ? (
-          usageSnapshot ? <ProductionUsage usage={usageSnapshot} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onExport={onUsageExport} /> : <Usage
+          usageSnapshot ? <ProductionUsage usage={usageSnapshot} faces={usageFacesOf(world)} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}
             range={range} setRange={setRange}
             shadow={shadow} mood={stage.usage}

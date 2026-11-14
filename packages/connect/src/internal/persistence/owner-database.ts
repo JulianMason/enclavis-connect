@@ -58,6 +58,7 @@ export const plannedTableNames = [
   "channel_deliveries",
   "connect_installation",
   "models_switched_off",
+  "provider_limit_readings",
 ] as const;
 
 const defaultDataDirectory = (): string =>

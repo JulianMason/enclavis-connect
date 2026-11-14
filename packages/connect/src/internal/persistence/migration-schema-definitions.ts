@@ -565,3 +565,11 @@ export const modelsSwitchedOffTable = `CREATE TABLE models_switched_off (
   switched_at   TEXT NOT NULL,
   PRIMARY KEY (connection_id, operation_key)
 ) STRICT`;
+
+/** Version 65 keeps the latest plan and rate limit reading each model connection's provider sent. */
+export const providerLimitReadingsTable = `CREATE TABLE provider_limit_readings (
+  connection_id TEXT    NOT NULL PRIMARY KEY REFERENCES model_connections (connection_id) ON DELETE CASCADE,
+  generation    INTEGER NOT NULL CHECK (generation BETWEEN 1 AND ${maximumSafeInteger}),
+  read_at       TEXT    NOT NULL,
+  windows_json  TEXT    NOT NULL CHECK (json_valid(windows_json) AND json_type(windows_json) = 'array' AND length(windows_json) <= 4096)
+) STRICT`;

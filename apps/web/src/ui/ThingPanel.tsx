@@ -28,6 +28,7 @@ import { Authority } from "./Authority";
 import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
 import type { UsageQuery } from "./ProductionUsage";
+import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { SkillCopies } from "./SkillCopies";
@@ -417,7 +418,7 @@ export function ThingPanel({
               : "A package makes no calls of its own. Its work shows under the skills and connections it brought."}
           </p>
         ) : usageSnapshot && onUsageQuery ? (
-          <ProductionEntityUsage thing={thing} usage={usageSnapshot} onQuery={onUsageQuery} />
+          <ProductionEntityUsage thing={thing} usage={usageSnapshot} faces={usageFacesOf(world)} onQuery={onUsageQuery} />
         ) : trail ? (
           <Trail
             key={`t:${thing.name}`} memo={`t:${section.key}:${thing.name}`}

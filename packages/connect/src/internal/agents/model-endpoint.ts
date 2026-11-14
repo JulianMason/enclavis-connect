@@ -30,6 +30,8 @@ import { externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-c
 import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { relayModelAnswer } from "./model-endpoint-relay.js";
+import { providerLimitsFrom } from "./provider-limits.js";
+import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, codexFailureStatus, codexFailureEvidence, asks, toolNamed, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, bearer, readBody, beforeDeadline, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
@@ -48,6 +50,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   let reading = 0;
   const mcpOAuth = createMcpOAuthIssuer(database, credentials, () => origin);
   const { hostedModels, hostedModelNamed, relayHostedModel } = createHostedModelRelay(enclavis, witness);
+
+  /** Keeps the plan use and limits an answer's headers reported. A reading is a side note, so it never fails the call. */
+  const noteProviderLimits = (connection: UpstreamCallV1["connection"], upstream: Readonly<Record<string, string>>): void => {
+    try { recordProviderLimits(database, connection.connectionId, connection.generation, new Date().toISOString(), providerLimitsFrom(connection, upstream, Date.now())); }
+    catch (error) { console.error(JSON.stringify({ event: "provider_limit_reading_failed", reason: error instanceof Error ? error.name : "unknown" })); }
+  };
 
   /** The settled connection that serves this model, and the model's own name. */
   const forward = async (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse = false, assertDispatchable?: () => void): Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }> => {
@@ -124,6 +132,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         incremental: relay === undefined ? undefined : {
           head: (status, upstream) => {
             upstreamStatus = status;
+            noteProviderLimits(connection, upstream);
             const requestId = providerRequestId(upstream);
             // Error responses are reported with their status and a generic
             // Connect-owned body. Their MIME is not part of the successful
@@ -182,6 +191,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       assertDispatchable?.();
       outboundStarted = "possibly_sent";
       answer = await sendOutbound(outbound);
+      if (relay === undefined) noteProviderLimits(connection, answer.headers);
     } catch (error) {
       if (fault === "grant") throw new EndpointRefusal(401, "This request's Connect grant ended while the model was answering.", "invalid_grant", outboundStarted);
       if (fault === "key") throw new EndpointRefusal(502, "The model's answer carried your key back, so Connect stopped it.", "upstream_unsafe", outboundStarted);
