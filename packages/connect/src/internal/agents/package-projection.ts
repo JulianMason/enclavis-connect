@@ -346,6 +346,14 @@ const filesFromRollbackArtifact = (artifact: ProjectionRollbackArtifactV1): read
 };
 const safePath = portableRelativePath;
 const readTree = (root: string): readonly BoundedTreeFileV1[] => readBoundedTree(root, ownershipMarkerName);
+/** True only when the folder reads and holds exactly the expected tree. */
+const treeMatches = (root: string, expectedDigest: string): boolean => {
+  try {
+    return digestFiles(readTree(root)) === expectedDigest;
+  } catch {
+    return false;
+  }
+};
 
 /**
  * Native projection effect shared by each independently grounded Skills leaf.
@@ -440,6 +448,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed before projection");
       const temporary = mkdtempSync(join(parent, ".enclavis-skill-"));
       const backup = `${prepared.targetRoot}.rollback-${process.pid}-${Date.now()}`;
+      let swapped = false;
       try {
         for (const file of prepared.files) {
           const destination = join(temporary, safePath(file.path));
@@ -448,14 +457,15 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         }
         if (existsSync(prepared.targetRoot)) renameSync(prepared.targetRoot, backup);
         renameSync(temporary, prepared.targetRoot);
+        swapped = true;
         const observed = readTree(prepared.targetRoot);
         if (digestFiles(observed) !== prepared.receipt.afterDigest) throw new Error("Codex native Skill projection verification failed");
         rmSync(backup, { recursive: true, force: true });
       return { ...prepared.receipt, status: "applied", receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: "applied" }) };
       } catch (error) {
         rmSync(temporary, { recursive: true, force: true });
-        if (existsSync(prepared.targetRoot)) rmSync(prepared.targetRoot, { recursive: true, force: true });
-        if (existsSync(backup)) renameSync(backup, prepared.targetRoot);
+        if (swapped && treeMatches(prepared.targetRoot, prepared.receipt.afterDigest)) rmSync(prepared.targetRoot, { recursive: true, force: true });
+        if (existsSync(backup) && !existsSync(prepared.targetRoot)) renameSync(backup, prepared.targetRoot);
         throw error;
       }
     },
@@ -481,7 +491,11 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     },
     rollback: async (prepared) => {
       try {
-        if (existsSync(prepared.targetRoot)) rmSync(prepared.targetRoot, { recursive: true, force: true });
+        if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
+        const observed = digestFiles(readTree(prepared.targetRoot));
+        if (observed === prepared.receipt.beforeDigest) return "rolled_back";
+        if (observed !== prepared.receipt.afterDigest) return "recovery_required";
+        rmSync(prepared.targetRoot, { recursive: true, force: true });
         if (prepared.beforeFiles.length !== 0) {
           mkdirSync(prepared.targetRoot, { recursive: true, mode: 0o700 });
           for (const file of prepared.beforeFiles) {
