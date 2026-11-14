@@ -244,7 +244,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       },
     ];
   };
-  const { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench } =
+  const { modelIntent, toolIntent, connectionControl, agentControl, accessIntent, openWorkbench, openWorkspace } =
     useProductionIntents({ world, readOnly, desktop, onProductIntent });
   const importSkillFolder = () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: inApp("This page cannot import a Skill folder, because a web page cannot open folders on this Mac.") });
   const packageAction = (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => {
@@ -489,7 +489,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         onAttend={onAttend}
         onStart={onStart}
         onUpdate={() => start(updateFlow(stage))}
-        onBench={() => { setMenu(false); if (readOnly) openWorkbench(); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
+        onBench={() => { setMenu(false); if (readOnly) openWorkspace("new"); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
+        onWorkspace={readOnly && desktop && onProductIntent ? openWorkspace : undefined}
       />
       <div
         inert={!spine}

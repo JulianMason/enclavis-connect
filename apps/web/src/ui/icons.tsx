@@ -17,6 +17,7 @@ export const ICONS: Record<string, ReactNode> = {
   done: <svg className="icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.4" /><path d="M8.4 12.2 L10.9 14.7 L15.6 9.6" /></svg>,
   back: <svg className="icon" viewBox="0 0 24 24"><path d="M14.2 5.8 L8 12 L14.2 18.2" /></svg>,
   dots: <svg className="icon" viewBox="0 0 24 24"><path d="M6 12 H6.1" /><path d="M12 12 H12.1" /><path d="M18 12 H18.1" /></svg>,
+  dotsUp: <svg className="icon" viewBox="0 0 24 24"><path d="M12 6 V6.1" /><path d="M12 12 V12.1" /><path d="M12 18 V18.1" /></svg>,
   twist: <svg className="icon" viewBox="0 0 24 24"><path d="M9.8 5.8 L16 12 L9.8 18.2" /></svg>,
   /* A month: the block of days, the two rings the page hangs on, and the line
      under the name of the month. */

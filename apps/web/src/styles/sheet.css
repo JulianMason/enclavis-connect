@@ -95,3 +95,56 @@
 @media (prefers-reduced-motion: reduce) {
   .sheet-scrim, .sheet { animation-duration: 0.01ms; }
 }
+
+/* A saved workspace: its harness marks, each with how many panes it runs in. */
+.ws-marks { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.ws-mark { display: inline-flex; align-items: center; gap: 1px; }
+.ws-mark .ava { width: 18px; height: 18px; cursor: inherit; }
+.ws-mark .ava .logo, .ws-mark .ava .icon { width: 14px; height: 14px; }
+.ws-mark .ava .mark { width: 15px; height: 15px; }
+.ws-times { font-size: 10.5px; color: var(--ink3); }
+
+/* The workspace sheet. A new workspace is a folder, a name and the harnesses
+   with how many panes each; the full list is one row per workspace. */
+.ws .ws-label { margin: 0 0 4px; font-size: 11.5px; color: var(--ink3); }
+.ws-folder {
+  display: flex; align-items: center; gap: 10px; height: 42px; padding: 0 5px 0 14px;
+  border-radius: 11px; border: 1px solid var(--line); background: var(--chip);
+}
+.ws-folder > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
+.ws-folder .ws-where { font-size: 13.5px; color: var(--ink); }
+.ws-none { color: var(--ink3); }
+.rows.ws-pick { flex: none; margin-bottom: 12px; }
+.rows.ws-pick li { display: flex; align-items: center; justify-content: space-between; height: 48px; padding: 0; }
+.ws-pick label { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13.5px; }
+.ws-pick input { margin: 0; }
+.ws-step { display: inline-flex; align-items: center; gap: 4px; }
+.ws-step button {
+  display: grid; place-items: center; width: 28px; height: 28px; padding: 0;
+  border-radius: 50%; border: 1px solid var(--line); background: none; color: var(--ink2); cursor: pointer;
+}
+.ws-step button:hover:not(:disabled) { color: var(--ink); border-color: var(--ink3); }
+.ws-step button:disabled { opacity: 0.35; cursor: default; }
+.ws-step button .icon { width: 14px; height: 14px; }
+.ws-step .num { min-width: 22px; text-align: center; font-size: 13px; }
+.ws-refused { margin: 0 0 18px; font-size: 12.5px; color: var(--ink2); }
+.ws-refused summary { padding: 6px 0; color: var(--ink3); cursor: pointer; }
+.ws-refused .lines.quiet { margin-top: 2px; }
+.rows.ws-list, .rows.ws-panes { flex: none; margin-bottom: 18px; }
+.rows.ws-list li, .rows.ws-panes li { display: grid; align-items: center; gap: 14px; min-height: 56px; padding: 8px 0; }
+.rows.ws-list li { grid-template-columns: minmax(0, 1fr) auto auto; }
+.rows.ws-panes li { grid-template-columns: 26px minmax(0, 1fr) 96px auto; }
+.ws-what { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ws-what h4 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ws-what .ws-where, .ws-what .ws-gone { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink3); }
+.ws-what .ws-gone, .ws-pane.failed .ws-state, .ws-pane.skipped .ws-state { color: var(--warn); }
+.ws-why { font-size: 11.5px; color: var(--ink3); white-space: normal; }
+.ws-state { font-size: 11.5px; color: var(--ink3); }
+.ws-acts { display: flex; justify-content: flex-end; gap: 6px; }
+.ws-rename { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ws-rename input {
+  flex: 1; min-width: 0; height: 34px; padding: 0 12px;
+  border-radius: 9px; border: 1px solid var(--line); background: var(--chip);
+  color: var(--ink); font: inherit; font-size: 13px;
+}
+.ws-rename input:focus { outline: none; border-color: var(--accent); }

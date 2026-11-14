@@ -10,15 +10,19 @@ import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
 import { ProductUpdate } from "./ProductUpdate";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
+import { Workspaces } from "./Workspaces";
 import { plain } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
-import type { AccessControl, AccessTarget, Limit } from "../data/types";
+import type { AccessControl, AccessTarget, Limit, Thing } from "../data/types";
 
 type AuthorityId = "local" | "enclavis";
 type Decision = "approve" | "deny";
 type Pending = { readonly label: string; readonly actionId: string; readonly planId: string; readonly planDigest: string; readonly plan: unknown };
 /** A prepared plan with the lines it will write, shown before it is confirmed. */
 type Planned = Pending & { readonly changes: readonly string[]; readonly expiresAtMs: number };
+
+/** A harness a workspace can name: whether it is attached, why it cannot open in a pane if it cannot, and how to attach it. */
+export type WorkspaceHarness = { readonly agentId: string; readonly label: string; readonly thing: Thing; readonly attached: boolean; readonly refusal?: { readonly cause: string; readonly fix: string }; readonly attach: ProductIntent };
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
@@ -31,6 +35,7 @@ export type ProductIntent =
   | { readonly kind: "access_change"; readonly access: AccessControl }
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
+  | { readonly kind: "workspace"; readonly view: "new" | "all" | "resume"; readonly workspaceId?: string; readonly harnesses: readonly WorkspaceHarness[]; readonly unavailableReason?: string }
   | { readonly kind: "workbench_update"; readonly operation?: "install" | "update" | "repair"; readonly targetVersion?: string; readonly unavailableReason?: string }
   | { readonly kind: "skill_import"; readonly unavailableReason?: string }
   | { readonly kind: "agent_import" }
@@ -114,6 +119,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Harness access"}`;
     case "resume_approval": return "A harness is asking";
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Harness Orchestration Pane";
+    case "workspace": return intent.view === "all" ? "All workspaces" : intent.view === "new" ? "New workspace" : "Open a workspace";
     case "workbench_update": return intent.operation === "install" ? "Install the Harness Orchestration Pane" : intent.operation === "repair" ? "Repair the Harness Orchestration Pane" : "Update the Harness Orchestration Pane";
     case "skill_import": return "Add a skill";
     case "agent_import": return "Import from your harnesses";
@@ -166,7 +172,7 @@ const PACKAGE_SAY: Record<"install" | "update" | "enable" | "disable" | "recover
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
-export function Ceremony({ intent, transport, connections, refresh, onClose, onLifecycle }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void }) {
+export function Ceremony({ intent, transport, connections, refresh, onClose, onLifecycle, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void; onSwitch?: (intent: ProductIntent) => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [raised, setRaised] = useState<string[] | null>(null);
   const [going, setGoing] = useState(false);
@@ -388,6 +394,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
 
   if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} /></Sheet>;
+  if (intent.kind === "workspace") return <Sheet label={intentTitle(intent)} onClose={close}><Workspaces intent={intent} transport={transport} onSwitch={onSwitch} onDone={close} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   return <Sheet label={intentTitle(intent)} onClose={close}>
     <div className="panel" aria-label={intentTitle(intent)}>

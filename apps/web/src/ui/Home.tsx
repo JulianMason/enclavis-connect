@@ -5,6 +5,9 @@ import { SECTION_KEYS, type Attend, type SectionKey, type Stage, type World } fr
 import { Attention } from "./Attention";
 import { actTop, type Box, growth, type Layout, NAV } from "./geometry";
 import { ICONS } from "./icons";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./Menu";
+import { useWorkspaces } from "./workspaces-live";
+import { WorkspaceMarks } from "../product-control/Workspaces";
 
 /* ==================== everything on Home but the goo ====================
    The four circles are liquid and live in the spine, because they morph into
@@ -23,7 +26,7 @@ const SIDE = ["packages"] as const;
 
 export function Home({
   world, layout, box, stage, wants, shown, still, hover,
-  setHover, onList, onAct, onAttend, onStart, onUpdate, onBench,
+  setHover, onList, onAct, onAttend, onStart, onUpdate, onBench, onWorkspace,
 }: {
   world: World;
   layout: Layout;
@@ -48,7 +51,12 @@ export function Home({
   onUpdate: () => void;
   /* Opening a real agent in a real folder. */
   onBench: () => void;
+  /* The saved workspaces, in the desktop window only: resume one, list them
+     all, or start a new one. */
+  onWorkspace?: (view: "new" | "all" | "resume", workspaceId?: string) => void;
 }) {
+  const saved = useWorkspaces(onWorkspace !== undefined)?.workspaces ?? [];
+  const thingOf = (agentId: string) => (world.agents.rows ?? world.agents.marks).find((thing) => thing.agentControl?.agentId === agentId);
   /* Home says nothing when there is nothing to say. A working Connect explains
      itself: four circles, what is in each of them, and the way to add to
      them. A
@@ -159,7 +167,33 @@ export function Home({
           <button className="say-do low" onClick={onStart}>{ICONS["power"]}<span>Start Connect</span></button>
         ) : ready ? (
           <>
-            <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open Harness Orchestration Pane</span></button>
+            <div className="bench">
+              <button className="say-do low" onClick={onBench}>{ICONS["agents"]}<span>Open Harness Orchestration Pane</span></button>
+              {/* The last five workspaces, each one press from opening again
+                  with the same harnesses. With none saved there is nothing
+                  to list, so there is no button. */}
+              {onWorkspace && saved.length ? (
+                <Menu>
+                  <MenuTrigger asChild>
+                    <button className="bench-more" aria-label="Saved workspaces" title="Saved workspaces">{ICONS.dotsUp}</button>
+                  </MenuTrigger>
+                  <MenuContent side="bottom" align="end" className="bench-menu">
+                    {saved.slice(0, 5).map((workspace) => (
+                      <MenuItem key={workspace.workspaceId} onSelect={() => workspace.folderState === "missing" ? onWorkspace("all") : onWorkspace("resume", workspace.workspaceId)}>
+                        <span className="bench-what">
+                          <span className="bench-name">{workspace.name}</span>
+                          <span className={workspace.folderState === "missing" ? "bench-gone" : "bench-where"}>{workspace.folderState === "missing" ? "Folder not found" : workspace.folder}</span>
+                        </span>
+                        <WorkspaceMarks harnesses={workspace.harnesses} thingOf={thingOf} />
+                      </MenuItem>
+                    ))}
+                    <MenuSeparator />
+                    <MenuItem onSelect={() => onWorkspace("all")}>{ICONS.activity}<span>All workspaces</span></MenuItem>
+                    <MenuItem onSelect={() => onWorkspace("new")}>{ICONS.plus}<span>New workspace</span></MenuItem>
+                  </MenuContent>
+                </Menu>
+              ) : null}
+            </div>
             <p className="say-do-note">Runs your attached harnesses side by side in one window, each in a folder you choose.</p>
           </>
         ) : null}
