@@ -2,14 +2,16 @@ import { request as insecureRequest } from "node:http";
 import { request as secureRequest } from "node:https";
 import { StringDecoder } from "node:string_decoder";
 import type { ClientRequest } from "node:http";
-import type { LookupFunction } from "node:net";
 import { outboundAgent } from "./outbound-proxy.js";
+import { literalAddressIsPublic, publicLookup } from "./public-address.js";
 
 export type OutboundDispatchState = "not_sent" | "possibly_sent";
+/** Why a call that had to reach a checked address did not go. */
+export type OutboundRefusal = "address_not_public";
 
 /** A transport failure carries the point at which the request could have left Connect. */
 export class OutboundTransportError extends Error {
-  constructor(message: string, readonly dispatch: OutboundDispatchState, readonly cause?: Error) {
+  constructor(message: string, readonly dispatch: OutboundDispatchState, readonly cause?: Error, readonly refusal?: OutboundRefusal) {
     super(message, { cause });
   }
 }
@@ -90,19 +92,20 @@ export interface OutboundRequest {
   /** Stops the call from outside, for a caller whose own reader has gone. */
   readonly stop?: AbortSignal;
   /**
-   * Resolves the host for a direct call, such as `publicLookup`, so the
-   * connection goes only to an address it accepted. Behind a proxy the proxy
-   * resolves the host, so this has nothing to act on there.
+   * Connects only to a public address, for a call that goes on to a host the
+   * owner did not name. The name is judged by the same resolution the
+   * connection uses, so a second answer from the name server cannot swap it.
    */
-  readonly lookup?: LookupFunction;
+  readonly requireCheckedAddress?: true;
 }
 
-export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, lookup }: OutboundRequest): Promise<OutboundResponse> =>
+export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
     let target: URL;
     try { target = new URL(url); } catch { reject(new OutboundTransportError("the address is not a URL", "not_sent")); return; }
     if (target.protocol !== "http:" && target.protocol !== "https:") { reject(new OutboundTransportError("only HTTP addresses can be called", "not_sent")); return; }
     if (stop?.aborted === true) { reject(new OutboundTransportError("the call was stopped before it was sent", "not_sent")); return; }
+    if (requireCheckedAddress === true && literalAddressIsPublic(target.hostname) === false) { reject(new OutboundTransportError(`${target.hostname} is not a public address`, "not_sent", undefined, "address_not_public")); return; }
 
     // One answer only. Ending a stream early destroys the request, and a
     // destroyed request raises afterwards; that raise must not overturn an
@@ -138,7 +141,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         method,
         headers: outboundHeaders,
         agent,
-        ...(lookup === undefined || agent !== undefined ? {} : { lookup }),
+        ...(requireCheckedAddress === true ? { lookup: publicLookup } : {}),
       },
       (response) => {
         dispatch = "possibly_sent";
@@ -224,7 +227,9 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     }
 
     function rejectTransport(error: Error): void {
-      reject(new OutboundTransportError(error.message, dispatch, error));
+      // publicLookup refuses before any connection opens, so nothing was sent.
+      const notPublic = (error as NodeJS.ErrnoException).code === "ENOTPUBLIC";
+      reject(new OutboundTransportError(error.message, notPublic ? "not_sent" : dispatch, error, notPublic ? "address_not_public" : undefined));
     }
 
     function fail(error: Error): void {

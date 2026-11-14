@@ -53,12 +53,11 @@ export const publicLookup = (hostname: string, options: LookupOptions | undefine
   });
 };
 
-/** Whether every address a host name resolves to is public. Nothing when it does not resolve. */
-export const hostIsPublic = (hostname: string): Promise<boolean | undefined> => {
+/** Whether an address written as such is public. Nothing for a name, which
+ *  only `publicLookup` may judge, because a connection to an address written
+ *  as such never asks a resolver. */
+export const literalAddressIsPublic = (hostname: string): boolean | undefined => {
   const host = hostname.replace(/^\[|\]$/g, "");
   const family = isIP(host);
-  if (family !== 0) return Promise.resolve(isPublicIp(host, family));
-  return new Promise((resolve) => {
-    lookup(host, { all: true }, (error, addresses) => resolve(error || !addresses.length ? undefined : addresses.every((found) => isPublicIp(found.address, found.family))));
-  });
+  return family === 0 ? undefined : isPublicIp(host, family);
 };
