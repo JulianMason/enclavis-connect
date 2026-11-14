@@ -244,6 +244,27 @@ button.row-face {
    line above it, because it is the answer to a second question. */
 .row-sub { color: var(--ink3); opacity: 0.72; }
 
+/* The harnesses a skill goes to, as their marks at the end of that line. The
+   marks keep full strength: the quiet is for the words, not for who. */
+.goes { display: flex; align-items: center; gap: 5px; margin-top: 2px; min-width: 0; }
+.goes .row-sub { font-size: 11.5px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.goes-marks { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.rows .goes-marks .ava.solo { width: 18px; height: 18px; margin: 0; cursor: inherit; }
+.rows .goes-marks .ava .logo, .rows .goes-marks .ava .icon { width: 12px; height: 12px; }
+.rows .goes-marks .ava .mark { width: 13px; height: 13px; }
+
+/* A package with several skills is one card: its one switch, and the skills
+   it turns listed under it, each opening its own page. */
+.kin-rows { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
+.rows.wide .kin-rows li { display: flex; align-items: baseline; gap: 8px; padding: 0; border-radius: 0; }
+.kin-rows button {
+  appearance: none; background: none; border: 0; padding: 2px 0; margin: 0;
+  font: inherit; font-size: 12.5px; color: var(--ink2); text-align: left; cursor: pointer;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
+}
+.kin-rows button:hover { color: var(--ink); }
+.kin-rows .state { font-size: 11px; }
+
 /* The one thing you would do to a row, on the row. It is quiet, because a grid
    of eighteen bright buttons is a grid with nothing to look at, but never
    faded: a faded button reads as one that cannot be pressed. */

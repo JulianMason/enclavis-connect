@@ -4,6 +4,7 @@ import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
 import { agentAttached, onThisMac, ownedByConnect } from "../data/agent-state";
 import { PLACES } from "../data/places";
 import { canTurn, keyName, keyNote, keyWord, TURNS } from "../data/ways-in";
+import { kinWord, packageKin } from "../data/skill-state";
 import { leaveWord } from "../data/world";
 
 import { addKeyFlow, nameKeyFlow, usePlanFlow } from "../flows/add-model";
@@ -210,6 +211,10 @@ export function ThingPanel({
   onUsageQuery?: UsageQuery;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
+  /* A skill whose package brought others with it cannot turn on, off or go
+     alone, so those words name the package and how many skills move. */
+  const kin = section.key === "skills" && thing.packageControl ? packageKin(world, thing).length : 1;
+  const pack = thing.packageControl?.label ?? thing.name;
   const leave = !onConnectionIntent
     ? () => start(section.key === "agents"
       ? detachFlow(thing)
@@ -242,7 +247,7 @@ export function ThingPanel({
     : section.key === "skills"
       ? (() => {
         const d = skillDeed(world, thing, skillMood, (t) => enableNamedFlow(world, t.name, skillMood));
-        return d ? { word: d.word, run: d.flow } : null;
+        return d ? { word: kin > 1 && thing.state === "Off" ? `Turn on ${kinWord(kin)} in ${pack}` : d.word, run: d.flow } : null;
       })()
       /* And a connection: Setup required offers the setup, Needs attention
          offers the sign in, paused offers the un pausing. A Ready connection
@@ -477,7 +482,7 @@ export function ThingPanel({
               && (section.key !== "agents" || agentAttached(thing))
               && (section.key !== "skills" || thing.on) ? (
               <button className="danger" onClick={leave}>
-                {leaveWord(world, section.key, thing)}
+                {kin > 1 ? `Turn off ${kinWord(kin)} in ${pack}` : leaveWord(world, section.key, thing)}
               </button>
             ) : null}
             {/* Off and gone are two different answers, and one button used to
@@ -485,7 +490,7 @@ export function ThingPanel({
                 the row; removing it takes the saved revision away as well. */}
             {section.key === "skills" ? (
               <button className="danger" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, "uninstall") : start(uninstallSkillFlow(thing))}>
-                Remove {thing.name}
+                {kin > 1 ? `Remove ${pack} and ${kinWord(kin)} in it` : `Remove ${thing.name}`}
               </button>
             ) : null}
             {/* Taking it off the Mac is a second thing, said in its own word.
