@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import { canonicalJson } from "../canonical-json.js";
 import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionQueryV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
-import type { UsageRangeQueryV1, UsageSnapshotV1 } from "../../contracts/usage-types.js";
+import type { UsageQueryV1, UsageSnapshotV1 } from "../../contracts/usage-types.js";
 import type { ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import type { ChannelBindingCommandV1 } from "../../channels/index.js";
@@ -24,6 +24,7 @@ import { parseRoomWakeChange, type RoomWakeChangeV1 } from "../adapters/enclavis
 import { parseProductState, ProductStateConflictError, ProductStateValidationError, type ProductState, type ProductStateV1, type ProductStateSnapshotV1, type ProductStateDraftPolicyV1, type ProductStateDraftValidatorV1 } from "./product-state.js";
 import type { WireObject, WireValue } from "../agents/wire-value.js";
 import { isWireObject, isWireText } from "../agents/wire-value.js";
+import { parseUsageQuery } from "./usage-query-input.js";
 import { createApprovalResume } from "../../contracts/validation.js";
 import type { SurfaceCallerV1, SurfacePresentationActionV1, SurfacePresentationResultV1 } from "./surface-session-authority.js";
 import { parseOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js"; import type { ModelSwitchV1 } from "../persistence/model-switch-store.js";
@@ -91,17 +92,17 @@ type ProductUpdateV1 = { readonly kind: "product_update" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
-type UsageRangeActionV1 = { readonly kind: "usage_range"; readonly query: UsageRangeQueryV1 } | { readonly kind: "tool_call_log"; readonly query: ToolCallLogQueryV1 };
+type UsageQueryActionV1 = { readonly kind: "usage_query"; readonly query: UsageQueryV1 } | { readonly kind: "tool_call_log"; readonly query: ToolCallLogQueryV1 };
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageRangeActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageQueryActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.connections, version: 1, effect: "owner.query", owner: "Connections", legalOperations: ["query"], inputContract: "ConnectionSnapshotQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, internal: true },
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.enclavisAccount, version: 1, effect: "owner.query", owner: "EnclavisAuthorityAdapter", legalOperations: ["query"], inputContract: "EnclavisAccountQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft },
-  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.usage, version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "UsageRangeQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/usage" },
+  { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.usage, version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "UsageQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/usage" },
   { actionId: "invocations.tool_calls", version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "ToolCallLogQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/tool-calls" },
   { actionId: "enclavis.sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-in" },
   { actionId: "enclavis.cancel_sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisCancelSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/cancel-sign-in" },
@@ -270,13 +271,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     if (item === undefined || !exact(item, ["limit", "offset", "tool", "failed"]) || item.limit !== undefined && !(Number.isSafeInteger(item.limit) && Number(item.limit) >= 1 && Number(item.limit) <= 500) || item.offset !== undefined && !(Number.isSafeInteger(item.offset) && Number(item.offset) >= 0) || item.tool !== undefined && !(isWireText(item.tool) && item.tool.length <= 256) || item.failed !== undefined && typeof item.failed !== "boolean") return undefined;
     return { kind: "tool_call_log", query: { ...(item.limit === undefined ? {} : { limit: Number(item.limit) }), ...(item.offset === undefined ? {} : { offset: Number(item.offset) }), ...(item.tool === undefined ? {} : { tool: item.tool }), ...(item.failed === undefined ? {} : { failed: item.failed }) } };
   }
-  if (id === PRODUCT_CONTROL_QUERY_ACTIONS.usage && operation === "query") {
-    const item = object(value);
-    if (item === undefined || !exact(item, ["from", "to"]) || !isWireText(item.from) || !isWireText(item.to)) return undefined;
-    const from = Date.parse(item.from); const to = Date.parse(item.to);
-    if (!Number.isFinite(from) || !Number.isFinite(to) || from >= to || to - from > 366 * 86_400_000) return undefined;
-    return { kind: "usage_range", query: { from: new Date(from).toISOString(), to: new Date(to).toISOString() } };
-  }
+  if (id === PRODUCT_CONTROL_QUERY_ACTIONS.usage && operation === "query") { const query = parseUsageQuery(value); return query === undefined ? undefined : { kind: "usage_query", query }; }
   if (id === PRODUCT_CONTROL_QUERY_ACTIONS.productState) { const item = object(value); const authority = item === undefined ? undefined : stateAuthority(item); if (item === undefined || (item.authority !== undefined && authority === undefined)) return undefined; const result: ProductStateReadV1 = { kind: "product_state_get" }; if (authority !== undefined) result.authority = authority; return result; }
   if (id === "product_state.patch" || id === "product_state.clear") {
     const item = object(value); if (item === undefined) return undefined;
@@ -374,7 +369,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   }
   if (descriptor.actionId === "product.update" && !(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
   if (typed.kind === "package_source_search") return (await execute("/package-sources/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
-  if (typed.kind === "usage_range") return (await execute("/usage/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
+  if (typed.kind === "usage_query") return (await execute("/usage/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "tool_call_log") return (await execute("/tool-calls/query", JSON.stringify(typed.query))) ?? error(404, "not_found");
   if (typed.kind === "product_state_get") {
     try { return { status: 200, body: JSON.stringify(await productState!.get(typed.authority, policyFor, validateDraft)) }; } catch (cause) { return error(cause instanceof ProductStateValidationError ? 400 : 503, cause instanceof ProductStateValidationError ? cause.code : "product_state_unavailable"); }

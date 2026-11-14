@@ -110,8 +110,8 @@ export interface Thing {
   /** Stable selector for invocation-ledger usage on this detail page. */
   usageControl?:
     | { kind: "provider"; connectionIds: readonly string[] }
-    | { kind: "model"; connectionId: string; connectionGeneration: number; operationKey: string }
-    | { kind: "agent"; label: string }
+    | { kind: "model"; connectionId: string; operationKey: string }
+    | { kind: "agent"; agentId: string }
     | { kind: "connection"; connectionId: string };
   /** Opaque Package identity retained so management actions use the Packages
    * owner rather than the prototype flow state. */

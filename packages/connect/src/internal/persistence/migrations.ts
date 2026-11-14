@@ -544,6 +544,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   // One random identity names this Connect installation to Enclavis, with no path or machine detail.
   { version: 62, statements: [connectInstallationTable] },
   { version: 63, statements: [modelsSwitchedOffTable] },
+  // Usage reads model attempts and tool calls by ledger format and creation time.
+  { version: 64, statements: ["CREATE INDEX invocations_usage ON invocations (model_attempt_format, created_at)"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

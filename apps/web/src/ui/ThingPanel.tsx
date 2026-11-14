@@ -27,6 +27,7 @@ import { Face } from "./Cluster";
 import { Authority } from "./Authority";
 import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
+import type { UsageQuery } from "./ProductionUsage";
 import { SignIns } from "./SignIns";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { SkillCopies } from "./SkillCopies";
@@ -169,7 +170,7 @@ export function ThingPanel({
   world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
-  onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onSwitch, usageSnapshot,
+  onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onSwitch, usageSnapshot, onUsageQuery,
 }: {
   world: World;
   section: { key: SectionKey; label: string };
@@ -205,6 +206,7 @@ export function ThingPanel({
   onPackageAction?: (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => void;
   onSwitch?: (changes: ModelSwitch[]) => Promise<void>;
   usageSnapshot?: UsageSnapshotV1;
+  onUsageQuery?: UsageQuery;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
   const leave = !onConnectionIntent
@@ -414,8 +416,8 @@ export function ThingPanel({
               ? "A skill makes no calls of its own. Its work shows under the harness that used it."
               : "A package makes no calls of its own. Its work shows under the skills and connections it brought."}
           </p>
-        ) : usageSnapshot ? (
-          <ProductionEntityUsage thing={thing} usage={usageSnapshot} />
+        ) : usageSnapshot && onUsageQuery ? (
+          <ProductionEntityUsage thing={thing} usage={usageSnapshot} onQuery={onUsageQuery} />
         ) : trail ? (
           <Trail
             key={`t:${thing.name}`} memo={`t:${section.key}:${thing.name}`}

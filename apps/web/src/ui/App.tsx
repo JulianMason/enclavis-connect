@@ -5,7 +5,7 @@ import type { Health, Stage } from "../data/types";
 import { refused } from "../product-control/plain";
 import { Ceremony, ControlTransportFailure, createControlTransport, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
 import type { ControlStatusV1, EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import type { UsageRangeV1 } from "../../../../packages/connect/src/contracts/usage-types";
+import type { UsageQueryV1, UsageReportV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
 import { useBox } from "./box";
@@ -144,7 +144,7 @@ export function App() {
     try { for (const change of changes) await transport.action({ schema: "connect.control.v1", actionId: "models.set_enabled", operation: "commit", input: { ...change } }); }
     finally { await refresh(); }
   }, [refresh, transport]);
-  const usageRange = useCallback(async (from: string, to: string) => transport.action<UsageRangeV1>({ schema: "connect.control.v1", actionId: "invocations.usage", operation: "query", input: { from, to } }), [transport]);
+  const usageQuery = useCallback(async (query: UsageQueryV1) => transport.action<UsageReportV1>({ schema: "connect.control.v1", actionId: "invocations.usage", operation: "query", input: { ...query } }), [transport]);
   const toolCalls = useCallback(async (query: ToolCallLogQueryV1) => transport.action<ToolCallLogV1>({ schema: "connect.control.v1", actionId: "invocations.tool_calls", operation: "query", input: { ...query } }), [transport]);
   const exportDiagnostics = useCallback(() => {
     if (status === null) return;
@@ -357,7 +357,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageRange={SCENARIOS ? undefined : usageRange} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} /> : null}
         {starting ? (
           <p className="lifting">

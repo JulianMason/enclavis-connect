@@ -114,16 +114,18 @@
     "status": "empty",
     "windows": {
       "today": {
+        "schema": "UsageReportV1",
         "from": "1970-01-01T00:00:00.000Z",
         "to": "1970-01-01T00:00:00.000Z",
-        "calls": [],
+        "groupBy": "harness",
+        "filters": {},
         "totals": {
-          "key": "total",
-          "label": "Total",
-          "calls": 0,
+          "modelCalls": 0,
+          "toolCalls": 0,
           "succeeded": 0,
           "failed": 0,
           "effectUnknown": 0,
+          "running": 0,
           "inputTokens": {
             "provenance": "unavailable"
           },
@@ -135,23 +137,49 @@
           },
           "costUsd": {
             "provenance": "unavailable"
+          },
+          "firstReplyMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
+          },
+          "replyMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
+          },
+          "toolMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
           }
         },
-        "byAgent": [],
-        "byModel": [],
-        "byConnection": []
+        "groups": [],
+        "running": [],
+        "calls": []
       },
       "days7": {
+        "schema": "UsageReportV1",
         "from": "1970-01-01T00:00:00.000Z",
         "to": "1970-01-01T00:00:00.000Z",
-        "calls": [],
+        "groupBy": "harness",
+        "filters": {},
         "totals": {
-          "key": "total",
-          "label": "Total",
-          "calls": 0,
+          "modelCalls": 0,
+          "toolCalls": 0,
           "succeeded": 0,
           "failed": 0,
           "effectUnknown": 0,
+          "running": 0,
           "inputTokens": {
             "provenance": "unavailable"
           },
@@ -163,23 +191,49 @@
           },
           "costUsd": {
             "provenance": "unavailable"
+          },
+          "firstReplyMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
+          },
+          "replyMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
+          },
+          "toolMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
           }
         },
-        "byAgent": [],
-        "byModel": [],
-        "byConnection": []
+        "groups": [],
+        "running": [],
+        "calls": []
       },
       "days30": {
+        "schema": "UsageReportV1",
         "from": "1970-01-01T00:00:00.000Z",
         "to": "1970-01-01T00:00:00.000Z",
-        "calls": [],
+        "groupBy": "harness",
+        "filters": {},
         "totals": {
-          "key": "total",
-          "label": "Total",
-          "calls": 0,
+          "modelCalls": 0,
+          "toolCalls": 0,
           "succeeded": 0,
           "failed": 0,
           "effectUnknown": 0,
+          "running": 0,
           "inputTokens": {
             "provenance": "unavailable"
           },
@@ -191,11 +245,35 @@
           },
           "costUsd": {
             "provenance": "unavailable"
+          },
+          "firstReplyMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
+          },
+          "replyMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
+          },
+          "toolMs": {
+            "typical": {
+              "provenance": "unavailable"
+            },
+            "slowest": {
+              "provenance": "unavailable"
+            }
           }
         },
-        "byAgent": [],
-        "byModel": [],
-        "byConnection": []
+        "groups": [],
+        "running": [],
+        "calls": []
       }
     },
     "providerLimits": [],

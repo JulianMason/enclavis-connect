@@ -1,49 +1,40 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 
-import type { UsageAmountV1, UsageCallV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
-import { money } from "../data/say";
+import type { UsageDimensionV1, UsageFiltersV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import type { Thing } from "../data/types";
-import { Read } from "./charts";
-import { UsageCallRow } from "./ProductionUsage";
+import { WarnNote } from "./Note";
+import { UsageCallRow, UsageGroupRow, UsageTotals, useUsageReport, type UsageQuery } from "./ProductionUsage";
 
-const amount = (calls: readonly UsageCallV1[], read: (call: UsageCallV1) => UsageAmountV1, asMoney = false): string => {
-  const values = calls.map(read).flatMap((item) => item.value === undefined ? [] : [item.value]);
-  const sum = values.reduce((total, value) => total + value, 0);
-  return values.length === 0 ? "Not reported" : asMoney ? money(sum) : sum.toLocaleString("en-GB", { maximumFractionDigits: 2 });
-};
-
-const belongsTo = (thing: Thing, call: UsageCallV1): boolean => {
-  const selector = thing.usageControl;
-  if (selector === undefined || selector.kind === "connection") return false;
-  if (selector.kind === "provider") return selector.connectionIds.includes(call.connection.connectionId);
-  if (selector.kind === "agent") return selector.label === call.agent.label;
-  return selector.connectionId === call.connection.connectionId
-    && selector.connectionGeneration === call.connection.generation
-    && selector.operationKey === call.model.upstreamModelId;
+/** Which calls belong to this item, and how its page splits them. */
+const scopeOf = (selector: NonNullable<Thing["usageControl"]>): { readonly filters: UsageFiltersV1; readonly groupBy: UsageDimensionV1; readonly title: string } => {
+  if (selector.kind === "provider") return { filters: { connection: selector.connectionIds }, groupBy: "model", title: "By model" };
+  if (selector.kind === "model") return { filters: { connection: [selector.connectionId], model: [selector.operationKey] }, groupBy: "harness", title: "By harness" };
+  if (selector.kind === "agent") return { filters: { harness: [selector.agentId] }, groupBy: "model", title: "By model" };
+  return { filters: { connection: [selector.connectionId] }, groupBy: "tool", title: "By tool" };
 };
 
 const WHEN = { today: "today", days7: "in the last 7 days", days30: "in the last 30 days" } as const;
 
-/** Entity detail usage derived only from the invocation ledger projection. */
-export function ProductionEntityUsage({ thing, usage }: { readonly thing: Thing; readonly usage: UsageSnapshotV1 }) {
+/** Entity detail usage, aggregated by the daemon from the invocation ledger. */
+export function ProductionEntityUsage({ thing, usage, onQuery }: { readonly thing: Thing; readonly usage: UsageSnapshotV1; readonly onQuery: UsageQuery }) {
   const [windowKey, setWindowKey] = useState<keyof UsageSnapshotV1["windows"]>("days30");
-  const calls = useMemo(() => usage.windows[windowKey].calls.filter((call) => belongsTo(thing, call)), [thing, usage, windowKey]);
-  const spend = amount(calls, (call) => call.costUsd, true);
-  if (thing.usageControl === undefined) return <p className="a-none flat">Connect cannot match calls to this item, so it shows no usage here.</p>;
-  if (thing.usageControl.kind === "connection") return <p className="a-none flat">This connection makes no model calls. Activity lists each call a harness made to it.</p>;
+  const selector = thing.usageControl;
+  const scope = selector === undefined ? undefined : scopeOf(selector);
+  const window = usage.windows[windowKey];
+  const { report, error } = useUsageReport(onQuery, scope === undefined ? undefined : { from: window.from, to: window.to, groupBy: scope.groupBy, filters: scope.filters });
+  if (selector === undefined || scope === undefined) return <p className="a-none flat">Connect cannot match calls to this item, so it shows no usage here.</p>;
+  const calls = report === undefined ? 0 : report.totals.modelCalls + report.totals.toolCalls;
+  const none = selector.kind === "agent" ? `${thing.name} made no calls` : selector.kind === "connection" ? `No harness called ${thing.name}` : `No harness used ${thing.name}`;
   return <section aria-label={`${thing.name} usage`}>
     <p className="a-sub">Usage</p>
     <div className="tabs" role="tablist" aria-label="Usage window">
       {(["today", "days7", "days30"] as const).map((key) => <button key={key} type="button" role="tab" aria-selected={windowKey === key} className={`tab${windowKey === key ? " on" : ""}`} onClick={() => setWindowKey(key)}>{key === "today" ? "Today" : key === "days7" ? "7 days" : "30 days"}</button>)}
     </div>
-    {calls.length === 0 ? <p className="a-none flat">{thing.usageControl.kind === "agent" ? `${thing.name} made no model calls` : `No harness used ${thing.name}`} {WHEN[windowKey]}.</p> : <>
-      <div className="reads">
-        <Read label="Calls" value={calls.length.toLocaleString("en-GB")} under={`${calls.filter((call) => call.lifecycle === "failed" || call.lifecycle === "effect_unknown").length} failed or unclear`} />
-        <Read label="Tokens" value={amount(calls, (call) => call.tokens.total)} under="Counted for each call" />
-        <Read label="Spend" value={spend} under={spend === "Not reported" ? "No provider sent a price" : "As the provider reports it"} />
-      </div>
-      <p className="a-sub">Recent calls</p>
-      <ul className="rows activity">{calls.slice(-20).reverse().map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul>
+    {error ? <WarnNote role="status">{error}</WarnNote> : report === undefined ? <p className="a-none flat">Reading usage…</p> : calls === 0 ? <p className="a-none flat">{none} {WHEN[windowKey]}.</p> : <>
+      <UsageTotals totals={report.totals} />
+      <p className="a-sub">{scope.title}</p>
+      <ul className="rows activity">{report.groups.map((group) => <UsageGroupRow key={group.key ?? ""} group={group} dimension={report.groupBy} />)}</ul>
+      {report.calls.length ? <><p className="a-sub">Latest model calls</p><ul className="rows activity">{report.calls.map((call) => <UsageCallRow key={`${call.invocationId}:${call.attempt}`} call={call} />)}</ul></> : null}
     </>}
   </section>;
 }

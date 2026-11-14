@@ -223,7 +223,7 @@ const catalogueModel = (model: ResourceSummaryV1, connection: ModelConnection | 
   authority: model.address.authorityId === "enclavis" ? "Enclavis" : undefined,
   offer: null,
   modelControl: { authorityId: model.address.authorityId, connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey, enabled: true, connectionIds: [model.address.connectionId] },
-  usageControl: { kind: "model", connectionId: model.address.connectionId, connectionGeneration: model.address.connectionGeneration, operationKey: model.address.operationKey },
+  usageControl: { kind: "model", connectionId: model.address.connectionId, operationKey: model.address.operationKey },
   fields: fields(
     ["Provider", connection === undefined ? model.sourceLabel ?? "Unavailable" : providerName(connection)],
     ["Status", connection === undefined ? "Connection unavailable" : modelState(connection)],
@@ -259,7 +259,7 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
       authority: authorityId === "enclavis" ? "Enclavis" : undefined,
       offer: null,
       modelControl: { authorityId, connectionId: connection.connectionId, connectionGeneration: connection.generation, operationKey, enabled, connectionIds: lists.map((item) => item.connection.connectionId) },
-      usageControl: { kind: "model" as const, connectionId: connection.connectionId, connectionGeneration: connection.generation, operationKey },
+      usageControl: { kind: "model" as const, connectionId: connection.connectionId, operationKey },
       fields: fields(["Provider", provider]),
     } satisfies Thing;
   });
@@ -319,7 +319,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     idle: !item.attached,
     warn: agentHurt(status),
     agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix } }) },
-    usageControl: { kind: "agent" as const, label: item.displayName },
+    usageControl: { kind: "agent" as const, agentId: item.agentId },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
       ["Installed", item.installed ? "Yes" : "No"],
