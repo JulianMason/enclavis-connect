@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "re
 import type { ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
+import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
@@ -20,7 +21,7 @@ type Pending = { readonly label: string; readonly actionId: string; readonly pla
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
   | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly unavailableReason?: string }
-  | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
+  | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string }
@@ -353,6 +354,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
             {select("cer-kind", "Kind", protocol, (value) => setProtocol(value as ToolProtocolV1), [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Find it from its address"], ["website", "Website"], ["custom", "Custom"]])}
             <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} placeholder={protocol === "openapi" ? "https://example.com/openapi.json" : "https://example.com/mcp"} autoComplete="url" spellCheck={false} /></Box>
+            {elsewhere(source, intent.domain)}
             <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
           </>}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
@@ -395,6 +397,14 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     </div>
   </Sheet>;
 }
+
+/* An address from the catalogue may live on another host than the service it
+   is listed under, such as a spec mirror. The owner sees that host, in plain
+   words, before Connect adds it. */
+const elsewhere = (source: string, domain: string | undefined): ReactNode => {
+  const host = domain ? hostOfAddress(source.trim()) : undefined;
+  return host && domain && !atOwnDomain(host, domain) ? <p className="field-note">This address is at {host}, not {domain}.</p> : null;
+};
 
 const Box = ({ id, label, note, children }: { id: string; label: string; note?: string; children: ReactNode }) => <>
   <div className="field"><label htmlFor={id}>{label}</label>{children}</div>

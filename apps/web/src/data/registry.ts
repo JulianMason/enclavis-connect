@@ -1,6 +1,7 @@
 import { AISLES, SERVICES } from "../../vendor/integrations.js";
 import { CATALOGUE, type Service } from "./catalogue";
 import { hostOf } from "./say-more";
+import { catalogueAddress } from "./catalogue-address";
 import { SPEAKS } from "./doors";
 import { shapeOf } from "./acts";
 import type { Area } from "./types";
@@ -96,8 +97,15 @@ export const oneLine = (hint?: string, name?: string): string | undefined => {
 
 /* The address the registry itself gives for a service, carried over by
    scripts/catalogue-addresses.mjs. It wins over a hand written entry, because
-   the registry is where the address was published. */
-const DOOR_KIND = { mcp: "MCP over HTTP", openapi: "OpenAPI", graphql: "GraphQL" } as const;
+   the registry is where the address was published. The catalogue rule runs
+   again here, so a row whose address fails it carries none and is added by
+   hand. An OpenAPI row names its exact version. */
+const DOOR_KIND = { mcp: "MCP over HTTP", "openapi-3.0": "OpenAPI 3.0", "openapi-3.1": "OpenAPI 3.1", graphql: "GraphQL" } satisfies Record<NonNullable<ServiceRow[6]>[0], string>;
+const doorOf = (door: ServiceRow[6]): { kind: string; address: string } | undefined => {
+  const kind = door && Object.hasOwn(DOOR_KIND, door[0]) ? DOOR_KIND[door[0]] : undefined;
+  const address = door ? catalogueAddress(door[1]) : undefined;
+  return kind && address ? { kind, address } : undefined;
+};
 
 const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row => {
   const known = KNOWN.get(name);
@@ -109,7 +117,7 @@ const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row
     letters: mark || logo ? undefined : initial(name),
     also: `${dom} ${hint} ${(known && known.also) || ""}`,
     note: shelf,
-    ...(door ? { kind: DOOR_KIND[door[0]], address: door[1] } : {}),
+    ...doorOf(door),
   };
 };
 

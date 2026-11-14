@@ -10,8 +10,17 @@
    then a GraphQL endpoint. A service with none of those gets no address. Nothing
    is made up: every address is the registry's own connectUrl.
 
+   Every address must pass the app's own catalogue rule
+   (apps/web/src/data/catalogue-address.ts): https on the standard port, no
+   user info, no template marks, no IP literal and no local host name. The app
+   runs the same rule again when a row is used. Spec probes refuse redirects
+   and read at most 64 KB. An OpenAPI row records its exact version, 3.0 or
+   3.1, because the app maps only those two to an OpenAPI connection.
+
    node scripts/catalogue-addresses.mjs [path to a saved api.json] */
 import { readFile, writeFile } from "node:fs/promises";
+
+import { catalogueAddress } from "../apps/web/src/data/catalogue-address.ts";
 
 const vendorPath = new URL("../apps/web/vendor/integrations.js", import.meta.url);
 const registryUrl = "https://integrations.sh/api.json";
@@ -21,13 +30,7 @@ const registry = process.argv[2]
   : await (await fetch(registryUrl, { signal: AbortSignal.timeout(30_000) })).json();
 const { SERVICES } = await import(`${vendorPath.href}?at=${Date.now()}`);
 
-const usable = (address) => {
-  if (typeof address !== "string" || /[{}$<>\s]/.test(address)) return false;
-  try {
-    const url = new URL(address);
-    return url.protocol === "https:" && url.username === "" && url.password === "" && url.hostname.includes(".");
-  } catch { return false; }
-};
+const usable = (address) => catalogueAddress(address) !== undefined;
 
 const byDomain = new Map();
 const byName = new Map();
@@ -37,17 +40,30 @@ for (const surface of registry.data) {
   byName.set(name, [...(byName.get(name) ?? []), surface]);
 }
 
+const PROBE_BYTES = 65_536;
 const specVersion = async (address) => {
   try {
-    const response = await fetch(address, { headers: { range: "bytes=0-65535" }, signal: AbortSignal.timeout(20_000) });
-    const head = (await response.text()).slice(0, 65_536);
-    return /["']?openapi["']?\s*:\s*["']?3\.[01]\b/.test(head) ? "3" : "other";
+    const response = await fetch(address, { redirect: "error", headers: { range: `bytes=0-${PROBE_BYTES - 1}` }, signal: AbortSignal.timeout(20_000) });
+    if (!response.ok || !response.body) return "unreachable";
+    const reader = response.body.getReader();
+    const chunks = [];
+    let held = 0;
+    while (held < PROBE_BYTES) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      held += value.length;
+    }
+    await reader.cancel().catch(() => {});
+    const head = Buffer.concat(chunks).subarray(0, PROBE_BYTES).toString("utf8");
+    const minor = /["']?openapi["']?\s*:\s*["']?3\.([01])\b/.exec(head)?.[1];
+    return minor === undefined ? "other" : `3.${minor}`;
   } catch { return "unreachable"; }
 };
 const versions = new Map();
-const isOpenApi3 = async (address) => {
+const openApiVersion = async (address) => {
   if (!versions.has(address)) versions.set(address, specVersion(address));
-  return (await versions.get(address)) === "3";
+  return versions.get(address);
 };
 
 const rank = { mcp: 0, openapi: 1, graphql: 2 };
@@ -56,7 +72,11 @@ const addressFor = async ([name, domain]) => {
   const candidates = surfaces
     .filter((s) => s.kind in rank && usable(s.connectUrl) && s.auth?.kind !== "oauth")
     .sort((a, b) => rank[a.kind] - rank[b.kind]);
-  for (const s of candidates) if (s.kind !== "openapi" || await isOpenApi3(s.connectUrl)) return [s.kind, s.connectUrl];
+  for (const s of candidates) {
+    if (s.kind !== "openapi") return [s.kind, s.connectUrl];
+    const version = await openApiVersion(s.connectUrl);
+    if (version === "3.0" || version === "3.1") return [`openapi-${version}`, s.connectUrl];
+  }
   return null;
 };
 
