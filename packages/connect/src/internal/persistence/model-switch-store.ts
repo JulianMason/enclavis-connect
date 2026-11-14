@@ -79,14 +79,16 @@ const switchedOff = (db: DatabaseSync, modelId: string): boolean =>
  * to a model no connection lists, since every listed model now has its own way.
  * A named route is read before the catalogue's switch, since it may send this
  * name to another model that is on. One whose every copy is switched off gives
- * way to a connection that still has the model on, or is off itself.
+ * way to a connection that still has the model on, or is off itself. The old
+ * default route obeys the same switch, whatever state its connection is in.
  */
 export const modelRouteFor = (db: DatabaseSync, modelId: string): ModelRouteGenerationRow | "off" | undefined => {
   const named = listCurrentModelRoutes(db).filter((route) => route.modelId === modelId);
   const own = named.find((route) => route.routeId !== "default");
-  if (own !== undefined) return own.targets.some((target) => modelIsOn(db, target.connectionId, target.upstreamModelId)) ? own : catalogueRoute(db, modelId) ?? "off";
-  if (switchedOff(db, modelId)) return "off";
-  return catalogueRoute(db, modelId) ?? named[0];
+  if (own === undefined && switchedOff(db, modelId)) return "off";
+  const route = own ?? catalogueRoute(db, modelId) ?? named[0];
+  if (route === undefined || route.routeId === catalogueRouteId) return route;
+  return route.targets.some((target) => modelIsOn(db, target.connectionId, target.upstreamModelId)) ? route : catalogueRoute(db, modelId) ?? "off";
 };
 
 /** The same route again, by the id the door gave it. */

@@ -42,6 +42,9 @@ const discover = (adapter: AgentAdapter): Promise<void> => {
 const initialDiscovery = Promise.all(adapters.map(discover));
 type CachedAttachmentCredential = { readonly attachmentId: string; readonly generation: number; readonly verifierDigest: string; readonly managedDigest: string; readonly secret: string };
 const attachmentCredentials = new Map<string, CachedAttachmentCredential>();
+// The bytes Connect wrote for an attachment whose canary is running, so the
+// agent's own known rewrite during that check still reads as Connect's file.
+const canaryBytes = new Map<string, string | undefined>();
 
 const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | undefined> => {
   try {
@@ -53,7 +56,8 @@ const attestedAttachment = async (row: AttachmentRow): Promise<AgentAdapter | un
     // moved since this daemon started no longer names its own sidecar.
     if (adapter.attachmentCredentialLeaf !== undefined && adapter.attachmentCredentialLeaf.command !== packagedHelperCommand()) return undefined;
     const source = await adapter.readSource(installation);
-    return adapter.holdsConnect(source, modelOrigin(), row.generation) && (sourceDigest(source) === row.managedDigest || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
+    const rewritten = row.lifecycleState === "staging" && canaryBytes.has(row.attachmentId) && adapter.acceptCanaryRewrite?.(canaryBytes.get(row.attachmentId), source, undefined) !== undefined;
+    return adapter.holdsConnect(source, modelOrigin(), row.generation) && (sourceDigest(source) === row.managedDigest || rewritten || adapter.holdsConnectAfterCanary?.(source, modelOrigin()) === true) ? adapter : undefined;
   } catch { return undefined; }
 };
 
@@ -162,5 +166,5 @@ const installationFor = async (adapter: AgentAdapter, retryFailed = true): Promi
 };
 
 
-  return { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor };
+  return { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, canaryBytes, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor };
 };

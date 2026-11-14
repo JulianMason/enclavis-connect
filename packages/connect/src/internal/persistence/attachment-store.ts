@@ -230,8 +230,8 @@ export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, r
 /** Records the bytes a reconciled attachment now holds, only while the row is
  * still attached at the generation and digest it was read with. Its generation
  * and credential are unchanged. */
-export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, managedDigest: string, managedEffectDigest: string, at: string): boolean =>
-  Number(db.prepare("UPDATE attachments SET managed_digest = ?, managed_effect_digest = ?, updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND managed_digest = ?").run(managedDigest, managedEffectDigest, at, row.attachmentId, row.generation, row.managedDigest).changes) === 1;
+export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, managedDigest: string, managedEffectDigest: string | undefined, at: string): boolean =>
+  Number(db.prepare("UPDATE attachments SET managed_digest = ?, managed_effect_digest = COALESCE(?, managed_effect_digest), updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND managed_digest = ?").run(managedDigest, managedEffectDigest ?? null, at, row.attachmentId, row.generation, row.managedDigest).changes) === 1;
 
 /** Turns a staged change into an attachment. A model-only generation carries
  * `skipped`; it never represents that value as a passed tool canary. */

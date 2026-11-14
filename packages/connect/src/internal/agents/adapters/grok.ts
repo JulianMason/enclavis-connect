@@ -1,9 +1,11 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
+import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { holdsTomlFragment, stripTomlFragment, tomlString, tomlTables, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
@@ -22,13 +24,23 @@ export interface GrokAdapterOptions { readonly searchPath?: string; readonly hom
 const modelTableKeys = ["model", "base_url", "name", "env_key", "api_backend"] as const;
 // Grok selects a custom model by its table name. Connect's pick keeps the
 // plain name; every other model on in Connect gets a table of its own beside
-// it, named so `-m` and the picker can reach it.
-const modelTableFor = (key: string, first: boolean): string => first ? modelTable : `${modelTable}-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
-/** Connect's tables: the ones it is about to write and those of its own already in the file. */
+// it, named so `-m` and the picker can reach it. A model whose name has to
+// change to fit, and would then share a table with another, also carries a
+// short hash of its own name, so each keeps one table of its own.
+const plainTable = (key: string): string => `${modelTable}-${key.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+const hashedTable = (key: string): string => `${plainTable(key)}-${createHash("sha256").update(key).digest("hex").slice(0, 8)}`;
+const modelTablesFor = (keys: readonly string[]): readonly string[] => keys.map((key, at) => at === 0 ? modelTable
+  : plainTable(key) !== `${modelTable}-${key}` && keys.some((other, place) => place > 0 && other !== key && plainTable(other) === plainTable(key)) ? hashedTable(key) : plainTable(key));
+/** A model table exactly as Connect writes one, under the name Connect gives that model. */
+const connectTable = (name: string, table: Readonly<Record<string, unknown>>): boolean => typeof table.model === "string"
+  && Object.keys(table).sort().join() === [...modelTableKeys].sort().join() && table.name === table.model && table.env_key === connectTokenEnvName && table.api_backend === "chat_completions"
+  && addressOnThisMachine(table.base_url) && String(table.base_url).endsWith("/v1") && (name === modelTable || name === plainTable(table.model) || name === hashedTable(table.model));
+const modelTablesIn = (source: string | undefined): readonly string[] => source === undefined ? [] : [...tomlTables(source)].filter(([name, table]) => connectTable(name, table)).map(([name]) => name);
+/** Connect's tables: the ones it is about to write and those it wrote already in the file. */
 const oursIn = (source: string | undefined, written: readonly string[] = []) => ({
   keys: [] as const,
   tables: [
-    ...[...new Set([modelTable, ...written, ...(source === undefined ? [] : [...tomlTables(source).keys()].filter((name) => name.startsWith(`${modelTable}-`)))])].map((name) => ({ name, keys: modelTableKeys })),
+    ...[...new Set([modelTable, ...written, ...modelTablesIn(source)])].map((name) => ({ name, keys: modelTableKeys })),
     { name: mcpTable, keys: ["url", "headers", "tool_timeout_sec"] },
   ],
 });
@@ -80,7 +92,8 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
     if (surface.toolUrl !== undefined && toolUrl === undefined) return undefined;
     const models = new Map<string, string>();
-    for (const [at, key] of connectModelKeys(surface).entries()) { const name = modelTableFor(key, at === 0); const value = tomlString(key); if (!models.has(name) && value !== undefined) models.set(name, value); }
+    const keys = connectModelKeys(surface); const names = modelTablesFor(keys);
+    for (const [at, key] of keys.entries()) { const value = tomlString(key); if (!models.has(names[at]) && value !== undefined) models.set(names[at], value); }
     const tables = [
       ...[...models].flatMap(([name, value], at) => [
         ...(at === 0 ? [] : [""]),
@@ -134,16 +147,19 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
       && tomlUrlAtOrigin(baseUrl, `${modelOrigin}/v1`)
       && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin) && headers?.includes(`\${${connectTokenEnvName}}`) === true));
   };
-  const holdsConnectAfterCanary = (source: string | undefined, modelOrigin: string): boolean => {
-    const marketplace = source === undefined ? undefined : tomlValueAt(source, `marketplace.${grokMarketplaceDefault}`);
-    return holdsConnect(source, modelOrigin)
-      && stripTomlFragment(source, canaryOwnedIn(source)) !== undefined
-      && (marketplace === undefined || marketplace === "true");
+  // Grok's first start adds its marketplace default to the file Connect just
+  // wrote, inside Connect's block. That one insertion is the only change taken
+  // as Grok's own; the bytes after it are then the ones on record.
+  const acceptCanaryRewrite = (applied: string | undefined, after: string | undefined, restore: string | undefined): { readonly restore: string | undefined } | undefined => {
+    const found = after === undefined || marketplaceBlock(applied) !== undefined ? null : /\n?\[marketplace\]\ndefault_skills_installs_purged = true\n/.exec(after);
+    if (found === null || after === undefined) return undefined;
+    const without = (keep: number): string => after.slice(0, found.index + keep) + after.slice(found.index + found[0].length);
+    return without(0) === applied || (found[0].startsWith("\n") && without(1) === applied) ? { restore } : undefined;
   };
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     // The process holds a Connect pass, so a model named here has to be one of Connect's.
     if (source === undefined || tomlValueAt(source, `${modelTable}.model`) === undefined) return undefined;
-    const listed = oursIn(source).tables.map((table) => table.name).filter((name) => name !== mcpTable && tomlValueAt(source, `${name}.model`) !== undefined).map((name) => name.slice("model.".length));
+    const listed = modelTablesIn(source).map((name) => name.slice("model.".length));
     const named = namedModel(supplied, ["--model", "-m"]);
     if (named === null || (named !== undefined && !listed.includes(named))) return undefined;
     const owner = listed.find((name) => tomlValueAt(source, "models.default") === tomlString(name));
@@ -172,5 +188,5 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     } finally { rmSync(workDir, { recursive: true, force: true }); }
   };
 
-  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, holdsConnectAfterCanary, launchArguments, runCanary };
+  return { agentId, displayName, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, acceptCanaryRewrite, launchArguments, runCanary };
 };

@@ -90,9 +90,22 @@ export const connectModelKeys = (surface: ConnectSurfaceV1): readonly string[] =
 /**
  * The one model an owner named on the command line with these flags. Nothing
  * when they named none, and null when it is not exactly one readable value.
+ * Every form the agents' parsers take counts: `--model v`, `--model=v`, a
+ * short flag as `-m v`, `-m=v`, `-mv` or after other short flags as `-qm v`,
+ * and, for parsers that take them, abbreviated long flags such as `--mod v`.
  */
-export const namedModel = (supplied: readonly string[], flags: readonly string[]): string | null | undefined => {
-  const named = supplied.flatMap((value, at) => flags.includes(value) ? [supplied[at + 1] ?? ""] : flags.filter((flag) => flag.startsWith("--") && value.startsWith(`${flag}=`)).map((flag) => value.slice(flag.length + 1)));
+export const namedModel = (supplied: readonly string[], flags: readonly string[], abbreviated = false): string | null | undefined => {
+  const named = supplied.flatMap((value, at) => flags.flatMap((flag) => {
+    const next = supplied[at + 1] ?? "";
+    if (!flag.startsWith("--")) {
+      const short = new RegExp(`^-[A-Za-z]*?${flag.slice(1)}=?(.*)$`, "s").exec(value);
+      return short === null ? [] : [short[1].length > 0 ? short[1] : next];
+    }
+    const equals = value.indexOf("=");
+    const name = equals < 0 ? value : value.slice(0, equals);
+    const hit = name === flag || (abbreviated && name.length > 2 && name.startsWith("--") && flag.startsWith(name));
+    return !hit ? [] : [equals < 0 ? next : value.slice(equals + 1)];
+  }));
   return named.length === 0 ? undefined : named.length === 1 && named[0].length > 0 ? named[0] : null;
 };
 
@@ -278,6 +291,13 @@ export interface AgentAdapter {
    * the adapter must still prove that Connect's exact local routes remain.
    */
   holdsConnectAfterCanary?(source: string | undefined, modelOrigin: string): boolean;
+  /**
+   * One exact rewrite an agent makes to the file Connect just applied while
+   * it proves itself, given the bytes Connect wrote and the bytes after. When
+   * it is that rewrite, the owner's pre-image with the same rewrite (or as it
+   * was); otherwise nothing. The bytes after then become the ones on record.
+   */
+  acceptCanaryRewrite?(applied: string | undefined, after: string | undefined, restore: string | undefined): { readonly restore: string | undefined } | undefined;
   /**
    * Agent-specific arguments Connect must add when it starts this agent.
    *

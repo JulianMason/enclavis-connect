@@ -61,7 +61,7 @@ describe("Grok Build adapter", () => {
     const owner = "[ui]\ntheme = \"auto\"\n";
     const managed = adapter.compileManagedFragment(installation(path), owner, surface)?.bytes;
     const adjusted = managed?.replace("# <<< enclavis-connect: end of managed lines <<<", "[marketplace]\ndefault_skills_installs_purged = true\n# <<< enclavis-connect: end of managed lines <<<");
-    expect(adapter.holdsConnectAfterCanary?.(adjusted, surface.modelOrigin)).toBe(true);
+    expect(adapter.acceptCanaryRewrite?.(managed, adjusted, owner)).toEqual({ restore: owner });
     expect(adapter.removeManagedFragment(installation(path), adjusted, { fileExistedBefore: true, sourceMatchesManaged: false, restoreBytes: owner })).toMatchObject({ bytes: `${owner}[marketplace]\ndefault_skills_installs_purged = true\n` });
   });
 
