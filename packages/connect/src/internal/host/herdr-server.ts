@@ -67,10 +67,12 @@ export const ensureServer = async (binaryPath: string, expectedVersion: string, 
   return "unknown";
 };
 
+/** A fresh Terminal instance carries the Herdr environment. It skips window
+ *  restore, so it does not reopen every window an earlier instance had. */
 export const launchVisibleHerdr = async (binaryPath: string, additional: Readonly<Record<string, string>>): Promise<boolean> => {
   try {
     const environment = commandEnvironment(additional);
-    const args = ["-n", "-b", "com.apple.Terminal", ...Object.entries(environment).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]), binaryPath];
+    const args = ["-n", "-b", "com.apple.Terminal", ...Object.entries(environment).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]), binaryPath, "--args", "-ApplePersistenceIgnoreState", "YES"];
     await execFileAsync("/usr/bin/open", args, { cwd: homedir(), env: environment, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
     return true;
   } catch {
