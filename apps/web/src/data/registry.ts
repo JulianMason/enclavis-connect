@@ -1,7 +1,7 @@
 import { AISLES, SERVICES } from "../../vendor/integrations.js";
 import { CATALOGUE, type Service } from "./catalogue";
 import { hostOf } from "./say-more";
-import { catalogueAddress } from "./catalogue-address";
+import { atOwnDomain, catalogueAddress, hostOfAddress } from "./catalogue-address";
 import { SPEAKS } from "./doors";
 import { shapeOf } from "./acts";
 import type { Area } from "./types";
@@ -128,6 +128,20 @@ const OFF_LIST: Row[] = CATALOGUE.filter((s) => !REGISTRY.some((r) => r.name ===
     return row;
   });
 export const EVERYTHING: Row[] = [...REGISTRY, ...OFF_LIST];
+
+/** The catalogue row a connection to `address` stands for: the row that
+ *  opens that very address, or else the row whose domain the address lives
+ *  at, so a connection wears the mark it was picked by. Only the row that
+ *  opens the address says which product the address reaches. */
+export const rowAt = (address: string): Row | undefined => {
+  const exact = EVERYTHING.find((row) => row.address === address);
+  if (exact !== undefined) return exact;
+  const host = hostOfAddress(address);
+  const brand = host === undefined ? undefined : EVERYTHING.find((row) => row.dom !== "" && atOwnDomain(host, row.dom));
+  if (brand === undefined) return undefined;
+  const { reaches: _anotherAddress, ...rest } = brand;
+  return rest;
+};
 
 /* Seventeen shelves and the leftovers, each carrying its own count, so the
    size of the thing is on the screen before you have typed a word. Counted

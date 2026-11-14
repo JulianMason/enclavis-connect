@@ -265,15 +265,22 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
   });
 };
 
-const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl): Thing => ({
+/** The catalogue row a connection's address stands for, read from the
+ *  catalogue once it has loaded (data/registry.ts rowAt). */
+export type CatalogueRowAt = (address: string) => { name: string; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined; letters?: string | undefined } | undefined;
+const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "logo" | "letters"> =>
+  row?.mark ? { mark: row.mark } : row?.logo ? { logo: row.logo } : row?.letters ? { letters: row.letters } : {};
+
+const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
   name: source.label,
+  ...catalogueFace(row),
   state: toolState(source),
   warn: toolState(source) === "Needs attention",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
   control: { authorityId: source.authorityId, connectionId: source.connectionId, signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token") },
   usageControl: { kind: "connection", connectionId: source.connectionId },
-  what: source.label,
+  what: row?.reaches ?? row?.name ?? source.label,
   accessControl: access && access.kind === "connection" ? access : undefined,
   ...(source.detail?.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval") ? { acts: [{ name: source.label, acts: source.detail.operations.map((operation) => ({ name: operation.label, rule: operation.sourceMinimum === "allow" ? "Runs" as const : "Asks you first" as const })) }] } : {}),
   fields: fields(
@@ -432,7 +439,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
  * Maps only facts carried by ControlStatusV1 into the old canvas shape. It
  * deliberately leaves prototype-only identity, access and history fields out.
  */
-export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): ProductControlProjection => {
+export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, rowAt?: CatalogueRowAt): ProductControlProjection => {
   const product = status.product;
   const world: World = {
     models: { ...SECTIONS.models, marks: [], rows: [] },
@@ -500,7 +507,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0): P
     }
     return [`${source.authorityId}:${source.connectionId}`, first === undefined ? undefined : { kind: "connection" as const, ownerId: source.connectionId, ownerLabel: source.label, toolkit: first.toolkit, targets } satisfies AccessControl] as const;
   }));
-  world.connections.marks = tools.map((source) => toolSource(source, accessByConnection.get(`${source.authorityId}:${source.connectionId}`)));
+  world.connections.marks = tools.map((source) => toolSource(source, accessByConnection.get(`${source.authorityId}:${source.connectionId}`), source.detail && rowAt?.(source.detail.source)));
   const workbenchAgents = product.workbench.status === "ready" ? new Set(product.workbench.compatibleAgentIds) : new Set<string>();
   const paneRefusals = new Map(product.workbench.status === "ready" ? product.workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : []);
   world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId)));
