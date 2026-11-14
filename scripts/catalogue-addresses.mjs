@@ -20,6 +20,9 @@
    (scripts/spec-version.mjs). An OpenAPI row records its exact version, 3.0 or
    3.1, because the app maps only those two to an OpenAPI connection.
 
+   The address is written bare. scripts/catalogue-words.mjs, run after this,
+   adds the name the registry gives it.
+
    node scripts/catalogue-addresses.mjs [path to a saved api.json] */
 import { readFile, writeFile } from "node:fs/promises";
 

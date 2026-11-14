@@ -26,6 +26,9 @@ export interface Row {
   acts?: Area[];
   address?: string | null;
   kind?: string;
+  /** What the address reaches, where that is one product of the row's brand:
+   *  the Microsoft row opens Microsoft Learn. */
+  reaches?: string;
   sign?: boolean;
   own?: boolean;
   open?: boolean;
@@ -83,10 +86,10 @@ const plainLine = (counts: number[], door: string | undefined, dom: string): str
    again here, so a row whose address fails it carries none and is added by
    hand. An OpenAPI row names its exact version. */
 const DOOR_KIND = { mcp: "MCP over HTTP", "openapi-3.0": "OpenAPI 3.0", "openapi-3.1": "OpenAPI 3.1", graphql: "GraphQL" } satisfies Record<NonNullable<ServiceRow[6]>[0], string>;
-const doorOf = (door: ServiceRow[6]): { kind: string; address: string } | undefined => {
+const doorOf = (door: ServiceRow[6]): Pick<Row, "kind" | "address" | "reaches"> | undefined => {
   const kind = door && Object.hasOwn(DOOR_KIND, door[0]) ? DOOR_KIND[door[0]] : undefined;
   const address = door ? catalogueAddress(door[1]) : undefined;
-  return kind && address ? { kind, address } : undefined;
+  return kind && address ? { kind, address, ...(door?.[2] ? { reaches: door[2] } : {}) } : undefined;
 };
 
 const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row => {
