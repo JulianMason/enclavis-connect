@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
-import { holdsTomlFragment, stripTomlFragment, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { holdsTomlFragment, stripTomlFragment, tomlFragmentClash, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -214,6 +214,12 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     };
   };
 
+  const settingsClash = (installation: AgentInstallationV1, source: string | undefined): SettingsClashV1 | undefined => {
+    const base = stripTomlFragment(source, ours);
+    const key = base === undefined ? undefined : tomlFragmentClash(base, ours);
+    return key === undefined ? undefined : { file: installation.configPath, key };
+  };
+
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const bytes = stripTomlFragment(source, ours);
     if (bytes === undefined) return undefined;
@@ -349,5 +355,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

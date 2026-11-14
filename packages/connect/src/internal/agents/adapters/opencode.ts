@@ -5,7 +5,7 @@ import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { getAsset, isSea } from "node:sea";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
@@ -134,6 +134,22 @@ const ownedProviderShape = (value: unknown): readonly string[] | undefined => {
 };
 const ownedMcpShape = (value: unknown): boolean => record(value) && value.type === "remote" && typeof value.url === "string" && addressOnThisMachine(value.url) && value.codemode === false && (exactKeys(value, ["type", "url", "codemode"]) || (exactKeys(value, ["type", "url", "codemode", "oauth"]) && value.oauth === false) || ((exactKeys(value, ["type", "url", "codemode", "headers"]) || exactKeys(value, ["type", "url", "codemode", "oauth", "headers"])) && record(value.headers) && exactKeys(value.headers, ["Authorization"]) && value.headers.Authorization === `Bearer ${legacyApiKey}`));
 
+/**
+ * The owner's setting, by its dotted name, that stops Connect writing the
+ * config. A provider or tool server under Connect's name stops it only when it
+ * is not Connect's own: the shape Connect writes now, or one it wrote before.
+ */
+const ownerClash = (held: Record<string, unknown>, surface?: ConnectSurfaceV1): string | undefined => {
+  if (held.provider !== undefined && !record(held.provider)) return "provider";
+  if (held.mcp !== undefined && !record(held.mcp)) return "mcp";
+  if (held.model !== undefined && typeof held.model !== "string") return "model";
+  const provider = record(held.provider) ? held.provider[ownName] : undefined;
+  if (provider !== undefined && ownedProviderShape(provider) === undefined && (surface === undefined || !providerShape(provider, surface))) return `provider.${ownName}`;
+  const server = record(held.mcp) ? held.mcp[ownName] : undefined;
+  if (server !== undefined && !ownedMcpShape(server) && (surface === undefined || !mcpShape(server, surface))) return `mcp.${ownName}`;
+  return undefined;
+};
+
 const pluginBytes = (surface: ConnectSurfaceV1): string | undefined => {
   const leaf = surface.credentialLeaf;
   if (leaf?.command === undefined || leaf.args === undefined) return undefined;
@@ -225,7 +241,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const providerIsOwned = ownedProviderShape(provider) !== undefined;
     const mcpIsCurrent = mcpShape(mcpServer, surface);
     const mcpIsOwned = ownedMcpShape(mcpServer);
-    if (!providers || !mcp || (held.model !== undefined && typeof held.model !== "string") || (provider !== undefined && !providerIsCurrent && !providerIsOwned) || (mcpServer !== undefined && !mcpIsCurrent && !mcpIsOwned)) return undefined;
+    if (!providers || !mcp || ownerClash(held, surface) !== undefined) return undefined;
     // This small, intentionally fixed tool surface is the agent-facing
     // catalogue API.  Exposing it directly lets the chosen model call the
     // named search/describe/invoke tools instead of asking OpenCode's Code
@@ -240,6 +256,14 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     if (Object.keys(nextMcp).length === 0) { if (mcpIsOwned) delete next.mcp; }
     else next.mcp = nextMcp;
     return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models or --model. Each time OpenCode starts it reads which models are on in Connect, so a model you switch on or off later follows.", ...(held.model === undefined ? [] : ["Leaves your own model line as it is."]), ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's stale model provider fragment."] : []), ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them.", ...(mcpIsOwned ? ["Removes Connect's managed MCP fragment for this model-only attachment."] : [])] : ["Adds one remote MCP server called enclavis-connect on this machine.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's stale MCP fragment."] : [])]), "Installs one local OpenCode plugin that retrieves the current Connect credential only in memory."] };
+  };
+  const settingsClash = (installation: AgentInstallationV1, source: string | undefined): SettingsClashV1 | undefined => {
+    const prior = sourceFrom(source);
+    if (prior === undefined) return undefined;
+    const held = parse(prior.config);
+    if (held === undefined) return { file: installation.configPath };
+    const key = ownerClash(held);
+    return key === undefined ? undefined : { file: installation.configPath, key };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config); if (!prior || !held || !record(held.provider)) return undefined;
@@ -361,5 +385,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       });
     } finally { void rm(directory, { recursive: true, force: true }).catch(() => undefined); }
   };
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, compileManagedFragment, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "opencode", configEnvironment: { file: "OPENCODE_CONFIG", folder: "OPENCODE_CONFIG_DIR" }, integration: "opencode", resume: { sessionSource: "herdr:opencode", argument: "--session" } }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

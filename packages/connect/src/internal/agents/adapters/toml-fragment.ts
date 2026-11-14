@@ -216,6 +216,29 @@ export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): 
 };
 
 /**
+ * The owner's setting, by its dotted name, that stops Connect writing its
+ * block into a file already stripped of Connect's lines: a table under a name
+ * Connect owns, or a top-level setting Connect sets aside that runs over more
+ * than one line. Nothing when there is none.
+ */
+export const tomlFragmentClash = (base: string, ours: TomlOwnV1): string | undefined => {
+  const owned = new Set(ours.tables.map((table) => table.name));
+  const ownedKeys = new Set(ours.keys);
+  let beforeTables = true;
+  for (const line of base.split("\n")) {
+    const table = tableOn(line);
+    if (table !== undefined) {
+      beforeTables = false;
+      if (table.name !== undefined && owned.has(table.name)) return table.name;
+      continue;
+    }
+    const key = beforeTables ? keyOn(line) : undefined;
+    if (key !== undefined && ownedKeys.has(key) && !wholeLine(line)) return key;
+  }
+  return undefined;
+};
+
+/**
  * The whole file as Connect would write it.
  *
  * Nothing means Connect will not write it: the file already has a table of a
@@ -226,18 +249,15 @@ export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): 
 export const writeTomlFragment = (source: string | undefined, plan: TomlFragmentPlanV1): string | undefined => {
   // Writing starts from the file without Connect's lines, so writing twice
   // gives the same file rather than a file with two of everything.
-  const base = stripTomlFragment(source, { keys: plan.ownedKeys, tables: plan.ownedTables });
-  if (base === undefined) return undefined;
+  const ours = { keys: plan.ownedKeys, tables: plan.ownedTables };
+  const base = stripTomlFragment(source, ours);
+  if (base === undefined || tomlFragmentClash(base, ours) !== undefined) return undefined;
   const lines = base.split("\n");
-  const owned = new Set(plan.ownedTables.map((table) => table.name));
   const ownedKeys = new Set(plan.ownedKeys);
 
   let firstTable = lines.length;
   for (const [index, line] of lines.entries()) {
-    const table = tableOn(line);
-    if (table === undefined) continue;
-    if (table.name !== undefined && owned.has(table.name)) return undefined;
-    if (index < firstTable) firstTable = index;
+    if (tableOn(line) !== undefined && index < firstTable) firstTable = index;
   }
 
   const before: string[] = [];
@@ -245,7 +265,6 @@ export const writeTomlFragment = (source: string | undefined, plan: TomlFragment
     if (index >= firstTable) break;
     const key = keyOn(line);
     if (key !== undefined && ownedKeys.has(key)) {
-      if (!wholeLine(line)) return undefined;
       before.push(`${asideOpens}${line}`);
       continue;
     }
