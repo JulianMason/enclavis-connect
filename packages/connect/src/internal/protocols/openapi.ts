@@ -24,6 +24,9 @@ const parse = (text: string): Record<string, unknown> | undefined => {
   try { return record(load(text)); } catch { return undefined; }
 };
 const text = (value: unknown): string | undefined => typeof value === "string" && value.length > 0 ? value : undefined;
+/** The first server a `servers` list names. A path or an operation may name its own. */
+const firstServer = (value: unknown): string | undefined => Array.isArray(value) ? text(record(value[0])?.url) : undefined;
+const maximumServers = 8;
 
 interface Parameter {
   readonly name: string;
@@ -147,20 +150,26 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
   const version = text(document.openapi);
   if (version === undefined || (!version.startsWith("3.0.") && !version.startsWith("3.1."))) return undefined;
   const paths = record(document.paths);
-  const servers = document.servers;
-  const server = Array.isArray(servers) ? text(record(servers[0])?.url) : undefined;
-  if (paths === undefined || server === undefined) return undefined;
-  let base: URL;
-  try { base = new URL(server, source); } catch { return undefined; }
+  if (paths === undefined) return undefined;
+  const documentServer = firstServer(document.servers);
+  const resolved = new Map<string, string | undefined>();
+  const serverAt = (named: string): string | undefined => {
+    if (!resolved.has(named)) { try { resolved.set(named, new URL(named, source).toString().replace(/\/$/, "")); } catch { resolved.set(named, undefined); } }
+    return resolved.get(named);
+  };
   const operations: Operation[] = [];
   for (const [path, item] of Object.entries(paths)) {
     const pathItem = record(item);
     if (pathItem === undefined || !path.startsWith("/")) return undefined;
     const pathParameters = Array.isArray(pathItem.parameters) ? pathItem.parameters : [];
+    const pathServer = firstServer(pathItem.servers) ?? documentServer;
     for (const [method, raw] of Object.entries(pathItem)) {
       if (!methods.has(method.toLowerCase())) continue;
       const operation = record(raw);
       if (operation === undefined) return undefined;
+      const named = firstServer(operation.servers) ?? pathServer;
+      const server = named === undefined ? undefined : serverAt(named);
+      if (server === undefined) return undefined;
       const key = text(operation.operationId) ?? `${method.toLowerCase()}:${path}`;
       if (!operationKeyPattern.test(key)) return undefined;
       const parameters = [...pathParameters, ...(Array.isArray(operation.parameters) ? operation.parameters : [])].map((value) => parameter(document, value));
@@ -171,7 +180,7 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
       const required: string[] = [];
       for (const entry of resolvedParameters) { properties[entry.name] = entry.schema; if (entry.required) required.push(entry.name); }
       if (body.accepts) { properties.body = body.schema; if (body.required) required.push("body"); }
-      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server: base.toString().replace(/\/$/, ""), label: text(operation.summary) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required });
+      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server, label: text(operation.summary) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required });
       if (operations.length > maximumOperations) return undefined;
     }
   }
@@ -215,6 +224,7 @@ const secureServer = async (server: string, source: string): Promise<string> => 
   } catch { return server; }
 };
 const maximumRedirects = 3;
+const keyOverPlainHttp = (origin: string): string => `Connect will not send your key to ${origin} over plain http. Ask the API's owner for its https address, then add the source again with it.`;
 
 const sourceDocument = async (source: string): Promise<Record<string, unknown> | undefined> => {
   try {
@@ -229,10 +239,15 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     if (document === undefined) return undefined;
     const operations = read(source, document);
     if (operations === undefined) return undefined;
-    const server = await secureServer(operations[0]!.server, source);
+    const serverLabel = text(record(document.info)?.title) ?? "OpenAPI";
+    const protocolVersion = text(document.openapi) ?? "";
+    const named = [...new Set(operations.map((operation) => operation.server))];
+    if (named.length > maximumServers) return { serverLabel, protocolVersion, tools: [], refusal: `This API description names ${named.length} servers, and Connect reads at most ${maximumServers} for one source. Ask the API's owner for a description with fewer servers, or add each part as its own source.` };
+    const secured = new Map(await Promise.all(named.map(async (server) => [server, await secureServer(server, source)] as const)));
     // A key for a server that only speaks plain http could never be sent.
-    if (secret !== undefined && !mayCarryCredential(server)) return undefined;
-    return { serverLabel: text(record(document.info)?.title) ?? "OpenAPI", protocolVersion: text(document.openapi) ?? "", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor({ ...operation, server }) })) };
+    const plain = [...secured.values()].find((server) => secret !== undefined && !mayCarryCredential(server));
+    if (plain !== undefined) return { serverLabel, protocolVersion, tools: [], refusal: keyOverPlainHttp(new URL(plain).origin) };
+    return { serverLabel, protocolVersion, tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor({ ...operation, server: secured.get(operation.server)! }) })) };
   },
   callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience) => {
     const operation = recipe(deliveryRecipe, operationKey);
@@ -245,7 +260,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       serverOrigin = new URL(operation.server).origin;
       audienceOrigin = credentialAudience === undefined ? undefined : new URL(credentialAudience).origin;
     } catch { return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." }; }
-    if (secret !== undefined && !mayCarryCredential(operation.server)) return { outcome: "refused", message: `Connect will not send your key to ${serverOrigin} over plain http. Ask the API's owner for its https address, then add the source again with it.` };
+    if (secret !== undefined && !mayCarryCredential(operation.server)) return { outcome: "refused", message: keyOverPlainHttp(serverOrigin) };
     if (secret !== undefined && serverOrigin !== sourceOrigin && serverOrigin !== audienceOrigin) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
     let target: URL;
     try {

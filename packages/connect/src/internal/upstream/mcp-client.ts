@@ -38,6 +38,8 @@ export interface ToolSourceDiscovery {
   readonly serverLabel: string;
   readonly protocolVersion: string;
   readonly tools: readonly McpToolDescriptor[];
+  /** Why the source cannot be connected, in words the owner can act on. Only with no tools. */
+  readonly refusal?: string;
 }
 
 export interface ToolSourceProbe {

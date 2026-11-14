@@ -106,7 +106,7 @@ export interface ConnectionWrite {
   /** Names the credential that is about to exist. Everything after this is recoverable. */
   stage(at: string): void;
   /** Asks the upstream, with the material as it was stored. */
-  verify(secret: string | undefined, accountId?: string): Promise<boolean | "credential_rejected">;
+  verify(secret: string | undefined, accountId?: string): Promise<boolean | "credential_rejected" | { readonly refusal: string }>;
   settle(at: string): void;
   /** Removes the unfinished write. */
   discard(): void;
@@ -217,7 +217,7 @@ const toolWrite = (draft: Extract<ConnectionDraft, { kind: "add_tool_source" }>,
       const answer = await options.protocols.discover(draft.protocol, draft.source, secret);
       if (answer === undefined) return false;
       // A source that offers nothing is not a connection the owner can use.
-      if (answer.tools.length === 0) return false;
+      if (answer.tools.length === 0) return answer.refusal === undefined ? false : { refusal: answer.refusal };
       if (echoesCredential(JSON.stringify(answer.tools), secret)
         || answer.tools.some((tool) => tool.appResource !== undefined && (
           options.artifacts === undefined
