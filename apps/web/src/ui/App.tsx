@@ -188,14 +188,21 @@ export function App() {
      it asks again on a steady beat while it can be seen, faster while a sign in
      is waiting on the browser. */
   const authorizing = status?.product.enclavisAccount.state === "authorizing" || (status?.product.connections.pendingAuthorizations?.length ?? 0) > 0;
+  /* A window the system calls hidden still asks, only less often. The desktop
+     web view can report a window hidden after it was covered and never say it
+     came back, and then Home kept the counts it had before an attach finished
+     in the terminal or the browser. The desktop shell also says when its
+     window is looked at again. */
   useEffect(() => {
     if (SCENARIOS) return;
     const look = () => { if (document.visibilityState === "visible") void refresh(); };
-    const poll = window.setInterval(look, authorizing ? 3_000 : 5_000);
-    /* Coming back from the browser is when a sign in has news. */
+    const shown = () => void refresh();
+    let beat = 0;
+    const poll = window.setInterval(() => { beat += 1; if (document.visibilityState === "visible" || beat % 4 === 0) void refresh(); }, authorizing ? 3_000 : 5_000);
     window.addEventListener("focus", look);
+    window.addEventListener("connect-shown", shown);
     document.addEventListener("visibilitychange", look);
-    return () => { window.clearInterval(poll); window.removeEventListener("focus", look); document.removeEventListener("visibilitychange", look); };
+    return () => { window.clearInterval(poll); window.removeEventListener("focus", look); window.removeEventListener("connect-shown", shown); document.removeEventListener("visibilitychange", look); };
   }, [refresh, authorizing]);
   /* A plan sign in that the browser finished, with no sheet left to finish it,
      opens one that does. Once per sign in, so a refusal is not shown again and

@@ -720,6 +720,15 @@ pub fn run() {
             window.set_focus().map_err(std::io::Error::other)?;
             Ok(())
         })
+        // The web view does not always say when its window is looked at again,
+        // so the shell tells it, and the window reads Connect's state afresh.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(true) = event {
+                if let Some(view) = window.app_handle().get_webview_window(window.label()) {
+                    let _ = view.eval("window.dispatchEvent(new Event('connect-shown'))");
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
