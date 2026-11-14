@@ -176,8 +176,9 @@ export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): 
         // An agent appends its own tables at the end of the file, which is
         // inside Connect's last block, after Connect's tables. Such a table is
         // kept whole where it stands. Anywhere else, or under one of Connect's
-        // own names, it is not that, and the block is left alone.
-        if (!ownTableSeen || [...tables.keys()].some((name) => table.name === name || table.name?.startsWith(`${name}.`) === true)) return undefined;
+        // own names, above them or below them, it is not that, and the block is
+        // left alone: a dotted key under a table above can still set Connect's.
+        if (!ownTableSeen || [...tables.keys()].some((name) => table.name === name || table.name?.startsWith(`${name}.`) === true || name.startsWith(`${table.name}.`))) return undefined;
         foreign = true;
         kept.push(line);
         continue;
