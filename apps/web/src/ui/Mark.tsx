@@ -30,7 +30,10 @@ export function Mark({ size, still, run }: MarkProps) {
     if (still) { setStage(2); setWhole(true); return; }
     setStage(0);
     setWhole(false);
-    const a = requestAnimationFrame(() => setStage(1));
+    /* A window that is hidden or covered holds its frames back but not its
+       timers, so this frame can land after the mark is whole. It only moves
+       the mark forward, never back to undrawn. */
+    const a = requestAnimationFrame(() => setStage((current) => Math.max(current, 1)));
     const b = setTimeout(() => setStage(2), 520);
     const c = setTimeout(() => setWhole(true), 1500);
     return () => { cancelAnimationFrame(a); clearTimeout(b); clearTimeout(c); };
