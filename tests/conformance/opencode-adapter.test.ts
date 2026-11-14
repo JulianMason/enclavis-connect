@@ -196,7 +196,7 @@ describe("the OpenCode configuration Connect writes", () => {
       expect(config).not.toContain("Authorization");
       expect(config).not.toContain("apiKey");
       expect(config).not.toContain(surface.tokenEnvName);
-      expect(pluginOf(compiled?.bytes)).toContain("server.headers = { Authorization:");
+      expect(pluginOf(compiled?.bytes)).toContain("headers: { Authorization:");
       expect(adapter.holdsConnect(compiled?.bytes, surface.modelOrigin)).toBe(true);
       const removed = adapter.removeManagedFragment(installation(join(directory, "opencode.jsonc")), compiled?.bytes, { fileExistedBefore: true, restoreBytes: original, sourceMatchesManaged: true });
       expect(removed?.bytes).toContain('"permission"');

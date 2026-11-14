@@ -27,6 +27,7 @@ import {
   replaceVendorPendingAttachment,
   releaseAttachment,
   reinstateSupersededAttachment,
+  rewriteAttachedManaged,
   settleStagedAttachment,
   supersedeAttachment,
   type AttachmentRow,
@@ -92,7 +93,7 @@ export const createLocalAgentAccess = ({
   const externalHandshakeStages = new Map<string, ReadonlySet<"initialize" | "tools_list">>();
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
   const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
-  const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
+  const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, canaryBytes, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
@@ -662,6 +663,7 @@ export const createLocalAgentAccess = ({
             const surface = plan.surface;
             if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
             await adapter.applyManagedFragment(installation, plan.bytes, source);
+            canaryBytes.set(row.attachmentId, plan.bytes);
             // One pass for each check, never one pass for both.
             //
             // A pass is minted here and never written to a file: the agent reads
@@ -715,6 +717,7 @@ export const createLocalAgentAccess = ({
             model = model === "pass" || model === "skipped" ? model : "fail";
             tool = tool === "skipped" ? "skipped" : "fail";
           }
+          canaryBytes.delete(row.attachmentId);
 
           let holds = false;
           if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
@@ -722,24 +725,27 @@ export const createLocalAgentAccess = ({
             // agent that rewrote it while proving itself would leave the owner
             // told they are attached through a file that no longer says so.
             const after = await adapter.readSource(installation).catch(() => undefined);
-            holds = sourceDigest(after) === row.managedDigest
+            // A repair's source is the owner's current drifted file. Once
+            // its canaries pass, that is the exact pre-image a later detach
+            // owes the owner. Carrying an older attachment's pre-image here
+            // would make a successful repair silently erase their edits on
+            // detach. A model-only tools upgrade is different: it starts
+            // from the exact previous managed file and retains that earlier
+            // owner pre-image.
+            const restore = plan.restoreAfterApply !== undefined
+              ? { restoreDigest: sourceDigest(plan.restoreAfterApply), restoreBytes: plan.restoreAfterApply }
+              : plan.command.kind === "repair"
+              ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
+              : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
+            const rewrite = sourceDigest(after) === row.managedDigest ? undefined : adapter.acceptCanaryRewrite?.(plan.bytes, after, restore.restoreBytes);
+            holds = sourceDigest(after) === row.managedDigest || (rewrite !== undefined && adapter.holdsConnect(after, modelOrigin(), row.generation))
               || adapter.holdsConnectAfterCanary?.(after, modelOrigin()) === true;
             if (holds) {
-              // A repair's source is the owner's current drifted file. Once
-              // its canaries pass, that is the exact pre-image a later detach
-              // owes the owner. Carrying an older attachment's pre-image here
-              // would make a successful repair silently erase their edits on
-              // detach. A model-only tools upgrade is different: it starts
-              // from the exact previous managed file and retains that earlier
-              // owner pre-image.
-              const restore = plan.restoreAfterApply !== undefined
-                ? { restoreDigest: sourceDigest(plan.restoreAfterApply), restoreBytes: plan.restoreAfterApply }
-                : plan.command.kind === "repair"
-                ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
-                : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
-              settleStagedAttachment(database, row.attachmentId, model, tool, {
-                ...restore,
-              }, at.toISOString());
+              settleStagedAttachment(database, row.attachmentId, model, tool, rewrite === undefined || rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore }, at.toISOString());
+              // The agent's own rewrite is now the file on record, for launch, attest and detach alike.
+              if (rewrite !== undefined && rewriteAttachedManaged(database, { ...row, lifecycleState: "attached" }, sourceDigest(after), row.managedEffectDigest === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, after), at.toISOString())) {
+                const cached = attachmentCredentials.get(row.agentId); if (cached?.attachmentId === row.attachmentId) attachmentCredentials.set(row.agentId, { ...cached, managedDigest: sourceDigest(after) });
+              }
               return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: model === "skipped" ? "not_configured" : "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass", attachmentMode: model === "skipped" ? "mcp_only" : tool === "skipped" ? "model_only" : "model_and_tools" } };
             }
           }

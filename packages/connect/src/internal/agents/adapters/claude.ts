@@ -495,11 +495,17 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
 
   // Claude Code moves a settings model of "opus" to "opus[1m]" the first time
   // it starts on that file (its `migration_opus_to_opus1m`), which may be the
-  // canary itself. That rewrite is the agent's own, so the routes are proved
-  // again instead of the bytes, and only for that one shape.
-  const holdsConnectAfterCanary = (source: string | undefined, modelOrigin: string): boolean => {
-    const settings = parsed(sourceFrom(source).settings);
-    return record(settings) && settings.model === "opus[1m]" && holdsConnect(source, modelOrigin);
+  // canary itself. It writes the file out again in its own key order, so the
+  // two are compared as data: that one value moved and nothing else changed.
+  // The owner's pre-image gets the same move, so detach keeps Claude's own
+  // migration and loses nothing else.
+  const canonical = (value: unknown): string => JSON.stringify(value, (_key, held: unknown) => record(held) ? Object.fromEntries(Object.entries(held).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : held);
+  const acceptCanaryRewrite = (applied: string | undefined, after: string | undefined, restore: string | undefined): { readonly restore: string | undefined } | undefined => {
+    const wrote = sourceFrom(applied); const now = sourceFrom(after);
+    const before = parsed(wrote.settings); const moved = parsed(now.settings);
+    if (!record(before) || !record(moved) || before.model !== "opus" || moved.model !== "opus[1m]" || canonical({ ...before, model: "opus[1m]" }) !== canonical(moved) || canonical(wrote.tools ?? null) !== canonical(now.tools ?? null)) return undefined;
+    const owner = sourceFrom(restore); const own = parsed(owner.settings);
+    return { restore: record(own) && own.model === "opus" ? sourceBytes({ ...owner, settings: settingsBytes({ ...own, model: "opus[1m]" }, owner.settings) }) : restore };
   };
 
   const migrateLegacyHelper = (source: string | undefined, generation: number): string | undefined => {
@@ -529,5 +535,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, holdsConnectAfterCanary, migrateLegacyHelper, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
 };

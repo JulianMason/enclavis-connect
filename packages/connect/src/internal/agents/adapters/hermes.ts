@@ -127,10 +127,11 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
     // The process holds a Connect pass, so the provider is Connect's and a
     // model named here has to be one Connect listed.
-    if (supplied.some((value) => value === "--provider" || value.startsWith("--provider="))) return undefined;
+    // Hermes reads abbreviated long flags, so `--prov` is `--provider`.
+    if (namedModel(supplied, ["--provider"], true) !== undefined) return undefined;
     const held = parse(source); const providers = held === undefined ? undefined : configMap(held.providers);
     const listed = ownedProviderShape(providers?.[ownName]);
-    const named = namedModel(supplied, ["--model", "-m"]);
+    const named = namedModel(supplied, ["--model", "-m"], true);
     if (listed === undefined || named === null || (named !== undefined && !listed.includes(named))) return undefined;
     const own = held === undefined ? undefined : configMap(held.model);
     const owner = own?.provider === ownName && typeof own.default === "string" && listed.includes(own.default) ? own.default : listed[0];

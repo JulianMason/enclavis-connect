@@ -91,7 +91,13 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     const modelKey = ownedProviderShape(held.providers[ownName]);
     if (modelKey === undefined || !record(held.providers[ownName])) return false;
     const provider = held.providers[ownName];
-    return originAt(provider.baseUrl, modelOrigin);
+    // Pi may tidy optional defaults, so this is checked as routes rather than
+    // bytes: the pass is read only by Connect's provider, which sends every
+    // model to Connect; no per model address, protocol or header moves one,
+    // and no other provider reads the pass.
+    return originAt(provider.baseUrl, modelOrigin) && provider.apiKey === `$${connectTokenEnvName}` && provider.headers === undefined && provider.modelOverrides === undefined
+      && (provider.models as unknown[]).every((model) => record(model) && model.baseUrl === undefined && model.api === undefined && model.headers === undefined)
+      && Object.entries(held.providers).every(([name, other]) => name === ownName || !JSON.stringify(other).includes(connectTokenEnvName));
   };
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => replaceOwnedFile(installation.configPath, bytes, expected);
   const launchArguments = (_installation: AgentInstallationV1, source: string | undefined, supplied: readonly string[], runtime?: AgentLaunchRuntimeV1): readonly string[] | undefined => {
