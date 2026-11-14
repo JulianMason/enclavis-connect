@@ -29,7 +29,6 @@ import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { createIncrementalModelEventParser, normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs, type GrantRegister } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
-import { createMcpOAuthIssuer } from "./mcp-oauth.js";
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelOutputObserverV1, type ModelPhysicalResultV1, type ModelUsageV1, type ProviderNoEffectEvidenceV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt } from "../persistence/invocation-store.js";

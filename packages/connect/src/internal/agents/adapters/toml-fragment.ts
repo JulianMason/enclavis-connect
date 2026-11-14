@@ -427,3 +427,19 @@ export const stripExactUnmarkedTomlTable = (source: string | undefined, tableNam
   if (seen.size !== expectedKeys.size) return undefined;
   return [...lines.slice(0, start), ...lines.slice(end)].join("\n");
 };
+
+/**
+ * Where Connect's marked blocks sit, by line number from one, and the lines it
+ * set aside. Each block runs from its opening marker to its closing one.
+ */
+export const tomlFragmentLines = (source: string | undefined): readonly { readonly from: number; readonly to: number; readonly aside: boolean }[] => {
+  const found: { from: number; to: number; aside: boolean }[] = [];
+  let open: number | undefined;
+  for (const [index, line] of (source ?? "").split("\n").entries()) {
+    const trimmed = line.trim();
+    if (trimmed === opens) open = index + 1;
+    else if (trimmed === closes && open !== undefined) { found.push({ from: open, to: index + 1, aside: false }); open = undefined; }
+    else if (open === undefined && trimmed.startsWith(asideOpens)) found.push({ from: index + 1, to: index + 1, aside: true });
+  }
+  return found;
+};

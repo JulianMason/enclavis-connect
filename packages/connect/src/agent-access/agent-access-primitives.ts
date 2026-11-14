@@ -113,6 +113,8 @@ interface PreparedPlan {
   readonly restoreBytes: string | undefined;
   /** Clean Connect baseline to restore after a stale owned fragment is repaired. */
   readonly restoreAfterApply?: string;
+  /** Where the file is copied, as it was, before lines an older Connect left are taken out. */
+  readonly backupPath?: string;
   /** Connect-owned changes only, in the words the owner is shown. */
   readonly changes: readonly string[];
   /**
@@ -169,7 +171,7 @@ export interface LocalAgentAccessOptions {
   readonly toolkits: Toolkits;
 }
 
-const rejectedPlan = (planId: string, reason: PlanRejectReasonV1): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason });
+const rejectedPlan = (planId: string, reason: PlanRejectReasonV1, detail?: string): AgentPlanV1 => ({ schema: "AgentPlanV1", planId, status: "rejected", reason, ...(detail === undefined ? {} : { detail }) });
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1): AgentResultV1 => ({ schema: "AgentResultV1", planId, status: "rejected", reason });
 
 /** Which canary failed, said the way the owner is told. */

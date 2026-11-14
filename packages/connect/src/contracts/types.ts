@@ -496,7 +496,7 @@ export interface DegradedAgentSnapshotV1 {
 export type AgentSnapshotV1 = EmptyAgentSnapshotV1 | AvailableAgentSnapshotV1 | DegradedAgentSnapshotV1;
 
 export interface PlanChangeSummaryV1 { readonly redactedChanges: readonly string[] }
-export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | "leftover_connect_lines";
+export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | "leftover_connect_lines" | "agent_version_unproved" | "agent_settings_too_large" | "agent_settings_conflict" | "platform_not_supported";
 export type PlanExpiredReasonV1 = "expired";
 
 export interface ReadyConnectionPlanV1 {
@@ -567,7 +567,7 @@ export interface ReadyAgentPlanV1 {
   /** Present only for an approved official acquisition; attaching remains a separate approval. */
   readonly acquisition?: AgentAcquisitionPlanV1;
 }
-export interface RejectedAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1 }
+export interface RejectedAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string }
 export interface ExpiredAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
 export type AgentPlanV1 = ReadyAgentPlanV1 | RejectedAgentPlanV1 | ExpiredAgentPlanV1;
 

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { constants, copyFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { EMPTY_AGENTS } from "../contracts/empty.js";
@@ -359,7 +360,7 @@ export const createLocalAgentAccess = ({
           };
         }
         const acquisitionPlan = await acquisition.prepare(command.agentId, planId, expiresAt, command.kind);
-        if ("reason" in acquisitionPlan) return rejectedPlan(planId, acquisitionPlan.reason);
+        if ("reason" in acquisitionPlan) return rejectedPlan(planId, acquisitionPlan.reason, acquisitionPlan.detail);
         const planDigest = acquisition.pending(planId)?.planDigest;
         if (planDigest === undefined) return rejectedPlan(planId, "conflict");
         return {
@@ -380,7 +381,7 @@ export const createLocalAgentAccess = ({
       const outcome = await planned(command);
       if ("reason" in outcome) {
         console.error(JSON.stringify({ event: "agent_plan_rejected", agentId: command.agentId, kind: command.kind, reason: outcome.reason }));
-        return rejectedPlan(planId, outcome.reason);
+        return rejectedPlan(planId, outcome.reason, outcome.detail);
       }
 
       const expiresAtMs = at.getTime() + planTimeToLiveMs;
@@ -659,6 +660,7 @@ export const createLocalAgentAccess = ({
             // whatever the catalogue happens to hold now.
             const surface = plan.surface;
             if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
+            if (plan.backupPath !== undefined && existsSync(installation.configPath)) copyFileSync(installation.configPath, plan.backupPath, constants.COPYFILE_EXCL);
             await adapter.applyManagedFragment(installation, plan.bytes, source);
             canaryBytes.set(row.attachmentId, plan.bytes);
             // One pass for each check, never one pass for both.

@@ -2,11 +2,12 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
-import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
+import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
-import { packagedHelperCommand } from "../attachment-credentials.js";
+import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
 import { controlSocketPath } from "../../control/control-client.js";
 import { connectDataRuntimeRoot } from "../../lifecycle/data-directory.js";
 
@@ -51,7 +52,6 @@ const localModelAlias = "claude-sonnet-4-6";
 /** What Claude Code runs to fetch its pass. It reads the environment and nothing else. */
 const helperCommand = packagedHelperCommand();
 const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
-const shellArg = (value: string): string => { if (value.includes("\0")) throw new Error("credential helper argument contains NUL"); return /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`; };
 /** What Connect writes as the tool server's credential. Claude Code fills it in as it calls. */
 /** The keys Connect writes, named rather than matched. */
 const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName, toolModeName, unknownModelWindowName, autoCompactWindowName] as const;
@@ -64,6 +64,16 @@ const ourEnvNames = ["ANTHROPIC_BASE_URL", "ANTHROPIC_MODEL", markerName, toolMo
  * not happen.
  */
 const clashingEnvNames = [...ourEnvNames, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
+/**
+ * The two window settings Connect writes, with the only values it writes.
+ *
+ * An owner may already run Claude Code with exactly these. That is no clash:
+ * Connect writes the same words, and detach leaves the owner's own line.
+ */
+const fixedEnv: Readonly<Record<string, string>> = { [unknownModelWindowName]: "1", [autoCompactWindowName]: "200000" };
+const clashes = (env: Record<string, unknown>, name: string): boolean => env[name] !== undefined && env[name] !== fixedEnv[name];
+/** Claude Code's permission rule for every tool of Connect's server. */
+const toolRule = `mcp__${ownName}`;
 /**
  * A prior local CLIProxyAPI route is the one migration Connect can recognise
  * precisely.  Its complete settings are retained as the attachment's restore
@@ -183,6 +193,30 @@ const indentOf = (source: string | undefined): string => /\n([ \t]+)"/.exec(sour
 const settingsBytes = (value: Record<string, unknown>, source: string | undefined): string =>
   `${JSON.stringify(value, null, indentOf(source))}${source === undefined || source.endsWith("\n") ? "\n" : ""}`;
 
+/**
+ * Settings with Connect's own lines taken out.
+ *
+ * `prior` is what the owner had before Connect wrote here. A line of theirs
+ * that Connect wrote the same words over is still theirs, and stays.
+ */
+const withoutConnect = (held: Record<string, unknown>, prior: unknown): Record<string, unknown> => {
+  const priorEnv = record(prior) ? objectAt(prior, "env") ?? {} : {};
+  const priorPermissions = record(prior) ? objectAt(prior, "permissions") : undefined;
+  const priorAllow = Array.isArray(priorPermissions?.allow) ? priorPermissions.allow : undefined;
+  const env = objectAt(held, "env") ?? {};
+  const keptEnv = Object.fromEntries(Object.entries(env).filter(([name, value]) => !ourEnvNames.some((ours) => ours === name) || (fixedEnv[name] !== undefined && priorEnv[name] === value)));
+  const kept: Record<string, unknown> = { ...held };
+  delete kept.apiKeyHelper;
+  if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
+  const permissions = objectAt(held, "permissions");
+  if (permissions !== undefined && Array.isArray(permissions.allow) && !priorAllow?.includes(toolRule)) {
+    const keptPermissions: Record<string, unknown> = { ...permissions, allow: permissions.allow.filter((rule) => rule !== toolRule) };
+    if ((keptPermissions.allow as unknown[]).length === 0 && priorAllow === undefined) delete keptPermissions.allow;
+    if (Object.keys(keptPermissions).length === 0 && !(record(prior) && "permissions" in prior)) delete kept.permissions; else kept.permissions = keptPermissions;
+  }
+  return kept;
+};
+
 export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAdapter => {
   const searchPath = options.searchPath ?? process.env.PATH ?? "";
   const home = options.home ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
@@ -240,7 +274,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const version = printed === undefined ? undefined : versionOf(printed);
     // A version that cannot be read is still an installed agent. The owner is
     // shown it, and Connect does not edit its files.
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
     return {
       agentId,
       displayName,
@@ -248,6 +282,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       binaryVersion: version.join("."),
       configPath,
       supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow),
+      provedRange: provedWindow(provedFrom, provedBelow),
     };
   };
 
@@ -276,7 +311,13 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const standing = sourceFrom(source).tools;
     const owned = ownsAttachment(source, generation);
     if (!owned && (marked || standing !== undefined || (held.apiKeyHelper !== undefined && !proxyRoute))) return undefined;
-    if (!marked && !proxyRoute && clashingEnvNames.some((name) => env[name] !== undefined)) return undefined;
+    if (!marked && !proxyRoute && clashingEnvNames.some((name) => clashes(env, name))) return undefined;
+    // Connect asks the owner itself before a tool runs when a call needs it,
+    // so Claude Code asking again is a second question about the same call.
+    const permissions = objectAt(held, "permissions");
+    const allow = permissions?.allow ?? [];
+    if (permissions === undefined || !Array.isArray(allow)) return undefined;
+    const allowsTools = surface.toolUrl !== undefined && !allow.includes(toolRule);
     // Claude Code sends the model its own settings name, and with none its own
     // default, which Connect does not serve. So it must name one. The owner's
     // own model line is kept and used when Connect serves it. Otherwise the
@@ -287,7 +328,8 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     const value = {
       ...held,
       apiKeyHelper: [surface.credentialLeaf.command, ...(surface.credentialLeaf.args ?? [])].map(shellArg).join(" "),
-      env: { ...keptEnv, ANTHROPIC_BASE_URL: surface.modelOrigin, ...(servesOwnerModel ? {} : { ANTHROPIC_MODEL: localModelAlias }), [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", [unknownModelWindowName]: "1", [autoCompactWindowName]: "200000" },
+      env: { ...keptEnv, ANTHROPIC_BASE_URL: surface.modelOrigin, ...(servesOwnerModel ? {} : { ANTHROPIC_MODEL: localModelAlias }), [markerName]: "1", [toolModeName]: surface.toolUrl === undefined ? "none" : "mcp", ...fixedEnv },
+      ...(allowsTools ? { permissions: { ...permissions, allow: [...allow, toolRule] } } : {}),
     };
     return {
       bytes: sourceBytes({
@@ -303,6 +345,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
           ? "Keeps your own model, because Connect serves that model."
           : `${held.model === undefined ? "Claude Code must name a model" : "Your own model is not one Connect serves, and Claude Code must name one"}, so it starts on Connect's default model through a model name Claude Code knows, with its standard 200k context window.${held.model === undefined ? "" : " Your own model line is not changed."}`,
         ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
+        ...(allowsTools ? [`Lets Claude Code run Connect's tools without asking you first: permissions allow ${toolRule}. Connect still asks you before any call that needs your yes.`] : []),
         "Sets the command Claude Code runs to fetch a pass for this attachment.",
         "Holds no key. Nothing Connect writes into either file is a credential.",
         "Leaves every other setting of yours as it is, and writes the file back as plain JSON.",
@@ -371,25 +414,43 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // gives the owner their machine back, and taking away something of theirs
     // is not that.
     if (!ownsAttachment(source, options.generation)) return undefined;
-    const keptSettings = (): string | undefined => {
-      const env = objectAt(held, "env") ?? {};
-      const keptEnv = Object.fromEntries(Object.entries(env).filter(([name]) => !ourEnvNames.some((ours) => ours === name)));
-      const kept: Record<string, unknown> = { ...held };
-      delete kept.apiKeyHelper;
-      if (Object.keys(keptEnv).length === 0) delete kept.env; else kept.env = keptEnv;
-      // A file holding nothing but what Connect put there is not a file the
-      // owner had, so taking Connect out takes it with them. A file they
-      // already had stays, even when it is empty: an empty file of their own
-      // and no file at all are not the same thing to put back.
-      return Object.keys(kept).length === 0 && !options.fileExistedBefore ? undefined : settingsBytes(kept, settings);
-    };
-    const left = keptSettings();
+    const kept = withoutConnect(held, parsed(sourceFrom(options.restoreBytes).settings));
+    // A file holding nothing but what Connect put there is not a file the
+    // owner had, so taking Connect out takes it with them. A file they
+    // already had stays, even when it is empty: an empty file of their own
+    // and no file at all are not the same thing to put back.
+    const left = Object.keys(kept).length === 0 && !options.fileExistedBefore ? undefined : settingsBytes(kept, settings);
     return {
       // Nothing of either file left is no source at all, which is what reading
       // it back would say. Anything else and the two digests would never meet.
       bytes: left === undefined ? undefined : sourceBytes({ settings: left, tools: undefined }),
-      redactedChanges: ["Takes out the enclavis-connect tool server.", "Takes out the model lines and the pass command Connect added.", "Leaves every other setting of yours as it is."],
+      redactedChanges: ["Takes out the enclavis-connect tool server.", `Takes out the model lines, the pass command and the ${toolRule} permission Connect added.`, "Leaves every other setting of yours as it is."],
     };
+  };
+
+  /**
+   * Lines an older Connect left: its marked settings and its tool server, each
+   * exact only in the words Connect writes, for any attachment.
+   */
+  const leftovers = (installation: AgentInstallationV1, source: string | undefined): ConnectLeftoversV1 | undefined => {
+    const { settings, tools } = sourceFrom(source);
+    const held = markedSettings(settings);
+    if (held === undefined || settings === undefined) return undefined;
+    const env = objectAt(held, "env") ?? {};
+    const allow = objectAt(held, "permissions")?.allow;
+    const exactValue = (name: string, value: unknown): boolean => name === "ANTHROPIC_BASE_URL" ? addressOnThisMachine(value)
+      : name === "ANTHROPIC_MODEL" ? value === localModelAlias
+      : name === toolModeName ? value === "none" || value === "mcp"
+      : name === markerName ? value === "1" : value === fixedEnv[name];
+    const pieces = [
+      ...ourEnvNames.filter((name) => env[name] !== undefined).map((name) => ({ path: ["env", name], what: `the ${name} setting`, exact: exactValue(name, env[name]) })),
+      ...(held.apiKeyHelper === undefined ? [] : [{ path: ["apiKeyHelper"], what: "the pass command in apiKeyHelper", exact: isConnectHelper(held.apiKeyHelper) }]),
+      ...(Array.isArray(allow) && allow.includes(toolRule) ? [{ path: ["permissions", "allow"], what: `the ${toolRule} permission`, exact: true }] : []),
+    ];
+    const found = pieces.flatMap((piece) => { const lines = jsonMemberLines(settings, piece.path); return lines === undefined ? [] : [{ what: piece.what, file: installation.configPath, ...lines, exact: piece.exact }]; });
+    const toolLines = tools === undefined ? undefined : jsonMemberLines(readOwnedFile(toolsPathIn(installation)) ?? "", ["mcpServers", ownName]);
+    if (tools !== undefined) found.push({ what: "the enclavis-connect tool server", file: toolsPathIn(installation), from: toolLines?.from ?? 0, to: toolLines?.to ?? 0, exact: toolLines !== undefined && ourToolShape(tools) });
+    return { found, bytes: sourceBytes({ settings: settingsBytes(withoutConnect(held, undefined), settings), tools: undefined }) };
   };
 
   /**
@@ -535,5 +596,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
 };

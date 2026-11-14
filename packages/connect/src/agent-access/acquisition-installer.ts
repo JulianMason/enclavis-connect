@@ -6,7 +6,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import { sendOutbound } from "../internal/upstream/http-request.js";
 import type { ConnectManagedAgentAcquisitionPlanV1, AcquiredAgentResultV1, UpdatedAgentResultV1 } from "../contracts/types.js";
-import { findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease, isSafeArchiveExecutablePath, type ConnectManagedAgentAcquisition } from "./acquisition-registry.js";
+import { acquisitionPlatforms, findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease, isSafeArchiveExecutablePath, type ConnectManagedAgentAcquisition } from "./acquisition-registry.js";
 import { ownershipMarker } from "../internal/lifecycle/data-directory.js";
 import { currentAgentInstallation, findAgentInstallationByPlan, lastAgentInstallationGeneration, settleAgentInstallation, settleAgentUpdate, stageAgentInstallation, stageAgentUpdate, stagedAgentInstallations, type AgentAcquisitionReceiptV1 } from "../internal/persistence/agent-installation-store.js";
 
@@ -18,7 +18,7 @@ const ownershipFile = ".connect-agent-owner";
 const stagingPrefix = ".acquisition-";
 
 export interface AgentAcquisitionManager {
-  prepare(agentId: string, planId: string, expiresAt: string, mode?: "acquire" | "update"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }>;
+  prepare(agentId: string, planId: string, expiresAt: string, mode?: "acquire" | "update"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "platform_not_supported" | "conflict"; readonly detail?: string }>;
   pending(planId: string): { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly planDigest: string; readonly expiresAtMs: number } | undefined;
   cancel(planId: string): void;
   settled(planId: string, planDigest: string): AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined;
@@ -290,9 +290,12 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     normalAttachmentRequired: plan.normalAttachmentRequired,
   })).digest("hex");
 
-  const prepare = async (agentId: string, planId: string, expiresAt: string, mode: "acquire" | "update" = "acquire"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "conflict" }> => {
+  const prepare = async (agentId: string, planId: string, expiresAt: string, mode: "acquire" | "update" = "acquire"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "platform_not_supported" | "conflict"; readonly detail?: string }> => {
     const record = findConnectManagedAgentAcquisition(agentId);
-    if (record === undefined || record.platform !== process.platform || record.architecture !== process.arch) return { reason: "unsupported_in_c0" };
+    if (record === undefined) {
+      const platforms = acquisitionPlatforms(agentId);
+      return platforms.length === 0 ? { reason: "unsupported_in_c0" } : { reason: "platform_not_supported", detail: `Connect installs this harness only on ${platforms.join(" and ")}. This machine is ${process.platform} ${process.arch}.` };
+    }
     const existing = currentAgentInstallation(database, agentId);
     if (mode === "acquire" && existing !== undefined) return { reason: "conflict" };
     if (mode === "update" && (existing?.lifecycleState !== "installed" || existing.receipt === undefined)) return { reason: "conflict" };

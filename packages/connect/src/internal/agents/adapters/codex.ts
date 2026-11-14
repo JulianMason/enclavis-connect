@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
-import { ask, atLeast, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
+import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1 } from "../agent-adapter.js";
+import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
-import { packagedHelperCommand } from "../attachment-credentials.js";
-import { holdsTomlFragment, stripTomlFragment, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
+import { holdsTomlFragment, stripTomlFragment, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -34,7 +34,13 @@ const displayName = "Codex";
 const ownName = "enclavis-connect";
 const helperCommand = packagedHelperCommand();
 const attachmentCredentialLeaf = { schema: "AttachmentCredentialLeafV1" as const, mode: "auth_command" as const, command: helperCommand ?? "", args: ["credential-helper", "--agent", agentId] as const, refreshBehavior: "per_request" as const, removal: "revoke_store_entry" as const };
-const helperCommandShape = (value: string): boolean => /^\/[^\0]* credential-helper --agent codex --generation [1-9][0-9]* --socket \/[^\0]* --format http-headers$/.test(value);
+const wordsOf = (array: string | undefined): readonly string[] => { try { const words: unknown = JSON.parse(array ?? ""); return Array.isArray(words) && words.every((word) => typeof word === "string") ? words : []; } catch { return []; } };
+/**
+ * The tool server's pass comes from the same helper as the model's, asked for
+ * a header. Codex runs it before it lists tools and again after a refused call,
+ * so there is no sign in step and no pass is kept in the file.
+ */
+const headersHelperLine = (command: string, args: readonly string[]): string | undefined => tomlString([command, ...args, "--format", "http-headers"].map(shellArg).join(" "));
 /**
  * Codex otherwise gives an existing ChatGPT session transport priority over a
  * configured custom provider. These process-local overrides make its own
@@ -48,33 +54,29 @@ const canaryEffortArguments = ["-c", 'model_reasoning_effort = "low"'] as const;
  *
  * Detach gives back what Connect put there. Knowing that by name is what lets
  * it refuse a marked block holding anything else, instead of deleting a line
- * the owner wrote between markers they typed themselves.
+ * the owner wrote between markers they typed themselves. The names an earlier
+ * Connect wrote are here too, so its lines come out the same way.
  */
 const ours = {
   keys: ["model_provider", "model"],
   tables: [
     { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth", "model_catalog_url"] },
     { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
-    { name: `mcp_servers.${ownName}`, keys: ["url", "oauth_resource"] },
+    { name: `mcp_servers.${ownName}`, keys: ["url", "http_headers_helper", "default_tools_approval_mode", "oauth_resource", "bearer_token_env_var"] },
     { name: `mcp_servers.${ownName}.oauth`, keys: ["client_id", "callback_url"] },
   ],
 } as const;
-const legacyOurs = {
-  keys: ["model_provider", "model"],
-  tables: [
-    { name: `model_providers.${ownName}`, keys: ["name", "base_url", "wire_api", "requires_openai_auth", "model_catalog_url"] },
-    { name: `model_providers.${ownName}.auth`, keys: ["command", "args", "refresh_interval_ms"] },
-    { name: `mcp_servers.${ownName}`, keys: ["url", "bearer_token_env_var", "default_tools_approval_mode"] },
-  ],
-} as const;
 /**
- * The first version this fragment was proved against by running the real binary.
+ * The first version this fragment can run on.
  *
  * Earlier versions read `wire_api = "chat"`, which 0.145.0 refuses outright.
  * That break is the reason a floor exists at all: a file that suits one version
- * can stop a whole agent from starting on another.
+ * can stop a whole agent from starting on another. The tool server's
+ * `http_headers_helper` came in 0.148.0, and its second ask after a refused
+ * call in 0.152.0 (openai/codex #38245 and #41400). Codex refuses a key it does
+ * not know, so an older Codex would not start on this file.
  */
-const provedFrom = [0, 145, 0] as const;
+const provedFrom = [0, 152, 0] as const;
 /** Past this, the file format is not one Connect has run. */
 const provedBelow = [1, 0, 0] as const;
 
@@ -127,7 +129,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const version = printed === undefined ? undefined : versionOf(printed);
     // A version that cannot be read is still an installed agent. The owner is
     // shown it, and Connect does not edit its file.
-    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false };
+    if (version === undefined) return { agentId, displayName, binaryPath, binaryVersion: "unknown", configPath, supported: false, provedRange: provedWindow(provedFrom, provedBelow) };
     return {
       agentId,
       displayName,
@@ -135,6 +137,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       binaryVersion: version.join("."),
       configPath,
       supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow),
+      provedRange: provedWindow(provedFrom, provedBelow),
     };
   };
 
@@ -146,7 +149,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const modelOrigin = tomlString(`${surface.modelOrigin}/v1`);
     const catalogueUrl = tomlString(`${surface.modelOrigin}/v1/models`);
     const toolUrl = surface.toolUrl === undefined ? undefined : tomlString(surface.toolUrl);
-    if (modelKey === undefined || modelOrigin === undefined || catalogueUrl === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && surface.mcpOAuth === undefined)) return undefined;
+    const headersHelper = surface.credentialLeaf?.command === undefined ? undefined : headersHelperLine(surface.credentialLeaf.command, surface.credentialLeaf.args ?? []);
+    if (modelKey === undefined || modelOrigin === undefined || catalogueUrl === undefined || helperCommand === undefined || surface.credentialLeaf?.command === undefined || (surface.toolUrl !== undefined && (toolUrl === undefined || headersHelper === undefined))) return undefined;
     // Codex sends whatever its own `model` line names, and with no line it
     // starts on the first model in the provider's list. So the owner's line
     // stays when Connect serves it, and nothing is named when there is none.
@@ -179,11 +183,11 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
           "",
           `[mcp_servers.${ownName}]`,
           `url = ${toolUrl}`,
-          `oauth_resource = ${toolUrl}`,
-          "",
-          `[mcp_servers.${ownName}.oauth]`,
-          `client_id = ${tomlString(surface.mcpOAuth!.clientId)}`,
-          `callback_url = ${tomlString(surface.mcpOAuth!.callbackUrl)}`,
+          `http_headers_helper = ${headersHelper!}`,
+          // The owner approves Connect's tools in this plan, and Connect asks
+          // again for any call that needs it. Codex asking a third time adds
+          // nothing, so this one server runs without Codex's own prompt.
+          `default_tools_approval_mode = "approve"`,
         ]),
       ],
       ownedTables: ours.tables,
@@ -197,7 +201,10 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       redactedChanges: [
         "Sends Codex to Connect for models. Every model you have on in Connect is in Codex's model list.",
         "Adds a model provider called enclavis-connect, pointing at Connect on this machine.",
-        ...(toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
+        ...(toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : [
+          "Adds a tool server called enclavis-connect, pointing at Connect on this machine. Codex gets its pass from Connect, so there is no sign in step.",
+          "Lets Codex run Connect's tools without asking you first: default_tools_approval_mode = \"approve\". Connect still asks you for any call that needs it.",
+        ]),
         namesPick
           ? "Your own model is not one Connect serves, and Codex must name one, so Codex starts on Connect's default model. Your model line is set aside as a comment and put back when you detach."
           : ownerLine === undefined ? "Names no model. Codex starts on the first model in Connect's list until you pick another." : "Keeps your own model line, because Connect serves that model.",
@@ -208,8 +215,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   };
 
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
-    let bytes = stripTomlFragment(source, ours);
-    if (bytes === undefined) bytes = stripTomlFragment(source, legacyOurs);
+    const bytes = stripTomlFragment(source, ours);
     if (bytes === undefined) return undefined;
     return {
       // A file holding nothing but what Connect put there is not a file the
@@ -237,18 +243,6 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       return { ran: false, detail: "the harness configuration could not be staged for the canary" };
     }
     try {
-      if (kind === "tool" && request.surface.mcpOAuth !== undefined) {
-        const login = await new Promise<{ ran: boolean; detail: string }>((resolve) => {
-          let stderr = "";
-          const child = spawn(request.installation.binaryPath, ["mcp", "login", ownName], { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir });
-          const clock = setTimeout(() => { child.kill("SIGKILL"); resolve({ ran: false, detail: failureDetail("Codex MCP login did not finish in time", stderr, request.grantToken) }); }, request.budgetMs);
-          clock.unref?.();
-          child.stderr.on("data", (chunk: Buffer | string) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-          child.on("error", () => { clearTimeout(clock); resolve({ ran: false, detail: failureDetail("Codex MCP login would not start", stderr, request.grantToken) }); });
-          child.on("close", (code) => { clearTimeout(clock); resolve({ ran: code === 0, detail: failureDetail(`Codex MCP login finished with code ${String(code ?? -1)}`, stderr, request.grantToken) }); });
-        });
-        if (!login.ran) return login;
-      }
       const exec = (effort: readonly string[], budgetMs: number) => new Promise<{ ran: boolean; detail: string; turnedDown?: boolean }>((resolve) => {
         let done = false;
         const finish = (value: { ran: boolean; detail: string; turnedDown?: boolean }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
@@ -256,15 +250,11 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.`
           : "Reply with the single word ok.";
-        const canaryOptions = kind === "tool"
-          ? [
-            "--ephemeral",
-            "--approve-for-me",
-          ]
-          : ["--ephemeral", "--sandbox", "read-only"];
+        // No approval flag: the tool call has to pass on the file's own approval
+        // line, the same way it does when the owner runs Codex.
         const child = spawn(
           request.installation.binaryPath,
-          ["exec", ...providerModeArguments, ...effort, "--skip-git-repo-check", ...canaryOptions, "-m", request.surface.modelKey, "-C", workDir, prompt],
+          ["exec", ...providerModeArguments, ...effort, "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-m", request.surface.modelKey, "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the harness did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
@@ -298,6 +288,13 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
    */
   /** One file, one mark. Connect's lines are between its own markers or they are not there. */
   const holdsOwnFragment = (source: string | undefined): boolean => holdsTomlFragment(source);
+  /** Connect's marked blocks. They are exact only when every line in them is one Connect writes. */
+  const leftovers = (installation: AgentInstallationV1, source: string | undefined): ConnectLeftoversV1 | undefined => {
+    const blocks = tomlFragmentLines(source);
+    if (blocks.length === 0) return undefined;
+    const bytes = stripTomlFragment(source, ours);
+    return { bytes, found: blocks.map((block) => ({ what: block.aside ? "the set-aside comment on a line of yours" : "the enclavis-connect lines between Connect's markers", file: installation.configPath, from: block.from, to: block.to, exact: bytes !== undefined })) };
+  };
 
   /**
    * Whether settings shaped like Connect's are still in this file, mark or no
@@ -331,19 +328,17 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const authCommand = tomlValueAt(source, `model_providers.${ownName}.auth.command`);
     const authArgs = tomlValueAt(source, `model_providers.${ownName}.auth.args`);
     const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
-    const toolResource = tomlValueAt(source, `mcp_servers.${ownName}.oauth_resource`);
-    const mcpClientId = tomlValueAt(source, `mcp_servers.${ownName}.oauth.client_id`);
-    const mcpCallback = tomlValueAt(source, `mcp_servers.${ownName}.oauth.callback_url`);
+    const headersHelper = tomlValueAt(source, `mcp_servers.${ownName}.http_headers_helper`);
     const catalogueUrl = tomlValueAt(source, `model_providers.${ownName}.model_catalog_url`);
     return provider === tomlString(ownName)
       && tomlUrlAtOrigin(tomlValueAt(source, `model_providers.${ownName}.base_url`), modelOrigin)
       && (catalogueUrl === undefined || tomlUrlAtOrigin(catalogueUrl, modelOrigin))
       && authCommand === tomlString(attachmentCredentialLeaf.command)
       && /^\["credential-helper", "--agent", "codex", "--generation", "[1-9][0-9]*", "--socket", ".+"\]$/.test(authArgs ?? "")
+      // The tool pass is asked of the very helper the model pass is, so it can
+      // only ever reach the daemon that helper names.
       && (toolUrl === undefined || (tomlUrlAtOrigin(toolUrl, modelOrigin)
-        && toolResource === toolUrl
-        && mcpClientId === tomlString("com.enclavis.connect.codex")
-        && /^"http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/callback\/[A-Za-z0-9_-]{16,128}"$/.test(mcpCallback ?? "")));
+        && headersHelper === headersHelperLine(attachmentCredentialLeaf.command, wordsOf(authArgs))));
   };
 
   const launchArguments = (_installation: AgentInstallationV1, _source: string | undefined, supplied: readonly string[]): readonly string[] | undefined => {
@@ -354,5 +349,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

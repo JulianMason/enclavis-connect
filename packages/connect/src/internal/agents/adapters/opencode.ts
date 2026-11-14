@@ -5,8 +5,9 @@ import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import { getAsset, isSea } from "node:sea";
-import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
-import { atLeast, ask, onPath, probeEnvironment, versionOf } from "./agent-binary.js";
+import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
+import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
+import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
@@ -209,7 +210,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const binaryPath = onPath("opencode", searchPath); if (!binaryPath) return undefined;
     const version = (await ask(binaryPath, ["--version"], 10_000, probeEnvironment())) ?? "";
     const parsed = versionOf(version);
-    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom) && !atLeast(parsed, provedBelow) };
+    return { agentId, displayName, binaryPath, binaryVersion: parsed?.join(".") ?? "unknown", configPath, supported: parsed !== undefined && atLeast(parsed, provedFrom) && !atLeast(parsed, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => sourceBytes({ config: readOwnedFile(installation.configPath), plugin: readOwnedFile(pluginPathFor(installation)) });
   const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
@@ -238,7 +239,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(modelKeysOf(surface).map((key) => [key, { name: key }])) } } };
     if (Object.keys(nextMcp).length === 0) { if (mcpIsOwned) delete next.mcp; }
     else next.mcp = nextMcp;
-    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models or --model. Each time OpenCode starts it reads which models are on in Connect, so a model you switch on or off later follows.", "Leaves your own model line as it is.", ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's stale model provider fragment."] : []), ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them.", ...(mcpIsOwned ? ["Removes Connect's managed MCP fragment for this model-only attachment."] : [])] : ["Adds one remote MCP server called enclavis-connect on this machine.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's stale MCP fragment."] : [])]), "Installs one local OpenCode plugin that retrieves the current Connect credential only in memory."] };
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models or --model. Each time OpenCode starts it reads which models are on in Connect, so a model you switch on or off later follows.", ...(held.model === undefined ? [] : ["Leaves your own model line as it is."]), ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's stale model provider fragment."] : []), ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them.", ...(mcpIsOwned ? ["Removes Connect's managed MCP fragment for this model-only attachment."] : [])] : ["Adds one remote MCP server called enclavis-connect on this machine.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's stale MCP fragment."] : [])]), "Installs one local OpenCode plugin that retrieves the current Connect credential only in memory."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config); if (!prior || !held || !record(held.provider)) return undefined;
@@ -257,6 +258,28 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     if (Object.keys(providers).length === 0) delete next.provider;
     if (ownsMcp && record(held.mcp)) { const { [ownName]: _server, ...servers } = held.mcp; if (Object.keys(servers).length === 0) delete next.mcp; else next.mcp = servers; }
     return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin: undefined }), redactedChanges: ["Takes out the enclavis-connect provider and tool server, and the Connect plugin.", "Leaves every other setting of yours as it is."] };
+  };
+  const leftovers = (installation: AgentInstallationV1, source: string | undefined): ConnectLeftoversV1 | undefined => {
+    const prior = sourceFrom(source); const held = parse(prior?.config);
+    if (!prior?.config || !held) return undefined;
+    const text = prior.config;
+    const provider = record(held.provider) ? held.provider[ownName] : undefined;
+    const server = record(held.mcp) ? held.mcp[ownName] : undefined;
+    const model = typeof held.model === "string" && held.model.startsWith(`${ownName}/`) ? held.model : undefined;
+    const pieces = [
+      ...(provider === undefined ? [] : [{ path: ["provider", ownName], what: "the enclavis-connect model provider", exact: ownedProviderShape(provider) !== undefined }]),
+      ...(server === undefined ? [] : [{ path: ["mcp", ownName], what: "the enclavis-connect tool server", exact: ownedMcpShape(server) }]),
+      ...(model === undefined ? [] : [{ path: ["model"], what: `the model line naming ${model}`, exact: true }]),
+    ];
+    const found = pieces.flatMap((piece) => { const lines = jsonMemberLines(text, piece.path); return lines === undefined ? [] : [{ what: piece.what, file: installation.configPath, ...lines, exact: piece.exact }]; });
+    const next: Record<string, unknown> = { ...held };
+    if (model !== undefined) delete next.model;
+    for (const [table, entry] of [["provider", provider], ["mcp", server]] as const) {
+      if (entry === undefined || !record(held[table])) continue;
+      const { [ownName]: _ours, ...rest } = held[table];
+      if (Object.keys(rest).length === 0) delete next[table]; else next[table] = rest;
+    }
+    return { found, bytes: sourceBytes({ config: pretty(next, text), plugin: undefined }), ...(model === undefined ? {} : { model: "With that model line gone, OpenCode starts on its own default model. Pick a Connect model with /models or --model." }) };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(sourceFrom(source)?.config); return held !== undefined && record(held.provider) && ownedProviderShape(held.provider[ownName]) !== undefined; };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
@@ -338,5 +361,5 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       });
     } finally { void rm(directory, { recursive: true, force: true }).catch(() => undefined); }
   };
-  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, detect, readSource, compileManagedFragment, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };

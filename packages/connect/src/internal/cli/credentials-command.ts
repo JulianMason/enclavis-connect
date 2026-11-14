@@ -3,7 +3,6 @@ import type { SQLOutputValue } from "node:sqlite";
 import { accountSessionLocator } from "../adapters/enclavis/account-session.js";
 import { DEFAULT_ENCLAVIS_DEPLOYMENT, normalizeEnclavisDeployment } from "../adapters/enclavis/deployment.js";
 import { attachmentCredentialLocator } from "../agents/attachment-credentials.js";
-import { mcpOAuthLocator } from "../agents/mcp-oauth.js";
 import { controlSocketPath } from "../control/control-client.js";
 import { credentialChunkVersion, credentialLocator, credentialServiceName, listCredentialAccounts, removeCredentialAccount } from "../credentials/os-credential-store.js";
 import { readDatabase } from "../persistence/database-access.js";
@@ -46,7 +45,6 @@ const referencedLocators = (path: string): { readonly kept: ReadonlySet<string>;
     const generation = whole(row.generation);
     if (attachmentId === undefined || generation === undefined) continue;
     kept.add(attachmentCredentialLocator(attachmentId, generation).account);
-    kept.add(mcpOAuthLocator(attachmentId, generation).account);
   }
   for (const row of all("oauth_operations")) {
     const operationId = text(row.operation_id);

@@ -6,7 +6,9 @@ import { connectDataRuntimeRoot } from "../lifecycle/data-directory.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import type { DatabaseSync } from "node:sqlite";
 
-export type AttachmentCredentialDeliveryModeV1 = "auth_command" | "key_helper" | "native_credential_store" | "managed_credential_file";
+/** One word of a helper command line, quoted for the `sh -c` an agent runs it through. */
+export const shellArg = (value: string): string => { if (value.includes("\0")) throw new Error("credential helper argument contains NUL"); return /^[A-Za-z0-9_./:-]+$/.test(value) ? value : `'${value.replaceAll("'", "'\\''")}'`; };
+export type AttachmentCredentialDeliveryModeV1 ="auth_command" | "key_helper" | "native_credential_store" | "managed_credential_file";
 /** The signed daemon executable is the only binary allowed to service helpers. */
 export const packagedHelperCommand = (): string | undefined => {
   const candidate = process.env.ENCLAVIS_CONNECT_SIDECAR ?? execPath;
