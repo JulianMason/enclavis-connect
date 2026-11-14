@@ -501,10 +501,11 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     inspect: async (manifest, receipt, persistedCanonicalTarget) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const canonicalTarget = persistedCanonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
+      // Settle first so this pass judges the folder the owner will see.
+      settleInterruptedChange(targetRoot, receipt, canonicalTarget);
       const observed = readTree(targetRoot);
       const observedDigest = digestFiles(observed);
-      const canonicalTarget = persistedCanonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
-      settleInterruptedChange(targetRoot, receipt, canonicalTarget);
       const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
       const marker = markerIntent(targetRoot);
       const nativeFiles = observed.filter((file) => file.path !== ownershipMarkerName);
