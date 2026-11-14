@@ -80,7 +80,9 @@ export const createWorkspaces = (options: { readonly database: DatabaseSync; rea
     const filled = await fillWorkspace(folder, name, ready, prior);
     const outcomes = [...refused, ...filled.outcomes.map(({ pane: _pane, ...outcome }) => outcome)].sort((a, b) => a.ordinal - b.ordinal);
     if (filled.herdrWorkspace === undefined) return { schema: "WorkspaceOpenResultV1", status: "refused", message: "No harness in this workspace could start.", panes: outcomes };
-    const touched = new Set(wanted.map((slot) => slot.ordinal));
+    /* A skipped harness keeps its pane record, so the open after it is attached
+       again uses the shell it left instead of adding a pane. */
+    const touched = new Set(ready.map((slot) => slot.ordinal));
     const kept = filled.herdrWorkspace === prior.herdrWorkspace ? prior.panes.filter((pane) => !touched.has(pane.ordinal)) : [];
     const panes = [...kept, ...filled.outcomes.flatMap((outcome) => outcome.pane === undefined ? [] : [outcome.pane])].sort((a, b) => a.ordinal - b.ordinal);
     const record: WorkspaceRecord = { workspaceId, name, folderPath: folder, harnesses, herdrWorkspace: filled.herdrWorkspace, panes, lastOpenedAt: new Date().toISOString() };
