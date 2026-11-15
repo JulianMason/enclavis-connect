@@ -112,7 +112,7 @@ export function Home({
                 plus and lets the inventory speak. A stopped Connect cannot add
                 anything, so it does not offer to. */}
             <button
-              className={`node-act${all.length ? " quiet" : ""}${hover === nav.key || (advise && nudge?.to === nav.key) ? " lit" : ""}`}
+              className={`node-act${all.length ? " quiet" : ""}${hover === nav.key ? " lit" : ""}`}
               style={{ left: seat.left + seat.size / 2, top: actTop(seat), opacity: shown && !down ? 1 : 0 }}
               tabIndex={shown && !down ? 0 : -1}
               disabled={down}
@@ -147,9 +147,12 @@ export function Home({
           </div>
         ) : null}
         <Attention list={wants} onGo={onAttend} onAll={() => onList("attention")} still={still} />
-        {/* The sentence says why. The step itself is the lit action under
-            its circle, so Home never offers the same step twice. */}
-        {advise && nudge ? <p className="nudge">{nudge.say}</p> : null}
+        {advise && nudge ? (
+          <p className="nudge">
+            <span>{nudge.say}</span>
+            <button onClick={() => onAct(nudge.to as SectionKey)}>{nudge.act}</button>
+          </p>
+        ) : null}
         {/* The notice reads what the update is for and opens the review. It
             never installs from here: what changes has to be readable before it
             changes. */}
