@@ -227,7 +227,11 @@ export interface ReadyPackagePlanV1 {
   readonly notes?: readonly string[];
   /** Copies this change takes out of one folder and writes to another for the same harness. */
   readonly moves?: readonly PackageCopyMoveV1[];
+  /** Copies this change takes out and writes nowhere else: every copy for a disable or uninstall, and the harnesses a retarget or set_targets leaves out. */
+  readonly removedTargets?: readonly PackageCopyTargetV1[];
 }
+/** A copy of a Skill in one folder: the harness Connect keeps it for, the folder shown with ~, and the harnesses Connect wrote it for. A harness that only shares the folder is named in alsoSeenBy and the plan notes. */
+export interface PackageCopyTargetV1 { readonly contributionId: string; readonly attachmentId: string; readonly folder: string; readonly readers: readonly string[] }
 export interface PackageCopyMoveV1 { readonly contributionId: string; readonly attachmentId: string; readonly from: string; readonly to: string }
 export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict"; /** What was found and how to fix it, in words the owner can act on. */ readonly detail?: string }
 export type PackagePlanV1 = ReadyPackagePlanV1 | RejectedPackagePlanV1;
