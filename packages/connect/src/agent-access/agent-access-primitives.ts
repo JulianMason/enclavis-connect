@@ -9,7 +9,7 @@ import type { AgentCommandV1, AgentPlanV1, AgentResultV1, PlanRejectReasonV1, Re
 import type { AgentAdapter, AgentInstallationV1, ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
-import type { CanaryOutcomeV1 } from "../internal/persistence/attachment-store.js";
+import type { AttachmentApplyFailure, CanaryOutcomeV1 } from "../internal/persistence/attachment-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { type KeychainState, KeychainUnavailableError, requireUsableKeychain } from "../internal/credentials/keychain-state.js";
 
@@ -216,11 +216,20 @@ const keychainRefusal = async (planId: string, displayName: string, usesKeychain
   catch (error) { return keychainRefused(planId, displayName, error instanceof KeychainUnavailableError ? error.state : "unchecked"); }
 };
 
+/** What stopped an apply before any test ran, in the form its attachment row keeps. */
+const applyFailureOf = (error: unknown): AttachmentApplyFailure =>
+  error instanceof KeychainUnavailableError ? { kind: "keychain", keychain: error.state } : { kind: "write" };
+
+/** The answer for an apply that stopped before any test ran, the same live and when its row is replayed. */
+const applyFailureResult = (planId: string, displayName: string, failure: AttachmentApplyFailure): AgentResultV1 =>
+  failure.kind === "keychain" ? keychainRefused(planId, displayName, failure.keychain) : rejectedResult(planId, "apply_failed", failure.detail);
+
 /** A failed apply: the keychain answer when the keychain stopped it, otherwise the plain failure. */
-const failedApply = (planId: string, displayName: string, error: unknown): AgentResultV1 =>
-  error instanceof KeychainUnavailableError ? keychainRefused(planId, displayName, error.state) : rejectedResult(planId, "apply_failed");
+const failedApply = (planId: string, displayName: string, error: unknown): AgentResultV1 => applyFailureResult(planId, displayName, applyFailureOf(error));
 
 export {
+  applyFailureOf,
+  applyFailureResult,
   binaryIdentity,
   changedWhileChecking,
   keptForRepair,

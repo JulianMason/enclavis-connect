@@ -17,6 +17,10 @@ export type AttachmentStateV1 = "staging" | "attached" | "detached";
 /** `skipped` means the owner approved a model-only generation.  It is not a
  * success for a tool check and must remain distinguishable from `pass`. */
 export type CanaryOutcomeV1 = "pending" | "pass" | "fail" | "skipped";
+/** Why an attempt ended before any test could run: the keychain stopped it, or the write itself failed. */
+export type AttachmentApplyFailure =
+  | { readonly kind: "keychain"; readonly keychain: "missing" | "locked" | "unchecked" }
+  | { readonly kind: "write"; readonly detail?: string };
 
 export interface AttachmentRow {
   readonly attachmentId: string;
@@ -51,6 +55,8 @@ export interface AttachmentRow {
   readonly canaryStop?: Readonly<{ readonly model?: CanaryStopV1; readonly tool?: CanaryStopV1 }>;
   /** What each failed attach test said, recorded with its canaries so a replay answers as the live result did. */
   readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }>;
+  /** Why the attempt ended before a test ran, recorded with its release so a replay answers as the live result did. */
+  readonly applyFailure?: AttachmentApplyFailure;
 }
 
 interface RawRow {
@@ -80,6 +86,7 @@ interface RawRow {
   readonly kept_copies?: string | null;
   readonly canary_stop?: string | null;
   readonly canary_detail?: string | null;
+  readonly apply_failure?: string | null;
 }
 
 // A row with no attachment pass stores zeros in its NOT NULL digest columns. They read back as no pass, so
@@ -114,9 +121,10 @@ const toRow = (raw: RawRow): AttachmentRow => ({
   keptCopies: raw.kept_copies == null ? undefined : JSON.parse(raw.kept_copies) as string[],
   canaryStop: raw.canary_stop == null ? undefined : JSON.parse(raw.canary_stop) as AttachmentRow["canaryStop"],
   canaryDetail: raw.canary_detail == null ? undefined : JSON.parse(raw.canary_detail) as AttachmentRow["canaryDetail"],
+  applyFailure: raw.apply_failure == null ? undefined : JSON.parse(raw.apply_failure) as AttachmentApplyFailure,
 });
 
-const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key, kept_copies, canary_stop, canary_detail";
+const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key, kept_copies, canary_stop, canary_detail, apply_failure";
 
 /** Every attachment that still holds an agent's configuration, staged or settled. */
 export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
@@ -304,10 +312,11 @@ export const releaseAttachment = (db: DatabaseSync, attachmentId: string, canari
  * neither. `reinstate` says whether the file on disk still carries that
  * attachment's lines.
  */
-export const releaseStagedAttachment = (db: DatabaseSync, staged: AttachmentRow, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, reinstate: boolean): boolean => {
+export const releaseStagedAttachment = (db: DatabaseSync, staged: AttachmentRow, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, reinstate: boolean, failure?: AttachmentApplyFailure): boolean => {
   db.exec("BEGIN IMMEDIATE");
   try {
     rejectPendingForAttachmentRelease(db, staged.attachmentId, at);
+    if (failure !== undefined) db.prepare("UPDATE attachments SET apply_failure = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(JSON.stringify(failure.kind === "write" && failure.detail !== undefined ? { ...failure, detail: failure.detail.slice(0, canaryDetailLimit) } : failure), staged.attachmentId);
     releaseAttachment(db, staged.attachmentId, canaries, at);
     const reinstated = reinstate && reinstateSupersededAttachment(db, staged, at);
     db.exec("COMMIT");

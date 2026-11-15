@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentResultV1 } from "../contracts/types.js";
 import { findAttachmentByPlan, type AttachmentRow } from "../internal/persistence/attachment-store.js";
-import { externalMcpAgentId, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { externalMcpAgentId, externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
-import { changedWhileChecking, keptForRepair, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
+import { applyFailureResult, changedWhileChecking, keptForRepair, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
 
 interface AttachmentResultsOptions {
   readonly database: DatabaseSync;
@@ -48,6 +48,9 @@ export const createAttachmentResults = ({ database, modelOrigin, byId }: Attachm
     if (row.lifecycleState === "attached") {
       return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: row.modelCanary === "skipped" ? "not_configured" : "pass", mcpToolCanary: row.toolCanary === "skipped" ? "not_configured" : "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : row.toolCanary === "skipped" ? "model_only" : "model_and_tools" } };
     }
+    // An attempt that ended before any test ran answers with why it ended, as
+    // its live answer did, whatever its canary columns say.
+    if (row.applyFailure !== undefined) return applyFailureResult(planId, isExternalMcpAttachment(row) ? externalMcpDisplayName : byId.get(row.agentId)?.displayName ?? "the agent", row.applyFailure);
     // A released row whose canaries both passed was a real attachment that has
     // since been detached or repaired. It was never rolled back, so the plan
     // that made it is answered for what it is now: a generation that is gone.

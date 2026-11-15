@@ -555,6 +555,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 67, statements: ["ALTER TABLE attachments ADD COLUMN kept_copies TEXT CHECK (kept_copies IS NULL OR (json_valid(kept_copies) AND json_type(kept_copies) = 'array'))"] },
   // What stopped a rolled back attach test before the model was called, so a replayed answer says the same as the live one.
   { version: 68, statements: ["ALTER TABLE attachments ADD COLUMN canary_stop TEXT CHECK (canary_stop IS NULL OR (length(canary_stop) <= 128 AND json_valid(canary_stop) AND json_type(canary_stop) = 'object'))", "ALTER TABLE attachments ADD COLUMN canary_detail TEXT CHECK (canary_detail IS NULL OR (length(canary_detail) <= 262144 AND json_valid(canary_detail) AND json_type(canary_detail) = 'object'))"] },
+  // Why an attempt ended before any test ran, so a replayed answer says the same as the live one.
+  { version: 69, statements: ["ALTER TABLE attachments ADD COLUMN apply_failure TEXT CHECK (apply_failure IS NULL OR (length(apply_failure) <= 32768 AND json_valid(apply_failure) AND json_type(apply_failure) = 'object'))"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

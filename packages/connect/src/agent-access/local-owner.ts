@@ -31,6 +31,7 @@ import {
   rewriteAttachedManaged,
   settleStagedAttachment,
   supersedeAttachment,
+  type AttachmentApplyFailure,
   type AttachmentRow,
   type CanaryOutcomeV1,
 } from "../internal/persistence/attachment-store.js";
@@ -65,7 +66,7 @@ import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, ex
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, applyFailureOf, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -506,12 +507,12 @@ export const createLocalAgentAccess = ({
               else supersedeAttachment(database, live, row, at.toISOString());
             } catch { return rejectedResult(planId, "generation_conflict"); }
             try { await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), secret); }
-            catch {
+            catch (error) {
               console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
               // No pass was issued, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
-              const reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true);
+              const reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true, applyFailureOf(error));
               if (live !== undefined && !reinstated) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
-              const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed;
+              return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
             }
             if (live !== undefined) {
               externalHandshakeStages.delete(live.attachmentId);
@@ -620,12 +621,12 @@ export const createLocalAgentAccess = ({
           // Ends an attempt whose file is as Connect found it: the row and its secret go,
           // and nothing this attempt issued may still be used. `restoredSource` is the file as last
           // read and verified, so no read here can stop what follows the release.
-          const releaseStaged = async (canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, restoredSource: string | undefined): Promise<void> => {
+          const releaseStaged = async (canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, restoredSource: string | undefined, failure?: AttachmentApplyFailure): Promise<void> => {
             // A tools upgrade keeps the preceding managed configuration, so its
             // proven predecessor can become live again. A failed repair does so
             // only when its restored bytes still carry that projection; owner
             // drift has no Connect fragment and must remain detached.
-            try { releaseStagedAttachment(database, row, canaries, at.toISOString(), plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin())); }
+            try { releaseStagedAttachment(database, row, canaries, at.toISOString(), plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin()), failure); }
             finally {
               grants.revokeFor(plan.command.agentId);
               await rehydrateAttachmentCredentials();
@@ -642,8 +643,8 @@ export const createLocalAgentAccess = ({
               if (row.verifierDigest !== undefined) attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret: attachmentSecret });
             } catch (error) {
               // No file was touched yet, so the attempt ends like any unproved one, on the bytes read for this apply.
-              await releaseStaged({ model: row.modelCanary, tool: row.toolCanary }, source);
-              return failedApply(planId, installation.displayName, error);
+              await releaseStaged({ model: row.modelCanary, tool: row.toolCanary }, source, applyFailureOf(error));
+              return settledResult(planId, plan.planDigest) ?? failedApply(planId, installation.displayName, error);
             }
           }
 
@@ -651,7 +652,8 @@ export const createLocalAgentAccess = ({
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
           const canaryDetail: { model?: string; tool?: string } = {};
           const canaryStop: { model?: CanaryStopV1; tool?: CanaryStopV1 } = {};
-          let applyError: string | undefined;
+          let applyFailure: AttachmentApplyFailure | undefined;
+          let wrote = false;
           try {
             // The surface is the one the owner's plan was composed against. The
             // canaries must prove the model and the tool this file names, not
@@ -660,6 +662,7 @@ export const createLocalAgentAccess = ({
             if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
             for (const backup of plan.backups ?? []) if (existsSync(backup.from)) kept.push(keepCopy(backup.from, backup.to));
             await adapter.applyManagedFragment(installation, plan.bytes, source);
+            wrote = true;
             // One pass for each check, never one pass for both.
             //
             // A pass is minted here and never written to a file: the agent reads
@@ -712,12 +715,12 @@ export const createLocalAgentAccess = ({
             }
             else if (surface.toolKey !== undefined) tool = "skipped";
           } catch (error) {
-            if (error instanceof AgentApplyError) applyError = error.message;
+            // A write that could not finish ran no check, so its own reason is the answer.
+            if (!wrote || error instanceof AgentApplyError) applyFailure = error instanceof AgentApplyError ? { kind: "write", detail: error.message } : applyFailureOf(error);
             model = model === "pass" || model === "skipped" ? model : "fail";
             tool = tool === "skipped" ? "skipped" : "fail";
           }
 
-          let holds = false;
           if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
             // The file is read once more before anything is called attached. An
             // agent that rewrote it while proving itself would leave the owner
@@ -736,7 +739,7 @@ export const createLocalAgentAccess = ({
               ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
               : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
             const rewrite = sourceDigest(after) === row.managedDigest ? undefined : adapter.acceptCanaryRewrite?.(plan.bytes, after, restore.restoreBytes);
-            holds = sourceDigest(after) === row.managedDigest || (rewrite !== undefined && adapter.holdsConnect(after, modelOrigin(), row.generation))
+            const holds = sourceDigest(after) === row.managedDigest || (rewrite !== undefined && adapter.holdsConnect(after, modelOrigin(), row.generation))
               || adapter.holdsConnectAfterCanary?.(after, modelOrigin()) === true;
             if (holds) {
               settleStagedAttachment(database, row.attachmentId, model, tool, rewrite === undefined || rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore }, at.toISOString());
@@ -767,13 +770,7 @@ export const createLocalAgentAccess = ({
             refused.set(planId, failed);
             return failed;
           }
-          await releaseStaged({ model, tool }, restored.source);
-          // A write that could not finish ran no check, so its own reason is the answer.
-          if (applyError !== undefined || (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped"))) {
-            const changed = applyError === undefined ? rejectedResult(planId, "generation_conflict") : rejectedResult(planId, "apply_failed", applyError);
-            refused.set(planId, changed);
-            return changed;
-          }
+          await releaseStaged({ model, tool }, restored.source, applyFailure);
           // The released record is the answer, so a replay says what this reply says.
           return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
         });
