@@ -57,6 +57,9 @@ type PackageCommand = "install" | "update" | "enable" | "disable" | "recover" | 
 
 const envelope = (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId, operation, input });
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+/* An approval that got no answer may have run, so its sheet never says that nothing changed. */
+const LOST = "Connect stopped before it answered this change. Try again to see what it did.";
+const noAnswer = (error: unknown): boolean => error instanceof Error && ["unreachable", "timeout"].includes(String((error as { readonly code?: unknown }).code));
 const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
 const disposition = (result: unknown, packageChange = false): ResultDisposition => {
@@ -325,7 +328,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   useEffect(() => {
     setPlanned(null);
-    if (!("unavailableReason" in intent && intent.unavailableReason) && lostApproval() !== undefined) { setMessage("Connect stopped before it answered this change. Try again to see what it did."); return; }
+    if (!("unavailableReason" in intent && intent.unavailableReason) && lostApproval() !== undefined) { setMessage(LOST); return; }
     if (!previewed || intent.unavailableReason) return;
     let open = true;
     void show(() => open);
@@ -351,7 +354,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const run = async (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): Promise<unknown> => {
     setBusy(true); setMessage(null);
     try { return await transport.action(envelope(actionId, operation, input)); }
-    catch (error) { setMessage(errorText(error)); await refresh(); return undefined; }
+    catch (error) { setMessage(operation === "commit" && input.decision === "approve" && noAnswer(error) ? LOST : errorText(error)); await refresh(); return undefined; }
     finally { setBusy(false); }
   };
   const settle = async (result: unknown, cancelled = false): Promise<void> => {
@@ -453,7 +456,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     setGoing(true); setReplan(false);
     try {
       const lost = lostApproval();
-      if (lost !== undefined) { confirmed.current = null; await decide(lost, "approve"); return; }
+      if (lost !== undefined) { confirmed.current = plannedOf(lost); await decide(lost, "approve"); return; }
       if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
