@@ -4,7 +4,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { AgentAddedSkillV1, AgentPlanSkillV1, AgentPlanV1, AgentRemovedSkillV1, AgentResultV1 } from "../../contracts/types.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
-import { listPackageInstallations, listPackageProjectionIntents } from "../persistence/package-store.js";
+import { listPackageInstallations, listPackageProjectionInPlace } from "../persistence/package-store.js";
 import { clearAttachFollowUp, listAttachFollowUps, recordAttachFollowUp } from "../persistence/attach-followup-store.js";
 import { findAttachmentByPlan, findLiveAttachment } from "../persistence/attachment-store.js";
 
@@ -23,10 +23,10 @@ type Direction = "add" | "remove";
 const digestOf = (planDigest: string, skills: readonly AgentPlanSkillV1[], direction: Direction): string =>
   createHash("sha256").update(JSON.stringify(direction === "add" ? { planDigest, skillsToAdd: skills } : { planDigest, skillsToRemove: skills })).digest("hex");
 
-// The harnesses Connect keeps a copy for, attached or not: a detached harness can still have its copy.
+// The harnesses with a copy Connect keeps on disk now, attached or not: a detached harness can still have its copy.
 const holdersOf = (database: DatabaseSync, packageId: string, revision: number): readonly string[] => {
   const installation = listPackageInstallations(database).find((row) => row.packageId === packageId && row.revision === revision && row.lifecycleState !== "uninstalled");
-  return installation === undefined ? [] : [...new Set(listPackageProjectionIntents(database, installation.installationId).filter((intent) => intent.desiredState === "present").map((intent) => intent.targetId))];
+  return installation === undefined ? [] : [...new Set(listPackageProjectionInPlace(database, installation.installationId).map((receipt) => receipt.attachmentId))];
 };
 
 /** Adds each Skill an approved attach named to its now attached harness, or says why it did not. */

@@ -10,7 +10,7 @@ import { searchPackageSourceCandidates } from "./source-candidate-directory.js";
 import { searchPublishedIntegrationSources } from "./published-integration-source.js";
 import { sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
-import { listPackageProjectionIntents, listPackageProjectionReceipts, type PackageInstallationRowV1, type PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
+import { listPackageProjectionInPlace, listPackageProjectionIntents, listPackageProjectionReceipts, type PackageInstallationRowV1, type PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
 import type { PackageExecutionHostV1 } from "../internal/host/package-execution-host-v1.js";
 import { createPackagePrepare, heldAgents } from "./package-plan.js";
 import { createPackageApply } from "./package-apply.js";
@@ -98,11 +98,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     }
     return { looked, changed };
   };
-  // A settled rollback put back what was there before it, so an earlier revision it put back is the projection in place.
-  const projectionInPlace = (installationId: string): readonly PackageProjectionReceiptV1[] => {
-    const intents = listPackageProjectionIntents(options.database, installationId);
-    return listPackageProjectionReceipts(options.database, installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId)?.preimageState === "present"));
-  };
+  const projectionInPlace = (installationId: string): readonly PackageProjectionReceiptV1[] => listPackageProjectionInPlace(options.database, installationId);
   const copiesInPlace = (installationId: string): readonly PackageProjectionIntentV1[] => {
     const intents = listPackageProjectionIntents(options.database, installationId);
     return projectionInPlace(installationId).flatMap((receipt) => intents.filter((candidate) => candidate.targetId === receipt.attachmentId && candidate.contributionId === receipt.contributionId && candidate.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId).slice(0, 1));

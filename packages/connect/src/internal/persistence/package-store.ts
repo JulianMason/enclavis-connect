@@ -650,3 +650,12 @@ export const listPackageProjectionReceipts = (db: DatabaseSync, installationId: 
   const rows = db.prepare("SELECT installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, attachment_generation, status, before_digest, after_digest, rollback_digest, receipt_digest, canonical_target_id FROM package_projection_receipts WHERE installation_id = ? ORDER BY target_id, contribution_id, canonical_target_id").all(installationId);
   return rows.map((row) => receiptFrom(receiptRow(row)));
 };
+/**
+ * The receipts whose copy is on disk now. A settled rollback put back what was there before its
+ * change, so its copy is in place only when one was there before. An intent's desired state alone
+ * does not say this: a change that was rolled back leaves the state it asked for.
+ */
+export const listPackageProjectionInPlace = (db: DatabaseSync, installationId: string): readonly PackageProjectionReceiptV1[] => {
+  const intents = listPackageProjectionIntents(db, installationId);
+  return listPackageProjectionReceipts(db, installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId)?.preimageState === "present"));
+};

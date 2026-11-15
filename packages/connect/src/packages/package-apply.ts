@@ -202,9 +202,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
     // A disabled Package with copies still in place takes them out the way an enabled one does.
     if (lifecycleCommand?.kind === "uninstall" && existing?.lifecycleState === "disabled" && projectionInPlace(installationId).length === 0) {
-      const receipts = listPackageProjectionReceipts(options.database, installationId);
-      const intents = listPackageProjectionIntents(options.database, installationId);
-      if (receipts.some((receipt) => receipt.status !== "removed") || intents.some((intent) => intent.desiredState !== "absent")) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      // No copy is on disk. A change still open stops the uninstall; a copy taken out, or one a rollback took back, does not.
+      if (listPackageProjectionReceipts(options.database, installationId).some((receipt) => receipt.status !== "removed" && receipt.status !== "rolled_back")) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       options.database.exec("BEGIN IMMEDIATE");
       try {
         if (!deleteDisabledPackage(options.database, installationId, manifest.packageId)) {
