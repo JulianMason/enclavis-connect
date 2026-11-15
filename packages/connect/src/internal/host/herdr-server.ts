@@ -216,7 +216,27 @@ const launch = async (binaryPath: string, additional: Readonly<Record<string, st
   lookupFailed(last);
   /* Without a Terminal list from before the launch, the new one cannot be told apart from the owner's. */
   const started = before === undefined ? [] : await processTable().then((table) => [...terminalPids(table)].filter((pid) => !before.has(pid)), () => []);
+  if (started.length > 0 && size !== undefined) void sizeWhenConnected(binaryPath, started, size);
   return { window: { status: "launched" }, ...(started.length === 0 ? {} : { pending: started }) };
+};
+
+/* A window that connects after the wait is still sized, once, when it connects.
+   The watch ends when the client connects, when no Terminal this open started
+   runs a session any more, or after five minutes. Only a client hosted by one
+   of those Terminals is sized. */
+const LATE_SIZE_LIMIT_MS = 5 * 60_000;
+const LATE_POLL_MS = 1_000;
+const sizeWhenConnected = async (binaryPath: string, terminals: readonly number[], size: WindowSize): Promise<void> => {
+  for (const deadline = Date.now() + LATE_SIZE_LIMIT_MS; Date.now() < deadline;) {
+    await new Promise((resolve) => setTimeout(resolve, LATE_POLL_MS));
+    const client = await openHerdrClient(binaryPath);
+    if (client.status === "open") {
+      if (client.tty !== undefined && client.terminalPid !== undefined && terminals.includes(client.terminalPid)) await sizeWindow(client.tty, size);
+      return;
+    }
+    const running = await processTable().then((table) => [...table.values()].some((row) => terminals.includes(row.parent)), () => true);
+    if (!running) return;
+  }
 };
 
 /* The window is still opening while its client has not connected and a
