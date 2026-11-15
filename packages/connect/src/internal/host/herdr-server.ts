@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
+import { connectClientConfig } from "./herdr-client-config.js";
 import { COMMAND_TIMEOUT_MS, commandEnvironment, configuredIsolatedHerdrPath, execFileAsync, herdrSocketPath, isRecord, launchEnvironment, runHerdrApi, text } from "./herdr-command.js";
 
 const MINIMUM_ENDPOINT_GENERATION = 1;
@@ -232,6 +233,8 @@ const launch = async (binaryPath: string, additional: Readonly<Record<string, st
   const before = await processTable().then(terminalPids, () => undefined);
   try {
     const environment = commandEnvironment(additional);
+    const config = await connectClientConfig(environment);
+    if (config !== undefined) environment.HERDR_CONFIG_PATH = config;
     const args = ["-n", "-b", "com.apple.Terminal", ...Object.entries(environment).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]), binaryPath, "--args", "-ApplePersistenceIgnoreState", "YES"];
     await execFileAsync("/usr/bin/open", args, { cwd: homedir(), env: environment, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
   } catch {
