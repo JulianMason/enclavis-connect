@@ -3,7 +3,7 @@ import type { CanaryStopV1 } from "../../../../packages/connect/src/contracts/ty
 import { listed } from "../data/say";
 
 const SAID: Record<string, string> = {
-  invalid_confirmation: "The confirmation did not match this change. Start the change again.",
+  invalid_confirmation: "Connect no longer holds this plan, so nothing changed. Plan again.",
   owner_denied: "You turned this down, so nothing changed.",
   plan_expired: "This plan ran out before it was confirmed, so nothing changed. Plan again.",
   generation_conflict: "This changed after it was planned, so nothing changed. Plan again.",

@@ -80,8 +80,8 @@ const disposition = (result: unknown, packageChange = false): ResultDisposition 
   if (reason === "apply_failed") return { kind: "failure", message: detail ?? (packageChange
     ? "Connect could not finish the change and did not say why. Part of it may have changed. Close this: the page now shows what each harness holds and the one step that makes it whole."
     : "Connect could not finish the change and did not say why. Part of it may have changed: the page now shows what each harness holds. Try again. If it fails again, restart Connect first.") };
-  /* A plan that ran out, or one made before another change, changed nothing and is made again from what is there now. Its own detail says what changed. */
-  if (reason === "plan_expired" || reason === "generation_conflict") return { kind: "failure", message: detail ?? (packageChange && reason === "generation_conflict" ? "This Package changed since you opened this. Review it again." : plain(reason)) };
+  /* A plan that ran out, one made before another change, or one Connect no longer holds after a restart, changed nothing and is made again from what is there now. Its own detail says what changed. */
+  if (reason === "plan_expired" || reason === "generation_conflict" || reason === "invalid_confirmation") return { kind: "failure", message: detail ?? (packageChange && reason === "generation_conflict" ? "This Package changed since you opened this. Review it again." : plain(reason)) };
   /* A refusal that names its own cause and fix says what happened and what to do; the code's general words would not. */
   if (typeof value.cause === "string" && typeof value.fix === "string") return { kind: "failure", message: `${value.cause} ${value.fix}` };
   const said = plain(reason);
@@ -353,7 +353,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       if (skills.length || restart !== undefined) { setDone({ say: ["Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
     }
     if (outcome.kind === "success") { await close(); return; }
-    const again = outcome.kind === "failure" && ["plan_expired", "generation_conflict"].includes(String(record(result)?.reason));
+    const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && ["plan_expired", "generation_conflict", "invalid_confirmation"].includes(String(record(result)?.reason));
     setReplan(again);
     if (outcome.kind === "failure" && intent.kind === "package_action" && !again) setSpent(true);
     if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);

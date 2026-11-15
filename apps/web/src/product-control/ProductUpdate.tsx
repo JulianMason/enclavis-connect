@@ -8,7 +8,7 @@ import type { ControlTransport, ProductControlEnvelope } from "./types";
    boundary, so the parts this sheet reads are written out here. */
 type Ready = { readonly status: "ready"; readonly planId: string; readonly planDigest: string; readonly fromVersion: string; readonly toVersion: string; readonly checks: readonly string[] };
 type AppUpdatePlanV1 = Ready | { readonly status: "unavailable" | "current"; readonly reason: string; readonly reasonCode?: string; readonly installedVersion?: string };
-type AppUpdateResultV1 = { readonly status: "applied" | "rolled_back" | "failed"; readonly message: string; readonly reason?: string };
+type AppUpdateResultV1 = { readonly status: "applied" | "rolled_back" | "failed" | "rejected"; readonly message?: string; readonly reason?: string };
 
 /* The causes this sheet words for itself: what happened, what to do, and a
    code to quote. Any other cause keeps the Updater's own sentence. A declined
@@ -70,9 +70,11 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
     if (stage.at === "done") {
       const applied = stage.result.status === "applied";
       const said = stage.result.reason === undefined ? undefined : SAID[stage.result.reason];
+      /* An update that did not start, because another was being applied or Connect no longer holds this check, is checked for again from here. */
+      const again = !applied && stage.result.status !== "rolled_back" && stage.result.reason !== "owner_denied";
       return <>
-        {applied ? <p className="ask" role="status">{stage.result.message}</p> : said ? saidNote(said) : <WarnNote role="status">{stage.result.message}</WarnNote>}
-        <div className="note-acts">{applied ? <button className="cta" type="button" disabled={pressing} onClick={() => once(restart)}>Restart</button> : null}{close(applied ? "Later" : "Close")}</div>
+        {applied ? <p className="ask" role="status">{stage.result.message}</p> : said ? saidNote(said) : <WarnNote role="status">{stage.result.message ?? "Connect no longer holds this update check, so nothing changed. Check for updates again."}</WarnNote>}
+        <div className="note-acts">{applied ? <button className="cta" type="button" disabled={pressing} onClick={() => once(restart)}>Restart</button> : again ? <button className="cta" type="button" disabled={pressing} onClick={() => once(check)}>Check again</button> : null}{close(applied ? "Later" : "Close")}</div>
       </>;
     }
     const { plan } = stage;
