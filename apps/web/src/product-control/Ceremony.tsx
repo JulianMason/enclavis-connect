@@ -221,6 +221,11 @@ const PACKAGE_SAY: Record<Exclude<PackageCommand, "set_targets" | "release_copy"
   uninstall: (label) => `Connect removes ${label} from this Mac. Your harnesses can no longer use it.`,
 };
 /* Turning a Skill on or off, or choosing which harnesses have it, changes who sees it, so the sheet shows who and where before the owner confirms. */
+/* A disable that let go of the edited copies and then stopped is finished by the same disable, or by Recover when the change was left part way. */
+const afterRelease = (intent: Extract<ProductIntent, { kind: "package_action" }>, lifecycle: string | undefined): { readonly label: string; readonly intent: ProductIntent } => {
+  const next = lifecycle === "recovery_required" ? { ...intent, command: "recover" as const, desiredState: undefined } : { ...intent };
+  return { label: lifecycle === "recovery_required" ? intentTitle(next) : `${intentTitle(next)} again`, intent: next };
+};
 const readersChange = (intent: ProductIntent): intent is Extract<ProductIntent, { kind: "package_action" }> => intent.kind === "package_action" && (intent.command === "enable" || intent.command === "disable" || intent.command === "set_targets" || intent.command === "release_copy");
 
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
@@ -258,7 +263,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   /* The harness opened, but macOS kept its Terminal from coming forward. */
   const [inTerminal, setInTerminal] = useState(false);
   /* What a Skill change wrote, took out or let go of; the sheet stays to say it. */
-  const [done, setDone] = useState<{ readonly say: string; readonly lines: readonly string[] } | null>(null);
+  const [done, setDone] = useState<{ readonly say: string; readonly lines: readonly string[]; readonly next?: { readonly label: string; readonly intent: ProductIntent }; readonly partial?: true } | null>(null);
   const confirmed = useRef<Planned | null>(null);
   const shown = useRef<Pending | null>(null);
   /* A harness approval that got no answer, because Connect stopped while it ran. Connect keeps the first answer to a plan, so Try again sends the same approval and reads that answer. */
@@ -347,7 +352,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     if (outcome.kind === "success" && held !== null && readersChange(intent)) { const lines = seesAfter(intent, held.plan, result); setDone({ say: lines.length && intent.command !== "release_copy" ? "Done. Who sees it now:" : "Done.", lines }); return; }
     /* Letting go of copies can stop part way; the copies still managed can be let go of again from the page. */
     const partly = partlyReleased(result);
-    if (partly !== null) { setDone(partly); return; }
+    if (partly !== null) { setDone({ say: partly.say, lines: partly.lines, partial: true, ...(partly.allReleased && intent.kind === "package_action" && intent.command === "disable" ? { next: afterRelease(intent, partly.lifecycle) } : {}) }); return; }
     /* An attach or detach that moved Skills says where each went, and a change that gave a running harness a new pass says to restart it, before the sheet closes. */
     if (outcome.kind === "success" && intent.kind === "agent_action") {
       const skills = [...skillsGot(intent.label, intent.agentId, result), ...skillsLost(intent.label, intent.agentId, result)];
@@ -529,7 +534,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       {done ? <section className="scroll">
         {say(done.say)}
         {done.lines.length ? <ul className="lines">{done.lines.map((line) => <li key={line}>{line}</li>)}</ul> : null}
-        <div className="note-acts">{removeNext ? <button className="cta" type="button" onClick={() => onSwitch?.(removeNext)}>{`Remove ${removeNext.label}`}</button> : null}<button className="pill" type="button" onClick={leave}>Close</button></div>
+        <div className="note-acts">{done.next && onSwitch ? <button className="cta" type="button" onClick={() => onSwitch(done.next!.intent)}>{done.next.label}</button> : removeNext && !done.partial ? <button className="cta" type="button" onClick={() => onSwitch?.(removeNext)}>{`Remove ${removeNext.label}`}</button> : null}<button className="pill" type="button" onClick={leave}>Close</button></div>
       </section> : inTerminal ? <section className="scroll">
         {say("The harness is open in Terminal, behind this window. Click Terminal in the Dock to see it.")}
         <div className="note-acts"><button className="pill" type="button" onClick={leave}>Close</button></div>

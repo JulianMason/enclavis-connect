@@ -136,14 +136,18 @@ export const targetsSay = (intent: PackageIntent): string => {
   return `Connect changes which harnesses have their own copy of ${intent.label}.`;
 };
 
-/** Letting go of copies that stopped part way: what Connect said, what it let go of and what it still manages. */
-export const partlyReleased = (result: unknown): { readonly say: string; readonly lines: readonly string[] } | null => {
+/** Letting go of copies that stopped part way: what Connect said, what it let go of and what it still manages.
+ *  A disable that let go of every edited copy and then stopped has nothing left to let go of, so it says the Package's state instead. */
+export const partlyReleased = (result: unknown): { readonly say: string; readonly lines: readonly string[]; readonly allReleased: boolean; readonly lifecycle?: string } | null => {
   const value = record(result);
   if (value.status !== "partially_applied") return null;
   const folders = (list: unknown): string[] => Array.isArray(list) ? list.flatMap((entry) => typeof entry === "string" ? [entry] : typeof record(entry).folder === "string" ? [record(entry).folder as string] : []) : [];
+  const rest = folders(value.notReleased);
   return {
     say: typeof value.detail === "string" ? value.detail : "Connect let go of some copies but not all of them.",
-    lines: [...folders(value.released).map((folder) => `Connect let go of ${folder}. It stays as it is.`), ...folders(value.notReleased).map((folder) => `Connect still manages ${folder}. Select Keep my edit again to let go of it.`)],
+    lines: [...folders(value.released).map((folder) => `Connect let go of ${folder}. It stays as it is.`), ...rest.map((folder) => `Connect still manages ${folder}. Select Keep my edit again to let go of it.`)],
+    allReleased: rest.length === 0,
+    ...(typeof value.lifecycleState === "string" ? { lifecycle: value.lifecycleState } : {}),
   };
 };
 
