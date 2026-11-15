@@ -29,15 +29,17 @@ const maximumWaitMs = 10 * 60_000;
  * its initialize request is asked; every other client keeps the owner path.
  */
 export const createElicitationBroker = () => {
-  const declared = new Set<string>();
+  // Each client that declared elicitation, with how to tell its pass is still live: one whose pass ended goes at the next initialize.
+  const declared = new Map<string, () => boolean>();
   const pending = new Map<string, { readonly principal: string; readonly settle: (answer: ElicitationAnswer | undefined) => void }>();
   return {
-    observe(principal: string, message: unknown): void {
+    observe(principal: string, message: unknown, isCurrent: () => boolean): void {
       const envelope = record(message);
       if (envelope?.method !== "initialize") return;
+      for (const [key, current] of declared) if (!current()) declared.delete(key);
       const elicitation = record(record(record(envelope.params)?.capabilities)?.elicitation);
       if (elicitation === undefined || (elicitation.form === undefined && elicitation.url !== undefined)) declared.delete(principal);
-      else declared.add(principal);
+      else declared.set(principal, isCurrent);
     },
     /** A client's response to an elicitation arrives as its own POST. */
     settles(principal: string, message: unknown): boolean {

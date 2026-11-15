@@ -300,7 +300,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (!principal.isCurrent()) { send(response, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This request's Connect authority ended before its message arrived." } }); return; }
         const principalKey = principal.kind === "attachment" ? `attachment:${principal.attachmentId}:${principal.generation}` : `grant:${createHash("sha256").update(token ?? "").digest("hex")}`;
         if (elicitations.settles(principalKey, message)) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
-        elicitations.observe(principalKey, message);
+        elicitations.observe(principalKey, message, principal.isCurrent);
         if (attachment?.lifecycleState === "staging" && isExternalMcpAttachment(attachment)
           && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list")) {
           const errorId = typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null;
