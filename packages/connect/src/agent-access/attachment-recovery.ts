@@ -4,8 +4,7 @@ import type { GrantRegister } from "../internal/agents/grants.js";
 import { attachmentCredentialLocator } from "../internal/agents/attachment-credentials.js";
 import { isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { detachedAttachments, findLiveAttachment, releaseAttachment, releaseStagedAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
-import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
+import { detachedAttachments, findLiveAttachment, releaseStagedAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import type { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { sourceDigest } from "./agent-access-primitives.js";
@@ -119,9 +118,11 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         };
         // Only a file actually put back ends the record. Anything else stays
         // staged, so the owner still sees the change and can detach it.
-        if (await restore(adapter, staged, row) !== "changed") {
-          rejectPendingForAttachmentRelease(database, row.attachmentId, now().toISOString());
-          releaseAttachment(database, row.attachmentId, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString());
+        // A restored file that still carries Connect's earlier lines is the
+        // predecessor's, so that attachment is live again in the same write.
+        const restored = await restore(adapter, staged, row);
+        if (restored !== "changed") {
+          releaseStagedAttachment(database, row, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString(), adapter.holdsConnect(restored.source, modelOrigin()));
           grants.revokeFor(row.agentId);
         }
       } catch { /* left staged, so the next call tries again */ }

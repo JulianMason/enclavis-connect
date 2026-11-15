@@ -55,7 +55,7 @@ export const createAttachmentResults = ({ database, modelOrigin, byId }: Attachm
     // An external client is never test called and has no file to put back. Its
     // released failure is a pass that could not be stored, not a rollback.
     if (isExternalMcpAttachment(row)) return rejectedResult(planId, "apply_failed");
-    return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: row.planDigest, reason: rollbackReason(row.modelCanary, row.toolCanary), restoredStateDigest: row.restoreDigest, ...(row.canaryStop === undefined ? {} : { canaryStop: row.canaryStop }) };
+    return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: row.planDigest, reason: rollbackReason(row.modelCanary, row.toolCanary), restoredStateDigest: row.restoreDigest, ...(row.canaryDetail === undefined ? {} : { canaryDetail: row.canaryDetail }), ...(row.canaryStop === undefined ? {} : { canaryStop: row.canaryStop }) };
   };
 
   return { externalPendingResult, settledResult };
