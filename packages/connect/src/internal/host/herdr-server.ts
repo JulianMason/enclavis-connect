@@ -71,6 +71,8 @@ const LOOKUP_TIMEOUT_MS = 5_000;
 /* How long an open waits for the pane window it started to connect. */
 const CLIENT_WAIT_MS = 10_000;
 const CLIENT_POLL_MS = 250;
+/* The only app whose window Connect brings forward; the host checks the bundle again. */
+const TERMINAL_EXECUTABLE = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
 type ProcessRow = { readonly parent: number; readonly command: string };
 type UnixSocket = { readonly device: string; readonly name: string };
 type LookupStep = "ps" | "lsof" | "parse";
@@ -129,7 +131,7 @@ export type PaneClient = { readonly status: "open"; readonly terminalPid?: numbe
  * no clients, so the client is the Herdr process connected to the server's
  * client socket (any socket of the server other than its API socket, which
  * command calls use). The app that hosts it is its ancestor that launchd
- * started, for the pane window that is the Terminal instance. The lookup
+ * started; it is named only when that app is Apple Terminal. The lookup
  * fails when `ps` or `lsof` fails or times out.
  */
 export const openHerdrClient = async (binaryPath: string): Promise<PaneClient> => {
@@ -149,7 +151,7 @@ export const openHerdrClient = async (binaryPath: string): Promise<PaneClient> =
     for (let depth = 0; depth < 64; depth += 1) {
       const parent = table.get(app)?.parent;
       if (parent === undefined) break;
-      if (parent === 1) return app === client[0] ? { status: "open" } : { status: "open", terminalPid: app };
+      if (parent === 1) return app !== client[0] && table.get(app)?.command === TERMINAL_EXECUTABLE ? { status: "open", terminalPid: app } : { status: "open" };
       app = parent;
     }
     return { status: "open" };
