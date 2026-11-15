@@ -139,7 +139,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
           <Face item={o} />
           <div className="row-say">
             <h4>{typeof o.show === "string" ? o.show : o.name}</h4>
-            {wide && said ? <p>{said}</p> : null}
+            {wide && said ? <p title={said}>{said}</p> : null}
           </div>
         </button>
         {/* A row you already hold is managed. A row you do not is added. The
