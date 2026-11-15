@@ -24,7 +24,7 @@ import {
   liveAttachments,
   nextAttachmentGeneration,
   recordAttachmentCanaries,
-  recordAttachmentKeptCopies,
+  recordAttachmentLeftChanged,
   replaceVendorPendingAttachment,
   releaseAttachment,
   releaseStagedAttachment,
@@ -757,7 +757,7 @@ export const createLocalAgentAccess = ({
           // recorded before the file is touched, so a daemon that dies here still
           // finds the truth. The generation is spent either way: it is never
           // handed out again, so a stale file can always be told from a live one.
-          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), { stop: canaryStop, detail: canaryDetail });
+          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), { stop: canaryStop, detail: canaryDetail, failure: applyFailure });
           let restored: Awaited<ReturnType<typeof restore>> = "changed";
           try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
           if (restored === "changed") {
@@ -765,7 +765,7 @@ export const createLocalAgentAccess = ({
             // Connect's to overwrite, so the record stays open: the owner still
             // sees the change, and a detach can still take the fragment out.
             keepBackup = true;
-            recordAttachmentKeptCopies(database, row.attachmentId, kept, at.toISOString());
+            recordAttachmentLeftChanged(database, row.attachmentId, kept, at.toISOString());
             const failed = adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, installation.configPath, adapter.displayName, kept);
             refused.set(planId, failed);
             return failed;

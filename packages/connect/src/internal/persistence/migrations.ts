@@ -557,6 +557,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 68, statements: ["ALTER TABLE attachments ADD COLUMN canary_stop TEXT CHECK (canary_stop IS NULL OR (length(canary_stop) <= 128 AND json_valid(canary_stop) AND json_type(canary_stop) = 'object'))", "ALTER TABLE attachments ADD COLUMN canary_detail TEXT CHECK (canary_detail IS NULL OR (length(canary_detail) <= 262144 AND json_valid(canary_detail) AND json_type(canary_detail) = 'object'))"] },
   // Why an attempt ended before any test ran, so a replayed answer says the same as the live one.
   { version: 69, statements: ["ALTER TABLE attachments ADD COLUMN apply_failure TEXT CHECK (apply_failure IS NULL OR (length(apply_failure) <= 32768 AND json_valid(apply_failure) AND json_type(apply_failure) = 'object'))"] },
+  // When Connect answered that the file changed while it checked and left it, so a replay after the file is back can say so.
+  { version: 70, statements: ["ALTER TABLE attachments ADD COLUMN left_changed_at TEXT CHECK (left_changed_at IS NULL OR length(left_changed_at) <= 64)"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

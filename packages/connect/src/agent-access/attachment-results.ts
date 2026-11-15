@@ -3,7 +3,7 @@ import type { AgentResultV1 } from "../contracts/types.js";
 import { findAttachmentByPlan, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { externalMcpAgentId, externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
-import { applyFailureResult, changedWhileChecking, keptForRepair, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
+import { applyFailureResult, changedThenRestored, changedWhileChecking, keptForRepair, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
 
 interface AttachmentResultsOptions {
   readonly database: DatabaseSync;
@@ -48,6 +48,10 @@ export const createAttachmentResults = ({ database, modelOrigin, byId }: Attachm
     if (row.lifecycleState === "attached") {
       return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: row.modelCanary === "skipped" ? "not_configured" : "pass", mcpToolCanary: row.toolCanary === "skipped" ? "not_configured" : "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : row.toolCanary === "skipped" ? "model_only" : "model_and_tools" } };
     }
+    // A record left open because the file changed underneath Connect was
+    // released once that file no longer held this attempt's lines. The answer
+    // keeps its status and says that, rather than asking for a detach.
+    if (row.leftChangedAt !== undefined && byId.get(row.agentId)?.restoreLeansOnClearedLogin?.(row.restoreBytes) !== true) return changedThenRestored(planId, row.configPath, byId.get(row.agentId)?.displayName ?? "the agent", row.keptCopies ?? []);
     // An attempt that ended before any test ran answers with why it ended, as
     // its live answer did, whatever its canary columns say.
     if (row.applyFailure !== undefined) return applyFailureResult(planId, isExternalMcpAttachment(row) ? externalMcpDisplayName : byId.get(row.agentId)?.displayName ?? "the agent", row.applyFailure);
