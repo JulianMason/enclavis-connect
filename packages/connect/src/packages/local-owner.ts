@@ -87,9 +87,9 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
    */
   const settleRolledBackGeneration = (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]): "enabled" | "disabled" => {
     const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
-    // Only a change from enabled removes a target: a disable or uninstall removes every one, a retarget removes the old one.
-    const removedTarget = intents.some((intent) => intent.installationGeneration === installation.generation && intent.desiredState === "absent");
-    const lifecycleState = updatingGeneration || removedTarget ? "enabled" : "disabled";
+    // Only a change from enabled removes a target or rewrites a copy Connect already holds, which rollback puts back.
+    const startedEnabled = intents.some((intent) => intent.installationGeneration === installation.generation && (intent.desiredState === "absent" || intent.preimageState === "present"));
+    const lifecycleState = updatingGeneration || startedEnabled ? "enabled" : "disabled";
     if (updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
     else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;

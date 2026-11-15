@@ -27,6 +27,10 @@ const skillAlsoSeenNotes = (targets: readonly PackageProjectionTargetV1[]): read
   const names = new Set(targets.flatMap((target) => target.alsoSeenBy ?? []).filter((reader) => !written.has(reader.agentId)).map((reader) => reader.displayName));
   return [...names].map((name) => `${name} will also see this Skill, because it reads the folder Connect writes it to.`);
 };
+/** The harnesses a retarget or set_targets command keeps. Every other command keeps them all. */
+export const chosenAgents = (command: PackageCommandV1): readonly string[] | undefined => command.kind === "retarget" ? [command.targetAttachmentId] : command.kind === "set_targets" ? command.agentIds : undefined;
+export const keptTargets = <Target extends { readonly attachmentId: string; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string }[] }>(targets: readonly Target[], chosen: readonly string[] | undefined): readonly Target[] =>
+  chosen === undefined ? targets : targets.filter((target) => chosen.includes(target.attachmentId) || target.consumerAttachmentGenerations.some((consumer) => chosen.includes(consumer.attachmentId)));
 interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string; readonly admittedExternal?: AdmittedExternalPackageV1 }
 export const resolveSource = async (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): Promise<ResolvedPackageSourceV1> => {
   if (source.kind === "generated_descriptor") return { manifest: normalizePackageSourceCandidate(resolvePackageSourceCandidate(source.capabilityId)) };
@@ -106,7 +110,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       if (command.kind === "enable" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
       if (command.kind === "disable" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
-      if (command.kind === "retarget" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
+      if ((command.kind === "retarget" || command.kind === "set_targets") && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       // A retarget moves the Package off another target. When the new target already reads every copy, there is nothing to move.
       if (command.kind === "retarget") {
         const intents = listPackageProjectionIntents(options.database, installation.installationId);
@@ -121,14 +125,14 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const frozenManifest = Object.freeze({ ...manifest, revision, rootSha256: digest(canonicalJson({ ...manifest, revision, rootSha256: undefined }) ?? "") });
     const projectableContributions = frozenManifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
     const installation = command.kind === "update" ? listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision) : undefined;
-    const enabledProjection = command.kind === "install" ? command.desiredState === "enabled" : command.kind === "update" ? installation?.desiredState === "enabled" : command.kind === "enable" || command.kind === "retarget";
+    const enabledProjection = command.kind === "install" ? command.desiredState === "enabled" : command.kind === "update" ? installation?.desiredState === "enabled" : command.kind === "enable" || command.kind === "retarget" || command.kind === "set_targets";
     let projectionTargets: readonly PackageProjectionTargetV1[] | undefined;
     if (enabledProjection && projectableContributions.length > 0) {
       if (options.agentAccess.packageProjectionTargets === undefined) return rejected(planId, "conflict");
       try {
         const targetSets = await Promise.all(projectableContributions.map(async (contribution) => {
           const targets = await options.agentAccess.packageProjectionTargets!(frozenManifest, contribution.contributionId);
-          const selected = command.kind === "retarget" ? targets.filter((target) => target.attachmentId === command.targetAttachmentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === command.targetAttachmentId)) : targets;
+          const selected = keptTargets(targets, chosenAgents(command));
           if (selected.length === 0) throw new Error("Package projection has no eligible target");
           return selected.map((target): PackageProjectionTargetV1 => ({ contributionId: contribution.contributionId, ...target }));
         }));
@@ -139,8 +143,16 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     }
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest, projectionTargets }) ?? "");
     const planBase: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
-    const movingInstallation = command.kind === "update" || command.kind === "retarget" ? listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled") : undefined;
+    const movingInstallation = command.kind === "update" || command.kind === "retarget" || command.kind === "set_targets" ? listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled") : undefined;
     const moves = movingInstallation === undefined || projectionTargets === undefined ? [] : copyMoves(movingInstallation.installationId, projectionTargets);
+    if (command.kind === "set_targets" && movingInstallation !== undefined && projectionTargets !== undefined) {
+      const kept = projectionTargets;
+      if (!command.agentIds.every((agentId) => kept.some((target) => target.attachmentId === agentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === agentId)))) return rejected(planId, "conflict", "A harness you chose cannot take this Package now. Connect it, then try again.");
+      const intents = listPackageProjectionIntents(options.database, movingInstallation.installationId);
+      const before = new Set(projectionInPlace(movingInstallation.installationId).flatMap((receipt) => { const intent = intents.find((candidate) => candidate.targetId === receipt.attachmentId && candidate.contributionId === receipt.contributionId && candidate.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId); return intent === undefined ? [] : [`${receipt.contributionId}\u0000${shownPath(canonicalTargetPath(intent.canonicalTarget))}`]; }));
+      const after = new Set(kept.map((target) => `${target.contributionId}\u0000${target.folder ?? ""}`));
+      if (before.size === after.size && [...after].every((folder) => before.has(folder))) return rejected(planId, "conflict", "Those harnesses have this Package already, in the folders they read. Nothing changes.");
+    }
     const notes = [...skillAlsoSeenNotes(projectionTargets ?? []), ...moves.map((move) => `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`)];
     const plan: ReadyPackagePlanV1 = projectionTargets === undefined ? planBase : { ...planBase, projectionTargets, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves } };
     pending.set(planId, plan);
