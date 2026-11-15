@@ -10,6 +10,7 @@ import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisa
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
+import { createPlanTombstones } from "../internal/plan-tombstones.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizePackageSourceCandidate } from "./package-source-candidate-normalizer.js";
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
@@ -97,7 +98,13 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
   const clock = options.now ?? now;
   const pending = new Map<string, ReadyPackagePlanV1>();
   const pendingSnapshots = new Map<string, readonly PackageProjectionSnapshotFileV1[]>();
-  const supersede = createPlanSupersede((planId) => { const plan = pending.get(planId); return plan !== undefined && Date.parse(plan.expiresAt) > Date.parse(clock()); }, (planId) => { const plan = pending.get(planId); if (plan !== undefined) pending.set(planId, { ...plan, expiresAt: new Date(0).toISOString() }); });
+  // A plan the owner never confirms leaves memory, files and all, once it is withdrawn or expires.
+  // Only its id stays a while, so a late confirmation is still told the plan expired.
+  const closedPlans = createPlanTombstones<true>();
+  const closePlan = (planId: string): void => { if (pending.delete(planId)) closedPlans.set(planId, true); pendingSnapshots.delete(planId); };
+  const dropExpired = (): void => { const atMs = Date.parse(clock()); for (const [planId, plan] of pending) if (Date.parse(plan.expiresAt) <= atMs) closePlan(planId); };
+  setInterval(dropExpired, 30_000).unref();
+  const supersede = createPlanSupersede((planId) => { const plan = pending.get(planId); return plan !== undefined && Date.parse(plan.expiresAt) > Date.parse(clock()); }, closePlan);
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
     schema: "PackageSnapshotV1",
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
@@ -139,6 +146,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     return contribution;
   };
   const prepare = async (command: PackageCommandV1, session: string | undefined): Promise<PackagePlanV1> => {
+    dropExpired();
     const holdNewest = supersede.claim();
     const planId = randomUUID();
     let manifest: PackageManifestV1;
@@ -279,7 +287,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
   };
   const apply = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
-    if (plan === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
+    if (plan === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: closedPlans.get(planId) === true && validateOwnerConfirmation(confirmation) && confirmation.planId === planId ? "plan_expired" : "invalid_confirmation" };
     pending.delete(planId);
     const pendingSnapshot = pendingSnapshots.get(planId);
     pendingSnapshots.delete(planId);
@@ -333,9 +341,10 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           if (restoresRemoval && (prepared.receipt?.afterDigest !== intent.preimageDigest || prepared.intent?.canonicalTarget.canonicalTargetId !== intent.canonicalTarget.canonicalTargetId)) throw new Error("recovery restore does not match the removed bytes");
           const authorization = sealPackageAuthorization({ planDigest: prepared.planDigest, packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationGeneration: installation.generation, installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, projectionIntentId });
           const settled = await options.agentAccess.apply(prepared.planId, authorization);
-          if (choice === "rollback_original_generation") settle(settled, "rolled_back");
-          else if (settled.status !== "applied" && settled.status !== "removed") throw new Error("recovery projection did not settle");
-          else settle(settled, settled.status);
+          // The earlier or the planned state is in place only when its bytes were written, or its absence made,
+          // exactly. Any other answer means the folder changed since the plan, so the choice stays open.
+          if (settled.status !== (desiredState === "disabled" ? "removed" : "applied")) throw new PackageProjectionRefusal(settled.detail ?? `Connect could not ${choice === "rollback_original_generation" ? "put back the earlier copy of" : "finish"} ${projectionRevision.manifest.label}, because its folder changed after Connect planned this. Look in the folder, then recover the Skill again.`);
+          settle(settled, choice === "rollback_original_generation" ? "rolled_back" : settled.status);
           updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
         }
         const uninstallingGeneration = installation.desiredState === "enabled" && intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
@@ -353,9 +362,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         } else if (choice === "complete_original_generation") setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState };
-      } catch {
+      } catch (error) {
         try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock()); } catch { /* preserve durable recovery state */ }
-        return applyFailed(planId, "Connect could not finish recovering this Skill, so it still waits for your choice. Restart Connect, then open the Skill and recover it again.");
+        return applyFailed(planId, error instanceof PackageProjectionRefusal ? `${error.message} It still waits for your choice.` : "Connect could not finish recovering this Skill, so it still waits for your choice. Restart Connect, then open the Skill and recover it again.");
       }
     }
     if (plan.command.kind === "install" || plan.command.kind === "update") {

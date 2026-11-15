@@ -66,6 +66,7 @@ import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./co
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
+import { createPlanTombstones } from "../internal/plan-tombstones.js";
 import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, nextModelRouteGeneration, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
 
 /** Private hand-off from PackageExecutionHost to Connections. */
@@ -174,9 +175,9 @@ export const createLocalConnections = ({
   const pending = new Map<string, PendingPlan>();
   const reauthorizationStarted = new Set<string>();
   if (sourceRefreshMs !== undefined) startConnectionMaintenance({ database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now }, sourceRefreshMs);
-  // A refusal has no durable effect, so it is remembered only for this run. A
-  // repeat after a restart is told the plan is unknown, which is the truth.
-  const refused = new Map<string, ConnectionResultV1>();
+  // A refusal has no durable effect, so it is remembered only for this run and
+  // only a while. A repeat after that is told the plan is unknown.
+  const refused = createPlanTombstones<ConnectionResultV1>();
   const oauthRedirectFor = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "http://localhost:1455/auth/callback" : profile === "claude_subscription" ? "http://localhost:54545/callback" : oauthRedirectUri ?? "";
 
   const currentState = (): AuthorityState => readAuthorityState(database);
@@ -193,7 +194,7 @@ export const createLocalConnections = ({
     plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
 
   const dropExpired = (atMs: number, wallMs: number): void => {
-    for (const [planId, plan] of pending) if (expired(plan, atMs, wallMs)) pending.delete(planId);
+    for (const [planId, plan] of pending) if (expired(plan, atMs, wallMs)) { pending.delete(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); }
   };
   // Nothing calling in is what expires a plan. The key a plan holds must leave
   // memory on time even if the owner walks away, so the sweep is its own clock.

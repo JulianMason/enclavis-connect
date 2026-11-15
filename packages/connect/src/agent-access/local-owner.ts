@@ -41,6 +41,7 @@ import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type Pa
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
+import { createPlanTombstones } from "../internal/plan-tombstones.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import type { VendorManagedAgentAcquisition } from "./acquisition-registry.js";
 import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
@@ -92,8 +93,8 @@ export const createLocalAgentAccess = ({
   const pending = new Map<string, PendingPlan>();
   const vendorAcquisitions = new Map<string, { readonly record: VendorManagedAgentAcquisition; readonly planDigest: string; readonly expiresAtMs: number; readonly generation: number; readonly kind: "acquire" | "update" }>();
   const acquisition = createAgentAcquisitionManager({ database, root: acquisitionRoot, now, newId });
-  const refused = new Map<string, AgentResultV1>();
-  const answered = new Map<string, AgentResultV1>();
+  const refused = createPlanTombstones<AgentResultV1>();
+  const answered = createPlanTombstones<AgentResultV1>();
   const externalHandshakeStages = new Map<string, ReadonlySet<"initialize" | "tools_list">>();
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
   const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
@@ -101,7 +102,8 @@ export const createLocalAgentAccess = ({
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
-  const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) pending.delete(planId); };
+  // An expired plan of any kind leaves memory and only its answer stays a while, so a late confirmation is told it expired.
+  const dropExpired = (atMs: number, wallMs: number): void => { const close = (planId: string): void => refused.set(planId, rejectedResult(planId, "plan_expired")); for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) { pending.delete(planId); close(planId); } for (const [planId, plan] of vendorAcquisitions) if (plan.expiresAtMs <= wallMs) { vendorAcquisitions.delete(planId); close(planId); } for (const planId of acquisition.expire(wallMs)) close(planId); };
   const supersede = createPlanSupersede((planId) => pending.has(planId) || vendorAcquisitions.has(planId) || acquisition.pending(planId) !== undefined, (planId) => { pending.delete(planId); vendorAcquisitions.delete(planId); acquisition.cancel(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
