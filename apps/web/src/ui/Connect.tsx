@@ -662,6 +662,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 available={readOnly ? [] : undefined}
                 onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
                 onSkill={(name) => openThing("skills", name)}
+                onHarness={readOnly ? onProductIntent : undefined}
                 onSwitch={(row, on) => {
                   /* The switch asks for what the daemon accepts from where the package settled. A change still running, or a copy left behind, opens the page that says why. */
                   if (readOnly) { const command = row.packageControl ? packageCommand(row.packageControl.lifecycleState, on) : undefined; if (command) packageAction(row, command); else openThing("skills", row.name); return; }

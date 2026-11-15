@@ -2,9 +2,11 @@ import { useMemo, useState } from "react";
 
 import { goesTo, packageKin } from "../data/skill-state";
 import { skillFacts, SKILLS } from "../data/skills";
-import type { Thing, World } from "../data/types";
+import type { PackageHarness, Thing, World } from "../data/types";
 import { listOf } from "../data/world";
 import { skillDeedWord } from "../flows/skill-manage";
+import type { ProductIntent } from "../product-control/Ceremony";
+import { harnessChange } from "../product-control/skill-readers";
 import { Face } from "./Cluster";
 import { Switch } from "./Switch";
 
@@ -41,12 +43,14 @@ const sourceOf = (row: Thing): string => {
   return `From ${row.who ?? "Enclavis"}`;
 };
 
-export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, available }: {
+export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, onImport, available }: {
   world: World;
   onSkill: (name: string) => void;
   onDeed: (thing: Thing) => void;
   /** Turns the package that brought these skills on or off, and every skill in it. */
   onSwitch: (thing: Thing, on: boolean) => void;
+  /** Production gives or takes a Skill one harness at a time, through the plan that says who will see it. */
+  onHarness?: (intent: ProductIntent) => void;
   /** Anything not on the page yet, chosen by name. */
   onAdd: (name: string) => void;
   /** Production brings in the skills the owner's harnesses already use. */
@@ -55,6 +59,8 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
   available?: readonly { readonly name: string; readonly said: string; readonly who: string }[];
 }) {
   const [text, setText] = useState("");
+  /* Why the harness just pressed cannot change on its own yet, said under the row it was pressed on. */
+  const [why, setWhy] = useState<{ readonly packageId: string; readonly text: string } | null>(null);
   const rows = listOf(world, "skills");
   const held = useMemo(() => new Set(rows.map((r) => r.name)), [rows]);
 
@@ -79,6 +85,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
   /* Who gets it, on the card, drawn as the marks of the harnesses Connect
      writes it for. It is the question somebody came to this page with. */
   const goesLine = (members: readonly Thing[], on: boolean, from: string) => {
+    if (harnessesOf(members[0]!).length) return <p className="row-sub">{from}</p>;
     const marks = on ? goesTo(world, members) : [];
     /* A package a change left part way cannot promise that no harness has it; its trouble line says who might. */
     if (!on && members[0]?.packageControl?.trouble) return <p className="row-sub">{from}</p>;
@@ -95,6 +102,34 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
     );
   };
 
+  /* Who gets it, one press per harness. A pressed harness has its own copy; a
+     half pressed one has a copy a stopped change left unsettled. */
+  const harnessesOf = (lead: Thing): PackageHarness[] => onHarness ? (lead.packageControl?.harnesses ?? []).filter((harness) => harness.readsSkills || harness.copy !== "none") : [];
+  const agentFace = (name: string) => listOf(world, "agents").find((agent) => agent.name === name) ?? { icon: "agents" };
+  const reach = (lead: Thing, title: string) => {
+    const harnesses = harnessesOf(lead);
+    const packageId = lead.packageControl?.packageId;
+    if (!harnesses.length || packageId === undefined || onHarness === undefined) return null;
+    const press = (harness: PackageHarness) => {
+      const change = harnessChange(lead, harness, harness.copy === "none");
+      if ("why" in change) { setWhy({ packageId, text: change.why }); return; }
+      setWhy(null);
+      onHarness(change.intent);
+    };
+    return (
+      <div className="reach">
+        <div className="reach-chips" role="group" aria-label={`Harnesses that get ${title}`}>
+          {harnesses.map((harness) => (
+            <button key={harness.agentId} type="button" className="reach-chip" aria-pressed={harness.copy === "has" ? true : harness.copy === "unsettled" ? "mixed" : false} onClick={() => press(harness)}>
+              <Face item={agentFace(harness.name)} />{harness.name}
+            </button>
+          ))}
+        </div>
+        {why?.packageId === packageId ? <p className="reach-why" role="status">{why.text}</p> : null}
+      </div>
+    );
+  };
+
   const card = (members: Thing[]) => {
     const lead = members.find((row) => row.state !== "Enabled" && row.state !== "Off") ?? members[0]!;
     const many = members.length > 1;
@@ -103,7 +138,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
     const counted = `${members.length} skills`;
     const word = skillDeedWord(world, lead);
     return (
-      <li key={lead.packageControl?.packageId ?? lead.name} className={many ? "kin" : "go"}>
+      <li key={lead.packageControl?.packageId ?? lead.name} className={`${many ? "kin" : "go"}${harnessesOf(lead).length ? " reaching" : ""}`}>
         {many ? (
           <div className="row-face">
             <Face item={{ icon: "skills" }} />
@@ -151,6 +186,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
             title={many ? `${title}, ${counted}` : title}
           />
         </div>
+        {reach(lead, many ? `${title}, ${counted}` : title)}
       </li>
     );
   };

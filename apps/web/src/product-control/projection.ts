@@ -13,7 +13,7 @@ import type { AccountMood } from "../data/enclavis";
 import type { Self } from "../data/connect";
 import { copyLine, usingLine } from "../data/skill-state";
 import type { Copy } from "../data/skill-state";
-import type { AccessControl, AccessTarget, Attend, Field, Limit, Stage, Thing, World } from "../data/types";
+import type { AccessControl, AccessTarget, Attend, Field, Limit, PackageHarness, Stage, Thing, World } from "../data/types";
 
 export interface ProductControlProjection {
   readonly stage: Stage;
@@ -353,7 +353,16 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
 
 type PackageItem = ControlStatusV1["product"]["packages"]["packages"][number];
 type AgentItem = ControlStatusV1["product"]["agentAccess"]["agents"][number];
-const packageControlOf = (item: PackageItem, trouble: string | undefined): NonNullable<Thing["packageControl"]> => ({ packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label, ...(trouble === undefined ? {} : { trouble }) });
+/** Every harness that holds a copy from this package or is attached, with what its receipts say it holds.
+ *  Reading Skills is known only from a receipt Connect already wrote for it, until the daemon says so for every harness. */
+const harnessesOf = (item: PackageItem, agents: readonly AgentItem[]): PackageHarness[] => agents.flatMap((agent) => {
+  const mine = (agent.skillProjections ?? []).filter((projection) => projection.packageId === item.packageId);
+  const copy = mine.some((projection) => projection.managedCopyState === "present" || projection.managedCopyState === "edited") ? "has" as const
+    : mine.some((projection) => projection.managedCopyState === "pending" || projection.managedCopyState === "failed") ? "unsettled" as const : "none" as const;
+  const readsSkills = (agent.skillProjections ?? []).length > 0;
+  return copy !== "none" || agent.attached ? [{ agentId: agent.agentId, name: agent.displayName, generation: agent.generation, copy, readsSkills }] : [];
+});
+const packageControlOf = (item: PackageItem, agents: readonly AgentItem[], trouble: string | undefined): NonNullable<Thing["packageControl"]> => ({ packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label, ...(trouble === undefined ? {} : { trouble }), harnesses: harnessesOf(item, agents) });
 /** The harnesses whose folder holds a copy from this package now, by receipt. */
 const copiesIn = (item: PackageItem, agents: readonly AgentItem[], states: readonly string[], contributionId?: string): string[] => agents.filter((agent) => (agent.skillProjections ?? []).some((projection) => projection.packageId === item.packageId && (contributionId === undefined || projection.contributionId === contributionId) && states.includes(projection.managedCopyState))).map((agent) => agent.displayName);
 const holdersOf = (item: PackageItem, agents: readonly AgentItem[], contributionId?: string): string[] => copiesIn(item, agents, ["present", "edited"], contributionId);
@@ -373,7 +382,7 @@ const packageRow = (item: PackageItem, agents: readonly AgentItem[]): Thing => {
   on,
   idle: state === "Off",
   warn: trouble !== undefined || item.lifecycleState === "updating",
-  packageControl: packageControlOf(item, trouble),
+  packageControl: packageControlOf(item, agents, trouble),
   fields: fields(
     ["Version", String(item.revision)],
     ...(item.publisher ? [["Publisher", item.publisher] as Field] : []),
@@ -412,7 +421,7 @@ const packageSkillRows = (item: PackageItem, agents: readonly AgentItem[]): Thin
     who: item.publisher ?? "From package",
     needs: (item.requiredConnections ?? []).map((requirement) => requirement.label),
     copies,
-    packageControl: packageControlOf(item, trouble),
+    packageControl: packageControlOf(item, agents, trouble),
     fields: fields(
       ["What it does", entry.description ?? entry.label],
       ["Package", item.label],

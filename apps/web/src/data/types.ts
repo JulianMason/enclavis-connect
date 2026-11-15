@@ -69,6 +69,9 @@ export type Turn = (typeof TURN_KINDS)[number];
  *  something you can do to it. */
 export type Field = [label: string, value: string] | [label: string, value: string, action: string];
 
+/** One attached harness, as a package's receipts see it: whether its own folder holds a copy, and whether it reads Skills at all. */
+export type PackageHarness = { agentId: string; name: string; generation: number; copy: "has" | "unsettled" | "none"; readsSkills: boolean };
+
 /** One entry per real thing. The mark on the canvas, the row in the list and
  *  the page behind the click are all this same object, which is why they
  *  never disagree. */
@@ -115,7 +118,7 @@ export interface Thing {
     | { kind: "connection"; connectionId: string };
   /** Opaque Package identity retained so management actions use the Packages
    * owner rather than the prototype flow state. */
-  packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string; trouble?: string };
+  packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string; trouble?: string; harnesses?: readonly PackageHarness[] };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
   agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; supported: boolean; workbenchEligible: boolean; paneRefusal?: { cause: string; fix: string } };
