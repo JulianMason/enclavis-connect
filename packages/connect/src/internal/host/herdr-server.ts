@@ -188,48 +188,73 @@ const sizeWindow = async (tty: string, size: WindowSize): Promise<void> => {
   } catch { /* The window stays at Terminal's own size. */ }
 };
 
-const launch = async (binaryPath: string, additional: Readonly<Record<string, string>>, size: WindowSize | undefined): Promise<PaneWindow> => {
+/* A launch, and the Terminals it started whose window has not connected yet. */
+type Launch = { readonly window: PaneWindow; readonly pending?: readonly number[] };
+
+const terminalPids = (table: ReadonlyMap<number, ProcessRow>): ReadonlySet<number> => new Set([...table].flatMap(([pid, row]) => row.parent === 1 && row.command === TERMINAL_EXECUTABLE ? [pid] : []));
+
+const launch = async (binaryPath: string, additional: Readonly<Record<string, string>>, size: WindowSize | undefined): Promise<Launch> => {
   const found = await openHerdrClient(binaryPath);
-  if (found.status === "open") return { status: "shown", ...(found.terminalPid === undefined ? {} : { terminalPid: found.terminalPid }) };
+  if (found.status === "open") return { window: { status: "shown", ...(found.terminalPid === undefined ? {} : { terminalPid: found.terminalPid }) } };
   /* A failed lookup still opens a window, so the owner sees the panes; the log says which step failed. */
   lookupFailed(found);
+  const before = await processTable().then(terminalPids, () => undefined);
   try {
     const environment = commandEnvironment(additional);
     const args = ["-n", "-b", "com.apple.Terminal", ...Object.entries(environment).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]), binaryPath, "--args", "-ApplePersistenceIgnoreState", "YES"];
     await execFileAsync("/usr/bin/open", args, { cwd: homedir(), env: environment, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
   } catch {
-    return { status: "failed" };
+    return { window: { status: "failed" } };
   }
   let last: PaneClient = found;
   for (const deadline = Date.now() + CLIENT_WAIT_MS; Date.now() < deadline;) {
     await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
     last = await openHerdrClient(binaryPath);
     if (last.status === "open" && size !== undefined && last.tty !== undefined && last.terminalPid !== undefined) await sizeWindow(last.tty, size);
-    if (last.status === "open") return { status: "shown", ...(last.terminalPid === undefined ? {} : { terminalPid: last.terminalPid }) };
+    if (last.status === "open") return { window: { status: "shown", ...(last.terminalPid === undefined ? {} : { terminalPid: last.terminalPid }) } };
   }
   lookupFailed(last);
-  return { status: "launched" };
+  /* Without a Terminal list from before the launch, the new one cannot be told apart from the owner's. */
+  const started = before === undefined ? [] : await processTable().then((table) => [...terminalPids(table)].filter((pid) => !before.has(pid)), () => []);
+  return { window: { status: "launched" }, ...(started.length === 0 ? {} : { pending: started }) };
 };
 
-/* One window launch at a time for each Herdr server, keyed by its API socket. */
-const launches = new Map<string, Promise<PaneWindow>>();
+/* The window is still opening while its client has not connected and a
+   Terminal this open started still runs a session (a closed window leaves the
+   Terminal with no child). A lookup that fails counts as still opening. */
+const stillOpening = async (binaryPath: string, terminals: readonly number[]): Promise<boolean> => {
+  const client = await openHerdrClient(binaryPath);
+  if (client.status === "open") return false;
+  try {
+    const table = await processTable();
+    return [...table.values()].some((row) => terminals.includes(row.parent));
+  } catch { return true; }
+};
+
+/* The last launch for each Herdr server, keyed by its API socket. It stays
+   while its window is still opening, so no open starts a second Terminal. */
+const launches = new Map<string, Promise<Launch>>();
 
 /**
  * Shows the pane window. A client already open for this server shows the tab
  * the server just focused, so no second Terminal starts; the app hosting it is
  * returned so the window can bring it forward. Otherwise a fresh Terminal
  * instance carries the Herdr environment and skips window restore, and the
- * open waits until its window connects. An open that arrives while another is
- * starting the window waits for that one and never starts a second Terminal.
+ * open waits until its window connects. Opens for one server run one after
+ * another; while a Terminal an earlier open started has not connected and
+ * still runs, a later open reports "opening" and starts none.
  * Only a Terminal this open started is sized; a window the owner already has
  * keeps its size.
  */
 export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record<string, string>>, size?: WindowSize): Promise<PaneWindow> => {
   const server = herdrSocketPath();
-  const first = launches.get(server);
-  if (first !== undefined) return first.then((window): PaneWindow => window.status === "launched" ? { status: "opening" } : window);
-  const started = launch(binaryPath, additional, size);
-  launches.set(server, started);
-  void started.finally(() => { if (launches.get(server) === started) launches.delete(server); });
-  return started;
+  const previous = launches.get(server);
+  const current = (async (): Promise<Launch> => {
+    const earlier = await previous;
+    if (earlier?.pending !== undefined && await stillOpening(binaryPath, earlier.pending)) return { window: { status: "opening" }, pending: earlier.pending };
+    return await launch(binaryPath, additional, size);
+  })().catch((): Launch => ({ window: { status: "failed" } }));
+  launches.set(server, current);
+  void current.then((settled) => { if (settled.pending === undefined && launches.get(server) === current) launches.delete(server); });
+  return current.then((settled) => settled.window);
 };
