@@ -24,6 +24,7 @@ import {
   deleteStagedModelConnection,
   findModelConnectionByPlan,
   listStagedModelConnections,
+  connectionChecks,
   listCatalogueModelsForConnection,
   modelDetail,
   modelSummary,
@@ -48,7 +49,7 @@ import { createGraphqlProtocolAdapter } from "../internal/protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../internal/protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../internal/protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../internal/protocols/website.js";
-import { startConnectionMaintenance } from "./model-catalogue-maintenance.js";
+import { recheckConnection, startConnectionMaintenance } from "./model-catalogue-maintenance.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import {
   authorityDigest,
@@ -148,8 +149,9 @@ const rejectedResult = (planId: string, reason: ResultRejectReasonV1, detail?: s
 
 const snapshotWithPending = (snapshot: ConnectionSnapshotV1, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[]): ConnectionSnapshotV1 => pendingAuthorizations.length === 0 ? snapshot : { ...snapshot, pendingAuthorizations };
 const snapshotOf = (database: DatabaseSync, state: AuthorityState, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[] = []): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? snapshotWithPending(EMPTY_CONNECTIONS, pendingAuthorizations) : (() => {
-  const models = state.models.map((row) => modelSummary(row, modelDetail(row, listCatalogueModelsForConnection(database, row.connectionId, row.generation))));
-  const toolSources = state.toolSources.map((row) => toolSourceSummary(row, toolSourceDetail(row, listCatalogueToolsForConnection(database, row.connectionId, row.generation))));
+  const checks = connectionChecks(database);
+  const models = state.models.map((row) => modelSummary(row, modelDetail(row, listCatalogueModelsForConnection(database, row.connectionId, row.generation), checks.get(row.connectionId))));
+  const toolSources = state.toolSources.map((row) => toolSourceSummary(row, toolSourceDetail(row, listCatalogueToolsForConnection(database, row.connectionId, row.generation), checks.get(row.connectionId))));
   const common = { schema: "ConnectionSnapshotV1" as const, authorityId: "local" as const, models, toolSources, generation: authorityRevision(state) };
   const snapshot = state.toolSources.some((source) => source.lifecycleState === "verification_required") ? { ...common, status: "degraded" as const, degradation: "source_unavailable" as const } : { ...common, status: "ready" as const };
   return snapshotWithPending(snapshot, pendingAuthorizations);
@@ -174,7 +176,8 @@ export const createLocalConnections = ({
 }: LocalConnectionsOptions): Connections & { readonly modelTargetEligibility: ModelTargetEligibilityOwnerV1 } => {
   const pending = new Map<string, PendingPlan>();
   const reauthorizationStarted = new Set<string>();
-  if (sourceRefreshMs !== undefined) startConnectionMaintenance({ database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now }, sourceRefreshMs);
+  const maintenanceParts = { database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now };
+  if (sourceRefreshMs !== undefined) startConnectionMaintenance(maintenanceParts, sourceRefreshMs);
   // A refusal has no durable effect, so it is remembered only for this run and
   // only a while. A repeat after that is told the plan is unknown.
   const refused = createPlanTombstones<ConnectionResultV1>();
@@ -577,6 +580,7 @@ export const createLocalConnections = ({
   };
 
   return {
+    recheck: (connectionId) => recheckConnection(maintenanceParts, connectionId),
     modelTargetEligibility: { read: (connectionId, generation, at) => readModelTargetEligibility(database, connectionId, generation, at), fence: (connectionId, generation, reason, until, at) => fenceModelTarget(database, connectionId, generation, reason, until, at) },
     snapshot: async (_query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => {
       await ensureRecovered();

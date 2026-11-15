@@ -225,6 +225,7 @@ const currentPackageTrustTriggers: readonly TriggerExpectation[] = [
 const currentPackageTrustTriggersWithPredecessor: readonly TriggerExpectation[] = [...currentPackageTrustTriggers, { name: "package_installation_predecessor_trust_binding", table: "package_installation_predecessor_trust", statement: packageInstallationPredecessorTrustBindingTrigger }, { name: "package_installation_predecessor_trust_immutable", table: "package_installation_predecessor_trust", statement: packageInstallationPredecessorTrustImmutableTrigger }];
 
 const v66Expectation: SchemaExpectation = { version: 66, tables: [...currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRouting } : table), { name: "connect_installation", columns: ["singleton", "installation_identity"] }, { name: "models_switched_off", columns: ["connection_id", "operation_key", "switched_at"] }, { name: "provider_limit_readings", columns: ["connection_id", "generation", "read_at", "windows_json"] }, { name: "workspaces", columns: [...workspacesColumns] }], indexes: [...currentIndexesWithChannelFanout, { name: "invocations_usage", table: "invocations", columns: ["model_attempt_format", "created_at"], unique: false, where: undefined }], triggers: currentPackageTrustTriggersWithPredecessor };
+const v71Expectation: SchemaExpectation = { ...v66Expectation, version: 71, tables: v66Expectation.tables.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "kept_copies", "canary_stop", "canary_detail", "apply_failure", "left_changed_at"] } : table.name === "package_projection_receipts" || table.name === "package_projection_intents" ? { ...table, columns: [...table.columns, "canonical_target_id"] } : table) };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -491,7 +492,8 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { ...v66Expectation, version: 68, tables: v66Expectation.tables.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "kept_copies", "canary_stop", "canary_detail"] } : table) },
   { ...v66Expectation, version: 69, tables: v66Expectation.tables.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "kept_copies", "canary_stop", "canary_detail", "apply_failure"] } : table) },
   { ...v66Expectation, version: 70, tables: v66Expectation.tables.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "kept_copies", "canary_stop", "canary_detail", "apply_failure", "left_changed_at"] } : table) },
-  { ...v66Expectation, version: 71, tables: v66Expectation.tables.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "kept_copies", "canary_stop", "canary_detail", "apply_failure", "left_changed_at"] } : table.name === "package_projection_receipts" || table.name === "package_projection_intents" ? { ...table, columns: [...table.columns, "canonical_target_id"] } : table) },
+  v71Expectation,
+  { ...v71Expectation, version: 72, tables: [...v71Expectation.tables, { name: "connection_checks", columns: ["connection_id", "checked_at"] }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

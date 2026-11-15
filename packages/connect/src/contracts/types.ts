@@ -423,6 +423,11 @@ export interface AuthorizationPendingConnectionResultV1 { readonly schema: "Conn
 export interface RejectedConnectionResultV1 { readonly schema: "ConnectionResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string }
 export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendingConnectionResultV1 | RejectedConnectionResultV1;
 
+/** What one check of a connection's upstream found. not_checked means Connect had nothing to ask with, or the connection is off, and asked nobody. */
+export type ConnectionCheckOutcomeV1 = "answered" | "no_answer" | "credential_rejected" | "not_checked";
+/** The answer to an owner's recheck. lastChecked is when Connect last asked this connection's upstream, absent when it never has. */
+export interface ConnectionRecheckV1 { readonly schema: "ConnectionRecheckV1"; readonly connectionId: string; readonly outcome: ConnectionCheckOutcomeV1; readonly lastChecked?: string }
+
 export interface AvailableResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "available"; readonly address: ResourceAddressV1; readonly label: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly outputSchema: Readonly<Record<string, unknown>> }
 export interface MissingResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "not_found"; readonly address: ResourceAddressV1; readonly reason: "unknown_address" | "stale_revision" }
 export interface UnsupportedResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "unsupported_in_c0"; readonly address: ResourceAddressV1; readonly reason: "catalogue_not_ready" | "authority_unavailable" }

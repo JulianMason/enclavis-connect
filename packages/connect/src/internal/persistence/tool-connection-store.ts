@@ -1,10 +1,11 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
-import type { ConnectionFactV1, ConnectionIdentityProjectionV1, ConnectionHealthV1, ResourceSummaryV1, ToolProtocolV1, ToolSourceDetailProjectionV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
+import type { ConnectionHealthV1, ResourceSummaryV1, ToolProtocolV1, ToolSourceDetailProjectionV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
 import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
 import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
 import { AGENTCARD_CONTRACT_DIGEST, AGENTCARD_MCP_ENDPOINT } from "../protocols/agentcard.js";
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import { policyForToolRecipe } from "../catalogue/tool-policy.js";
+import { identityProjection } from "./model-connection-store.js";
 
 /**
  * The typed reader and writer for `tool_connections` and `tool_catalogue`.
@@ -348,14 +349,6 @@ export const listUnpurgedToolConnections = (db: DatabaseSync): readonly ToolConn
   db.prepare(`SELECT ${selectColumns(db)} FROM tool_connections WHERE lifecycle_state = 'disconnected' AND credential_locator IS NOT NULL ORDER BY created_at, connection_id`).all().map(toRow);
 
 const health = (row: Pick<ToolConnectionRow, "enabled" | "lifecycleState">): ConnectionHealthV1 => row.lifecycleState === "connected" ? row.enabled ? "ready" : "disabled" : row.lifecycleState;
-const unavailable = <Value>(provenance: ConnectionFactV1<Value>["provenance"]): ConnectionFactV1<Value> => ({ status: "unavailable", reason: "not_stored", provenance });
-const identityProjection = (): ConnectionIdentityProjectionV1 => ({
-  account: unavailable("canonical_connection_row"),
-  workspace: unavailable("canonical_connection_row"),
-  profile: unavailable("canonical_connection_row"),
-  lastChecked: unavailable("canonical_connection_row"),
-  scopes: unavailable("canonical_connection_row"),
-});
 
 export const listCatalogueToolsForConnection = (db: DatabaseSync, connectionId: string, generation: number): readonly CatalogueToolRow[] =>
   db.prepare(
@@ -366,13 +359,13 @@ export const listCatalogueToolsForConnection = (db: DatabaseSync, connectionId: 
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
   ).all(connectionId, generation).map(catalogueRow);
 
-export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly CatalogueToolRow[]): ToolSourceDetailProjectionV1 => ({
+export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly CatalogueToolRow[], lastChecked?: string): ToolSourceDetailProjectionV1 => ({
   source: row.source,
   credentialMethod: row.source === AGENTCARD_MCP_ENDPOINT ? "agentcard_user_token" : isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
   lifecycleState: row.lifecycleState,
   health: health(row),
   revision: row.revision,
-  identity: identityProjection(),
+  identity: identityProjection(lastChecked),
   operationCount: catalogue.length,
   operations: catalogue.map((tool) => ({ operationKey: tool.operationKey, label: tool.label, description: tool.description, provenance: "canonical_catalogue" as const, sourceMinimum: policyForToolRecipe(tool.deliveryRecipe) })),
 });

@@ -568,6 +568,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
     "DROP TABLE package_projection_receipts", "ALTER TABLE package_projection_receipts_v71 RENAME TO package_projection_receipts", "CREATE INDEX package_receipts_installation ON package_projection_receipts (installation_id)",
     "DROP TABLE package_projection_intents", "ALTER TABLE package_projection_intents_v71 RENAME TO package_projection_intents", "CREATE INDEX package_projection_intents_installation ON package_projection_intents (installation_id)",
   ] },
+  // When Connect last asked each connection's upstream, so the owner can see how fresh a connection's state is.
+  { version: 72, statements: ["CREATE TABLE connection_checks (connection_id TEXT NOT NULL PRIMARY KEY CHECK (length(connection_id) BETWEEN 1 AND 128), checked_at TEXT NOT NULL CHECK (length(checked_at) <= 64)) STRICT"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

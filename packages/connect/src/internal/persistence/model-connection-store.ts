@@ -258,11 +258,17 @@ export const listUnpurgedModelConnections = (db: DatabaseSync): readonly ModelCo
 
 const health = (row: Pick<ModelConnectionRow, "enabled" | "lifecycleState">): ConnectionHealthV1 => row.lifecycleState === "connected" ? row.enabled ? "ready" : "disabled" : row.lifecycleState;
 const unavailable = <Value>(provenance: ConnectionFactV1<Value>["provenance"]): ConnectionFactV1<Value> => ({ status: "unavailable", reason: "not_stored", provenance });
-const identityProjection = (): ConnectionIdentityProjectionV1 => ({
+/** When Connect last asked a connection's upstream, by model or tool connection id. Read once per snapshot. */
+export const recordConnectionCheck = (db: DatabaseSync, connectionId: string, at: string): void => {
+  db.prepare("INSERT INTO connection_checks (connection_id, checked_at) VALUES (?, ?) ON CONFLICT (connection_id) DO UPDATE SET checked_at = excluded.checked_at").run(connectionId, at);
+};
+export const connectionChecks = (db: DatabaseSync): ReadonlyMap<string, string> =>
+  new Map((db.prepare("SELECT connection_id, checked_at FROM connection_checks").all() as Array<{ connection_id: string; checked_at: string }>).map((row) => [row.connection_id, row.checked_at]));
+export const identityProjection = (lastChecked: string | undefined): ConnectionIdentityProjectionV1 => ({
   account: unavailable("canonical_connection_row"),
   workspace: unavailable("canonical_connection_row"),
   profile: unavailable("canonical_connection_row"),
-  lastChecked: unavailable("canonical_connection_row"),
+  lastChecked: lastChecked === undefined ? unavailable("canonical_probe") : { status: "available", value: lastChecked, provenance: "canonical_probe" },
   scopes: unavailable("canonical_connection_row"),
 });
 const eligibility = (row: ModelConnectionRow): ModelEligibilityProjectionV1 => {
@@ -281,14 +287,14 @@ export const listCatalogueModelsForConnection = (db: DatabaseSync, connectionId:
   ).all(connectionId, generation) as unknown as Array<{ connection_id: string; connection_generation: number; operation_key: string; label: string; description: string; model_on: number }>)
     .map((raw) => ({ connectionId: raw.connection_id, connectionGeneration: Number(raw.connection_generation), operationKey: raw.operation_key, label: raw.label, description: raw.description, enabled: raw.model_on === 1 }));
 
-export const modelDetail = (row: ModelConnectionRow, catalogue: readonly CatalogueModelRow[]): ConnectionModelDetailProjectionV1 => ({
+export const modelDetail = (row: ModelConnectionRow, catalogue: readonly CatalogueModelRow[], lastChecked?: string): ConnectionModelDetailProjectionV1 => ({
   endpoint: row.endpoint,
   credentialMethod: isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
   lifecycleState: row.lifecycleState,
   health: health(row),
   revision: row.revision,
   eligibility: eligibility(row),
-  identity: identityProjection(),
+  identity: identityProjection(lastChecked),
   modelCount: catalogue.length,
   models: catalogue.map((model) => ({ operationKey: model.operationKey, label: model.label, description: model.description, provenance: "canonical_catalogue" as const, enabled: model.enabled !== false })),
   ...(row.subscriptionProfile === "generic_oauth" ? {} : { subscriptionProfile: row.subscriptionProfile }),

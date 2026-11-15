@@ -6,6 +6,7 @@ export const createFederatedConnections = (local: Connections, enclavis: Connect
   // Which owner made a plan, kept only a while, so plans never confirmed cannot grow memory.
   const plans = createPlanTombstones<"local" | "enclavis">();
   return {
+    ...(local.recheck === undefined ? {} : { recheck: local.recheck }),
     snapshot: (query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => query.authorityId === "enclavis" ? enclavis.snapshot(query) : local.snapshot({ authorityId: "local" }),
     prepare: async (command: ConnectionCommandV1, session: string | undefined): Promise<ConnectionPlanV1> => {
       const authority = command.authorityId === "enclavis" ? "enclavis" : "local";

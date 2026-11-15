@@ -234,7 +234,10 @@ describe("a model connection survives a daemon restart", () => {
       host = await composeProductionHost();
       const restarted = await host.projection.snapshot();
       expect(restarted.daemon.mode).toBe("active");
-      expect(restarted.connections.models).toEqual(active.connections.models);
+      // The restart asks the upstream again, so the only thing that moves is when Connect last checked.
+      const checked = restarted.connections.models[0]?.detail?.identity.lastChecked;
+      expect(checked).toMatchObject({ status: "available", provenance: "canonical_probe" });
+      expect(restarted.connections.models).toEqual(active.connections.models.map((model) => model.detail === undefined ? model : { ...model, detail: { ...model.detail, identity: { ...model.detail.identity, lastChecked: checked } } }));
     } finally {
       await host.close();
       upstream.close();
