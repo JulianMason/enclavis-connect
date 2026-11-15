@@ -102,7 +102,7 @@ const sameAttachmentLeaf = (left: HerdrAttachmentLeaf, right: HerdrAttachmentLea
 
 export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, AgentPaneV1>; readonly attachmentLeaf?: (agentId: string, cwd?: string) => Promise<HerdrAttachmentLeaf | undefined> }): HerdrHost => {
   const compatibleAgentIds = [...options.panes].flatMap(([agentId, pane]) => pane.opens ? [agentId] : []);
-  const refusedAgents = [...options.panes].flatMap(([agentId, pane]) => pane.opens ? [] : [{ agentId, reason: pane.reason, cause: pane.cause, fix: pane.fix }]);
+  const refusedAgents = [...options.panes].flatMap(([agentId, pane]) => pane.opens ? [] : [{ agentId, reason: pane.reason, cause: pane.cause, fix: pane.fix, ...(pane.startsInTerminal ? { startsInTerminal: true as const } : {}) }]);
   /* The harness whose sessions Herdr reports through its OpenCode integration. */
   const integrated = [...options.panes].find((entry): entry is [string, PaneHarness] => entry[1].opens && entry[1].integration === "opencode");
   const integrationLeaf = async (): Promise<HerdrAttachmentLeaf | undefined> => {
