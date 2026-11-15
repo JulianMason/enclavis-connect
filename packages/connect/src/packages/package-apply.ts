@@ -7,7 +7,7 @@ import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisa
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import { deletePackageProjectionTarget, findPackageTargetChoice, recordPackageTargetChoice, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
-import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldAgents, heldFor, keptTargets, resolveSource, settledCopies, targetChoice } from "./package-plan.js";
+import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldAgents, heldFor, keptTargets, packageNotes, resolveSource, settledCopies, targetChoice } from "./package-plan.js";
 import type { PackageOwnerContext } from "./local-owner.js";
 
 /** A failed apply always says what stopped it and what to do next. */
@@ -169,7 +169,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           return { schema: "PackageResultV1", status: "partially_applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, released: released.slice(0, index).map(copyTarget), notReleased: released.slice(index).map(copyTarget), detail: `Connect let go of the copy in ${released.slice(0, index).map((entry) => copyTarget(entry).folder).join(" and ")}. ${detail}` };
         }
       }
-      return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, ...plan.notes === undefined ? {} : { notes: plan.notes }, released: released.map(copyTarget) };
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, notes: packageNotes(plan, true), released: released.map(copyTarget) };
     }
     const manifest = plan.manifest;
     const revision = manifest.revision;
@@ -183,6 +183,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     const existingTrust = existing === undefined ? undefined : findPackageInstallationTrust(options.database, existing.installationId);
     const existingRevision = existing === undefined ? undefined : findPackageRevision(options.database, existing.packageId, existing.revision);
     if ((lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall" || lifecycleCommand?.kind === "update") && existing !== undefined && hasReferencedExecutableConnection(options.database, existing)) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    const doneNotes = packageNotes(plan, true);
+    const notes = doneNotes.length === 0 ? {} : { notes: doneNotes };
     const installationId = existing?.installationId ?? randomUUID();
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
     // A disabled Package with copies still in place takes them out the way an enabled one does.
@@ -199,7 +201,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         options.database.exec("COMMIT");
       }
       catch { options.database.exec("ROLLBACK"); return applyFailed(planId, `Connect could not take ${manifest.label} out of its records, so it is still listed. Restart Connect, then try again.`); }
-      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "uninstalled" };
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "uninstalled", ...notes };
     }
     const snapshotFiles = pendingSnapshot ?? listPackageRevisionFiles(options.database, manifest.packageId, revision);
     const hasProjection = manifest.contributions.some((contribution) => contribution.kind === "skill" || contribution.kind === "engine_extension");
@@ -380,7 +382,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           throw new PackageProjectionRefusal(`Connect could not save the result of this change to ${manifest.label}.`);
         }
         const copies = settledCopies(listPackageProjectionIntents(options.database, installationId).filter((intent) => intent.installationGeneration === generation), (intent) => intent.desiredState === "present");
-        return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...plan.notes === undefined ? {} : { notes: plan.notes }, ...copies };
+        return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...notes, ...copies };
       };
       // With no copy in place, turning the Package on or off or taking it out changes no folder, so only its state changes.
       if (preparedProjections.length === 0 && (lifecycleCommand?.kind === "enable" || lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall")) return await finish();
