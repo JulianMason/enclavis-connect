@@ -131,8 +131,11 @@ export function Spine({
       const hit = event.target as Node;
       if (!column.current?.contains(hit) && !trig.current?.contains(hit)) onMenu(false);
     };
+    /* Escape closes it from wherever the focus is, the button that opened it included. */
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); shut(); } };
     document.addEventListener("pointerdown", away, true);
-    return () => document.removeEventListener("pointerdown", away, true);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", escape); };
   }, [menu]);
 
   /* Each item wrapper is an inline block with a transform, so it is the box its
