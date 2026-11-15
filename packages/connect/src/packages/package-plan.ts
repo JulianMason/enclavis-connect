@@ -11,7 +11,7 @@ import { normalizeCodexPluginDirectory } from "./codex-plugin-normalizer.js";
 import { admitExternalPackageDescriptor, type AdmittedExternalPackageV1 } from "./external-descriptor-normalizer.js";
 import { resolvePackageSourceCandidate } from "./source-candidate-directory.js";
 import { normalizePublishedIntegrationSource, PublishedIntegrationSourceChangedError } from "./published-integration-source.js";
-import { canonicalTargetPath, type PackageProjectionReceiptV1 } from "../internal/agents/package-projection.js";
+import { canonicalTargetPath, unfitTargetReason, type PackageProjectionReceiptV1 } from "../internal/agents/package-projection.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts, type PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -226,6 +226,9 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     // Turning a Package off leaves a copy the owner edited where it is, no longer managed, so the edit is never lost and the change still goes ahead.
     // Removing the Package keeps Connect's records until each copy is gone, so it stops at an edited copy and the plan says so first.
     const edited = command.kind === "disable" || command.kind === "uninstall" ? inPlace.filter((intent) => intent.inspectionState === "conflict") : [];
+    // A link or a file where a copy was is not a copy the owner edited, and Connect does not touch it, so the plan names it.
+    const unfit = command.kind === "disable" || command.kind === "uninstall" ? inPlace.map((intent) => unfitTargetReason(canonicalTargetPath(intent.canonicalTarget))).find((reason) => reason !== undefined) : undefined;
+    if (unfit !== undefined) return rejected(planId, "conflict", unfit);
     const leftInPlace = command.kind === "disable" ? edited : [];
     // A harness that only reads a folder a retarget or set_targets empties stops seeing the Skill, unless a copy that stays is in a folder it reads.
     const stillSeen = new Set((projectionTargets ?? []).flatMap((target) => [target.attachmentId, ...target.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId), ...(target.alsoSeenBy ?? []).map((reader) => reader.agentId)]));

@@ -53,10 +53,10 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         if (choice !== undefined) recordPackageTargetChoice(options.database, installation.installationId, choice.filter((agentId) => !heldAgents([intent]).includes(agentId)), clock());
         putMarkBack = releaseManagedCopy(intent.canonicalTarget);
         options.database.exec("COMMIT");
-      } catch {
+      } catch (error) {
         try { options.database.exec("ROLLBACK"); } catch { /* nothing was open */ }
         try { putMarkBack?.(); } catch { /* the next inspection reports the folder */ }
-        const detail = `Connect could not take its mark out of ${copyTarget(intent).folder}, so it still manages that copy. Check the folder is still there, then ${retry}.`;
+        const detail = error instanceof PackageProjectionRefusal ? error.message : `Connect could not take its mark out of ${copyTarget(intent).folder}, so it still manages that copy. Check the folder is still there, then ${retry}.`;
         if (index === 0) return applyFailed(planId, detail);
         return { schema: "PackageResultV1", status: "partially_applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, released: released.slice(0, index).map(copyTarget), notReleased: released.slice(index).map(copyTarget), detail: `Connect let go of the copy in ${released.slice(0, index).map((entry) => copyTarget(entry).folder).join(" and ")}. ${detail}` };
       }

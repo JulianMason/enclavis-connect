@@ -173,10 +173,17 @@ const canonicalAnchorPath = (target: CanonicalProjectionTargetV1): string => tar
 export const canonicalTargetPath = (target: CanonicalProjectionTargetV1): string => join(canonicalAnchorPath(target), ...target.normalizedRelativePath.split("/"));
 
 /** One look at the target itself, never through a link: a link, live or dangling, or an item that is not a folder is refused before any mark is read or anything changes. */
+export const unfitTargetReason = (targetPath: string): string | undefined => {
+  let entry: ReturnType<typeof lstatSync>;
+  // A path under something that is not a folder holds nothing, and the read that follows reports it.
+  try { entry = lstatSync(targetPath, { throwIfNoEntry: false }); } catch { return undefined; }
+  if (entry?.isSymbolicLink() === true) return `${shownPath(targetPath)} is a link, so Connect left it alone. Remove the link, then try again.`;
+  if (entry !== undefined && !entry.isDirectory()) return `${shownPath(targetPath)} is not a folder, so Connect left it alone. Move or remove it, then try again.`;
+  return undefined;
+};
 const refuseUnfitTarget = (targetPath: string): void => {
-  const entry = lstatSync(targetPath, { throwIfNoEntry: false });
-  if (entry?.isSymbolicLink() === true) throw new PackageProjectionRefusal(`${shownPath(targetPath)} is a link, so Connect left it alone. Remove the link, then try again.`);
-  if (entry !== undefined && !entry.isDirectory()) throw new PackageProjectionRefusal(`${shownPath(targetPath)} is not a folder, so Connect left it alone. Move or remove it, then try again.`);
+  const reason = unfitTargetReason(targetPath);
+  if (reason !== undefined) throw new PackageProjectionRefusal(reason);
 };
 
 /**
