@@ -500,15 +500,20 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               // A streamed answer Connect rewrites carries the provider usage to the harness only when the harness asked for it.
               const harnessAsksUsage = !askStreamUsage(asked).added;
               let nativeRequest: WireObject | undefined;
+              let oneCall = false;
               if (native) {
                 try {
-                  const chat = path === "/v1/messages" ? messagesToChat(outboundAsked) : path === "/v1/chat/completions" ? outboundAsked : responsesToChat(outboundAsked);
+                  const chat: WireObject = path === "/v1/messages" ? messagesToChat(outboundAsked) : path === "/v1/chat/completions" ? outboundAsked : responsesToChat(outboundAsked);
                   nativeRequest = nativeMessages ? chatToAnthropic(chat) : chatToGemini(chat, usageKey);
+                  oneCall = chat.parallel_tool_calls === false;
                 } catch (error) {
                   if (error instanceof GeminiDialectRefusal) refusedDialect = `The Gemini connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
                   return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send", ...(refusedDialect === undefined ? {} : { message: refusedDialect }) };
                 }
-                if (nativeRequest === undefined) return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" };
+                if (nativeRequest === undefined) {
+                  refusedDialect = `The connection ${targetConnection.label} cannot take this request as it was asked, as the Messages API has no field for a part of it. Connect did not send the request.`;
+                  return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send", message: refusedDialect };
+                }
               }
               const nativeGeminiStreaming = nativeGemini && asked.stream === true && path === "/v1/chat/completions";
               const call: UpstreamCallV1 = geminiCall !== undefined ? { connection: targetConnection, requestPath: path, ...geminiNativeUpstream(geminiCall, lease.target.upstreamModelId, outboundAsked), carried: {}, anthropic: false } : { connection: targetConnection, requestPath: path, path: nativeMessages ? "/messages" : nativeGemini ? `/models/${encodeURIComponent(lease.target.upstreamModelId)}:${nativeGeminiStreaming ? "streamGenerateContent" : "generateContent"}` : codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: nativeGeminiStreaming ? "?alt=sse" : native ? "" : askedUrl.search, body: JSON.stringify(native ? nativeRequest : codexCompatibility ? upstreamRequest : chatUsage?.request ?? chatUpstream ?? upstreamRequest), carried: native ? {} : { ...(compatibility ? {} : carriedFrom(request)), ...openCodeSessionHeaders(targetConnection, request, invocationId) }, anthropic: nativeMessages || !nativeGemini && !compatibility && anthropicDialect(path) };
@@ -527,7 +532,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               try {
               if (native) {
                 if (nativeGeminiStreaming) {
-                  const rewrite = createGeminiToChatStreamRewriter(model, usageKey, harnessAsksUsage);
+                  const rewrite = createGeminiToChatStreamRewriter(model, usageKey, harnessAsksUsage, oneCall);
                   const relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
                   if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) {
                     refusedDialect = geminiLostSignature(targetConnection.label, relayed.status, relayed.body?.toString("utf8") ?? "");
@@ -545,7 +550,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                   refusedDialect = nativeGemini ? geminiLostSignature(targetConnection.label, answer.status, answer.body) : undefined;
                   return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body), ...(refusedDialect === undefined ? {} : { message: refusedDialect }) };
                 }
-                const chat = nativeMessages ? anthropicToChatCompletion(answer.body, model) : geminiToChatCompletion(answer.body, model, usageKey);
+                const chat = nativeMessages ? anthropicToChatCompletion(answer.body, model) : geminiToChatCompletion(answer.body, model, usageKey, oneCall);
                 const stream = chat === undefined ? undefined : chatCompletionToSse(chat, path !== "/v1/chat/completions" || harnessAsksUsage);
                 if (chat === undefined || stream === undefined) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
                 if (asked.stream === true) {

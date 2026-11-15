@@ -121,6 +121,24 @@ export const chatToGemini = (asked: WireObject, scope: string): WireObject => {
   else if (isWireNumber(asked.max_tokens)) generationConfig.maxOutputTokens = asked.max_tokens;
   if (isWireText(asked.stop)) generationConfig.stopSequences = [asked.stop];
   else if (isWireArray(asked.stop) && asked.stop.every(isWireText)) generationConfig.stopSequences = asked.stop;
+  if (isWireNumber(asked.top_k)) generationConfig.topK = asked.top_k;
+  if (isWireNumber(asked.seed)) generationConfig.seed = asked.seed;
+  if (isWireNumber(asked.presence_penalty)) generationConfig.presencePenalty = asked.presence_penalty;
+  if (isWireNumber(asked.frequency_penalty)) generationConfig.frequencyPenalty = asked.frequency_penalty;
+  const format = asked.response_format;
+  if (isWireObject(format) && format.type === "json_object") generationConfig.responseMimeType = "application/json";
+  else if (isWireObject(format) && format.type === "json_schema" && isWireObject(format.json_schema)) {
+    generationConfig.responseMimeType = "application/json";
+    if (isWireObject(format.json_schema.schema)) generationConfig.responseJsonSchema = format.json_schema.schema;
+  } else if (format !== undefined && format !== null && !(isWireObject(format) && format.type === "text")) refuse("the answer format the harness asked for");
+  // Fields that change what the answer is and that Gemini has no field for. A field that only
+  // tunes the call (user, store, metadata, service_tier, reasoning_effort and the like) is left out.
+  if (asked.n !== undefined && asked.n !== null && asked.n !== 1) refuse("a request for more than one answer");
+  if (asked.logprobs === true || isWireNumber(asked.top_logprobs) && asked.top_logprobs > 0) refuse("a request for token log probabilities");
+  if (isWireObject(asked.logit_bias) && Object.keys(asked.logit_bias).length > 0) refuse("a logit bias");
+  if (isWireObject(asked.audio) || isWireArray(asked.modalities) && asked.modalities.some((kind) => kind !== "text")) refuse("a request for an answer that is not text");
+  if (isWireArray(asked.functions) && asked.functions.length > 0) refuse("tools in the old functions field");
+  if (isWireObject(asked.web_search_options)) refuse("a request to search the web");
   if (Object.keys(generationConfig).length > 0) request.generationConfig = generationConfig;
   return request;
 };
@@ -161,13 +179,18 @@ const usage = (response: WireObject): WireObject | undefined => {
   return { prompt_tokens: prompt, completion_tokens: completion, total_tokens: total };
 };
 
-/** Converts a complete Gemini generateContent response into a Chat Completion. */
-export const geminiToChatCompletion = (body: string, model: string, scope: string): WireObject | undefined => {
+/**
+ * Converts a complete Gemini generateContent response into a Chat Completion.
+ * With `oneCall`, as a harness asks with parallel_tool_calls false, only the
+ * first function call goes back: Gemini has no request field for it.
+ */
+export const geminiToChatCompletion = (body: string, model: string, scope: string, oneCall = false): WireObject | undefined => {
   try {
     const response = parseWireObject(JSON.parse(body));
     if (response === undefined) return undefined;
-    const parts = answerParts(response, scope);
-    if (parts === undefined) return undefined;
+    const answered = answerParts(response, scope);
+    if (answered === undefined) return undefined;
+    const parts = oneCall ? { ...answered, toolCalls: answered.toolCalls.slice(0, 1) } : answered;
     const message: WireObject = { role: "assistant", content: parts.text.length === 0 && parts.toolCalls.length > 0 ? null : parts.text };
     if (parts.toolCalls.length > 0) message.tool_calls = [...parts.toolCalls];
     const answer: WireObject = {
@@ -205,8 +228,9 @@ export const chatCompletionToSse = (completion: WireObject, withUsage = false): 
  * Rewrites Gemini streamGenerateContent events to an OpenAI Chat Completion
  * stream. With `withUsage`, the last usage Gemini reported follows the finish
  * as its own chunk, as OpenAI sends it under `stream_options.include_usage`.
+ * With `oneCall`, only the first function call of the answer goes back.
  */
-export const createGeminiToChatStreamRewriter = (model: string, scope: string, withUsage = false): ModelStreamRewriter => {
+export const createGeminiToChatStreamRewriter = (model: string, scope: string, withUsage = false, oneCall = false): ModelStreamRewriter => {
   let finished = false;
   let succeeded = false;
   let emittedRole = false;
@@ -225,7 +249,7 @@ export const createGeminiToChatStreamRewriter = (model: string, scope: string, w
     const parts: Buffer[] = [];
     const withRole = (delta: WireObject): WireObject => { if (!emittedRole) { emittedRole = true; return { role: "assistant", ...delta }; } return delta; };
     if (answer.text.length > 0) parts.push(chunk({ index: 0, delta: withRole({ content: answer.text }), finish_reason: null }));
-    for (const call of answer.toolCalls) parts.push(chunk({ index: 0, delta: withRole({ tool_calls: [{ index: toolCount++, ...call }] }), finish_reason: null }));
+    for (const call of oneCall && toolCount > 0 ? [] : oneCall ? answer.toolCalls.slice(0, 1) : answer.toolCalls) parts.push(chunk({ index: 0, delta: withRole({ tool_calls: [{ index: toolCount++, ...call }] }), finish_reason: null }));
     const candidate = isWireObject(event.payload.candidates[0]) ? event.payload.candidates[0] : undefined;
     if (candidate?.finishReason !== undefined) {
       const reason = finishReason(event.payload, toolCount > 0);

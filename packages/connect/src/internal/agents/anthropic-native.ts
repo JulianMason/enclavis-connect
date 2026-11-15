@@ -84,6 +84,14 @@ export const chatToAnthropic = (asked: WireObject): WireObject | undefined => {
   const choice = toolChoice(asked.tool_choice);
   if (choice === undefined) return undefined;
   if (choice !== null && request.tools !== undefined) request.tool_choice = choice;
+  if (asked.parallel_tool_calls === false && request.tools !== undefined && choice?.type !== "none") request.tool_choice = { ...(choice ?? { type: "auto" }), disable_parallel_tool_use: true };
+  const format = asked.response_format;
+  if (isWireObject(format) && format.type === "json_schema" && isWireObject(format.json_schema) && isWireObject(format.json_schema.schema)) request.output_config = { format: { type: "json_schema", schema: format.json_schema.schema } };
+  else if (format !== undefined && format !== null && !(isWireObject(format) && format.type === "text")) return undefined;
+  // Parts that change what the answer is and that the Messages API has no field for.
+  if (asked.n !== undefined && asked.n !== null && asked.n !== 1 || asked.logprobs === true || isWireNumber(asked.top_logprobs) && asked.top_logprobs > 0) return undefined;
+  if (isWireObject(asked.logit_bias) && Object.keys(asked.logit_bias).length > 0 || isWireObject(asked.audio) || isWireArray(asked.modalities) && asked.modalities.some((kind) => kind !== "text")) return undefined;
+  if (isWireArray(asked.functions) && asked.functions.length > 0 || isWireObject(asked.web_search_options)) return undefined;
   return request;
 };
 
