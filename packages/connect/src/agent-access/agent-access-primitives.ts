@@ -127,8 +127,8 @@ interface PreparedPlan {
   readonly restoreBytes: string | undefined;
   /** Clean Connect baseline to restore after a stale owned fragment is repaired. */
   readonly restoreAfterApply?: string;
-  /** Where the file is copied, as it was, before lines an older Connect left are taken out. */
-  readonly backupPath?: string;
+  /** Where each file is copied, as it was, before what an older Connect left is taken out of it. */
+  readonly backups?: readonly { readonly from: string; readonly to: string }[];
   /** Connect-owned changes only, in the words the owner is shown. */
   readonly changes: readonly string[];
   /**

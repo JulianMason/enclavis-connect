@@ -387,9 +387,9 @@ export const createLocalAgentAccess = ({
       const arrivedMs = elapsedMs();
       const arrivedAt = now();
       arriving.set(planId, [...(arriving.get(planId) ?? []), arrivedMs]);
-      // The copy of the settings this attempt keeps. It stays only when the change
-      // committed or when the file could not be put back; every other end removes it.
-      let backupPath: string | undefined;
+      // The copies of the files this attempt keeps. They stay only when the change
+      // committed or when the file could not be put back; every other end removes them.
+      const kept: string[] = [];
       let keepBackup = false;
       try {
         return await change(async () => {
@@ -622,7 +622,7 @@ export const createLocalAgentAccess = ({
             // whatever the catalogue happens to hold now.
             const surface = plan.surface;
             if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
-            if (plan.backupPath !== undefined && existsSync(installation.configPath)) backupPath = keepCopy(installation.configPath, plan.backupPath);
+            for (const backup of plan.backups ?? []) if (existsSync(backup.from)) kept.push(keepCopy(backup.from, backup.to));
             await adapter.applyManagedFragment(installation, plan.bytes, source);
             // One pass for each check, never one pass for both.
             //
@@ -723,7 +723,7 @@ export const createLocalAgentAccess = ({
             // Connect's to overwrite, so the record stays open: the owner still
             // sees the change, and a detach can still take the fragment out.
             keepBackup = true;
-            const failed = rejectedResult(planId, "apply_failed", `${installation.configPath} changed while Connect checked ${adapter.displayName}, so Connect left it as it is.${backupPath === undefined ? "" : ` Your copy from before is at ${backupPath}.`} Detach ${adapter.displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
+            const failed = rejectedResult(planId, "apply_failed", `${installation.configPath} changed while Connect checked ${adapter.displayName}, so Connect left it as it is.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.join(" and ")}.`} Detach ${adapter.displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
             refused.set(planId, failed);
             return failed;
           }
@@ -748,7 +748,7 @@ export const createLocalAgentAccess = ({
           return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest, ...(Object.keys(canaryDetail).length === 0 ? {} : { canaryDetail }) };
         });
       } finally {
-        if (backupPath !== undefined && !keepBackup) rmSync(backupPath, { force: true });
+        if (!keepBackup) for (const copy of kept) rmSync(copy, { force: true });
         // The hold ends with the wait, so a plan whose confirmation never came
         // back is swept like any other. A second window confirming the same
         // plan holds it too, and the last one out lets go.
