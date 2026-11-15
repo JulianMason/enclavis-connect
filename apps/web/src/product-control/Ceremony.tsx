@@ -155,6 +155,13 @@ const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS 
 /* What the button says between the press and the answer, so a commit that
    takes a few seconds reads as work and not as a press that did nothing. */
 const AGENT_WORKING = { attach: "Attaching…", attach_model: "Attaching…", detach: "Detaching…", update: "Updating…", repair: "Repairing…" } as const;
+/* An attach or repair ends with a test through the harness that can take a
+   minute, so the sheet says what it waits on while the button spins. */
+const AGENT_TESTING: Partial<Record<keyof typeof AGENT_WORKING, string>> = {
+  attach: "Connect is adding its settings, then testing that the harness reaches your models and tools. This can take up to a minute.",
+  attach_model: "Connect is adding its settings, then testing that the harness reaches your models. This can take up to a minute.",
+  repair: "Connect is putting its settings back, then testing that the harness still reaches them. This can take up to a minute.",
+};
 const workingLabel = (intent: ProductIntent): string => {
   switch (intent.kind) {
     case "agent_action": return AGENT_WORKING[intent.command];
@@ -479,7 +486,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           </>}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say(intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
-          : intent.kind === "agent_action" ? <>{note(intent.unavailableReason, intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
+          : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[intent.command] ? <p className="ask" role="status">{AGENT_TESTING[intent.command]}</p> : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
             {unlisted ? warn("Connect could not list what this change writes, so it cannot make it. Close this and try again.") : null}
             {planned?.changes.length ? <><p className="ask">What changes:</p><ul className="lines">{planned.changes.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
           </>
