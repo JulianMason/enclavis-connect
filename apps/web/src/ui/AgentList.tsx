@@ -1,6 +1,6 @@
 import { type ReactNode, useMemo, useState } from "react";
 
-import { factsFor } from "../data/agents";
+import { agentSaid, factsFor } from "../data/agents";
 import { agentHurt, agentWord, onThisMac } from "../data/agent-state";
 import type { Thing, World } from "../data/types";
 import { listOf } from "../data/world";
@@ -25,7 +25,7 @@ const agentStock = (world: World): Option[] => agentsToGet(world).map(agentOptio
 
 /* The agent's own sentence about itself, whether it is installed or not, so
    the same agent reads the same way in both halves of the page. */
-const saidOf = (name: string, fallback = ""): string => factsFor(name)?.said ?? fallback;
+const saidOf = (name: string, fallback = ""): string => agentSaid(name) ?? fallback;
 
 /* A state and the move it calls for are two facts, not three columns. They
    used to be name, state, button with the state centred in a column of its

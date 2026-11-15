@@ -113,7 +113,7 @@ export const packAgentsFlow = (world: World, thing: Thing): Flow => {
       id: "who", kind: "multi",
       title: `Which harnesses should ${thing.name} write to?`,
       options: able.map((a) => ({
-        name: a.name, logo: a.logo, mark: a.mark, letters: a.letters, icon: a.icon,
+        name: a.name, logo: a.logo, mark: a.mark, icon: a.icon,
         note: agentAttached(a) ? a.state : "Not attached, so nothing can be written to it",
         shut: !agentAttached(a),
         off: !plan.gave[a.name],
@@ -171,7 +171,7 @@ export const packAccountsFlow = (world: World, thing: Thing): Flow => {
         id: `use:${service}`, kind: "pick",
         title: `Which ${service} account should ${thing.name} read?`,
         options: forNeed(world, service).map((t) => ({
-          name: t.name, show: titleOf(t), logo: t.logo, mark: t.mark, letters: t.letters, icon: t.icon,
+          name: t.name, show: titleOf(t), logo: t.logo, mark: t.mark, icon: t.icon,
           note: `${accountOf(t)} · ${t.state}`,
           on: plan.uses[service] === t.name,
         })) as Option[],

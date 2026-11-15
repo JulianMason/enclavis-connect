@@ -1,6 +1,6 @@
 import { type FormEvent, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import { ago, initials, lastPart, plural, proposalTitle, type RoomWakeProposal } from "./RoomWakeRows";
+import { ago, lastPart, plural, proposalTitle, type RoomWakeProposal } from "./RoomWakeRows";
 import { Face } from "./Cluster";
 import { WarnNote } from "./Note";
 import { Sheet } from "./Sheet";
@@ -94,7 +94,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
                     <li key={item.projectId} className="go">
                       <button type="button" className="go-btn" onClick={() => setProject(item)}>
                         <span className="row-face">
-                          <Face item={{ letters: initials(item.name) }} />
+                          <Face item={{ icon: "packages" }} />
                           <span className="row-say"><h4>{item.name}</h4>{linked ? <p title={linked.folder}>Linked to {lastPart(linked.folder)}</p> : null}</span>
                         </span>
                         <span className="note">{linked ? "Change folder" : "Choose folder"}</span>

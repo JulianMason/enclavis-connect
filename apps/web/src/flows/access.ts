@@ -161,7 +161,7 @@ export const connAccessFlow = (world: World, thing: Thing): Flow => {
       id: "agents", kind: "multi",
       title: `Which harnesses can use ${titleOf(thing)} for ${accountOf(thing)}?`,
       options: agents.map((a) => ({
-        name: a.name, logo: a.logo, icon: a.icon, letters: a.letters,
+        name: a.name, logo: a.logo, icon: a.icon,
         /* A limit is what a grant is worth, so it is only said where there is
            a grant. An agent that cannot reach this account at all was reading
            "Ask before changes", which describes a permission it does not have. */
@@ -214,7 +214,7 @@ export const agentAccessFlow = (world: World, thing: Thing): Flow => {
            overwrite the first. On the row the service and the address are
            read separately, because the key is a key. */
         show: titleOf(c),
-        logo: c.logo, mark: c.mark, letters: c.letters, icon: c.icon,
+        logo: c.logo, mark: c.mark, icon: c.icon,
         note: c.idle ? `${accountOf(c)} · ${c.state}`
           : mayUse(c, thing.name) ? `${accountOf(c)} · ${LIMIT_WORD[limitFor(c, thing.name)]}`
             : `${accountOf(c)} · No access yet`,

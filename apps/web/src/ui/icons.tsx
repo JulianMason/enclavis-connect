@@ -53,26 +53,20 @@ export const ICONS: Record<string, ReactNode> = {
 export interface Marked {
   mark?: string | undefined;
   logo?: string | undefined;
-  letters?: string | undefined;
   icon?: string | undefined;
 }
 
-const fallbackLetters = (file: string): string => {
-  const words = file.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
-  return (words.length > 1 ? `${words[0]![0]}${words[1]![0]}` : (words[0] ?? "?").slice(0, 2)).toUpperCase();
-};
-
-const PublishedMark = ({ file }: { file: string }) => {
+const PublishedMark = ({ file, icon }: { file: string; icon: ReactNode }) => {
   const [failed, setFailed] = useState(false);
   return failed
-    ? <span className="letters" aria-label={file}>{fallbackLetters(file)}</span>
+    ? icon
     : <img className="mark" src={markUrl(file)} alt="" loading="lazy" onError={() => setFailed(true)} />;
 };
 
 /* One mark, whatever the thing turned out to have: the mark the service
-   published, in its own colours, then the flat mark Connect carries, then two
-   letters of its name, then the icon of its section. Written once, worn by
-   every list in the app, so nothing is ever blank. */
+   published, in its own colours, then the flat mark Connect carries, then the
+   icon of its section, which a mark that fails to load gives way to as well.
+   Written once, worn by every list in the app, so nothing is ever blank. */
 /* A url inside a custom property resolves against the stylesheet that reads
    it, not the page, so the address is rooted here. */
 export const Logo = ({ file }: { file: string }) => (
@@ -80,8 +74,8 @@ export const Logo = ({ file }: { file: string }) => (
 );
 
 export const markIn = (item: Marked): ReactNode => {
-  if (item.mark) return <PublishedMark file={item.mark} />;
+  const icon = ICONS[item.icon || "connections"];
+  if (item.mark) return <PublishedMark file={item.mark} icon={icon} />;
   if (item.logo) return <Logo file={item.logo} />;
-  if (item.letters) return <span className="letters">{item.letters}</span>;
-  return ICONS[item.icon || "connections"];
+  return icon;
 };

@@ -110,10 +110,10 @@ const signInWord = (model: ModelConnection): string => {
    Claude plan is Anthropic and a ChatGPT plan is OpenAI, listed once. */
 const placeOf = (model: ModelConnection) => PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())
   ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLACES.find((place) => place.signIn === model.detail?.subscriptionProfile));
-const providerFace = (model: ModelConnection, letters: string): { logo: string } | { mark: string } | { letters: string } => {
+const providerFace = (model: ModelConnection): { logo: string } | { mark: string } | Record<string, never> => {
   const place = placeOf(model);
   const logo = place?.logo ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLANS[model.detail.subscriptionProfile]?.logo);
-  return logo ? { logo } : place?.mark ? { mark: place.mark } : { letters };
+  return logo ? { logo } : place?.mark ? { mark: place.mark } : {};
 };
 /* The provider's own name, as the list of providers spells it, so a sign in
    to "ollama" and the Ollama in that list are the same thing. */
@@ -131,7 +131,6 @@ const addedAtTime = (model: ModelConnection): string | undefined => {
   const at = addedTime(model);
   return Number.isNaN(at) ? undefined : `${dayName(at)} at ${new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
-const initials = (name: string): string => name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]!.toUpperCase()).join("");
 const toolState = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): string => {
   const health = source.detail?.health;
   if (health === "verification_required") return "Needs attention";
@@ -250,7 +249,8 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
       id: `${authorityId}:${provider}:${operationKey}`,
       name: label,
       /* A model wears the mark of the provider it comes from. */
-      ...providerFace(connection, initials(provider)),
+      icon: "models",
+      ...providerFace(connection),
       state: enabled ? state : "Off",
       idle: !enabled,
       warn: enabled && state === "Needs attention",
@@ -267,9 +267,9 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
 
 /** The catalogue row a connection's address stands for, read from the
  *  catalogue once it has loaded (data/registry.ts rowAt). */
-export type CatalogueRowAt = (address: string) => { name: string; dom?: string | undefined; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined; letters?: string | undefined } | undefined;
-const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "logo" | "letters"> =>
-  row?.mark ? { mark: row.mark } : row?.logo ? { logo: row.logo } : row?.letters ? { letters: row.letters } : {};
+export type CatalogueRowAt = (address: string) => { name: string; dom?: string | undefined; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined } | undefined;
+const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "logo"> =>
+  row?.mark ? { mark: row.mark } : row?.logo ? { logo: row.logo } : {};
 
 /* A connection added before its catalogue row was named for the product it
    reaches still carries the brand's name, or a name made from its domain. It
@@ -314,6 +314,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
   const status = item.detecting ? "Checking" : !item.installed ? "Not installed" : item.needsRepair ? "Needs attention" : item.configurationPending ? "Setting up" : !item.attached ? "Not attached" : item.updateAvailable ? "Update available" : "Ready";
   return {
     name: item.displayName,
+    icon: "agents",
     ...agentFace(item.displayName),
     state: status,
     meta: version ? `Version ${version}` : item.installed ? "On this Mac" : "Not on this Mac",
@@ -481,7 +482,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     return {
       name: providerName(first),
       icon: "models",
-      ...providerFace(first, initials(providerName(first))),
+      ...providerFace(first),
       state,
       ...(state === "Needs attention" ? { warn: true } : {}),
       meta: first.authorityId === "enclavis" ? "Your Enclavis account" : "Connected from this Mac",

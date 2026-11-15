@@ -102,14 +102,6 @@ button.row-face {
 .go-mark .icon { width: 14px; height: 14px; }
 .rows li.go:hover .go-mark { color: var(--accent); }
 
-/* Most of the world drew no mark. Two letters of the name, quiet enough to
-   read as a placeholder and steady enough to recognise the second time. */
-.letters {
-  font-size: 11px; font-weight: 500; letter-spacing: 0.02em;
-  color: var(--ink3); user-select: none;
-}
-.rows li.go:hover .letters { color: var(--ink2); }
-
 /* A choice you can hold more than one of gets a mark, never a box. */
 .tick {
   width: 15px; height: 15px; flex: none; border-radius: 50%;

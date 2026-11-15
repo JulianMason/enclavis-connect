@@ -29,7 +29,6 @@ export interface Option {
   note?: string;
   logo?: string | undefined;
   mark?: string | undefined;
-  letters?: string | undefined;
   icon?: string | undefined;
   /** Already on. Wears the same green pulse the rest of the window uses. */
   on?: boolean;
@@ -192,7 +191,7 @@ export interface NoteStep extends Base {
 export interface HandStep extends Base {
   kind: "hand";
   ask: string;
-  face: { logo?: string; mark?: string; letters?: string; icon?: string } | null;
+  face: { logo?: string; mark?: string; icon?: string } | null;
   head: string;
   not: Said<string>;
   done: Said<string>;

@@ -56,7 +56,6 @@ export interface PackNext {
 
 export interface PackFacts {
   name: string;
-  letters: string;
   /** What it is for, in one line, for somebody choosing. */
   said: string;
   /** Who published it. */
@@ -99,7 +98,7 @@ export interface PackFacts {
 
 export const PACKS: PackFacts[] = [
   {
-    name: "Research Desk", letters: "RD",
+    name: "Research Desk",
     said: "Reads your mail and your files, and writes up what it found",
     who: "Enclavis", source: "packages.enclavis.com/research-desk",
     version: "2.0", commit: "9f41c07", licence: "Apache 2.0", digest: "sha256:7c1a…44be",
@@ -120,7 +119,7 @@ export const PACKS: PackFacts[] = [
     helpers: ["checks/sources.py"],
   },
   {
-    name: "Release Kit", letters: "RK",
+    name: "Release Kit",
     said: "Reads a change, drafts the note, and closes what it shipped",
     who: "Enclavis", source: "packages.enclavis.com/release-kit",
     version: "1.6", commit: "3ab88d1", licence: "Apache 2.0", digest: "sha256:0e57…b129",
@@ -142,7 +141,7 @@ export const PACKS: PackFacts[] = [
     helpers: [],
   },
   {
-    name: "On call", letters: "OC",
+    name: "On call",
     said: "Reads the errors and the channel, and says what broke",
     who: "Northwind Labs", source: "github.com/northwind/on-call",
     version: "0.9", commit: "c2704ff", licence: "MIT", digest: "sha256:41d9…6a03",
@@ -164,7 +163,7 @@ export const PACKS: PackFacts[] = [
      seeded rows, so the detail page, the update screen and the install screen
      are reading one set of numbers. */
   {
-    name: "Frontend Kit", letters: "FK",
+    name: "Frontend Kit",
     said: "Builds and checks a front end, with the house layout rules",
     who: "Enclavis", source: "packages.enclavis.com/frontend-kit",
     version: "2.4", commit: "aa10e93", licence: "Apache 2.0", digest: "sha256:2f60…c8d7",
@@ -179,7 +178,7 @@ export const PACKS: PackFacts[] = [
     helpers: [],
   },
   {
-    name: "Data Room", letters: "DR",
+    name: "Data Room",
     said: "Answers questions from one database, and never writes to it",
     who: "Enclavis", source: "packages.enclavis.com/data-room",
     version: "1.9", commit: "77c4b20", licence: "Apache 2.0", digest: "sha256:9b31…0ae4",
@@ -196,7 +195,7 @@ export const PACKS: PackFacts[] = [
     helpers: [],
   },
   {
-    name: "Support Desk", letters: "SU",
+    name: "Support Desk",
     said: "Reads the queue, drafts the answer, and files what it closed",
     who: "Northwind Labs", source: "github.com/northwind/support-desk",
     version: "3.1", commit: "5d0aa41", licence: "MIT", digest: "sha256:c40e…1b76",
@@ -225,7 +224,7 @@ export const PACKS: PackFacts[] = [
     },
   },
   {
-    name: "Security Review", letters: "SR",
+    name: "Security Review",
     said: "Reads a change and names what an attacker would reach for",
     who: "Northwind Labs", source: "github.com/northwind/security-review",
     version: "1.2", commit: "8e33ba9", licence: "MIT", digest: "sha256:6d92…af05",

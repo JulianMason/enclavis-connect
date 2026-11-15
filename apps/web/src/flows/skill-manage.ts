@@ -344,7 +344,7 @@ export const accessFlow = (world: World, thing: Thing): Flow => {
         options: world.agents.marks.map((a) => {
           const bar = skillBar(a);
           return {
-            name: a.name, logo: a.logo, icon: a.icon, letters: a.letters,
+            name: a.name, logo: a.logo, icon: a.icon,
             note: bar ?? (has.has(a.name) ? "Holds a copy" : "Ready for skills"),
             ...(bar ? { shut: true } : {}),
             off: bar ? true : !has.has(a.name),

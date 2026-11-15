@@ -52,7 +52,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
   /** Production brings in the skills the owner's harnesses already use. */
   onImport?: () => void;
   /** Production passes owner-projected rows only. Undefined retains the scenario catalogue. */
-  available?: readonly { readonly name: string; readonly said: string; readonly who: string; readonly letters?: string }[];
+  available?: readonly { readonly name: string; readonly said: string; readonly who: string }[];
 }) {
   const [text, setText] = useState("");
   const rows = listOf(world, "skills");
@@ -179,7 +179,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
               {more.map((s) => (
                 <li key={s.name} className="go">
                   <button type="button" className="row-face" onClick={() => onAdd(s.name)}>
-                    <Face item={{ icon: "skills", letters: s.letters }} />
+                    <Face item={{ icon: "skills" }} />
                     <div className="row-say">
                       <h4>{s.name}</h4>
                       <p>{s.said}</p>

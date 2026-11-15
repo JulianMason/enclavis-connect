@@ -15,7 +15,6 @@ export interface Row {
   counts: number[];
   mark?: string | undefined;
   logo?: string | undefined;
-  letters?: string | undefined;
   known?: Service | undefined;
   hint?: string;
   /** The one line a row says about itself, tidied for reading. */
@@ -40,15 +39,6 @@ export interface Row {
    that has asked none of them can only guess. So the row says what the thing
    is for, and the next screen says how you get in, once Connect knows. */
 
-/* Most of the registry has no mark anyone drew. Two letters of its own name
-   sit better in the row than three thousand copies of the same plug. */
-export const initial = (name: string): string => {
-  const words: string[] = String(name).replace(/[^A-Za-z0-9 ]/g, " ").split(/\s+/).filter(Boolean);
-  const [first = "?", second] = words;
-  const two = second ? first.slice(0, 1) + second.slice(0, 1) : first.slice(0, 2);
-  return two.toUpperCase();
-};
-
 /* Guessing the shape of all 2,813 at once would cost the window its first
    paint for a list nobody has opened yet, so a row is only ever guessed at
    the moment it is picked, and then kept. */
@@ -67,8 +57,8 @@ const KNOWN = new Map<string, Service>(CATALOGUE.map((s) => [s.name, s]));
 
 /* A service wears its own mark first, in its own colours, because that is what
    the eye finds in a list of thousands. Where the registry published none,
-   Connect falls back to the flat mark it already carries, and then to two
-   letters, so no row is ever blank. */
+   Connect falls back to the flat mark it already carries, and then to the
+   connections icon, so no row is ever blank. */
 /* The line a row says about itself is the registry's own, in its own letter
    case, already tidied by scripts/catalogue-words.mjs: whole sentences, or a
    long first sentence cut at a word with an ellipsis, and two lines at most on
@@ -100,7 +90,6 @@ const placeRow = ([name, dom, counts, mark, hint, aisle, door]: ServiceRow): Row
   return {
     name, mark: mark || undefined, logo, dom, counts, known, hint, aisle: shelf,
     said: hint || plainLine(counts, opens?.kind, dom),
-    letters: mark || logo ? undefined : initial(name),
     also: `${dom} ${hint} ${(known && known.also) || ""}`,
     note: shelf,
     ...opens,
