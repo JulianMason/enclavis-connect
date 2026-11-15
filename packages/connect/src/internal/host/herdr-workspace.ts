@@ -138,9 +138,11 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
 
   /* The window opens on the new panes before any harness starts in them, so
      each harness first draws at the size it keeps. A window attaching while a
-     harness starts resizes it mid start, and OpenCode 1.18 crashes on that. */
+     harness starts resizes it mid start, and OpenCode 1.18 crashes on that.
+     A tab whose harnesses all still run shows too, so a reopen never ends
+     with no window. */
   let window: PaneWindow | undefined;
-  if (targets.size > 0 && herdrWorkspace !== undefined) {
+  if (herdrWorkspace !== undefined && (targets.size > 0 || [...outcomes.values()].some((outcome) => outcome.pane !== undefined))) {
     try { await herdr(["workspace", "focus", herdrWorkspace]); } catch { /* The window still opens on the server's current tab. */ }
     window = await showVisibleHerdr(binaryPath, environment, windowFor(slots.length));
   }
