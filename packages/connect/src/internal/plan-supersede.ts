@@ -25,10 +25,13 @@ export const createPlanSupersede = (open: (planId: string) => boolean, withdraw:
   const latestAsk = createPlanTombstones<number>(30 * 60_000, 4096, undefined, (_key, ask) => { forgottenAsk = Math.max(forgottenAsk, ask); });
   const withdrawn = createPlanTombstones<true>();
   const settle = (planId: string): void => { withdrawn.set(planId, true); withdraw(planId); };
+  // Every prepare moves the places of closed plans out, so `held` keeps only open plans, each until its own expiry.
+  const sweep = (): void => { for (const [key, place] of held) if (!open(place.planId)) { held.delete(key); latestAsk.set(key, place.ask); } };
   const claim = () => {
+    sweep();
     const ask = ++asked;
     return (session: string | undefined, subject: readonly unknown[], planId: string): void => {
-      for (const [key, place] of held) if (!open(place.planId)) { held.delete(key); latestAsk.set(key, place.ask); }
+      sweep();
       if (session === undefined || !open(planId)) return;
       const key = JSON.stringify([session, ...subject]);
       const older = held.get(key);
