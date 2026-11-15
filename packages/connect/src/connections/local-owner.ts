@@ -665,8 +665,9 @@ export const createLocalConnections = ({
         if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return rejectedResult(planId, "invalid_confirmation");
         // The database answers next, so a lost response is answered with the
         // accepted outcome across a restart rather than repeated as a second
-        // ambiguous effect.
-        const already = await plans.answered(planId, confirmation);
+        // ambiguous effect. A plan that still owns a staged sign in is the
+        // exception: that sign in answers, not what its closed plan was told.
+        const already = stagedSignIn(planId, confirmation.planDigest) === undefined ? await plans.answered(planId, confirmation) : undefined;
         if (already !== undefined) return already;
 
         const at = now();

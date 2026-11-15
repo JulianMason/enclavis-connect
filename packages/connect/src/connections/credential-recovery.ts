@@ -26,6 +26,9 @@ export const purgeTarget = (row: { readonly connectionId: string; readonly gener
   return { locator: undefined, ours: false };
 };
 
+/** How long a sign in that went through waits for the owner to finish its add. */
+const signInFinishWindowMs = 10 * 60_000;
+
 export interface CredentialRecoveryOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
@@ -42,6 +45,10 @@ export const createCredentialRecovery = ({ database, credentials, oauth, verifyD
     ...listStagedModelConnections(database).map((row) => ({ row, drop: () => deleteStagedModelConnection(database, row.connectionId) })),
     ...listStagedToolConnections(database).map((row) => ({ row, drop: () => deleteStagedToolConnection(database, row.connectionId) })),
   ];
+  const finishOverdue = (connectionId: string): boolean => {
+    const settled = database.prepare("SELECT updated_at FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { readonly updated_at?: unknown } | undefined;
+    return typeof settled?.updated_at === "string" && Date.parse(settled.updated_at) + signInFinishWindowMs <= now().getTime();
+  };
 
   /**
    * Clears the unfinished writes of a previous run.
@@ -60,9 +67,11 @@ export const createCredentialRecovery = ({ database, credentials, oauth, verifyD
       // A browser authorization is intentionally a staging connection until
       // the provider callback finishes. It is not torn down by ordinary crash
       // debris recovery while its durable OAuth operation is still pending.
+      // A sign in that went through waits a while for the owner to finish the
+      // add. Left unfinished past that, it goes like one that expired, grant and all.
       if (isOAuthAccountLabel(row.accountLabel) && oauth !== undefined) {
         const state = await oauth.statusForConnection(row.connectionId);
-        if (state.status === "authorization_pending" || state.status === "succeeded") continue;
+        if (state.status === "authorization_pending" || state.status === "succeeded" && !finishOverdue(row.connectionId)) continue;
       }
       // Read again, immediately before acting on what was read. A file swapped
       // at the configured path while this pass runs would otherwise name a key
