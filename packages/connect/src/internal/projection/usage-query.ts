@@ -146,7 +146,7 @@ type CallRow = { readonly running: number; readonly kind: "model" | "tool"; read
 
 const reported = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "provider_reported" };
 const measured = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "measured" };
-const summed = (value: Figure, reportedCalls: number): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "provider_reported", reportedCalls };
+const summed = (value: Figure, reportedCalls: number): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "derived", reportedCalls };
 const timing = (typical: Figure, slowest: Figure): UsageTimingV1 => ({ typical: measured(typical), slowest: measured(slowest) });
 
 /** The names the snapshots give each connection, and the provider each model connection reaches. */
