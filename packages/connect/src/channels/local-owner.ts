@@ -25,9 +25,9 @@ export interface LocalChannelDeliveryOptions { readonly database: DatabaseSync; 
 /** The private owner persists a binding, cursor, event identities and receipt only. */
 export const createLocalChannelDelivery = ({ database, agents, credentialFor, clock = () => new Date() }: LocalChannelDeliveryOptions): ChannelDelivery => {
   const pending = new Map<string, Pending>();
-  // A plan leaves memory once it is withdrawn or expires. Only its id stays a while, so a late confirmation is told it expired.
-  const closedPlans = createPlanTombstones<true>();
-  const closePlan = (planId: string): void => { if (pending.delete(planId)) closedPlans.set(planId, true); };
+  // A plan leaves memory once it is withdrawn, expires or is answered. Only its answer stays a while, so the same confirmation is told the same thing again.
+  const closedPlans = createPlanTombstones<{ readonly planDigest: string; readonly result: ChannelResultV1 }>();
+  const closePlan = (planId: string): void => { const plan = pending.get(planId); if (plan !== undefined && pending.delete(planId)) closedPlans.set(planId, { planDigest: plan.planDigest, result: { schema: "ChannelResultV1", status: "rejected", reason: "plan_expired" } }); };
   const dropExpired = (): void => { for (const [planId, plan] of pending) if (plan.expiresAtMs <= clock().getTime()) closePlan(planId); };
   setInterval(dropExpired, 30_000).unref();
   const supersede = createPlanSupersede((planId) => pending.has(planId), closePlan);
@@ -127,6 +127,16 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor, cl
   const startPolling = (deliveryId: string): void => { const binding = findChannelDelivery(database, deliveryId); if (binding === undefined || binding.provider === "whatsapp_business") return; const primary = routeBindings(binding)[0]; if (primary?.deliveryId !== deliveryId || polling.has(deliveryId)) return; void poll(deliveryId); const timer = setInterval(() => { void poll(deliveryId); }, 15_000); timer.unref(); polling.set(deliveryId, timer); };
   const stopPolling = (deliveryId: string): void => { const timer = polling.get(deliveryId); if (timer !== undefined) clearInterval(timer); polling.delete(deliveryId); };
   const reconcileRoutePolling = (binding: ChannelDeliveryBindingRow): void => { const group = routeBindings(binding); for (const item of group) stopPolling(item.deliveryId); if (group[0] !== undefined) startPolling(group[0].deliveryId); };
+  /** Carries out a confirmed plan. Every answer it gives is the plan's last. */
+  const settle = (plan: Pending, decision: OwnerConfirmationV1["decision"]): ChannelResultV1 => {
+    if (decision !== "approve") return { schema: "ChannelResultV1", status: "rejected", reason: "owner_denied" };
+    if (plan.command.kind === "revoke") { const prior = findChannelDelivery(database, plan.command.deliveryId!); stopPolling(plan.command.deliveryId!); const revoked = revokeChannelDelivery(database, plan.command.deliveryId!, now()); if (revoked && prior !== undefined) { const remaining = routeBindings(prior); if (remaining[0] !== undefined) startPolling(remaining[0].deliveryId); } return revoked ? { schema: "ChannelResultV1", status: "revoked", deliveryId: plan.command.deliveryId! } : { schema: "ChannelResultV1", status: "rejected", reason: "channel_delivery_not_found" }; }
+    const command = plan.command; const attachment = findLiveAttachment(database, command.agentId!); if (attachment?.lifecycleState !== "attached") return { schema: "ChannelResultV1", status: "rejected", reason: "agent_not_attached" };
+    const deliveryId = randomUUID();
+    try { insertChannelDelivery(database, { deliveryId, provider: command.provider!, connectionId: command.connectionId!, connectionGeneration: command.connectionGeneration!, accountId: command.accountId!, conversationId: command.conversationId!, senderId: command.senderId!, agentId: command.agentId!, attachmentGeneration: attachment.generation, toolkitId: attachment.toolkitId, allFanoutLimit: command.allFanoutLimit ?? 5, quietHours: command.quietHours === undefined ? { status: "disabled" } : { status: "enabled", ...command.quietHours } }, now(), command.provider === "whatsapp_business" ? { status: "degraded", recoveryState: "provider_unavailable" } : undefined); }
+    catch { return { schema: "ChannelResultV1", status: "rejected", reason: "channel_binding_conflict" }; }
+    const created = findChannelDelivery(database, deliveryId); if (created !== undefined) reconcileRoutePolling(created); return { schema: "ChannelResultV1", status: "applied", deliveryId };
+  };
   return {
     snapshot,
     prepare: async (command, session) => {
@@ -142,16 +152,14 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor, cl
       return { schema: "ChannelPlanV1", status: "ready", planId, planDigest, changes: command.kind === "bind" ? [`Bind ${command.provider} conversation to ${command.agentId}.`, `Allow @all to reach at most ${command.allFanoutLimit ?? 5} paired harnesses.`, command.quietHours === undefined ? "Deliver at any hour." : `Pause delivery from ${command.quietHours.start} to ${command.quietHours.end} in ${command.quietHours.timeZone}.`] : [`Revoke Channel delivery ${command.deliveryId}.`] };
     },
     apply: async (planId: string, confirmation: OwnerConfirmationV1): Promise<ChannelResultV1> => {
-      dropExpired(); const plan = pending.get(planId); if (plan === undefined && closedPlans.get(planId) === true) return { schema: "ChannelResultV1", status: "rejected", reason: "plan_expired" }; if (plan === undefined || !validateOwnerConfirmation(confirmation) || confirmation.planId !== planId || confirmation.planDigest !== plan.planDigest) return { schema: "ChannelResultV1", status: "rejected", reason: "channel_plan_not_confirmed" };
-      // A valid answer closes the plan either way, so a denied plan cannot be approved later.
+      dropExpired(); const plan = pending.get(planId); const ended = plan === undefined ? closedPlans.get(planId) : undefined;
+      if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== planId || confirmation.planDigest !== (plan ?? ended)?.planDigest) return { schema: "ChannelResultV1", status: "rejected", reason: "channel_plan_not_confirmed" };
+      if (plan === undefined) return ended!.result;
+      // A valid answer closes the plan either way and is kept, so a denied plan cannot be approved later and the same confirmation is told the same thing again.
       pending.delete(planId);
-      if (confirmation.decision !== "approve") return { schema: "ChannelResultV1", status: "rejected", reason: "owner_denied" };
-      if (plan.command.kind === "revoke") { const prior = findChannelDelivery(database, plan.command.deliveryId!); stopPolling(plan.command.deliveryId!); const revoked = revokeChannelDelivery(database, plan.command.deliveryId!, now()); if (revoked && prior !== undefined) { const remaining = routeBindings(prior); if (remaining[0] !== undefined) startPolling(remaining[0].deliveryId); } return revoked ? { schema: "ChannelResultV1", status: "revoked", deliveryId: plan.command.deliveryId! } : { schema: "ChannelResultV1", status: "rejected", reason: "channel_delivery_not_found" }; }
-      const command = plan.command; const attachment = findLiveAttachment(database, command.agentId!); if (attachment?.lifecycleState !== "attached") return { schema: "ChannelResultV1", status: "rejected", reason: "agent_not_attached" };
-      const deliveryId = randomUUID();
-      try { insertChannelDelivery(database, { deliveryId, provider: command.provider!, connectionId: command.connectionId!, connectionGeneration: command.connectionGeneration!, accountId: command.accountId!, conversationId: command.conversationId!, senderId: command.senderId!, agentId: command.agentId!, attachmentGeneration: attachment.generation, toolkitId: attachment.toolkitId, allFanoutLimit: command.allFanoutLimit ?? 5, quietHours: command.quietHours === undefined ? { status: "disabled" } : { status: "enabled", ...command.quietHours } }, now(), command.provider === "whatsapp_business" ? { status: "degraded", recoveryState: "provider_unavailable" } : undefined); }
-      catch { return { schema: "ChannelResultV1", status: "rejected", reason: "channel_binding_conflict" }; }
-      const created = findChannelDelivery(database, deliveryId); if (created !== undefined) reconcileRoutePolling(created); return { schema: "ChannelResultV1", status: "applied", deliveryId };
+      const result = settle(plan, confirmation.decision);
+      closedPlans.set(planId, { planDigest: plan.planDigest, result });
+      return result;
     },
     receive: async (deliveryId, event, verifiedWebhook, webhookSignature) => {
       const binding = findChannelDelivery(database, deliveryId); if (binding === undefined) return undefined;
