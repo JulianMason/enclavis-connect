@@ -30,13 +30,18 @@ const geminiName = /^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$/;
 const geminiFunctionName = (name: string): string => geminiName.test(name) ? name : refuse(`the tool name ${name.slice(0, 80)}, as Gemini takes only names up to 64 letters, digits, underscores, dots, colons or hyphens`);
 
 // Gemini signs its own reasoning onto the function calls it makes and asks for the signature back
-// with the call. Chat has no field for it, so Connect keeps it by call id.
+// with the call. Chat has no field for it, so Connect gives every call its own id and keeps the
+// signature under that id for the connection and generation that answered. Gemini's own call ids
+// repeat across conversations, so they never key it.
 // ponytail: in memory for the last 2048 calls; a call from before a restart goes back unsigned.
-const signatures = new Map<string, string>();
-const rememberSignature = (callId: string, signature: string): void => {
-  signatures.delete(callId);
-  signatures.set(callId, signature);
+const signatures = new Map<string, { readonly scope: string; readonly signature: string }>();
+const rememberSignature = (callId: string, scope: string, signature: string): void => {
+  signatures.set(callId, { scope, signature });
   if (signatures.size > 2048) signatures.delete(signatures.keys().next().value!);
+};
+const signatureFor = (callId: string, scope: string): string | undefined => {
+  const held = signatures.get(callId);
+  return held?.scope === scope ? held.signature : undefined;
 };
 
 /** The owner's cause when Gemini refuses a past tool call that went back without the signature Connect no longer has. */
@@ -60,8 +65,10 @@ const toolConfig = (choice: WireValue | undefined): WireObject | undefined => {
 /**
  * Converts an OpenAI chat request into Gemini's native request body, tools
  * included. Throws GeminiDialectRefusal for a part Gemini cannot take as asked.
+ * `scope` names the connection and generation, so a past call carries only a
+ * signature that same connection gave it.
  */
-export const chatToGemini = (asked: WireObject): WireObject => {
+export const chatToGemini = (asked: WireObject, scope: string): WireObject => {
   if (!isWireArray(asked.messages)) refuse("a request without messages");
   const contents: WireObject[] = [];
   const system: string[] = [];
@@ -89,7 +96,7 @@ export const chatToGemini = (asked: WireObject): WireObject => {
       if (!isWireObject(call) || !isWireText(call.id) || !isWireObject(call.function) || !isWireText(call.function.name)) refuse("a tool call without an id or a name");
       const args = toolArguments(call.function.arguments) ?? refuse(`the arguments of the tool call ${call.function.name.slice(0, 64)}, which are not a JSON object`);
       callNames.set(call.id, call.function.name);
-      const signature = signatures.get(call.id);
+      const signature = signatureFor(call.id, scope);
       append("model", { functionCall: { name: geminiFunctionName(call.function.name), args }, ...(signature === undefined ? {} : { thoughtSignature: signature }) });
     }
   }
@@ -119,7 +126,7 @@ export const chatToGemini = (asked: WireObject): WireObject => {
 };
 
 /** The answer in the first candidate: its text that is not a thought, and its function calls as Chat tool calls. Undefined for a part that is neither. */
-const answerParts = (response: WireObject): { readonly text: string; readonly toolCalls: readonly WireObject[] } | undefined => {
+const answerParts = (response: WireObject, scope: string): { readonly text: string; readonly toolCalls: readonly WireObject[] } | undefined => {
   if (!isWireArray(response.candidates) || response.candidates.length === 0) return undefined;
   const candidate = response.candidates[0];
   if (!isWireObject(candidate)) return undefined;
@@ -129,8 +136,8 @@ const answerParts = (response: WireObject): { readonly text: string; readonly to
   for (const part of parts) {
     if (!isWireObject(part)) return undefined;
     if (isWireObject(part.functionCall) && isWireText(part.functionCall.name)) {
-      const id = isWireText(part.functionCall.id) && part.functionCall.id.length > 0 ? part.functionCall.id : `call_${randomBytes(12).toString("hex")}`;
-      if (isWireText(part.thoughtSignature)) rememberSignature(id, part.thoughtSignature);
+      const id = `call_${randomBytes(12).toString("hex")}`;
+      if (isWireText(part.thoughtSignature)) rememberSignature(id, scope, part.thoughtSignature);
       toolCalls.push({ id, type: "function", function: { name: part.functionCall.name, arguments: JSON.stringify(isWireObject(part.functionCall.args) ? part.functionCall.args : {}) } });
     } else if (isWireText(part.text)) { if (part.thought !== true) text.push(part.text); }
     else if (part.thought !== true) return undefined;
@@ -155,11 +162,11 @@ const usage = (response: WireObject): WireObject | undefined => {
 };
 
 /** Converts a complete Gemini generateContent response into a Chat Completion. */
-export const geminiToChatCompletion = (body: string, model: string): WireObject | undefined => {
+export const geminiToChatCompletion = (body: string, model: string, scope: string): WireObject | undefined => {
   try {
     const response = parseWireObject(JSON.parse(body));
     if (response === undefined) return undefined;
-    const parts = answerParts(response);
+    const parts = answerParts(response, scope);
     if (parts === undefined) return undefined;
     const message: WireObject = { role: "assistant", content: parts.text.length === 0 && parts.toolCalls.length > 0 ? null : parts.text };
     if (parts.toolCalls.length > 0) message.tool_calls = [...parts.toolCalls];
@@ -199,7 +206,7 @@ export const chatCompletionToSse = (completion: WireObject, withUsage = false): 
  * stream. With `withUsage`, the last usage Gemini reported follows the finish
  * as its own chunk, as OpenAI sends it under `stream_options.include_usage`.
  */
-export const createGeminiToChatStreamRewriter = (model: string, withUsage = false): ModelStreamRewriter => {
+export const createGeminiToChatStreamRewriter = (model: string, scope: string, withUsage = false): ModelStreamRewriter => {
   let finished = false;
   let succeeded = false;
   let emittedRole = false;
@@ -212,7 +219,7 @@ export const createGeminiToChatStreamRewriter = (model: string, withUsage = fals
     if (finished || event.kind !== "data") return Buffer.alloc(0);
     reported = usage(event.payload) ?? reported;
     if (!isWireArray(event.payload.candidates)) return Buffer.alloc(0);
-    const answer = answerParts(event.payload);
+    const answer = answerParts(event.payload, scope);
     // A part Connect cannot turn into Chat ends the stream as failed rather than dropping it.
     if (answer === undefined) { finished = true; return Buffer.alloc(0); }
     const parts: Buffer[] = [];

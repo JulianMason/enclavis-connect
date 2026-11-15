@@ -500,7 +500,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               if (native) {
                 try {
                   const chat = path === "/v1/messages" ? messagesToChat(outboundAsked) : path === "/v1/chat/completions" ? outboundAsked : responsesToChat(outboundAsked);
-                  nativeRequest = nativeMessages ? chatToAnthropic(chat) : chatToGemini(chat);
+                  nativeRequest = nativeMessages ? chatToAnthropic(chat) : chatToGemini(chat, usageKey);
                 } catch (error) {
                   if (error instanceof GeminiDialectRefusal) refusedDialect = `The Gemini connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
                   return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send", ...(refusedDialect === undefined ? {} : { message: refusedDialect }) };
@@ -524,7 +524,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               try {
               if (native) {
                 if (nativeGeminiStreaming) {
-                  const rewrite = createGeminiToChatStreamRewriter(model, harnessAsksUsage);
+                  const rewrite = createGeminiToChatStreamRewriter(model, usageKey, harnessAsksUsage);
                   const relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
                   if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) {
                     refusedDialect = geminiLostSignature(targetConnection.label, relayed.status, relayed.body?.toString("utf8") ?? "");
@@ -542,7 +542,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                   refusedDialect = nativeGemini ? geminiLostSignature(targetConnection.label, answer.status, answer.body) : undefined;
                   return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body), ...(refusedDialect === undefined ? {} : { message: refusedDialect }) };
                 }
-                const chat = nativeMessages ? anthropicToChatCompletion(answer.body, model) : geminiToChatCompletion(answer.body, model);
+                const chat = nativeMessages ? anthropicToChatCompletion(answer.body, model) : geminiToChatCompletion(answer.body, model, usageKey);
                 const stream = chat === undefined ? undefined : chatCompletionToSse(chat, path !== "/v1/chat/completions" || harnessAsksUsage);
                 if (chat === undefined || stream === undefined) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
                 if (asked.stream === true) {
@@ -654,7 +654,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           if (geminiCall !== undefined) call = { connection, requestPath: path, ...geminiNativeUpstream(geminiCall, model, asked), carried: {}, anthropic: false };
           else if (connection.wireProfile === "gemini_api") {
             let geminiRequest: WireObject;
-            try { geminiRequest = chatToGemini(messagesToChat(asked)); } catch (error) { send(response, 400, failure(`The Gemini connection ${connection.label} cannot count ${error instanceof GeminiDialectRefusal ? error.message : "this request"}.`, "unsupported_model_dialect")); response.off("close", halt); return; }
+            try { geminiRequest = chatToGemini(messagesToChat(asked), `${connection.connectionId}:${connection.generation}`); } catch (error) { send(response, 400, failure(`The Gemini connection ${connection.label} cannot count ${error instanceof GeminiDialectRefusal ? error.message : "this request"}.`, "unsupported_model_dialect")); response.off("close", halt); return; }
             // countTokens takes a system instruction and tools only inside a whole generateContent request.
             call = { connection, requestPath: path, path: `/models/${encodeURIComponent(model)}:countTokens`, search: "", body: JSON.stringify({ generateContentRequest: { model: `models/${model}`, ...geminiRequest } }), carried: {}, anthropic: false };
           } else {
