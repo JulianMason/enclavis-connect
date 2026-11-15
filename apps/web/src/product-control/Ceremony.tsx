@@ -67,7 +67,10 @@ const disposition = (result: unknown): ResultDisposition => {
   if (status === "external_configuration_pending") return { kind: "pending", message: "Copy these details into the other app. Then open it once so it can find its tools.", detail: value };
   if (status === "pending") return { kind: "pending", message: typeof value.reason === "string" ? plain(value.reason) : "Connect is still finishing this change." };
   if (status === "rolled_back") return { kind: "failure", message: rolledBack(typeof value.reason === "string" ? value.reason : undefined, record(value.canaryStop)) };
-  return { kind: "failure", message: `${plain(typeof value.reason === "string" ? value.reason : status)} ${typeof value.detail === "string" ? value.detail : "Nothing changed."}` };
+  const reason = typeof value.reason === "string" ? value.reason : status;
+  const detail = typeof value.detail === "string" ? value.detail : undefined;
+  /* An apply failure that says its own cause and fix stands alone; the general words would give a second, wrong fix. */
+  return { kind: "failure", message: reason === "apply_failed" && detail ? detail : `${plain(reason)} ${detail ?? "Nothing changed."}` };
 };
 const plannedOf = (pending: Pending): Planned => {
   const value = record(pending.plan);
