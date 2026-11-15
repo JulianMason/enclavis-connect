@@ -24,6 +24,6 @@ export function ProviderLimits({ limits, faces }: { readonly limits: readonly Pr
         <span className="gauge"><span className={window.usedShare > 0.8 ? "hot" : ""} style={{ width: `${Math.min(1, window.usedShare) * 100}%` }}></span></span>
       </li>))}
     </ul> : null}
-    {waiting.length ? <p className="a-note">{`What ${listed(waiting)} report about plan use and limits shows here after the next call through Connect.`}</p> : null}
+    {waiting.length ? <p className="a-note">{`What ${listed(waiting)} ${waiting.length === 1 ? "reports" : "report"} about plan use and limits shows here after the next call through Connect.`}</p> : null}
   </>;
 }

@@ -64,7 +64,7 @@ const exportLimit = 10_000;
 const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? SOURCE.unavailable : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];
 const cost = (amount: UsageAmountV1): string => amount.value === undefined ? "Not reported" : money(amount.value);
 const priced = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent a price" : reportedBy(amount, calls);
-const tokens = (value: number | undefined): string => value === undefined ? "Tokens not reported" : `${number(value)} tokens`;
+const tokens = (value: number | undefined): string => value === undefined ? "Tokens not reported" : count(value, "token");
 /** Tokens split the way the provider reported them; a part nobody reported is left out. */
 const split = (input?: number, cached?: number, output?: number, reasoning?: number): string => input === undefined && output === undefined ? tokens(undefined)
   : [input === undefined ? "" : `${number(input)} in`, cached ? `${number(cached)} cached` : "", output === undefined ? "" : `${number(output)} out`, reasoning ? `${number(reasoning)} reasoning` : ""].filter(Boolean).join(" · ");

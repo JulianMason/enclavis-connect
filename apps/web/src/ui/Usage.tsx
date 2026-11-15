@@ -1,5 +1,5 @@
 import { bucket, middle, nineIn10, splitBy, sum, totalsOf, allTokens } from "../data/stats";
-import { clock, dayName, money, secs, tokens } from "../data/say";
+import { clock, count, dayName, money, secs, tokens } from "../data/say";
 import { burnWord, callsOf, liveNow, PLANS, SAID_NOTE, seatOf, shared, type Plan } from "../data/plans";
 import { DAY, HOUR, NOW, WATCHING_FROM, inWindow, recordFor, since, stepsIn, TODAY, type Range } from "../data/usage";
 import { faceOf, lensOf, waysFor, type Lens } from "../data/ways";
@@ -53,7 +53,7 @@ function LensPanel({ lens, range, setRange, mood, onOut, onSpot }: {
               label="Busiest" name value={busiest.name}
               under={`${Math.round((busiest.tokens / Math.max(1, seen.tokens)) * 100)}% of the tokens`}
             />
-            <Read label="Tokens" value={tokens(seen.tokens)} under={`over ${seen.calls.toLocaleString("en-GB")} calls`} />
+            <Read label="Tokens" value={tokens(seen.tokens)} under={`over ${count(seen.calls, "call")}`} />
             <Read label="Cost" value={money(seen.paid)} under={`${money(seen.list)} of work`} />
             <Read
               label="First token" value={secs(middle(list, (c) => c.ttft))}
@@ -269,7 +269,7 @@ export function Usage({
           />
           <Read
             label="Failed" value={String(sums.failed)}
-            under={sums.failed ? "see every one of them" : `of ${sums.calls.toLocaleString("en-GB")} calls`}
+            under={sums.failed ? "see every one of them" : `of ${count(sums.calls, "call")}`}
             onPick={sums.failed ? () => setSpot({ kind: "fails", name: "Failed calls" }) : undefined}
           />
           <Read

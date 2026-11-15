@@ -1,3 +1,4 @@
+import { count } from "../data/say";
 import { RANGES, since, type UsageMood } from "../data/usage";
 import type { Plan } from "../data/plans";
 import type { World } from "../data/types";
@@ -22,7 +23,7 @@ export const exportFlow = (fails?: boolean, mood?: UsageMood): Flow => ({
       id: "span", kind: "pick", title: "How much of it?",
       options: RANGES.map((r) => ({
         name: r.label, icon: "usage",
-        note: `${since(r.from, mood).length.toLocaleString("en-GB")} calls`,
+        note: count(since(r.from, mood).length, "call"),
       })),
     },
     {
