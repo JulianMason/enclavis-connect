@@ -597,8 +597,11 @@ export const upsertPackageProjectionIntent = (db: DatabaseSync, intent: PackageP
   projectionChanged(db);
 };
 export const updatePackageProjectionIntentInspection = (db: DatabaseSync, key: Pick<PackageProjectionIntentV1, "installationId" | "targetId" | "contributionId"> & { readonly canonicalTargetId?: string }, state: PackageProjectionInspectionStateV1, at: string): void => {
-  const changes = db.prepare("UPDATE package_projection_intents SET inspection_state = ?, updated_at = ? WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND canonical_target_id = ?").run(state, at, key.installationId, key.targetId, key.contributionId, key.canonicalTargetId ?? noFolder).changes;
-  if (changes !== 1) throw new Error("Package projection intent was not found");
+  const where = [key.installationId, key.targetId, key.contributionId, key.canonicalTargetId ?? noFolder] as const;
+  const current = db.prepare("SELECT inspection_state FROM package_projection_intents WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND canonical_target_id = ?").get(...where) as { inspection_state: string } | undefined;
+  if (current === undefined) throw new Error("Package projection intent was not found");
+  if (current.inspection_state === state) return;
+  db.prepare("UPDATE package_projection_intents SET inspection_state = ?, updated_at = ? WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND canonical_target_id = ?").run(state, at, ...where);
   projectionChanged(db);
 };
 /** Connect stops managing one copy: its intent and receipt go, and the folder is the owner's. */

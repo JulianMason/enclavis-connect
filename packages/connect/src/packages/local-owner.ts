@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import type { PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1 } from "../contracts/types.js";
+import type { PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1 } from "../contracts/types.js";
 import { findPackageRevision, listPackageInstallations, listPackageRevisionFiles, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
@@ -25,7 +25,7 @@ export interface PackageOwnerContext {
   readonly dropExpired: () => void;
   readonly supersede: ReturnType<typeof createPlanSupersede>;
   readonly inspectIntent: (installation: PackageInstallationRowV1, intent: PackageProjectionIntentV1, receipt: PackageProjectionReceiptV1, projectionRevision: NonNullable<ReturnType<typeof findPackageRevision>>) => ReturnType<AgentAccess["prepare"]>;
-  readonly reinspect: (installation: PackageInstallationRowV1) => Promise<void>;
+  readonly reinspect: (installation: PackageInstallationRowV1) => Promise<{ readonly looked: number; readonly changed: number }>;
   readonly projectionInPlace: (installationId: string) => readonly PackageProjectionReceiptV1[];
   /** The record of each copy Connect has in place now. */
   readonly copiesInPlace: (installationId: string) => readonly PackageProjectionIntentV1[];
@@ -66,7 +66,9 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
   const inspectionFor = (installation: PackageInstallationRowV1, intent: PackageProjectionIntentV1, receipt: PackageProjectionReceiptV1, projectionRevision: NonNullable<ReturnType<typeof findPackageRevision>>) => sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity });
   const inspectIntent = (...input: Parameters<typeof inspectionFor>) => options.agentAccess.prepare(inspectionFor(...input));
   /** After a refused change, record what each current copy holds, so a copy the owner edited shows as edited at once. */
-  const reinspect = async (installation: PackageInstallationRowV1): Promise<void> => {
+  const reinspect = async (installation: PackageInstallationRowV1): Promise<{ readonly looked: number; readonly changed: number }> => {
+    let looked = 0;
+    let changed = 0;
     const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
     for (const intent of listPackageProjectionIntents(options.database, installation.installationId).filter((row) => row.installationGeneration === installation.generation)) {
       const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId && candidate.canonicalTargetId === intent.canonicalTarget.canonicalTargetId);
@@ -74,9 +76,13 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
       if (receipt === undefined || projectionRevision === undefined) continue;
       try {
         const inspected = await inspectIntent(installation, intent, receipt, projectionRevision);
-        if (inspected.status === "ready" && inspected.inspection !== undefined) updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId }, inspected.inspection.state, clock());
+        if (inspected.status !== "ready" || inspected.inspection === undefined) continue;
+        looked += 1;
+        if (inspected.inspection.state !== intent.inspectionState) changed += 1;
+        updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId }, inspected.inspection.state, clock());
       } catch { /* the next start inspects it again */ }
     }
+    return { looked, changed };
   };
   // A settled rollback put back what was there before it, so an earlier revision it put back is the projection in place.
   const projectionInPlace = (installationId: string): readonly PackageProjectionReceiptV1[] => {
@@ -200,5 +206,19 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
       else setPackageInstallationState(options.database, installation.installationId, intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
     }
   };
-  return { snapshot, searchSources: async (query) => query.source === "executor" ? searchPackageSourceCandidates(query) : searchPublishedIntegrationSources(query), prepare, apply, resolveRecipe, reconcile };
+  const lookOnce = async (): Promise<SkillCopiesInspectionV1> => {
+    let looked = 0;
+    let changed = 0;
+    for (const installation of listPackageInstallations(options.database)) {
+      if ((installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled") || copiesInPlace(installation.installationId).length === 0) continue;
+      const look = await reinspect(installation);
+      looked += look.looked;
+      changed += look.changed;
+    }
+    return { schema: "SkillCopiesInspectionV1", looked, changed, lookedAt: clock() };
+  };
+  // ponytail: one look at a time, its answer reused for two seconds after it ends, so a page that opens twice reads the folders once.
+  let looking: Promise<SkillCopiesInspectionV1> | undefined;
+  const inspectCopies = (): Promise<SkillCopiesInspectionV1> => looking ??= lookOnce().finally(() => { setTimeout(() => { looking = undefined; }, 2_000).unref(); });
+  return { snapshot, searchSources: async (query) => query.source === "executor" ? searchPackageSourceCandidates(query) : searchPublishedIntegrationSources(query), prepare, apply, resolveRecipe, reconcile, inspectCopies };
 };

@@ -90,7 +90,7 @@ type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "p
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type AgentTerminalStartRequestV1 = { readonly kind: "agent_terminal_start"; readonly agentId: string };
-type ConnectionRecheckRequestV1 = { readonly kind: "connection_recheck"; readonly connectionId: string };
+type ConnectionRecheckRequestV1 = { readonly kind: "connection_recheck"; readonly connectionId: string } | { readonly kind: "skill_copies_inspect" };
 type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
 type ProductUpdateV1 = { readonly kind: "product_update" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
@@ -140,6 +140,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "agents.import", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "AgentImportV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/agent-imports" },
   { actionId: "toolkits.configure", version: 1, effect: "owner.command", owner: "Toolkits", legalOperations: ["prepare", "commit"], inputContract: "ToolkitCommandV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/toolkits" },
   { actionId: "packages.install", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare", "commit"], inputContract: "PackageCommandV1|OwnerConfirmationV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/packages" },
+  { actionId: "packages.inspect_copies", version: 1, effect: "owner.query", owner: "Packages", legalOperations: ["query"], inputContract: "SkillCopiesInspectQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/packages/inspect-copies" },
   { actionId: "packages.sources", version: 1, effect: "owner.query", owner: "Packages", legalOperations: ["query"], inputContract: "PackageSourceSearchV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/package-sources" },
   { actionId: "packages.recipe", version: 1, effect: "owner.command", owner: "Packages", legalOperations: ["prepare"], inputContract: "PackageRecipeReferenceV1", privacy: "sensitive", readiness: "optional", draftPersistence: noDraft, path: "/package-recipes" },
   { actionId: "invocations.inspect", version: 1, effect: "owner.query", owner: "Catalogue", legalOperations: ["inspect"], inputContract: "InvocationInspectRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
@@ -313,6 +314,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
+  if (id === "packages.inspect_copies" && operation === "query" && exact(item, [])) return { kind: "skill_copies_inspect" };
   if (id === "product.changes" && operation === "query" && exact(item, ["after"])) {
     if (item.after === undefined) return { kind: "product_changes" };
     const after = object(item.after);
@@ -430,6 +432,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "product_changes") return (await execute("/changes", JSON.stringify(typed.after ?? null))) ?? error(404, "not_found");
   if (typed.kind === "workspaces") return (await execute(typed.path, JSON.stringify(typed.input))) ?? error(404, "not_found");
   if (typed.kind === "workbench_open") return (await execute("/workbench/open", JSON.stringify({ folderHandle: typed.folderHandle, agentKind: typed.agentKind }))) ?? error(404, "not_found");
+  if (typed.kind === "skill_copies_inspect") return (await execute("/packages/inspect-copies", "{}")) ?? error(404, "not_found");
   if (typed.kind === "connection_recheck") return (await execute("/connections/recheck", JSON.stringify({ connectionId: typed.connectionId }))) ?? error(404, "not_found");
   if (typed.kind === "agent_terminal_start") return (await execute("/agents/start-in-terminal", JSON.stringify({ agentId: typed.agentId }))) ?? error(404, "not_found");
   return (await execute(`${descriptor.path}/${operation === "prepare" ? "prepare" : "apply"}`, JSON.stringify(typed))) ?? error(404, "not_found");

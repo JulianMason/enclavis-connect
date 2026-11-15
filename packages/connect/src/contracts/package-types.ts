@@ -185,6 +185,8 @@ export interface PackageSummaryV1 {
   readonly requiredConnections?: readonly PackageRequirementSummaryV1[];
   readonly lifecycle?: PackageLifecycleSummaryV1;
 }
+/** One fresh look at the Skill copies Connect holds. `changed` counts copies whose recorded state moved, which also advances product.changes. */
+export interface SkillCopiesInspectionV1 { readonly schema: "SkillCopiesInspectionV1"; readonly looked: number; readonly changed: number; readonly lookedAt: string }
 export interface PackageSnapshotV1 {
   readonly schema: "PackageSnapshotV1";
   readonly packages: readonly PackageSummaryV1[];

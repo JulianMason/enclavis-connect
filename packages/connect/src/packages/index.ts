@@ -7,6 +7,7 @@ import type {
   PackageRecipeIdentityV1,
   PackageSnapshotV1,
   PackageSourceInputV1,
+  SkillCopiesInspectionV1,
 } from "../contracts/types.js";
 
 export interface PackageSourceSearchV1 { readonly source: "executor" | "integrations"; readonly query: string; readonly limit: number; readonly offset: number }
@@ -38,4 +39,6 @@ export interface Packages {
   resolveRecipe?(reference: PackageRecipeIdentityV1): PackageConnectionRecipeContributionV1 | undefined;
   /** Reconcile durable projection intents against the target after a restart. */
   reconcile?(): Promise<void>;
+  /** Look again at every Skill copy Connect holds, so an owner edit shows without a restart. */
+  inspectCopies?(): Promise<SkillCopiesInspectionV1>;
 }
