@@ -676,7 +676,15 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         if (rolledBack) rolledBackCount += 1;
         settledAll = settledAll && (inspectionPlan.inspection.state === "settled_exact" || rolledBack);
       }
-      if (intents.length === 0 || !inspectedAll || (settledAll && rolledBackCount === intents.length)) continue;
+      if (intents.length === 0 || !inspectedAll) continue;
+      // Every target rolled back. A row already settled shows that; an update
+      // still in flight goes back to the revision it started from.
+      if (settledAll && rolledBackCount === intents.length) {
+        if (installation.lifecycleState === "updating" && installation.currentRevision !== undefined) {
+          try { settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", clock(), installation.generation, installation.desiredState); } catch { /* preserve the durable updating row for a later recovery attempt */ }
+        }
+        continue;
+      }
       // An unfinished update keeps its old revision as the anchor recovery rolls
       // back to. Some targets rolled back and others on the new revision is not
       // finished either: only every target settled on it records the new revision.
