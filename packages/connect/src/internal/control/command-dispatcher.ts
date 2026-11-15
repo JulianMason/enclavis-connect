@@ -36,6 +36,9 @@ import { startInTerminal } from "../agents/terminal-start.js";
 import { createAttachSkills } from "./attach-skills.js";
 
 type CommandSource = "desktop-window" | "desktop-browser";
+/** Whose newer plan replaces an older one: each browser page, and the Connect window. A caller with no surface replaces none. */
+const supersedeSession = (caller: SurfaceCallerV1 | undefined): string | undefined =>
+  caller?.kind === "browser-local-user" ? `browser:${caller.surfaceSessionId}` : caller?.surface === "desktop-window" ? "desktop-window" : undefined;
 type DispatcherParts = {
   readonly connections: Connections;
   readonly agents: AgentAccess;
@@ -158,7 +161,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true, caller?.kind === "browser-local-user" ? `browser:${caller.surfaceSessionId}` : "local-control"), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "Network" || owner === "Updater" && updater !== undefined || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true, supersedeSession(caller)), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "Network" || owner === "Updater" && updater !== undefined || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
         if (owner === "ProductState" && productState) { const snapshot = await productState.get(); return { diagnostics: [], prerequisites: [{ owner, status: "ready" as const, generation: snapshot.generation }] }; }
         if (owner === "Connections") {
           const snapshot = await connections.snapshot({});

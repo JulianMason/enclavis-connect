@@ -36,5 +36,6 @@ pub(crate) fn post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
         "/v1/control/workbench/folder" | "/v1/control/workbench/open",
     ) { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
-    Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
+    // The service keeps this window's plans apart from those of other callers on the socket.
+    Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\nx-connect-surface: desktop-window\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }

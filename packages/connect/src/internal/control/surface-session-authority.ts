@@ -13,6 +13,8 @@ export type SurfaceCallerV1 =
       readonly kind: "local-control";
       /** Supplied only by a future authenticated attachment route. */
       readonly identity?: string;
+      /** The Connect window names itself on each request. Other callers on the socket name no surface. */
+      readonly surface?: "desktop-window";
     }>;
 export type SurfacePresentationActionV1 =
   | Readonly<{ kind: "presentation_share_surface"; surfaceSessionId: string; generation: number; permittedActionIds: readonly string[]; expiresInMs: number }>
