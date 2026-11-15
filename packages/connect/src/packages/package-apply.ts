@@ -227,7 +227,9 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       } else {
         const stagedDesiredState = lifecycleCommand?.kind === "uninstall" ? existing?.desiredState ?? desiredState : desiredState;
         stagePackageInstallationTransition(options.database, installationId, generation, stagedDesiredState, clock(), chosen !== undefined ? revision : undefined, chosen !== undefined ? existingTrust : undefined);
-        if (lifecycleCommand?.kind === "enable" && installationTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, installationTrust, clock())) throw new Error("Package executable trust rebind was rejected");
+        // A change of targets keeps the same revision, so the trust approved for it still holds and is bound again in this write.
+        const reboundTrust = lifecycleCommand?.kind === "enable" ? installationTrust : chosen !== undefined ? existingTrust : undefined;
+        if (reboundTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, reboundTrust, clock())) throw new Error("Package executable trust rebind was rejected");
       }
       if (isUpdatingTransition) markPackageInstallationUpdating(options.database, installationId, clock());
       else setPackageInstallationState(options.database, installationId, lifecycleCommand === undefined && desiredState === "disabled" ? "disabled" : "staged", undefined, clock());
