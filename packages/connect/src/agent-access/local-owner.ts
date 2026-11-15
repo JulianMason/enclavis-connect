@@ -98,7 +98,23 @@ export const createLocalAgentAccess = ({
   const arriving = new Map<string, readonly number[]>();
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
-  const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) pending.delete(planId); };
+  const latestPlans = new Map<string, string>();
+  const open = (planId: string): boolean => pending.has(planId) || vendorAcquisitions.has(planId) || acquisition.pending(planId) !== undefined;
+  /** A plan is answered only on the sheet that asked for it last: an owner session's newer
+   *  ask for the same action on the same harness withdraws its older open plan. */
+  const supersede = (session: string | undefined, command: AgentCommandV1, planId: string): void => {
+    if (session === undefined) return;
+    const key = JSON.stringify([session, command.kind === "update" ? "agents.update" : "agents.attach", command.agentId ?? null]);
+    const older = latestPlans.get(key);
+    latestPlans.set(key, planId);
+    if (older === undefined || !open(older)) return;
+    pending.delete(older); vendorAcquisitions.delete(older); acquisition.cancel(older);
+    refused.set(older, rejectedResult(older, "plan_expired"));
+  };
+  const dropExpired = (atMs: number, wallMs: number): void => {
+    for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) pending.delete(planId);
+    for (const [key, planId] of latestPlans) if (!open(planId)) latestPlans.delete(key);
+  };
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
   /**
@@ -288,7 +304,7 @@ export const createLocalAgentAccess = ({
 
     // SAFETY: implementation overloads are runtime-dispatched by the private
     // package brand before host commands enter this function.
-    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
+    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1, session?: string): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
       if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
       await serialize(recoverStaged);
       // A legacy detached fragment is relevant only to the agent the owner is
@@ -298,6 +314,7 @@ export const createLocalAgentAccess = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
+      supersede(session, command, planId);
       if (command.kind === "acquire" || command.kind === "update") {
         const expiresAt = new Date(at.getTime() + planTimeToLiveMs).toISOString();
         const vendorRecord = findAgentAcquisition(command.agentId);

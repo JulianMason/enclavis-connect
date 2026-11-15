@@ -44,10 +44,10 @@ const parsed = (raw: string): unknown => {
   try { return JSON.parse(raw); } catch { return undefined; }
 };
 
-export const handleAgentPrepare = async (agents: AgentAccess, raw: string): Promise<CommandResponse> => {
+export const handleAgentPrepare = async (agents: AgentAccess, raw: string, session?: string): Promise<CommandResponse> => {
   const command = parseAgentCommand(parsed(raw));
   if (command === undefined) return invalid("invalid_agent_command");
-  return json(200, await agents.prepare(command));
+  return json(200, await agents.prepare(command, session));
 };
 
 /**
