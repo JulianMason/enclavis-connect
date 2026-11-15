@@ -75,6 +75,12 @@
 .keys .k-tail { font-size: 11.5px; color: var(--ink3); }
 .keys .k-word { margin-left: auto; font-size: 11.5px; color: var(--ink3); }
 .keys .k-face:not(:disabled):hover .k-said { color: var(--accent); }
+/* A sign in row stays one line at any width the window allows. The name, the
+   badge and the state keep their size, and the tail gives way with an ellipsis;
+   the whole tail is its title and is still read out in full. */
+.keys .sign-in .k-face { min-width: 0; }
+.keys .sign-in .k-said, .keys .sign-in .k-home, .keys .sign-in .k-word { flex: none; white-space: nowrap; }
+.keys .sign-in .k-tail { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* The key doing the work wears the accent on its state word. */
 .keys .k.on .k-said { color: var(--ink); }
 .keys .k.on .k-word { color: var(--accent); }

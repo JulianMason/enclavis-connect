@@ -37,7 +37,7 @@ function SignInRow({ row, onRemove }: { row: Row; onRemove?: (named: string) => 
       <div className="k sign-in">
         <span className="k-face">
           <span className="k-said">{row.label}</span>
-          <span className="k-tail">{tail}</span>
+          <span className="k-tail" title={tail}>{tail}</span>
           {row.newest ? <span className="k-home">Newest</span> : null}
           <span className={`k-word state${row.state === "Ready" ? "" : " warn"}`}>{row.state}</span>
         </span>
