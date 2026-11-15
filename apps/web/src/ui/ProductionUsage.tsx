@@ -6,6 +6,7 @@ import { ICONS, markIn } from "./icons";
 import { WarnNote } from "./Note";
 import { ProviderLimits } from "./ProviderLimits";
 import type { UsageFaces } from "./usage-faces";
+import { failureWords } from "./usage-failure";
 import type { UsageAmountV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageQueryV1, UsageReportV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 
 export type UsageQuery = (query: UsageQueryV1) => Promise<UsageReportV1>;
@@ -101,11 +102,14 @@ export const useUsageReport = (onQuery: UsageQuery | undefined, query: UsageQuer
 };
 
 /** One model or tool call: what it called, for whom, how it ended and when. */
-export const UsageCallRow = ({ call, faces }: { readonly call: UsageCallV1; readonly faces?: UsageFaces | undefined }) => <li>
-  <span className="row-face"><span className="ava solo">{markIn(faces?.call(call) ?? { icon: call.kind === "model" ? "models" : "connections" })}</span>
-    <span className="named"><h4>{call.kind === "model" ? call.model.upstreamModelId : call.tool.label}</h4><span className="s"><span className="kind">{ICONS[call.kind === "model" ? "models" : "connections"]}{call.kind === "model" ? "Model call" : "Tool call"}</span> · {call.agent.label}{call.connection ? ` · ${call.connection.label}` : ""}</span></span></span>
-  <span className="end"><span className={`state${STATE[call.lifecycle].tone}`}>{STATE[call.lifecycle].word}</span><span className="s num">{when(call.occurredAt)} · {call.kind === "model" ? split(call.tokens.input.value, call.tokens.cacheRead.value, call.tokens.output.value, call.tokens.reasoning.value) : call.latencyMs.value === undefined ? "Still running" : secs(call.latencyMs.value)}</span></span>
-</li>;
+export const UsageCallRow = ({ call, faces }: { readonly call: UsageCallV1; readonly faces?: UsageFaces | undefined }) => {
+  const why = failureWords(call);
+  return <li>
+    <span className="row-face"><span className="ava solo">{markIn(faces?.call(call) ?? { icon: call.kind === "model" ? "models" : "connections" })}</span>
+      <span className="named"><h4>{call.kind === "model" ? call.model.upstreamModelId : call.tool.label}</h4><span className="s"><span className="kind">{ICONS[call.kind === "model" ? "models" : "connections"]}{call.kind === "model" ? "Model call" : "Tool call"}</span> · {call.agent.label}{call.connection ? ` · ${call.connection.label}` : ""}</span>{why === undefined ? null : <span className="s">{why}</span>}</span></span>
+    <span className="end"><span className={`state${STATE[call.lifecycle].tone}`}>{STATE[call.lifecycle].word}</span><span className="s num">{when(call.occurredAt)} · {call.kind === "model" ? split(call.tokens.input.value, call.tokens.cacheRead.value, call.tokens.output.value, call.tokens.reasoning.value) : call.latencyMs.value === undefined ? "Still running" : secs(call.latencyMs.value)}</span></span>
+  </li>;
+};
 
 /** One group of calls. A group with a key narrows the page to it when picked;
  *  the remainder row sums every group past the busiest and names how many. */

@@ -23,6 +23,8 @@ export function ProductionEntityUsage({ thing, usage, faces, onQuery }: { readon
   const scope = selector === undefined ? undefined : scopeOf(selector);
   const window = usage.windows[windowKey];
   const { report, error } = useUsageReport(onQuery, scope === undefined ? undefined : { from: window.from, to: window.to, groupBy: scope.groupBy, filters: scope.filters }, ledgerStamp(usage));
+  /* A connection's page also lists the calls through it that failed, each with its cause and fix. */
+  const { report: failed } = useUsageReport(onQuery, scope === undefined || selector?.kind === "agent" ? undefined : { from: window.from, to: window.to, groupBy: "model", filters: scope.filters, calls: 20, failed: true }, ledgerStamp(usage));
   if (selector === undefined || scope === undefined) return <p className="a-none flat">Connect cannot match calls to this item, so it shows no usage here.</p>;
   const calls = report === undefined ? 0 : report.totals.modelCalls + report.totals.toolCalls;
   const none = selector.kind === "agent" ? `${thing.name} made no calls` : selector.kind === "connection" ? `No harness called ${thing.name}` : `No harness used ${thing.name}`;
@@ -35,6 +37,7 @@ export function ProductionEntityUsage({ thing, usage, faces, onQuery }: { readon
       <UsageTotals totals={report.totals} />
       <p className="a-sub">{scope.title}</p>
       <ul className="rows activity">{report.groups.map((group) => <UsageGroupRow key={group.folded === undefined ? group.key ?? "" : "other"} group={group} dimension={report.groupBy} faces={faces} />)}</ul>
+      {failed?.calls.length ? <><p className="a-sub">Failed calls</p><ul className="rows activity">{failed.calls.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul></> : null}
       {report.calls.length ? <><p className="a-sub">Latest calls</p><ul className="rows activity">{report.calls.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul></> : null}
     </>}
   </section>;
