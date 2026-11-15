@@ -68,11 +68,28 @@ export const ensureServer = async (binaryPath: string, expectedVersion: string, 
 };
 
 const LOOKUP_TIMEOUT_MS = 5_000;
+/* How long an open waits for the pane window it started to connect. */
+const CLIENT_WAIT_MS = 10_000;
+const CLIENT_POLL_MS = 250;
 type ProcessRow = { readonly parent: number; readonly command: string };
 type UnixSocket = { readonly device: string; readonly name: string };
+type LookupStep = "ps" | "lsof" | "parse";
 
+/** A lookup step that failed, named by the step and its exit code; never a path. */
+class LookupError extends Error {
+  constructor(readonly step: LookupStep, readonly code: string) { super(step); }
+}
+const failureCode = (error: unknown): string => {
+  const failure = error as { code?: unknown; killed?: unknown };
+  return failure.killed === true ? "timeout" : typeof failure.code === "number" || typeof failure.code === "string" ? String(failure.code) : "error";
+};
+
+/* Both lookups run a fixed program with a fixed argument vector and no shell;
+   the only variable argument is a list of process ids. Output is bounded. */
 const processTable = async (): Promise<ReadonlyMap<number, ProcessRow>> => {
-  const { stdout } = await execFileAsync("/bin/ps", ["-axo", "pid=,ppid=,comm="], { timeout: LOOKUP_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" });
+  let stdout: string;
+  try { stdout = (await execFileAsync("/bin/ps", ["-axo", "pid=,ppid=,comm="], { timeout: LOOKUP_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" })).stdout; }
+  catch (error) { throw new LookupError("ps", failureCode(error)); }
   const table = new Map<number, ProcessRow>();
   for (const line of stdout.split("\n")) {
     const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
@@ -88,8 +105,8 @@ const unixSockets = async (pids: readonly number[]): Promise<ReadonlyMap<number,
     listing = (await execFileAsync("/usr/sbin/lsof", ["-n", "-a", "-U", "-p", pids.join(","), "-F", "pdn"], { timeout: LOOKUP_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" })).stdout;
   } catch (error) {
     /* lsof exits 1 when one of the processes holds no socket; what it found is still on stdout. */
-    const stdout = (error as { stdout?: unknown }).stdout;
-    if (typeof stdout !== "string") throw error;
+    const stdout = (error as { stdout?: unknown; killed?: unknown }).stdout;
+    if (typeof stdout !== "string" || (error as { killed?: unknown }).killed === true) throw new LookupError("lsof", failureCode(error));
     listing = stdout;
   }
   const sockets = new Map<number, UnixSocket[]>();
@@ -105,56 +122,93 @@ const unixSockets = async (pids: readonly number[]): Promise<ReadonlyMap<number,
   return sockets;
 };
 
+export type PaneClient = { readonly status: "open"; readonly terminalPid?: number } | { readonly status: "none" } | { readonly status: "failed"; readonly step: LookupStep; readonly code: string };
+
 /**
  * The pane window already open for this server, if there is one. Herdr lists
  * no clients, so the client is the Herdr process connected to the server's
  * client socket (any socket of the server other than its API socket, which
  * command calls use). The app that hosts it is its ancestor that launchd
- * started, for the pane window that is the Terminal instance.
+ * started, for the pane window that is the Terminal instance. The lookup
+ * fails when `ps` or `lsof` fails or times out.
  */
-export const openHerdrClient = async (binaryPath: string): Promise<{ readonly terminalPid?: number } | undefined> => {
+export const openHerdrClient = async (binaryPath: string): Promise<PaneClient> => {
   try {
     const table = await processTable();
     const name = basename(binaryPath);
     const herdrs = [...table].filter(([, row]) => basename(row.command) === name).map(([pid]) => pid);
-    if (herdrs.length < 2) return undefined;
+    if (herdrs.length < 2) return { status: "none" };
     const sockets = await unixSockets(herdrs);
     const api = herdrSocketPath();
     const server = [...sockets].find(([, held]) => held.some((socket) => socket.name === api));
-    if (server === undefined) return undefined;
+    if (server === undefined) return { status: "none" };
     const clientEnds = new Set(server[1].filter((socket) => !socket.name.startsWith("->") && socket.name !== api).map((socket) => socket.device));
     const client = [...sockets].find(([pid, held]) => pid !== server[0] && held.some((socket) => socket.name.startsWith("->") && clientEnds.has(socket.name.slice(2))));
-    if (client === undefined) return undefined;
+    if (client === undefined) return { status: "none" };
     let app = client[0];
     for (let depth = 0; depth < 64; depth += 1) {
       const parent = table.get(app)?.parent;
-      if (parent === undefined) return {};
-      if (parent === 1) return app === client[0] ? {} : { terminalPid: app };
+      if (parent === undefined) break;
+      if (parent === 1) return app === client[0] ? { status: "open" } : { status: "open", terminalPid: app };
       app = parent;
     }
-    return {};
-  } catch {
-    return undefined;
+    return { status: "open" };
+  } catch (error) {
+    return error instanceof LookupError ? { status: "failed", step: error.step, code: error.code } : { status: "failed", step: "parse", code: "error" };
   }
 };
+
+/**
+ * "shown": the pane window is open, in the app named when known. "launched":
+ * a Terminal was started but its window had not connected within the wait.
+ * "opening": another open is starting the window and it had not connected
+ * within the wait, so this open started none. "failed": Terminal did not open.
+ */
+export type PaneWindow = { readonly status: "shown"; readonly terminalPid?: number } | { readonly status: "launched" | "opening" | "failed" };
+
+const lookupFailed = (client: PaneClient): void => {
+  if (client.status === "failed") console.error(JSON.stringify({ event: "pane_window_lookup_failed", step: client.step, code: client.code }));
+};
+
+const launch = async (binaryPath: string, additional: Readonly<Record<string, string>>): Promise<PaneWindow> => {
+  const found = await openHerdrClient(binaryPath);
+  if (found.status === "open") return { status: "shown", ...(found.terminalPid === undefined ? {} : { terminalPid: found.terminalPid }) };
+  /* A failed lookup still opens a window, so the owner sees the panes; the log says which step failed. */
+  lookupFailed(found);
+  try {
+    const environment = commandEnvironment(additional);
+    const args = ["-n", "-b", "com.apple.Terminal", ...Object.entries(environment).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]), binaryPath, "--args", "-ApplePersistenceIgnoreState", "YES"];
+    await execFileAsync("/usr/bin/open", args, { cwd: homedir(), env: environment, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
+  } catch {
+    return { status: "failed" };
+  }
+  let last: PaneClient = found;
+  for (const deadline = Date.now() + CLIENT_WAIT_MS; Date.now() < deadline;) {
+    await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
+    last = await openHerdrClient(binaryPath);
+    if (last.status === "open") return { status: "shown", ...(last.terminalPid === undefined ? {} : { terminalPid: last.terminalPid }) };
+  }
+  lookupFailed(last);
+  return { status: "launched" };
+};
+
+/* One window launch at a time for each Herdr server, keyed by its API socket. */
+const launches = new Map<string, Promise<PaneWindow>>();
 
 /**
  * Shows the pane window. A client already open for this server shows the tab
  * the server just focused, so no second Terminal starts; the app hosting it is
  * returned so the window can bring it forward. Otherwise a fresh Terminal
- * instance carries the Herdr environment. It skips window restore, so it does
- * not reopen every window an earlier instance had. Undefined when Terminal
- * could not open.
+ * instance carries the Herdr environment and skips window restore, and the
+ * open waits until its window connects. An open that arrives while another is
+ * starting the window waits for that one and never starts a second Terminal.
  */
-export const showVisibleHerdr = async (binaryPath: string, additional: Readonly<Record<string, string>>): Promise<{ readonly terminalPid?: number } | undefined> => {
-  const open = await openHerdrClient(binaryPath);
-  if (open !== undefined) return open;
-  try {
-    const environment = commandEnvironment(additional);
-    const args = ["-n", "-b", "com.apple.Terminal", ...Object.entries(environment).flatMap(([key, value]) => value === undefined ? [] : ["--env", `${key}=${value}`]), binaryPath, "--args", "-ApplePersistenceIgnoreState", "YES"];
-    await execFileAsync("/usr/bin/open", args, { cwd: homedir(), env: environment, timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
-    return {};
-  } catch {
-    return undefined;
-  }
+export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record<string, string>>): Promise<PaneWindow> => {
+  const server = herdrSocketPath();
+  const first = launches.get(server);
+  if (first !== undefined) return first.then((window): PaneWindow => window.status === "launched" ? { status: "opening" } : window);
+  const started = launch(binaryPath, additional);
+  launches.set(server, started);
+  void started.finally(() => { if (launches.get(server) === started) launches.delete(server); });
+  return started;
 };

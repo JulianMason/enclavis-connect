@@ -255,8 +255,8 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       if (!("binaryPath" in prepared)) return prepared;
       const opened = await openInPane(prepared.binaryPath, folder, prepared.harness, prepared.leaf, prepared.environment, async () => prepared.readiness);
       if (!("paneId" in opened)) return opened;
-      const terminalPid = (await openHerdrClient(prepared.binaryPath))?.terminalPid;
-      return terminalPid === undefined ? opened : { ...opened, terminalPid };
+      const client = await openHerdrClient(prepared.binaryPath);
+      return client.status === "open" && client.terminalPid !== undefined ? { ...opened, terminalPid: client.terminalPid } : opened;
     },
     takeFolder,
     preparePane,

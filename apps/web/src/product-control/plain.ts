@@ -25,6 +25,7 @@ const SAID: Record<string, string> = {
   model_not_configured: "This harness has no model to use yet. Open Models and add one, then try again.",
   tools_not_configured: "Add a tool first. Open Connections and add the app or service it should use.",
   tools_not_eligible: "Connect could not find a tool it can safely try without details from you, so it cannot test this harness. Add a tool that runs without any details, then try again.",
+  pane_window_opening: "The pane window is still opening.",
   herdr_not_installed: "The Harness Orchestration Pane is not installed. Install it from the Connect app to use it.",
   herdr_incompatible: "This version of the Harness Orchestration Pane does not work with Connect. Install the Harness Orchestration Pane again from the Connect app.",
   herdr_protocol_unsupported: "This version of the Harness Orchestration Pane does not work with Connect. Install the Harness Orchestration Pane again from the Connect app.",
