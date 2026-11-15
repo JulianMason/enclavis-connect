@@ -24,7 +24,7 @@ const ops = (thing: Thing): number => countActs(actsIn(thing)) || thing.link?.fo
 
 /** The refusal, for a provider Connect cannot register with at all.
  *
- *  It is one screen and it ends. Offering an app id box under this would be
+ *  It is one screen and it ends. Offering a client ID box under this would be
  *  the window taking an answer it already knows it cannot use. */
 const cannot = (thing: Thing, need: ClientNeed): Flow => ({
   title: `${titleOf(thing)} · unavailable`,
@@ -33,7 +33,7 @@ const cannot = (thing: Thing, need: ClientNeed): Flow => ({
     title: `Connect cannot sign in to ${need.service}`,
     lines: [
       need.why,
-      "An app id on its own is not enough here, so Connect does not offer a box for one.",
+      "A client ID on its own is not enough here, so Connect does not offer a box for one.",
       `Nothing about ${need.service} is set up, and nothing is waiting on you.`,
       "Your other connections are unaffected.",
     ],
@@ -61,7 +61,7 @@ const explainStep = (need: ClientNeed): FlowStep => ({
     need.why,
     `Make one at ${need.where}, then paste this redirect address into it exactly as it reads:`,
     need.redirect,
-    "Connect asks for an app id and nothing else. It collects no client secret and holds none.",
+    "Connect asks for a client ID and nothing else. It collects no client secret and holds none.",
   ],
   more: need.guide,
   moreWord: `What to do on ${need.service}'s own page`,
@@ -132,7 +132,7 @@ export const providerSetupFlow = (_world: World, thing: Thing): Flow => {
         title: "Ready to connect",
         lines: (v: Values) => [
           `${service}, through the app you registered`,
-          `App id ${String(v[need.fields[0]!.id] ?? "")}. Connect holds no secret for it, because ${service} asked for none.`,
+          `${need.fields[0]!.label} ${String(v[need.fields[0]!.id] ?? "")}. Connect holds no secret for it, because ${service} asked for none.`,
           scopes.length ? scopeLine(scopes) : "Its actions are read from the service itself",
           "Who may use it is on the connection's own page, where it always was.",
         ],

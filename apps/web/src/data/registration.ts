@@ -19,7 +19,7 @@
  *  A public client proves nothing but itself, so it is safe to keep on a Mac
  *  and safe to show. A confidential client is only a client because of the
  *  secret behind it, and Connect has no server to keep that secret on. Saying
- *  so is the whole reason this word exists: an app id pasted into a
+ *  so is the whole reason this word exists: a client ID pasted into a
  *  confidential provider is a registration that will be refused at the door,
  *  and offering the box would be Connect pretending otherwise. */
 export type ClientKind = "public" | "confidential";
@@ -101,6 +101,6 @@ export const clientNeed = (service: string): ClientNeed | undefined => NEEDS_CLI
 
 /** Whether Connect can finish this registration at all. A provider that will
  *  only take a confidential client is unavailable, and the screens say so
- *  rather than taking an app id that will be refused later. */
+ *  rather than taking a client ID that will be refused later. */
 export const canRegister = (need: ClientNeed): boolean =>
   need.kind === "public" && need.fields.length > 0;

@@ -451,11 +451,11 @@ export const linkFields = (thing: Thing, agents: string): Field[] => {
   out.push(["Last checked", link.checked ? link.checked : "Never"]);
   /* The app of your own this provider made you register. It is said on the
      connection it belongs to, and only there, because a registration is worth
-     exactly what stands on it. Connect names the app id and says plainly that
+     exactly what stands on it. Connect names the client ID and says plainly that
      it holds no secret, since the flow never collected one. */
   if (link.own?.held) {
     out.push(["Your " + link.own.need.service + " app", `${link.own.held.id} · registered ${link.own.held.made}`]);
-    out.push(["What Connect holds", "The app id and nothing else. No client secret was collected and none is stored"]);
+    out.push(["What Connect holds", "The client ID and nothing else. No client secret was collected and none is stored"]);
   }
   out.push(["Permissions", scopeLine(link.scopes), "Manage"]);
   out.push(["Actions", acts.length ? actLine(acts) : foundLine(link), "Manage"]);
