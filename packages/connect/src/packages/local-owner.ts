@@ -199,7 +199,9 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
         // that same proof, and it already wrote the state the owner sees.
         const rolledBack = receipt.status === "rolled_back" && inspectionPlan.inspection.state === "not_applied";
         if (rolledBack) rolledBackCount += 1;
-        settledAll = settledAll && (inspectionPlan.inspection.state === "settled_exact" || rolledBack);
+        // A copy Connect finished writing and the owner then edited is settled too: it stays marked edited for the owner to keep or replace.
+        const editedAfterWrite = receipt.status === "applied" && inspectionPlan.inspection.state === "conflict";
+        settledAll = settledAll && (inspectionPlan.inspection.state === "settled_exact" || rolledBack || editedAfterWrite);
       }
       if (intents.length === 0 || !inspectedAll) continue;
       // Every target rolled back. A row already settled shows that; an update
