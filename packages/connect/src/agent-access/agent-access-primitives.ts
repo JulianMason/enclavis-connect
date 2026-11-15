@@ -7,6 +7,7 @@ import type { AgentAccess } from "./index.js";
 import type { Toolkits } from "../toolkits/index.js";
 import type { AgentCommandV1, AgentPlanV1, AgentResultV1, PlanRejectReasonV1, ResultRejectReasonV1 } from "../contracts/types.js";
 import type { AgentAdapter, AgentInstallationV1, ConnectSurfaceV1 } from "../internal/agents/agent-adapter.js";
+import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import type { AttachmentApplyFailure, CanaryOutcomeV1 } from "../internal/persistence/attachment-store.js";
@@ -195,7 +196,7 @@ const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_c
 
 /** A rollback that could not put the owner's file back, told the same way live and after a restart. */
 const changedWhileChecking = (planId: string, configPath: string, displayName: string, kept: readonly string[]): AgentResultV1 =>
-  rejectedResult(planId, "apply_failed", `${configPath} changed while Connect checked ${displayName}, so Connect left it as it is.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.join(" and ")}.`} Detach ${displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
+  rejectedResult(planId, "apply_failed", `${shownPath(configPath)} changed while Connect checked ${displayName}, so Connect left it as it is.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.map(shownPath).join(" and ")}.`} Detach ${displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
 
 /**
  * The same attempt once its file reads back without this attempt's lines,
@@ -204,7 +205,7 @@ const changedWhileChecking = (planId: string, configPath: string, displayName: s
  * stopped being true then, so the record says what is true now.
  */
 const changedThenRestored = (planId: string, configPath: string, displayName: string, kept: readonly string[]): AgentResultV1 =>
-  rejectedResult(planId, "apply_failed", `${configPath} changed while Connect checked ${displayName}, so Connect left it then. It no longer holds this attempt's lines, so the attempt has ended and there is nothing to detach.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.join(" and ")}.`}`);
+  rejectedResult(planId, "apply_failed", `${shownPath(configPath)} changed while Connect checked ${displayName}, so Connect left it then. It no longer holds this attempt's lines, so the attempt has ended and there is nothing to detach.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.map(shownPath).join(" and ")}.`}`);
 
 /** A failure after an agent cleared its earlier sign in. The new setup stays, since the old one can no longer sign in. */
 const keptForRepair = (planId: string, displayName: string): AgentResultV1 =>
