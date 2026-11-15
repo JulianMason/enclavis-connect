@@ -63,6 +63,7 @@ const noAnswer = (error: unknown): boolean => error instanceof Error && ["unreac
 const BUSY = "herdr_update_in_progress";
 /* A plan turned down, or one that ran out, can no longer run. */
 const ENDED = ["owner_denied", "plan_expired", "invalid_or_expired_update_plan"];
+const REPLAN = ["plan_expired", "generation_conflict", "invalid_confirmation", "invalid_or_expired_update_plan"];
 const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
 const disposition = (result: unknown, packageChange = false): ResultDisposition => {
@@ -88,7 +89,7 @@ const disposition = (result: unknown, packageChange = false): ResultDisposition 
     ? "Connect could not finish the change and did not say why. Part of it may have changed. Close this: the page now shows what each harness holds and the one step that makes it whole."
     : "Connect could not finish the change and did not say why. Part of it may have changed: the page now shows what each harness holds. Try again. If it fails again, restart Connect first.") };
   /* A plan that ran out, one made before another change, or one Connect no longer holds after a restart, changed nothing and is made again from what is there now. Its own detail says what changed. */
-  if (reason === "plan_expired" || reason === "generation_conflict" || reason === "invalid_confirmation") return { kind: "failure", message: detail ?? (packageChange && reason === "generation_conflict" ? "This Package changed since you opened this. Review it again." : plain(reason)) };
+  if (REPLAN.includes(reason)) return { kind: "failure", message: detail ?? (packageChange && reason === "generation_conflict" ? "This Package changed since you opened this. Review it again." : plain(reason)) };
   /* Another pane change was running, so this one waits, still open, and its own words say so. */
   if (reason === BUSY) return { kind: "failure", message: detail ?? plain(reason) };
   /* A refusal that names its own cause and fix says what happened and what to do; the code's general words would not. */
@@ -383,7 +384,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       if (skills.length || restart !== undefined) { setDone({ say: ["Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
     }
     if (outcome.kind === "success") { await close(); return; }
-    const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && ["plan_expired", "generation_conflict", "invalid_confirmation"].includes(String(record(result)?.reason));
+    const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && REPLAN.includes(String(record(result)?.reason));
     setReplan(again ? String(record(result)?.reason) : false);
     if (outcome.kind === "failure" && intent.kind === "package_action" && !again) setSpent(true);
     if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);

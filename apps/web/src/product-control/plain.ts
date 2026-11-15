@@ -45,7 +45,7 @@ const SAID: Record<string, string> = {
   herdr_platform_asset_unavailable: "There is no Harness Orchestration Pane release for this kind of Mac yet.",
   herdr_update_not_yet_settled: "The Harness Orchestration Pane is still finishing its update. Wait a moment, then refresh.",
   herdr_server_handoff_not_settled: "The Harness Orchestration Pane window is still moving to the new version. Wait a moment, then refresh.",
-  invalid_or_expired_update_plan: "This change waited too long or changed. Start it again.",
+  invalid_or_expired_update_plan: "This plan ran out or Connect no longer holds it, so nothing changed. Plan again.",
   owner_unavailable: "Part of Connect is not answering, so it cannot do this now. Wait a moment, then try again. If it stays, restart Connect.",
   stale_projection: "Connect is catching up. This clears on its own.",
   recovery: "Connect is recovering after it stopped. Wait a moment. This clears on its own.",
