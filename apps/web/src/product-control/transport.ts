@@ -7,6 +7,8 @@ const LONG_REQUEST_TIMEOUT_MS = 420_000;
 const TICKET = /^[A-Za-z0-9_-]{43}$/;
 const SESSION_KEY = "enclavis-connect-session";
 const SURFACE_KEY = "enclavis-connect-surface";
+/** The shape of a refusal code connectd answers with, which the desktop bridge passes on as is. Bridge faults are sentences. */
+const DAEMON_CODE = /^[a-z][a-z0-9_]*$/;
 
 class ControlTransportFailure extends Error {
   readonly code: string;
@@ -165,7 +167,14 @@ const tauriTransport = (): ControlTransport => {
   const call = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
     try { return await Promise.race([invoke("connect_control", { envelope }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new ControlTransportFailure("timeout", "Connect took too long to answer. Try again in a moment. If it happens again, restart Connect.")), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
-    catch (error) { if (error instanceof ControlTransportFailure) throw error; if (error === "enclavis_signing_out") throw new ControlTransportFailure(error, refused(error)); if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length)); throw new ControlTransportFailure("unreachable", "Connect is not answering, so nothing was changed. Check that Connect is open on this Mac, then try again."); }
+    catch (error) {
+      if (error instanceof ControlTransportFailure) throw error;
+      if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length));
+      /* Connect answered with a refusal code, such as an action this build does not know; only a call that got no answer is "not answering". */
+      if (typeof error === "string" && DAEMON_CODE.test(error)) throw new ControlTransportFailure(error, refused(error));
+      if (error === "connectd refused that request") throw new ControlTransportFailure("refused", refused(error));
+      throw new ControlTransportFailure("unreachable", "Connect is not answering, so nothing was changed. Check that Connect is open on this Mac, then try again.");
+    }
     finally { if (timer !== undefined) window.clearTimeout(timer); }
   };
   return {

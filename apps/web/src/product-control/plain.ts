@@ -11,6 +11,7 @@ const SAID: Record<string, string> = {
   source_refused: "Connect read this source but cannot connect it, so it changed nothing.",
   credential_rejected: "The provider did not accept that key or sign in. Check it, then try again.",
   apply_failed: "Connect could not finish the change on this Mac. Try again. If it fails again, restart Connect first.",
+  unknown_action: "This build of Connect does not know how to do that. Update Connect, then try again.",
   unsupported_in_c0: "This version of Connect cannot do that yet. Check for a Connect update, then try again.",
   invalid_command: "Connect could not accept this, because part of it is missing, too long or in the wrong form. Check what you entered, then try again.",
   conflict: "Something else is changing this. Wait a moment, then try again.",
