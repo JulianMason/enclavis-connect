@@ -14,7 +14,7 @@ import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import type { EndpointWitness } from "./canary-witness.js";
 import type { ModelConversionFailure } from "./opencode-responses-compat.js";
-import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
+import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "./wire-value.js";
 import { createModelStreamRefusalWatch } from "./model-stream-refusal-watch.js";
 import { createIncrementalModelEventParser } from "./model-contract.js";
 import { type GrantRegister } from "./grants.js";
@@ -455,7 +455,8 @@ const normalizeCodexSubscriptionRequest = (asked: WireObject): WireObject => {
   }
   normalized.stream = true;
   normalized.store = false;
-  if (hasModelTools(normalized)) normalized.parallel_tool_calls = true;
+  // The subscription takes false: Codex 0.46 to 0.58 sent false with tools for its production models.
+  if (hasModelTools(normalized)) normalized.parallel_tool_calls = isWireBoolean(asked.parallel_tool_calls) ? asked.parallel_tool_calls : true;
   else delete normalized.parallel_tool_calls;
   normalized.include = ["reasoning.encrypted_content"];
   return normalized;
