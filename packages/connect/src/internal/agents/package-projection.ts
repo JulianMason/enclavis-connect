@@ -166,17 +166,27 @@ export const canonicalProjectionTarget = (targetPath: string, kind: CanonicalPro
   return Object.freeze({ schema: "CanonicalProjectionTargetV1" as const, ...identity, canonicalTargetId: digest(canonicalJson(identity) ?? "") });
 };
 
-/** The folder a stored target names. */
-export const canonicalTargetPath = (target: CanonicalProjectionTargetV1): string => join(target.canonicalParentIdentity.split(":").slice(2).join(":"), ...target.normalizedRelativePath.split("/"));
+/** The real folder a stored target was anchored to when it was first written. */
+const canonicalAnchorPath = (target: CanonicalProjectionTargetV1): string => target.canonicalParentIdentity.split(":").slice(2).join(":");
 
-/** Repeat all identity checks at the mutation boundary. */
+/** The folder a stored target names. */
+export const canonicalTargetPath = (target: CanonicalProjectionTargetV1): string => join(canonicalAnchorPath(target), ...target.normalizedRelativePath.split("/"));
+
+/**
+ * Repeat all identity checks at the mutation boundary. When the stored anchor
+ * is gone, nothing below it exists, so only its exact stored path passes, and
+ * only as an absent folder: a write there must not make the anchor again.
+ */
 export const verifyCanonicalProjectionTarget = (targetPath: string, target: CanonicalProjectionTargetV1): void => {
-  const identityParts = target.canonicalParentIdentity.split(":");
-  const anchorPath = identityParts.slice(2).join(":");
-  if (anchorPath.length === 0 || !existsSync(anchorPath)) throw new Error("Package projection target parent disappeared");
+  const anchorPath = canonicalAnchorPath(target);
+  if (anchorPath.length === 0) throw new Error("Package projection target parent disappeared");
+  const expectedPath = join(anchorPath, target.normalizedRelativePath.split("/").join(sep));
+  if (!existsSync(anchorPath)) {
+    if (normalize(targetPath) !== expectedPath) throw new Error("Package projection target parent disappeared");
+    return;
+  }
   const anchorStat = statSync(realpathSync(anchorPath));
   if (`${anchorStat.dev}:${anchorStat.ino}:${realpathSync(anchorPath)}` !== target.canonicalParentIdentity) throw new Error("Package projection target parent was replaced");
-  const expectedPath = join(anchorPath, target.normalizedRelativePath.split("/").join(sep));
   if (existsSync(targetPath) && existsSync(expectedPath) && realpathSync(targetPath) !== realpathSync(expectedPath)) throw new Error("Package projection target identity changed");
   let cursor = dirname(normalize(targetPath));
   const anchorReal = realpathSync(anchorPath);
@@ -466,16 +476,17 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
    * A new copy is written only to the folder this build writes. A stored
    * folder in a root this harness reads now or an earlier build wrote for it
    * is only inspected, taken out, or put back as it was by a rollback, so an
-   * update never writes into an old or shared root.
+   * update never writes into an old or shared root. The stored folder stays
+   * the target when the owner deleted its whole root: each root is resolved
+   * through its nearest existing folder, the way the stored anchor was.
    */
   const targetRootFor = (manifest: PackageManifestV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, stored?: CanonicalProjectionTargetV1): string => {
     const current = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
     if (stored === undefined) return current;
     const storedRoot = canonicalTargetPath(stored);
-    const realOrUndefined = (path: string): string | undefined => existsSync(path) ? realpathSync(path) : undefined;
-    const allowed = [leaf.discoveryRoot, ...leaf.legacyDiscoveryRoots ?? []].map(realOrUndefined);
-    const storedParent = realOrUndefined(dirname(storedRoot));
-    return storedParent !== undefined && allowed.includes(storedParent) ? storedRoot : current;
+    const resolved = (path: string): string => { const anchor = existingAncestor(path); return join(realpathSync(anchor), relative(anchor, path)); };
+    const allowed = [leaf.discoveryRoot, ...leaf.legacyDiscoveryRoots ?? []].map(resolved);
+    return allowed.includes(resolved(dirname(storedRoot))) ? storedRoot : current;
   };
   /** The immutable stored snapshot when present; otherwise the contained source files. */
   const contributionFiles = (manifest: PackageManifestV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[]): BoundedTreeFileV1[] => snapshotFiles === undefined ? contribution.files.map((file) => {
@@ -566,6 +577,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         }
       }
       const parent = dirname(prepared.targetRoot);
+      if (prepared.canonicalTarget !== undefined && !existsSync(canonicalAnchorPath(prepared.canonicalTarget))) throw new Error("Package projection target parent disappeared");
       mkdirSync(parent, { recursive: true, mode: 0o700 });
       if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
       if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new PackageProjectionRefusal(`${shownPath(prepared.targetRoot)} changed while Connect was writing it, so Connect left it as it is now. Try again.`);
@@ -623,6 +635,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
         const observed = digestFiles(readTree(prepared.targetRoot));
         if (observed === prepared.receipt.beforeDigest) return "rolled_back";
         if (observed !== prepared.receipt.afterDigest) return "recovery_required";
+        if (prepared.canonicalTarget !== undefined && !existsSync(canonicalAnchorPath(prepared.canonicalTarget))) return "recovery_required";
         rmSync(prepared.targetRoot, { recursive: true, force: true });
         if (prepared.beforeFiles.length !== 0) {
           mkdirSync(prepared.targetRoot, { recursive: true, mode: 0o700 });
