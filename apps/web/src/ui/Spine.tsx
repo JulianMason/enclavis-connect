@@ -1,19 +1,20 @@
 import { Liquid } from "liquid-gooey";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { homeCount } from "../data/world";
 import { LENSES } from "../data/ways";
-import type { Action } from "../flows/lifecycle";
+import { type Action, MENU, menuTop } from "../flows/lifecycle";
 import type { World } from "../data/types";
 import { BEAD, bead, type Box, coreY, cx, MORPH, NAV, type Layout } from "./geometry";
 import { ICONS } from "./icons";
 import { Cluster } from "./Cluster";
 import { faceOf, type Recency } from "./faces";
-import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "./Menu";
+import { menuKeys } from "./menuKeys";
 
 /** What the unavailable rows point at, named once so the rows and the note
  *  cannot drift apart. */
 const OFF_NOTE = "menu-unavailable-why";
+const MENU_ID = "connect-menu";
 
 /** Everything the goo holds as one body: Connect itself at the core, the three
  *  inventory nodes, the usage button with its lenses, and the application menu.
@@ -112,10 +113,52 @@ export function Spine({
      for the same reason, so it is said once, at the head of the menu. */
   const off = actions.find((a) => a.off)?.off ?? null;
 
+  /* The note stands above the column, on the same left edge, so the goo holds
+     it as part of the same body. */
+  const whyStyle = () => {
+    if (!ready || !menu) return { ...trigStyle, opacity: 0 };
+    return {
+      left: MENU.left, top: menuTop(0, actions.length, box.h) - 34,
+      width: MENU.width, height: 28, borderRadius: 14, opacity: 1,
+    };
+  };
+
+  const actStyle = (i: number) => {
+    if (!ready || !menu) return { ...trigStyle, opacity: 0 };
+    return {
+      left: MENU.left, top: menuTop(i, actions.length, box.h),
+      width: MENU.width, height: MENU.height, borderRadius: 17, opacity: 1,
+    };
+  };
+
+  /* Opened, the first row takes the focus, the way a menu opened from the
+     keyboard does. Closed from a row, the focus goes back to the button first,
+     because the row is about to fold into it. A press anywhere else closes the
+     column and leaves the focus where the press put it. */
+  const trig = useRef<HTMLButtonElement>(null);
+  const column = useRef<HTMLDivElement>(null);
+  const shut = () => { trig.current?.focus({ preventScroll: true }); onMenu(false); };
+  useEffect(() => {
+    if (!menu) return undefined;
+    column.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
+    const away = (event: PointerEvent) => {
+      const hit = event.target as Node;
+      if (!column.current?.contains(hit) && !trig.current?.contains(hit)) onMenu(false);
+    };
+    document.addEventListener("pointerdown", away, true);
+    return () => document.removeEventListener("pointerdown", away, true);
+  }, [menu]);
+
   /* Each item wrapper is an inline block with a transform, so it is the box its
      node is placed in. On a line of text those boxes sat on the baseline, 15px
      under the canvas top. A flex row puts every one of them at the corner. */
   return (
+    <>
+    {/* Behind the open column the page goes under a dense tint of glass, so
+        the rows read over a busy list without a solid sheet coming between
+        them and the goo they grow out of. It sits under the goo and over the
+        page, and a press on it is a press away from the menu. */}
+    <div className={`menu-scrim${menu ? " on" : ""}`} aria-hidden="true" />
     <Liquid
       style={{ position: "absolute", inset: 0, zIndex: 2, pointerEvents: "none", display: "flex" }}
       blur={13} contrast={19} fill="var(--liquid)" shadow={shadow} filterPadding={56}
@@ -203,32 +246,55 @@ export function Spine({
         >{ICONS.usage}</button>
       </Liquid.Item>
 
-      {/* The menu is one surface hung on the window beside the button, not a
-          column of pills in the goo: pills over the page read as part of it
-          and could not be read over a busy list. */}
-      <Liquid.Item morph={morph}>
-        <Menu open={menu} onOpenChange={onMenu}>
-          <MenuTrigger asChild>
+      {/* Why some rows cannot be used, written once, where they are. A
+          natively disabled row takes no focus, so keyboard and screen reader
+          users would meet dead rows and no reason. The rows say they are
+          unavailable and stay reachable, and this line is what they point at. */}
+      {off ? (
+        <Liquid.Item morph={morph}>
+          <p
+            className="node act-why on-liquid" id={OFF_NOTE} role="note"
+            aria-hidden={menu ? undefined : true} style={whyStyle()}
+          >{off}</p>
+        </Liquid.Item>
+      ) : null}
+
+      {/* The rows grow out of the button as one column of pills. Closed, they
+          sit inside it at no opacity and take neither a press nor the focus. */}
+      <div
+        ref={column} id={MENU_ID} style={{ display: "contents" }}
+        role={menu ? "menu" : undefined} aria-label={menu ? "Connect menu" : undefined}
+        inert={!menu} onKeyDown={(e) => menuKeys(e, shut)}
+      >
+        {actions.map((action, i) => (
+          <Liquid.Item key={action.label} morph={morph}>
             <button
-              className="node trig on-liquid" style={trigStyle}
-              aria-label="Connect menu" title="Connect menu: account, activity and updates"
-            >{ICONS.dots}</button>
-          </MenuTrigger>
-          <MenuContent side="top" align="start" className="corner-menu"
-            onEscapeKeyDown={(e) => e.stopPropagation()}
-          >
-            {off ? <><MenuLabel id={OFF_NOTE}>{off}</MenuLabel><MenuSeparator /></> : null}
-            {actions.map((action) => (
-              <MenuItem
-                key={action.label} danger={!!action.danger} out={!!action.off}
-                aria-disabled={action.off ? true : undefined}
-                aria-describedby={action.off ? OFF_NOTE : undefined}
-                onSelect={() => onAction(action)}
-              >{ICONS[action.icon]}<span>{action.label}</span></MenuItem>
-            ))}
-          </MenuContent>
-        </Menu>
+              type="button" role="menuitem" tabIndex={-1}
+              className={`node act on-liquid${action.danger ? " danger" : ""}${action.off ? " out" : ""}`}
+              style={actStyle(i)}
+              aria-disabled={action.off ? true : undefined}
+              aria-describedby={action.off ? OFF_NOTE : undefined}
+              onClick={() => { if (!action.off) shut(); onAction(action); }}
+            >
+              <span className="act-face">{ICONS[action.icon]}<span>{action.label}</span></span>
+            </button>
+          </Liquid.Item>
+        ))}
+      </div>
+
+      <Liquid.Item morph={morph}>
+        <button
+          ref={trig} type="button"
+          className="node trig on-liquid" style={trigStyle} onClick={() => onMenu(!menu)}
+          onKeyDown={(e) => { if (!menu && (e.key === "ArrowUp" || e.key === "ArrowDown")) { e.preventDefault(); onMenu(true); } }}
+          aria-haspopup="menu" aria-expanded={menu} aria-controls={menu ? MENU_ID : undefined}
+          aria-label={menu ? "Close the Connect menu" : "Connect menu"}
+          title={menu ? "Close the Connect menu" : "Connect menu: account, activity and updates"}
+        >
+          {menu ? ICONS.close : ICONS.dots}
+        </button>
       </Liquid.Item>
     </Liquid>
+    </>
   );
 }

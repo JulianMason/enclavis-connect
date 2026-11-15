@@ -227,6 +227,17 @@ export const menuFor = (health: Health, signed: SignedState, who?: string): Acti
   { label: "Remove Connect", icon: "bin", run: "Remove Connect", host: true, danger: true },
 ];
 
+/* The menu rises from the corner button as one column. A column has room for
+   seven labelled rows where a row of pills has room for three, and every row
+   is the same width, so the goo holds them as one body rather than a chain of
+   different sized beads. */
+/* The column stands on the button that opens it, so it grows upward out of
+   the corner however tall the window is. */
+export const MENU = { left: 74, width: 190, height: 34, pitch: 40, rise: 54 };
+
+export const menuTop = (i: number, count: number, height: number): number =>
+  height - MENU.rise - (count - i) * MENU.pitch;
+
 /** The same menu, told the truth about where it is running. A browser tab
  *  cannot start, stop or remove the app on your Mac, so those rows stay in
  *  their places and say why. Hiding them would leave a person hunting for a
