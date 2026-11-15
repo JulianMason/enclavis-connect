@@ -204,7 +204,8 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
       // back to. Some targets rolled back and others on the new revision is not
       // finished either: only every target settled on it records the new revision.
       if (!settledAll || rolledBackCount > 0) setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock());
-      else setPackageInstallationState(options.database, installation.installationId, intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
+      // A settled row already says what the owner chose: copies that settled exactly do not turn an off Package back on.
+      else if (installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled") setPackageInstallationState(options.database, installation.installationId, intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
     }
   };
   const lookOnce = async (): Promise<SkillCopiesInspectionV1> => {
