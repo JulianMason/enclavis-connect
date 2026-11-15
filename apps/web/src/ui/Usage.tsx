@@ -2,7 +2,7 @@ import { bucket, middle, nineIn10, splitBy, sum, totalsOf, allTokens } from "../
 import { clock, count, dayName, money, secs, tokens } from "../data/say";
 import { burnWord, callsOf, liveNow, PLANS, SAID_NOTE, seatOf, shared, type Plan } from "../data/plans";
 import { DAY, HOUR, NOW, WATCHING_FROM, inWindow, recordFor, since, stepsIn, TODAY, type Range } from "../data/usage";
-import { faceOf, lensOf, waysFor, type Lens } from "../data/ways";
+import { faceOf, LENSES, lensOf, waysFor, type Lens } from "../data/ways";
 import { exportFlow, planFlow } from "../flows/usage";
 import type { Flow } from "../flows/types";
 import type { SectionKey, Spot, UsageMood } from "../data/types";
@@ -12,6 +12,18 @@ import { Bars, Meter, Read, Ridge, Windows } from "./charts";
 import { Ways } from "./Ways";
 import { SpotPanel } from "./SpotPanel";
 import { CallList } from "./CallList";
+
+/* The usage page read down one column. Each lens is a way to read the page,
+   so it lives on the page, beside the reading it replaces. */
+function Lenses({ at, onSpot }: { at?: string; onSpot: (spot: Spot) => void }) {
+  return (
+    <div className="seg group-by" role="group" aria-label="Read usage by">
+      {LENSES.map((l) => (
+        <button key={l.key} type="button" aria-pressed={at === l.key} onClick={() => onSpot({ kind: "lens", key: l.key, name: l.key })}>{l.title}</button>
+      ))}
+    </div>
+  );
+}
 
 /* One section of the canvas, weighed. The same four numbers, then the section
    split down its own column, then the same list read down the others. */
@@ -44,6 +56,7 @@ function LensPanel({ lens, range, setRange, mood, onOut, onSpot }: {
         <span>{rows.length} did work</span>
         <Windows range={range} setRange={setRange} mood={mood} />
       </div>
+      <Lenses at={lens.key} onSpot={onSpot} />
       {!busiest ? (
         <p className="a-none">Nothing in this window.</p>
       ) : (
@@ -248,6 +261,7 @@ export function Usage({
           />
         </div>
 
+        <Lenses onSpot={setSpot} />
         <p className="a-sub">By harness</p>
         <Bars rows={splitBy(inRange, (c) => c.agent)} icon="agents" onPick={(row) => setSpot({ kind: "agent", name: row.name })} />
 

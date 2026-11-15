@@ -2,7 +2,6 @@ import { Liquid } from "liquid-gooey";
 import { useEffect, useRef, useState } from "react";
 
 import { homeCount } from "../data/world";
-import { LENSES } from "../data/ways";
 import { type Action, MENU, menuPitch, menuTop } from "../flows/lifecycle";
 import type { World } from "../data/types";
 import { BEAD, bead, type Box, coreY, cx, MORPH, NAV, type Layout } from "./geometry";
@@ -19,14 +18,14 @@ const MENU_ID = "connect-menu";
 const MENU_CLEAR = 24;
 
 /** Everything the goo holds as one body: Connect itself at the core, the three
- *  inventory nodes, the usage button with its lenses, and the application menu.
+ *  inventory nodes, the usage button, and the application menu.
  *
  *  The nodes are one component in three places. Each is a set you own with one
  *  action that adds to it, so none of them may be drawn as a lesser kind of
  *  thing than the others. */
 export function Spine({
   world, recency, shadow, ready, spine, layout, box, still, open, detail, flow, usage, index, stale,
-  menu, actions, fan, holdFan, setHover, onCore, onList, onFold, onUsage, onLens, onMenu, onAction,
+  menu, actions, setHover, onCore, onList, onFold, onUsage, onMenu, onAction,
 }: {
   world: World;
   /** Which things were used last, so a circle shows those first. */
@@ -48,14 +47,11 @@ export function Spine({
   stale: boolean;
   menu: boolean;
   actions: Action[];
-  fan: boolean;
-  holdFan: (on: boolean) => void;
   setHover: (key: string | null) => void;
   onCore: () => void;
   onList: (key: string) => void;
   onFold: () => void;
   onUsage: () => void;
-  onLens: (key: string) => void;
   onMenu: (open: boolean) => void;
   onAction: (action: Action) => void;
 }) {
@@ -95,21 +91,6 @@ export function Spine({
   /* Usage sits directly above the menu button, near enough that the goo holds
      the two of them as one corner control. */
   const usageStyle = !ready ? bead(box, layout) : { left: 22, top: box.h - 116, width: 40, height: 40, borderRadius: 20 };
-
-  /* The lenses swing out of the usage button on a quarter arc, up first and
-     round to the right. Closed, each one sits inside the usage button, and the
-     goo draws them out of it and swallows them again. */
-  const lensStyle = (i: number) => {
-    if (!ready || !fan) return { ...usageStyle, opacity: 0 };
-    /* 58px out from a 40px button leaves a 19px waist, the same waist the rail
-       runs on, so the goo keeps a thread on every one of them. */
-    const angle = ((-90 + i * 45) * Math.PI) / 180;
-    return {
-      left: 42 + Math.cos(angle) * 58 - 19,
-      top: box.h - 96 + Math.sin(angle) * 58 - 19,
-      width: 38, height: 38, borderRadius: 19, opacity: 1,
-    };
-  };
 
   /* One reason, not one per row: all the unavailable rows are unavailable
      for the same reason, so it is said once, at the head of the menu. */
@@ -223,32 +204,12 @@ export function Spine({
         ></div>
       </Liquid.Item>
 
-      {LENSES.map((l, i) => (
-        <Liquid.Item key={l.key} morph={morph}>
-          <button
-            className="node lens on-liquid"
-            style={lensStyle(i)}
-            tabIndex={fan ? 0 : -1}
-            title={`Usage · ${l.title}`}
-            onMouseEnter={() => holdFan(true)}
-            onMouseLeave={() => holdFan(false)}
-            onFocus={() => holdFan(true)}
-            onBlur={() => holdFan(false)}
-            onClick={() => onLens(l.key)}
-          >{ICONS[l.icon]}</button>
-        </Liquid.Item>
-      ))}
-
       <Liquid.Item morph={morph}>
         <button
           className={`node trig usage on-liquid${usage ? " on" : ""}`}
           style={usageStyle}
           onClick={() => { if (usage) onFold(); else onUsage(); }}
-          onMouseEnter={() => holdFan(true)}
-          onMouseLeave={() => holdFan(false)}
-          onFocus={() => holdFan(true)}
-          onBlur={() => holdFan(false)}
-          aria-label="Usage" title="Usage: calls, tokens and spend"
+          aria-label="Usage" title="Usage"
         >{ICONS.usage}</button>
       </Liquid.Item>
 

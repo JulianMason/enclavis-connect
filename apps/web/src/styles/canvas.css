@@ -111,10 +111,6 @@
 }
 .menu-scrim.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity 0.24s var(--ease); }
 .stage.still .menu-scrim { transition: none; }
-/* One lens off the usage button. It is a smaller sat: same icon, no count. */
-.lens { cursor: pointer; color: var(--ink2); }
-.lens:hover { color: var(--accent); }
-.lens .icon { width: 17px; height: 17px; }
 
 /* ---------------- the wordmark ---------------- */
 

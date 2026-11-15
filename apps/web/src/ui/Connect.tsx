@@ -49,7 +49,6 @@ import { Mark } from "./Mark";
 import { HITS, type Place } from "./nav";
 import { Sheet } from "./Sheet";
 import { Spine } from "./Spine";
-import { useHold } from "./nav";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage, type UsageQuery } from "./ProductionUsage";
@@ -115,7 +114,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const [showByHand, setShowByHand] = useState(false);
   const [spot, setSpot] = useState<Spot | null>(null);
   const [range, setRange] = useState<Range>(RANGES[2]!);
-  const [fan, setFan] = useState(false);
   const [world, setWorld] = useState<World>(() => projectionWorld ?? worldFor(stage));
   const [mood, setMood] = useState<AccountMood>(() => moodOf(stage.signed, stage.account));
   const signed = signedOf(mood);
@@ -197,8 +195,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const dropKey = (name: string, tail: string) => setWorld((w) => dropKeyIn(w, name, tail));
   const setRule = (name: string, area: string, act: string | null, rule: Rule) =>
     setWorld((w) => ruleIn(w, name, area, act, rule));
-  const openUsage = (goes: Spot) => { setFan(false); go({ open: "usage", detail: null, spot: goes }); };
-  const holdFan = useHold(setFan);
+  const openUsage = (goes: Spot) => go({ open: "usage", detail: null, spot: goes });
   const wantsShop = open === "connections" && tab === "connections" && (!detail || sheet);
   const wantsPlaces = open === "models" && mTab === "providers" && (!detail || sheet);
   const held = listOf(world, "connections").map((r) => `${r.name}${r.idle ? "?" : ""}`).join("|");
@@ -469,12 +466,11 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         world={world} recency={recency} shadow={shadow} ready={ready} spine={spine}
         layout={layout} box={box} still={still} stale={!!stage.stale}
         open={open} detail={detail} flow={!!flow} usage={usage} index={index}
-        menu={menu} actions={actions} fan={fan} holdFan={holdFan} setHover={setHover}
+        menu={menu} actions={actions} setHover={setHover}
         onCore={() => { setMenu(false); setFlow(null); setDetail(null); setOpen(null); }}
         onList={openList}
         onFold={() => { setMenu(false); setOpen(null); }}
-        onUsage={() => { setFan(false); openList("usage"); }}
-        onLens={(key) => openUsage({ kind: "lens", key: key as SectionKey, name: key })}
+        onUsage={() => openList("usage")}
         onMenu={setMenu}
         onAction={runAction}
       />
