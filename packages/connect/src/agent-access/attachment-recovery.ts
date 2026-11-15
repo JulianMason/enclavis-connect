@@ -50,7 +50,7 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so this tells it, exactly as a detach does.
       const removal = adapter.removeManagedFragment(installation, current, {
-        fileExistedBefore: row.sourceDigest !== sourceDigest(undefined),
+        fileExistedBefore: row.restoreDigest !== sourceDigest(undefined),
         restoreBytes: row.restoreBytes, generation: row.generation,
         sourceMatchesManaged: sourceDigest(current) === row.managedDigest,
       });
@@ -148,7 +148,7 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         const source = await adapter.readSource(discovered);
         if (!adapter.holdsOwnFragment(source) || !adapter.holdsConnect(source, modelOrigin())) continue;
         const removal = adapter.removeManagedFragment(discovered, source, {
-          fileExistedBefore: row.sourceDigest !== sourceDigest(undefined),
+          fileExistedBefore: row.restoreDigest !== sourceDigest(undefined),
           restoreBytes: row.restoreBytes, generation: row.generation,
           sourceMatchesManaged: sourceDigest(source) === row.managedDigest,
           modelOrigin: modelOrigin(),

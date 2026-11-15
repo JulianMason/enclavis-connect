@@ -125,8 +125,8 @@ interface PreparedPlan {
   readonly bytes: string | undefined;
   /** The bytes that are there now, kept so a rollback restores what was found. */
   readonly restoreBytes: string | undefined;
-  /** Clean Connect baseline to restore after a stale owned fragment is repaired. */
-  readonly restoreAfterApply?: string;
+  /** Clean Connect baseline to restore after a stale owned fragment is repaired. No bytes means no file. */
+  readonly restoreAfterApply?: { readonly bytes: string | undefined };
   /** Where each file is copied, as it was, before what an older Connect left is taken out of it. */
   readonly backups?: readonly { readonly from: string; readonly to: string }[];
   /** Connect-owned changes only, in the words the owner is shown. */

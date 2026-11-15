@@ -698,7 +698,7 @@ export const createLocalAgentAccess = ({
             // from the exact previous managed file and retains that earlier
             // owner pre-image.
             const restore = plan.restoreAfterApply !== undefined
-              ? { restoreDigest: sourceDigest(plan.restoreAfterApply), restoreBytes: plan.restoreAfterApply }
+              ? { restoreDigest: sourceDigest(plan.restoreAfterApply.bytes), restoreBytes: plan.restoreAfterApply.bytes }
               : plan.command.kind === "repair"
               ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
               : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
