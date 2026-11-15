@@ -5,6 +5,7 @@ import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import { liveAttachments, rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { attachmentCredentialEffectDigest, packagedHelperCommand, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { requireUsableKeychain } from "../internal/credentials/keychain-state.js";
 import { binaryIdentity, sourceDigest } from "./agent-access-primitives.js";
 
 interface AgentDiscoveryOwnerOptions {
@@ -128,6 +129,9 @@ const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   if (sourceDigest(source) !== row.managedDigest) return false;
   const migrated = adapter.migrateLegacyHelper(source, row.generation);
   if (migrated === undefined || !adapter.holdsConnect(migrated, modelOrigin(), row.generation)) return false;
+  // This pass runs on its own, so it must never make macOS ask for a keychain.
+  // While the keychain cannot be used, row and file stay as they are and a later pass tries again.
+  if (adapter.opensKeychain === true) { try { await requireUsableKeychain(); } catch { return false; } }
   const staged = { ...row, managedDigest: sourceDigest(migrated) };
   let recorded = false;
   try {
