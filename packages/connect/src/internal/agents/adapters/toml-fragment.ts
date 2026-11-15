@@ -120,7 +120,51 @@ const keyOn = (line: string): string | undefined => {
 
 /** A name no table header can produce, so no key can be read as being inside one. */
 const unreadableTable = "\u0000";
-const occurrences = (text: string, part: string): number => text.split(part).length - 1;
+
+/** Where a string that opened before `from` closes on this line, just past its delimiter, or nothing when it runs on. */
+const closesAt = (line: string, from: number, delimiter: string): number | undefined => {
+  for (let at = from; at < line.length; at += 1) {
+    if (delimiter.startsWith("\"") && line[at] === "\\") { at += 1; continue; }
+    if (!line.startsWith(delimiter, at)) continue;
+    // A string over several lines may end in one or two of its own quotes just before its closing three.
+    let end = at + delimiter.length;
+    while (delimiter.length === 3 && line[end] === delimiter[0] && end - at < 5) end += 1;
+    return end;
+  }
+  return undefined;
+};
+
+/**
+ * The string over several lines still open after this line, read the way TOML
+ * reads it. Three quotes open one only where a value starts: never inside an
+ * ordinary quoted string and never in a comment, so the owner's own note does
+ * not hide every line after it.
+ */
+const openAfter = (line: string, open: string | undefined): string | undefined => {
+  let still = open;
+  let at = 0;
+  while (at < line.length) {
+    if (still !== undefined) {
+      const end = closesAt(line, at, still);
+      if (end === undefined) return still;
+      still = undefined;
+      at = end;
+      continue;
+    }
+    if (line[at] === "#") return undefined;
+    const quote = ['"""', "'''", "\"", "'"].find((delimiter) => line.startsWith(delimiter, at));
+    if (quote === undefined) at += 1;
+    else if (quote.length === 3) { still = quote; at += 3; }
+    else at = closesAt(line, at + 1, quote) ?? line.length;
+  }
+  return still;
+};
+
+/** For each line, whether it sits inside a string over several lines, where it is part of a value and not a header or a setting. */
+const insideStrings = (lines: readonly string[]): readonly boolean[] => {
+  let open: string | undefined;
+  return lines.map((line) => { const inside = open !== undefined; open = openAfter(line, open); return inside; });
+};
 
 /**
  * Each line with the table TOML reads it in, the way the agent reading the
@@ -131,14 +175,13 @@ const occurrences = (text: string, part: string): number => text.split(part).len
  */
 const linesInContext = function* (source: string): Generator<{ readonly line: string; readonly table: string; readonly header: ReturnType<typeof tableOn> }> {
   let table = "";
-  let open: string | undefined;
-  for (const line of source.split("\n")) {
-    if (open !== undefined) { if (occurrences(line, open) % 2 === 1) open = undefined; continue; }
+  const lines = source.split("\n");
+  const inside = insideStrings(lines);
+  for (const [index, line] of lines.entries()) {
+    if (inside[index] === true) continue;
     const header = tableOn(line);
-    if (header !== undefined) { table = header.array || header.name === undefined ? unreadableTable : header.name; yield { line, table, header }; continue; }
-    const sign = line.indexOf("=");
-    if (sign > 0 && !line.trim().startsWith("#")) open = ['"""', "'''"].find((delimiter) => occurrences(line.slice(sign + 1), delimiter) % 2 === 1);
-    yield { line, table, header: undefined };
+    if (header !== undefined) table = header.array || header.name === undefined ? unreadableTable : header.name;
+    yield { line, table, header };
   }
 };
 
@@ -271,7 +314,10 @@ export const tomlFragmentClash = (base: string, ours: TomlOwnV1): string | undef
   const owned = new Set(ours.tables.map((table) => table.name));
   const ownedKeys = new Set(ours.keys);
   let beforeTables = true;
-  for (const line of base.split("\n")) {
+  const lines = base.split("\n");
+  const inside = insideStrings(lines);
+  for (const [index, line] of lines.entries()) {
+    if (inside[index] === true) continue;
     const table = tableOn(line);
     if (table !== undefined) {
       beforeTables = false;
@@ -314,16 +360,19 @@ export const writeTomlFragment = (source: string | undefined, plan: TomlFragment
   if (base === undefined || tomlFragmentClash(base, ours) !== undefined) return undefined;
   const lines = base.split("\n");
   const ownedKeys = new Set(plan.ownedKeys);
+  // A line inside the owner's string over several lines is their text: Connect
+  // neither puts its block there nor sets it aside, whatever it looks like.
+  const inside = insideStrings(lines);
 
   let firstTable = lines.length;
   for (const [index, line] of lines.entries()) {
-    if (tableOn(line) !== undefined && index < firstTable) firstTable = index;
+    if (inside[index] !== true && tableOn(line) !== undefined && index < firstTable) firstTable = index;
   }
 
   const before: string[] = [];
   for (const [index, line] of lines.entries()) {
     if (index >= firstTable) break;
-    const key = keyOn(line);
+    const key = inside[index] === true ? undefined : keyOn(line);
     if (key !== undefined && ownedKeys.has(key)) {
       before.push(`${asideOpens}${line}`);
       continue;
