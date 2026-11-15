@@ -17,12 +17,14 @@ import { createPackageApply } from "./package-apply.js";
 
 export interface PackageOwnerOptions { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly artifacts?: ArtifactStore; readonly now?: () => string; readonly executionHost?: Pick<PackageExecutionHostV1, "sync"> & Partial<Pick<PackageExecutionHostV1, "rehydrate">> }
 /** What the plan and apply halves of the Package owner share: its records, its pending plans and how it reads a copy. */
+type ClosedPackagePlan = { readonly packageId?: string; readonly madeAgainst?: string };
 export interface PackageOwnerContext {
   readonly options: PackageOwnerOptions;
   readonly clock: () => string;
   readonly pending: Map<string, ReadyPackagePlanV1>;
   readonly pendingSnapshots: Map<string, readonly PackageProjectionSnapshotFileV1[]>;
-  readonly closedPlans: ReturnType<typeof createPlanTombstones<true>>;
+  /** A closed plan's Package and the state it was made against, so a late approval is told whether the Package changed since. */
+  readonly closedPlans: ReturnType<typeof createPlanTombstones<ClosedPackagePlan>>;
   readonly closePlan: (planId: string) => void;
   readonly dropExpired: () => void;
   readonly supersede: ReturnType<typeof createPlanSupersede>;
@@ -64,9 +66,13 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
   const pendingSnapshots = new Map<string, readonly PackageProjectionSnapshotFileV1[]>();
   // A plan the owner never confirms leaves memory, files and all, once it is withdrawn or expires.
   // Only its id stays a while, so a late confirmation is still told the plan expired.
-  const closedPlans = createPlanTombstones<true>();
+  const closedPlans = createPlanTombstones<ClosedPackagePlan>();
   const planStates = new Map<string, string | undefined>();
-  const closePlan = (planId: string): void => { if (pending.delete(planId)) closedPlans.set(planId, true); pendingSnapshots.delete(planId); planStates.delete(planId); };
+  const closePlan = (planId: string): void => {
+    const command = pending.get(planId)?.command;
+    if (command !== undefined) closedPlans.set(planId, command.kind === "install" ? {} : { packageId: command.packageId, madeAgainst: planStates.get(planId) });
+    pending.delete(planId); pendingSnapshots.delete(planId); planStates.delete(planId);
+  };
   const dropExpired = (): void => { const atMs = Date.parse(clock()); for (const [planId, plan] of pending) if (Date.parse(plan.expiresAt) <= atMs) closePlan(planId); };
   setInterval(dropExpired, 30_000).unref();
   const supersede = createPlanSupersede((planId) => { const plan = pending.get(planId); return plan !== undefined && Date.parse(plan.expiresAt) > Date.parse(clock()); }, closePlan);

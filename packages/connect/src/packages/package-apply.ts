@@ -35,10 +35,16 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
 
 /** Applies a Package plan the owner confirmed: records the change, writes or removes each copy through AgentAccess, and settles or recovers it. */
 export const createPackageApply = (ctx: PackageOwnerContext) => {
-  const { options, clock, pending, pendingSnapshots, closedPlans, closePlan, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, planStates, stateOf } = ctx;
+  const { options, clock, pending, pendingSnapshots, closedPlans, closePlan, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, planStates, stateOf } = ctx;
   const applyOne = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
-    if (plan === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: closedPlans.get(planId) === true && validateOwnerConfirmation(confirmation) && confirmation.planId === planId ? "plan_expired" : "invalid_confirmation" };
+    if (plan === undefined) {
+      const closed = closedPlans.get(planId);
+      if (closed === undefined || !validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
+      // A plan closed by a newer one, from this window or another, is told first that its Package changed since, if it did.
+      if (confirmation.decision === "approve" && closed.packageId !== undefined && await stateOf(closed.packageId) !== closed.madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired", ...supersede.withdrew(planId) ? { detail: "A newer plan for this Package replaced this one, so nothing changed. Plan again." } : {} };
+    }
     const pendingSnapshot = pendingSnapshots.get(planId);
     const madeAgainst = planStates.get(planId);
     planStates.delete(planId);
@@ -48,9 +54,9 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     else { pending.delete(planId); pendingSnapshots.delete(planId); }
     if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== plan.planId || confirmation.planDigest !== plan.planDigest) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
-    if (expired) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
     // A plan describes the installation and the copies it saw. Another change since, from any session, or an edit to a copy, makes it stale.
     if (plan.command.kind !== "install" && await stateOf(plan.command.packageId) !== madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    if (expired) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
     if (plan.command.kind === "recover") {
       const recoveryCommand = plan.command;
       const choice = confirmation.recoveryChoice;
