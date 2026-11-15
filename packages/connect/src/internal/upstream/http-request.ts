@@ -105,6 +105,8 @@ export interface OutboundRequest {
 /**
  * The check a call with `requireCheckedAddress` makes, asked before any call,
  * by the same resolver. A name that does not resolve is left to the call.
+ * Behind a proxy it cannot tell whether the bypass list sends the call direct,
+ * so a `when_direct` call is checked then, when it connects.
  */
 export const checkedAddressRefusal = (url: URL, mode: true | "when_direct"): Promise<OutboundRefusal | undefined> => {
   const literal = literalAddressIsPublic(url.hostname);
@@ -157,7 +159,9 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         headers: outboundHeaders,
         // A checked call opens its own connection. A kept socket was opened
         // by an earlier call's lookup, so reusing it would skip this check.
-        ...(requireCheckedAddress !== undefined && agent === undefined ? { agent: false, lookup: publicLookup } : { agent }),
+        // The proxy agent asks this lookup only for a host its bypass list
+        // sends direct, so that call is checked like any direct call.
+        ...(requireCheckedAddress !== undefined ? { agent: agent ?? false, lookup: publicLookup } : { agent }),
       },
       (response) => {
         dispatch = "possibly_sent";
