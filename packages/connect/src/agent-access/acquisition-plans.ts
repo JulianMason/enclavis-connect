@@ -94,6 +94,8 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, refuse }:
         try { insertStagedAttachment(database, staged, at.toISOString()); }
         catch { return rejectedResult(planId, "generation_conflict"); }
       } else if (vendorAcquisition.kind === "acquire" && (current === undefined || !current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== vendorAcquisition.generation)) return rejectedResult(planId, "generation_conflict");
+      // An update is for the attachment it was planned against; one gone or replaced since has nothing to update.
+      else if (vendorAcquisition.kind === "update" && (current?.lifecycleState !== "attached" || current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== vendorAcquisition.generation)) return rejectedResult(planId, "generation_conflict");
       vendor.delete(planId);
       return { schema: "AgentResultV1", status: "vendor_acquisition_pending", planId, planDigest: confirmation.planDigest, agentId: vendorAcquisition.record.agentId, attachmentGeneration: vendorAcquisition.generation, vendorJourneyUrl: vendorAcquisition.record.vendorJourneyUrl, detection: vendorAcquisition.record.detection };
     }
