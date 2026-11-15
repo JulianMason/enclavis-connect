@@ -222,7 +222,8 @@ const collectResponse = (body: string, asked: WireObject, state?: ModelConversio
   const events = responseEvents(body);
   const providerFailure = responseFailure(events);
   const failed = providerFailure !== undefined;
-  const terminal = events.some((source) => source.terminal);
+  // A terminal named only by its event line, with no record after it, lost its payload and usage on the way.
+  const terminal = hasResponsesTerminal(body);
   if (state !== undefined) { state.done = terminal; state.succeeded = false; state.failed = failed || !terminal; state.failure = providerFailure; }
   const responseFromEvent = (event: ResponseEvent | undefined): WireObject | undefined => event === undefined || !isWireObject(event.payload?.response) ? undefined : event.payload.response;
   const completed = [...events].reverse().map(responseFromEvent).find((value): value is WireObject => value !== undefined);
