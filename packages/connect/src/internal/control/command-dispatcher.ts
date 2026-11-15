@@ -98,7 +98,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
     if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw, session);
     if (path === "/agents/prepare") return handleAgentPrepare(agents, raw, session, attachSkills?.plan);
-    if (path === "/agents/apply") { const result = await handleAgentApply(agents, raw, source, attachSkills?.applied); await registrationsChanged?.(); return result; }
+    if (path === "/agents/apply") { const result = await handleAgentApply(agents, raw, source, attachSkills?.applied, attachSkills?.confirm); await registrationsChanged?.(); return result; }
     if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw, session);
     if (path === "/packages/apply") return packages === undefined ? unavailable("packages_unavailable") : handlePackageApply(packages, raw, source);
     if (path === "/package-sources/query") return packages === undefined ? unavailable("packages_unavailable") : handlePackageSourceSearch(packages, raw);
