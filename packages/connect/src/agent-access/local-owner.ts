@@ -65,7 +65,7 @@ import { externalMcpAgentId } from "../internal/agents/external-mcp-client.js";
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, applyFailureOf, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, changedWhileDetaching, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, applyFailureOf, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -419,10 +419,15 @@ export const createLocalAgentAccess = ({
               // The file is read back and the record moves in one transaction, so
               // the file and the record never part ways. If either fails, the
               // exact bytes Connect found go back and the agent stays attached.
+              // A harness or the owner can write Connect's lines back before the
+              // read. Those lines are still the record's to take out, so the
+              // record and its passes stay, and the file stays as they left it.
               let after: string | undefined;
+              let returned = false;
               try {
                 after = await adapter.readSource(installation);
-                releaseLiveAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+                returned = sourceDigest(after) !== sourceDigest(plan.bytes) && adapter.holdsOwnFragment(after);
+                if (!returned) releaseLiveAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
               } catch {
                 const put = adapter.restoreManagedFragment !== undefined ? adapter.restoreManagedFragment(installation, source, after ?? plan.bytes) : adapter.applyManagedFragment(installation, source, after ?? plan.bytes);
                 const restored = await put.then(() => true, () => false);
@@ -430,6 +435,7 @@ export const createLocalAgentAccess = ({
                   ? `Connect could not record that ${installation.displayName} is detached, so it put the settings back as they were. ${installation.displayName} is still attached. Try again.`
                   : `Connect could not record that ${installation.displayName} is detached, and the settings file changed before Connect could put it back. Repair ${installation.displayName} or detach it again.`);
               }
+              if (returned) return changedWhileDetaching(planId, installation.configPath, installation.displayName);
               attachmentCredentials.delete(live.agentId);
               // The file is back, so the passes that file was for end here. An
               // agent already running would otherwise keep reaching this daemon

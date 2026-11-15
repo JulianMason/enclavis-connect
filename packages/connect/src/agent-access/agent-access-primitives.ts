@@ -200,6 +200,10 @@ const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_c
 const changedWhileChecking = (planId: string, configPath: string, displayName: string, kept: readonly string[]): AgentResultV1 =>
   rejectedResult(planId, "apply_failed", `${shownPath(configPath)} changed while Connect checked ${displayName}, so Connect left it as it is.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.map(shownPath).join(" and ")}.`} Detach ${displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
 
+/** A detach whose file got Connect's lines back before the record moved, so the record keeps owning them. */
+const changedWhileDetaching = (planId: string, configPath: string, displayName: string): AgentResultV1 =>
+  rejectedResult(planId, "generation_conflict", `${shownPath(configPath)} changed while Connect detached ${displayName}, and Connect's lines are in it again. Connect left the file as it is, and ${displayName} is still attached. Detach ${displayName} again.`);
+
 /**
  * The same attempt once its file reads back without this attempt's lines,
  * because the owner put it back or recovery could take them out later. The
@@ -252,6 +256,7 @@ export {
   binaryIdentity,
   changedThenRestored,
   changedWhileChecking,
+  changedWhileDetaching,
   keptForRepair,
   canaryDiagnosticDetail,
   canonicalExecutablePath,
