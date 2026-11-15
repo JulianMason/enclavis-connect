@@ -617,8 +617,9 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const observedDigest = digestFiles(observed);
       const marker = markerIntent(targetRoot);
       const nativeFiles = observed.filter((file) => file.path !== ownershipMarkerName);
-      const settledExactly = receipt.status === "removed"
-        ? observed.length === 0 && observedDigest === receipt.afterDigest
+      // A removal that went through is settled by its empty folder, even when the database could not record it.
+      const settledExactly = observed.length === 0
+        ? observedDigest === receipt.afterDigest
         : marker !== undefined
         && marker.effectIdentity === expectedEffectIdentity
         && marker.canonicalTarget.canonicalTargetId === canonicalTarget.canonicalTargetId
