@@ -4,8 +4,7 @@ import type { Toolkits } from "../toolkits/index.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { attachmentCredentialBindingDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
-import { findLiveAttachment, insertStagedAttachment, lastAttachmentGeneration, liveAttachments, releaseAttachment, releaseStagedAttachment, settleStagedAttachment, supersedeAttachment, type AttachmentRow } from "../internal/persistence/attachment-store.js";
-import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
+import { findLiveAttachment, insertStagedAttachment, lastAttachmentGeneration, liveAttachments, releaseLiveAttachment, releaseStagedAttachment, settleStagedAttachment, supersedeAttachment, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { applyFailureOf, digest, keychainRefusal, rejectedResult, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
 
 interface ExternalMcpAccessOptions {
@@ -65,8 +64,7 @@ export const createExternalMcpAccess = ({ database, credentials, toolkits, now, 
     const keychainBlocked = await keychainRefusal(planId, externalMcpDisplayName, true); if (keychainBlocked !== undefined) return keychainBlocked;
     if (plan.command.kind === "detach") {
       if (live === undefined) return rejectedResult(planId, "generation_conflict");
-      rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
-      releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+      releaseLiveAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
       handshakeStages.delete(live.attachmentId);
       try { await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)); }
       catch { console.error(JSON.stringify({ event: "external_mcp_credential_cleanup_deferred", generation: live.generation })); }

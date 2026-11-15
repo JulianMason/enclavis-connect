@@ -24,9 +24,8 @@ import {
   recordAttachmentCanaries,
   recordAttachmentLeftChanged,
   replaceVendorPendingAttachment,
-  releaseAttachment,
+  releaseLiveAttachment,
   releaseStagedAttachment,
-  rewriteAttachedManaged,
   settleStagedAttachment,
   supersedeAttachment,
   type AttachmentApplyFailure,
@@ -34,7 +33,6 @@ import {
   type CanaryOutcomeV1,
 } from "../internal/persistence/attachment-store.js";
 import { proveToolCanary } from "./tool-canary-retry.js";
-import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
 import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
@@ -406,8 +404,22 @@ export const createLocalAgentAccess = ({
             const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || holdsSecret); if (keychainBlocked !== undefined) return keychainBlocked;
             try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
             catch (error) { const failed = failedApply(planId, installation.displayName, error); refused.set(planId, failed); return failed; }
-            rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
-            releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+            // The file is read back and the record moves in one transaction, so
+            // the file and the record never part ways. If either fails, the
+            // exact bytes Connect found go back and the agent stays attached.
+            let after: string | undefined;
+            try {
+              after = await adapter.readSource(installation);
+              releaseLiveAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+            } catch {
+              const put = adapter.restoreManagedFragment !== undefined ? adapter.restoreManagedFragment(installation, source, after ?? plan.bytes) : adapter.applyManagedFragment(installation, source, after ?? plan.bytes);
+              const restored = await put.then(() => true, () => false);
+              const failed = rejectedResult(planId, "apply_failed", restored
+                ? `Connect could not record that ${installation.displayName} is detached, so it put the settings back as they were. ${installation.displayName} is still attached. Try again.`
+                : `Connect could not record that ${installation.displayName} is detached, and the settings file changed before Connect could put it back. Repair ${installation.displayName} or detach it again.`);
+              refused.set(planId, failed);
+              return failed;
+            }
             attachmentCredentials.delete(live.agentId);
             // The file is back, so the passes that file was for end here. An
             // agent already running would otherwise keep reaching this daemon
@@ -415,7 +427,6 @@ export const createLocalAgentAccess = ({
             // owner asked for when they detached it.
             grants.revokeFor(plan.command.agentId);
             if (holdsSecret) await forgetAttachmentSecrets(credentials, live);
-            const after = await adapter.readSource(installation);
             // Read off the file that is there now, not off what was planned. A
             // detach that could not take Connect's lines out says so, so the
             // owner is never told their settings were put back when they were
@@ -599,13 +610,19 @@ export const createLocalAgentAccess = ({
             const rewrite = sourceDigest(after) === row.managedDigest ? undefined : adapter.acceptCanaryRewrite?.(plan.bytes, after, restore.restoreBytes);
             const holds = sourceDigest(after) === row.managedDigest || (rewrite !== undefined && adapter.holdsConnect(after, modelOrigin(), row.generation))
               || adapter.holdsConnectAfterCanary?.(after, modelOrigin()) === true;
+            // The agent's own rewrite becomes the file on record, for launch, attest and detach alike, in the same write that settles it.
+            // A record that cannot be written ends the attempt like a failed check, so the file goes back too.
+            let settled = false;
             if (holds) {
-              settleStagedAttachment(database, row.attachmentId, model, tool, rewrite === undefined || rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore }, at.toISOString());
+              try {
+                settleStagedAttachment(database, row.attachmentId, model, tool, rewrite === undefined || rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore }, at.toISOString(),
+                  rewrite === undefined ? undefined : { managedDigest: sourceDigest(after), managedEffectDigest: row.managedEffectDigest === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, after) });
+                settled = true;
+              } catch { applyFailure = { kind: "write", detail: `Connect could not record the new setup for ${installation.displayName}, so it put the settings back as they were. Try again.` }; }
+            }
+            if (settled) {
               keepBackup = true;
-              // The agent's own rewrite is now the file on record, for launch, attest and detach alike.
-              if (rewrite !== undefined && rewriteAttachedManaged(database, { ...row, lifecycleState: "attached" }, sourceDigest(after), row.managedEffectDigest === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, after), at.toISOString())) {
-                const cached = attachmentCredentials.get(row.agentId); if (cached?.attachmentId === row.attachmentId) attachmentCredentials.set(row.agentId, { ...cached, managedDigest: sourceDigest(after) });
-              }
+              if (rewrite !== undefined) { const cached = attachmentCredentials.get(row.agentId); if (cached?.attachmentId === row.attachmentId) attachmentCredentials.set(row.agentId, { ...cached, managedDigest: sourceDigest(after) }); }
               if (live !== undefined && (live.attachmentId !== row.attachmentId || live.generation !== row.generation)) await forgetAttachmentSecrets(credentials, live);
               return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: model === "skipped" ? "not_configured" : "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass", attachmentMode: model === "skipped" ? "mcp_only" : tool === "skipped" ? "model_only" : "model_and_tools" } };
             }
@@ -615,7 +632,8 @@ export const createLocalAgentAccess = ({
           // recorded before the file is touched, so a daemon that dies here still
           // finds the truth. The generation is spent either way: it is never
           // handed out again, so a stale file can always be told from a live one.
-          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), { stop: canaryStop, detail: canaryDetail, failure: applyFailure });
+          // A record that cannot be written here must not stop the file going back; the staged row still says what to undo.
+          try { recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), { stop: canaryStop, detail: canaryDetail, failure: applyFailure }); } catch { /* recovery reads the staged row */ }
           let restored: Awaited<ReturnType<typeof restore>> = "changed";
           try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
           if (restored === "changed") {

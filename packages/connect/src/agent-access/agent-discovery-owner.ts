@@ -126,9 +126,17 @@ const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   if (migrated === undefined || !adapter.holdsConnect(migrated, modelOrigin(), row.generation)) return false;
   await adapter.applyManagedFragment(installation, migrated, source);
   // Claude Code leaves these bytes as written; any difference is not ours to record.
-  const after = await adapter.readSource(installation);
-  if (after !== migrated) return false;
-  const recorded = rewriteAttachedManaged(database, row, sourceDigest(after), attachmentCredentialEffectDigest(leaf, after), new Date().toISOString());
+  let after: string | undefined;
+  let recorded = false;
+  try {
+    after = await adapter.readSource(installation);
+    recorded = after === migrated && rewriteAttachedManaged(database, row, sourceDigest(after), attachmentCredentialEffectDigest(leaf, after), new Date().toISOString());
+  } catch { /* put back below */ }
+  // A row that did not move gets the exact bytes it records back, so the file and the row still agree. A file somebody else changed is left alone.
+  if (!recorded && (after === undefined || after === migrated)) {
+    const putBack = adapter.restoreManagedFragment !== undefined ? adapter.restoreManagedFragment(installation, source, migrated) : adapter.applyManagedFragment(installation, source, migrated);
+    await putBack.catch(() => undefined);
+  }
   console.error(JSON.stringify({ event: recorded ? "attachment_reconciled" : "attachment_reconcile_conflict", agentId: row.agentId, generation: row.generation }));
   return recorded;
 };

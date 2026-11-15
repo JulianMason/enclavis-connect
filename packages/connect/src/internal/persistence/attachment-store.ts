@@ -288,9 +288,11 @@ export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, man
 };
 
 /** Turns a staged change into an attachment. A model-only generation carries
- * `skipped`; it never represents that value as a passed tool canary. */
-export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, model: "pass" | "skipped", tool: "pass" | "skipped", restore: Pick<AttachmentRow, "restoreDigest" | "restoreBytes">, at: string): void => {
-  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', restore_digest = ?, restore_bytes = ?, model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(restore.restoreDigest, restore.restoreBytes ?? null, model, tool, at, attachmentId).changes;
+ * `skipped`; it never represents that value as a passed tool canary. When the
+ * agent rewrote its file while proving itself, `rewritten` records those bytes
+ * in the same statement, so the record never holds one without the other. */
+export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, model: "pass" | "skipped", tool: "pass" | "skipped", restore: Pick<AttachmentRow, "restoreDigest" | "restoreBytes">, at: string, rewritten?: { readonly managedDigest: string; readonly managedEffectDigest: string | undefined }): void => {
+  const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', restore_digest = ?, restore_bytes = ?, model_canary = ?, tool_canary = ?, managed_digest = COALESCE(?, managed_digest), managed_effect_digest = COALESCE(?, managed_effect_digest), updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(restore.restoreDigest, restore.restoreBytes ?? null, model, tool, rewritten?.managedDigest ?? null, rewritten?.managedEffectDigest ?? null, at, attachmentId).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not settle the staged attachment");
   projectionChanged(db);
 };
@@ -327,6 +329,16 @@ export const releaseAttachment = (db: DatabaseSync, attachmentId: string, canari
   const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'detached', model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state <> 'detached'").run(canaries.model, canaries.tool, at, attachmentId).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not release the attachment");
   projectionChanged(db);
+};
+
+/** Ends a live attachment the owner detached and fails the approvals that waited on it, together or not at all. */
+export const releaseLiveAttachment = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string): void => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    rejectPendingForAttachmentRelease(db, attachmentId, at);
+    releaseAttachment(db, attachmentId, canaries, at);
+    db.exec("COMMIT");
+  } catch (error) { try { db.exec("ROLLBACK"); } catch { /* the failed statement already ended it */ } throw error; }
 };
 
 /**

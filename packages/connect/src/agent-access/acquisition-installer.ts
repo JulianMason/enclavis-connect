@@ -363,9 +363,10 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     const generation = lastAgentInstallationGeneration(database, record.agentId) + 1;
     let staged = false;
     let promoted = false;
+    let receipt: AgentAcquisitionReceiptV1 | undefined;
     try {
       if (record.distribution === "archive") {
-        const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256: record.archiveSha256, ownershipMarker, installedAt: now().toISOString(), ...(entry.previous === undefined ? {} : { previousInstallationId: entry.previous.installationId, updatePlanDigest: entry.planDigest }) };
+        receipt = { ...plan, installationId, planId, generation, artifactSha256: record.archiveSha256, ownershipMarker, installedAt: now().toISOString(), ...(entry.previous === undefined ? {} : { previousInstallationId: entry.previous.installationId, updatePlanDigest: entry.planDigest }) };
         const stagedReceipt = { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: record.publisher, version: acquisitionVersion(record), artifactSha256: record.archiveSha256, ownershipMarker, receipt };
         if (entry.previous === undefined) stageAgentInstallation(database, stagedReceipt, now().toISOString()); else stageAgentUpdate(database, entry.previous.installationId, stagedReceipt, now().toISOString());
         staged = true;
@@ -375,7 +376,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       const platform = record.distribution === "npm" ? await download(fixedRegistryUrl(packageUrl(record, record.platformPackageIdentity, record.platformPackageVersion), record).toString(), record.platformPackageIntegrity) : undefined;
       const artifactSha256 = digest([...(main === undefined ? [] : [main]), ...(platform === undefined ? [] : [platform]), ...(archive === undefined ? [] : [archive])]);
       if (record.distribution === "npm") {
-        const receipt: AgentAcquisitionReceiptV1 = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString(), ...(entry.previous === undefined ? {} : { previousInstallationId: entry.previous.installationId, updatePlanDigest: entry.planDigest }) };
+        receipt = { ...plan, installationId, planId, generation, artifactSha256, ownershipMarker, installedAt: now().toISOString(), ...(entry.previous === undefined ? {} : { previousInstallationId: entry.previous.installationId, updatePlanDigest: entry.planDigest }) };
         const stagedReceipt = { installationId, agentId: record.agentId, generation, sourceManifest: `${record.officialUrl}#${acquisitionVersion(record)}`, publisher: "OpenAI", version: acquisitionVersion(record), artifactSha256, ownershipMarker, receipt };
         if (entry.previous === undefined) stageAgentInstallation(database, stagedReceipt, now().toISOString()); else stageAgentUpdate(database, entry.previous.installationId, stagedReceipt, now().toISOString());
         staged = true;
@@ -394,9 +395,12 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
         ? { schema: "AgentResultV1", status: "acquired", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: acquisitionVersion(record), executablePath: plan.executablePath, normalAttachmentRequired: true }
         : { schema: "AgentResultV1", status: "updated", planId, planDigest: entry.planDigest, agentId: plan.agentId, version: acquisitionVersion(record), executablePath: plan.executablePath, previousInstallationId: entry.previous.installationId, normalAttachmentRequired: true };
     } catch (error) {
-      if (staged && !promoted) {
+      // A record that could not settle after the move takes the new copy back out, so the answer, the row and the disk agree it did not install.
+      const removed = promoted && receipt !== undefined && removeInvalidOwnedTarget(root, receipt, record);
+      if (staged && (!promoted || removed)) {
         const message = error instanceof Error ? error.message.slice(0, 2048) : "acquisition failed";
-        if (entry.previous === undefined) settleAgentInstallation(database, installationId, "failed", message, now().toISOString()); else settleAgentUpdate(database, installationId, entry.previous.installationId, "failed", message, now().toISOString());
+        try { if (entry.previous === undefined) settleAgentInstallation(database, installationId, "failed", message, now().toISOString()); else settleAgentUpdate(database, installationId, entry.previous.installationId, "failed", message, now().toISOString()); }
+        catch { /* recovery settles the staged row from what is on disk */ }
       }
       return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     } finally { rmSync(staging, { recursive: true, force: true }); }
