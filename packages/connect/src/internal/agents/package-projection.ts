@@ -268,6 +268,12 @@ const markerIntent = (root: string): ProjectionIntentV1 | undefined => {
     return { schema: parsed.schema, effectIdentity, canonicalTarget, preimageDigest, preimageState, desiredDigest, rollbackReference, rollbackArtifact: { schema: "ProjectionRollbackArtifactV1", reference: rollbackReference, state: preimageState, files: [] }, consumerAttachmentGenerations };
   } catch { return undefined; }
 };
+/** The folder a mark names when it is not this folder: a copy the owner made of a folder Connect wrote. */
+const markedElsewhere = (root: string, marker: ProjectionIntentV1 | undefined): string | undefined => {
+  if (marker === undefined) return undefined;
+  const named = canonicalTargetPath(marker.canonicalTarget);
+  return existsSync(named) && realpathSync(named) === realpathSync(root) ? undefined : named;
+};
 
 /** Connect stops managing a copy: its mark comes out and every other file stays as the owner left it. A folder that is gone, or holds no mark of this copy, is not touched. */
 export const releaseManagedCopy = (target: CanonicalProjectionTargetV1): void => {
@@ -492,6 +498,8 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const existingMarker = markerIntent(targetRoot);
       if (before.length !== 0 && existingMarker === undefined) throw new PackageProjectionRefusal(`${options.installation.displayName} already has a Skill folder at ${shownPath(targetRoot)} that Connect did not write, so Connect left it alone. Rename or move that folder, then try again.`);
       if (existingMarker !== undefined && existingMarker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId) throw new Error("Codex native Skill projection target conflicts");
+      const copiedFrom = markedElsewhere(targetRoot, existingMarker);
+      if (copiedFrom !== undefined) throw new PackageProjectionRefusal(`The Skill folder at ${shownPath(targetRoot)} is a copy of the one Connect wrote at ${shownPath(copiedFrom)}, so Connect left it alone. Remove the folder at ${shownPath(targetRoot)}, then try again.`);
       const preimageState = before.length === 0 ? "absent" : "present" as const;
       const rollback = rollbackArtifact ?? rollbackArtifactFromFiles(before, preimageState);
       const consumers = options.consumerAttachmentGenerations?.length === 0 || options.consumerAttachmentGenerations === undefined
@@ -515,6 +523,8 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const nativeFiles = beforeFiles.filter((file) => file.path !== ownershipMarkerName);
       if (beforeFiles.length === 0) throw new PackageProjectionRefusal(`The copy for ${options.installation.displayName} at ${shownPath(targetRoot)} is gone already. Turn the Skill on, then off again, so Connect can record that.`);
       if (marker === undefined) throw new PackageProjectionRefusal(`The Skill folder at ${shownPath(targetRoot)} has no mark from Connect, so Connect left it alone. Remove it yourself if you do not want it.`);
+      const copiedFrom = markedElsewhere(targetRoot, marker);
+      if (copiedFrom !== undefined) throw new PackageProjectionRefusal(`The Skill folder at ${shownPath(targetRoot)} is a copy of the one Connect wrote at ${shownPath(copiedFrom)}, so Connect left it alone. Remove it yourself if you do not want it.`);
       if (marker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId || marker.desiredDigest !== digestFiles(expectedFiles) || digestFiles(nativeFiles) !== digestFiles(expectedFiles)) throw new PackageProjectionRefusal(`The copy for ${options.installation.displayName} at ${shownPath(targetRoot)} was changed after Connect wrote it, so Connect left it alone. Undo that change, or remove the folder yourself, then try again.`);
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles([]), rollbackDigest: beforeDigest };
       // The removal records what it takes away, marker included, so undoing it
