@@ -15,9 +15,9 @@ const PANE_BOUND = 16;
 const UNKNOWN = "A harness Connect no longer finds";
 
 type WorkspaceIntent = Extract<ProductIntent, { kind: "workspace" }>;
-type Result = { readonly result: WorkspaceOpenResultV1; readonly title: string; readonly workspaceId?: string; readonly back: "new" | "all"; readonly inTerminal: boolean };
-/* "terminal": every pane is open but macOS kept Terminal from coming forward. */
-type View = { readonly kind: "new" } | { readonly kind: "all" } | { readonly kind: "terminal"; readonly title: string } | { readonly kind: "opening"; readonly title: string; readonly starting: readonly WorkspaceHarnessV1[] } | ({ readonly kind: "result" } & Result);
+/* "behind": macOS kept Terminal behind this window when Connect asked it forward. */
+type Result = { readonly result: WorkspaceOpenResultV1; readonly title: string; readonly workspaceId?: string; readonly back: "new" | "all"; readonly behind: boolean };
+type View = { readonly kind: "new" } | { readonly kind: "all" } | { readonly kind: "opening"; readonly title: string; readonly starting: readonly WorkspaceHarnessV1[] } | ({ readonly kind: "result" } & Result);
 
 /** A name is one short line of plain text, the same rule the daemon keeps. */
 const nameOk = (value: string): boolean => { const name = value.replace(/\s+/g, " ").trim(); return name.length >= 1 && name.length <= 120 && !/\p{Cc}/u.test(name); };
@@ -63,9 +63,8 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
       workspacesChanged();
       /* The pane window is already in a Terminal, which is brought forward in place of opening another. */
       const shown = result.status === "opened" && result.terminalPid !== undefined ? await showTerminal(result.terminalPid) : undefined;
-      if (result.status === "opened" && result.panes.every(settled)) { if (shown === false) setView({ kind: "terminal", title: result.workspace.name }); else onDone(); return; }
       const workspaceId = result.status === "opened" ? result.workspace.workspaceId : typeof input.workspaceId === "string" ? input.workspaceId : undefined;
-      setView({ kind: "result", result, title: result.status === "opened" ? result.workspace.name : title, back, inTerminal: shown === false, ...(workspaceId ? { workspaceId } : {}) });
+      setView({ kind: "result", result, title: result.status === "opened" ? result.workspace.name : title, back, behind: shown === false, ...(workspaceId ? { workspaceId } : {}) });
     } catch (error) { setMessage(said(error)); setView({ kind: back }); }
   };
   const resume = (workspace: WorkspaceV1) => once(() => open({ workspaceId: workspace.workspaceId }, workspace.name, "all", workspace.harnesses));
@@ -108,6 +107,8 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   const title = view.kind === "new" ? "New workspace" : view.kind === "all" ? "All workspaces" : view.title || "Opening your workspace";
   const acts = (...buttons: ReactNode[]) => <div className="note-acts">{buttons}</div>;
   const close = <button key="close" className="pill" type="button" disabled={busy} onClick={onDone}>Close</button>;
+  /* The Terminal showing the panes, which Show Terminal asks forward again on a click of the owner's own. */
+  const terminalPid = view.kind === "result" && view.result.status === "opened" ? view.result.terminalPid : undefined;
 
   if (intent.unavailableReason) return <div className="panel"><div className="body-top"><h3>{title}</h3></div><WarnNote>{intent.unavailableReason}</WarnNote>{acts(close)}</div>;
 
@@ -127,10 +128,8 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
         })}</ul> : null}
       </section>
 
-      : view.kind === "terminal" ? <section className="scroll"><p className="ask">The workspace is open in Terminal, behind this window. Click Terminal in the Dock to see it.</p>{acts(close)}</section>
-
       : view.kind === "result" ? <section className="scroll">
-        {view.result.status === "refused" ? <WarnNote>{view.result.message}</WarnNote> : <p className="ask">{view.result.panes.some(settled) ? `The harnesses that started are open${view.inTerminal ? " in Terminal" : ""}. The rest are listed with what to do.` : `None of the harnesses is ready yet. Each is listed with what to do.`}</p>}
+        {view.result.status === "refused" ? <WarnNote>{view.result.message}</WarnNote> : <p className="ask">{(view.result.panes.every(settled) ? "Every harness is open in Terminal." : view.result.panes.some(settled) ? "The harnesses that started are open in Terminal. The rest are listed with what to do." : "None of the harnesses is ready yet. Each is listed with what to do.") + (view.behind ? " macOS kept Terminal behind this window. Choose Show Terminal, or click Terminal in the Dock." : "")}</p>}
         <ul className="rows ws-panes">{paneRows(view.result.panes, (agentId) => harnessOf(agentId)?.label ?? UNKNOWN).map(({ pane, label }) => {
           const harness = harnessOf(pane.agentId);
           return <li key={pane.ordinal} className={`ws-pane ${pane.status}`}>
@@ -141,6 +140,9 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
           </li>;
         })}</ul>
         {acts(
+          terminalPid !== undefined
+            ? <button key="show" className={view.result.panes.every(settled) ? "cta" : "pill"} type="button" disabled={busy} onClick={() => once(async () => { const shown = await showTerminal(terminalPid); setView({ ...view, behind: shown === false }); })}>Show Terminal</button>
+            : null,
           view.workspaceId && view.result.panes.some((pane) => pane.status === "failed" && pane.next === "retry")
             ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => { const retried = view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry"); once(() => open({ workspaceId: view.workspaceId, ordinals: retried.map((pane) => pane.ordinal) }, view.title, view.back, harnessCounts(retried))); }}>Retry the ones that failed</button>
             : null,
