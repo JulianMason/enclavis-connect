@@ -574,7 +574,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 // The converter's bounded error is a controlled response, not a
                 // successful model output. End this buffered call before
                 // Catalogue's output observer or canary sees it.
-                const rejected = (): ModelPhysicalResultV1 => { observedCodexFailure = conversion.failure; return { outcome: "provider_rejected", status: codexFailureStatus(conversion.failure), retryAfterMs: answerRetryAfterMs ?? conversion.failure?.retryAfterMs, noEffectEvidence: codexFailureEvidence(targetConnection, conversion.failure), providerRequestId: answerProviderRequestId, usage: answerUsage }; };
+                const rejected = (): ModelPhysicalResultV1 => { observedCodexFailure = conversion.failure; return { outcome: "provider_rejected", status: codexFailureStatus(conversion.failure), message: "The model did not answer.", retryAfterMs: answerRetryAfterMs ?? conversion.failure?.retryAfterMs, noEffectEvidence: codexFailureEvidence(targetConnection, conversion.failure), providerRequestId: answerProviderRequestId, usage: answerUsage }; };
                 const converted = (): boolean => conversion.done && conversion.succeeded && !conversion.failed;
                 if (codexCompatibility && !converted()) return rejected();
                 if (asked.stream === true) {

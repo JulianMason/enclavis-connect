@@ -109,8 +109,8 @@ const resultFor = (value: ModelPhysicalResultV1, observedOutputStarted = false):
   };
   if (value.outcome === "effect_unknown") result.effectReason = value.reason;
   const failure = attemptFailure(value);
-  if (failure !== undefined) result.failure = failure;
-  if ((value.outcome === "proved_not_dispatched" || value.outcome === "provider_rejected") && value.message !== undefined) result.failureMessage = value.message;
+  // The stored message and the attempt's failure are one text, so the row and the usage view tell the same cause.
+  if (failure !== undefined) { result.failure = failure; result.failureMessage = failure.message; }
   if ("providerRequestId" in value && value.providerRequestId !== undefined) result.providerRequestId = value.providerRequestId;
   if ("usage" in value && value.usage !== undefined) result.usage = value.usage;
   if (value.outcome === "provider_rejected") {
