@@ -51,12 +51,6 @@ const headersHelperLine = (command: string, args: readonly string[]): string | u
  */
 const earlierOAuthToolTable = new RegExp(`^\\[mcp_servers\\.enclavis-connect\\]\\nurl = ("http://127\\.0\\.0\\.1:[1-9][0-9]{3,4}/mcp")\\noauth_resource = \\1\\n\\n\\[mcp_servers\\.enclavis-connect\\.oauth\\]\\nclient_id = "com\\.enclavis\\.connect\\.codex"\\ncallback_url = "http://127\\.0\\.0\\.1:[1-9][0-9]{3,4}/callback/[A-Za-z0-9_-]{16,128}"\\n(?=${closes}$)`, "gm");
 const holdsEarlierOAuthToolTable = (source: string | undefined): boolean => source !== undefined && [...source.matchAll(earlierOAuthToolTable)].length > 0;
-/**
- * Codex otherwise gives an existing ChatGPT session transport priority over a
- * configured custom provider. These process-local overrides make its own
- * provider contract authoritative without changing the owner's login state.
- */
-const providerModeArguments = ["-c", 'forced_login_method = "api"', "-c", 'preferred_auth_method = "apikey"'] as const;
 /** The canary copies the owner's file, effort included. A one word test call needs no deep thought. */
 const canaryEffortArguments = ["-c", 'model_reasoning_effort = "low"'] as const;
 /**
@@ -306,7 +300,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         // line, the same way it does when the owner runs Codex.
         const child = spawn(
           request.installation.binaryPath,
-          ["exec", ...providerModeArguments, ...effort, "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-m", request.surface.modelKey, "-C", workDir, prompt],
+          ["exec", ...effort, "--skip-git-repo-check", "--ephemeral", "--sandbox", "read-only", "-m", request.surface.modelKey, "-C", workDir, prompt],
           { stdio: ["ignore", "ignore", "pipe"], env: canaryEnvironment(codexHome, request), cwd: workDir },
         );
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the harness did not finish in the time allowed", stderr, request.grantToken) }); }, budgetMs);
@@ -397,8 +391,12 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     // `-c` can replace the provider after Connect has issued the pass. Keep the
     // launch route singular rather than handing that pass to an unknown route.
     // A model is the owner's to pick, and Connect serves only the ones it has.
+    // No login override is added either: Codex 0.166 reads
+    // `forced_login_method = "api"` over a ChatGPT login as a reason to sign
+    // the owner out and stop. The provider's own pass command already carries
+    // every model call to Connect, and the owner's login stays where it is.
     if (supplied.some((value) => value === "-c" || value === "--config" || value.startsWith("--config="))) return undefined;
-    return [...providerModeArguments, ...supplied];
+    return supplied;
   };
 
   return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, launchArguments, runCanary };
