@@ -4,6 +4,7 @@ import type { ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from 
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
+import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
@@ -431,11 +432,11 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           </>
           : intent.kind === "access_change" ? <>
             {say(`Choose which ${intent.access.kind === "agent" ? "connections this harness can use" : "harnesses can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
-            <ul className="rows">{intent.access.targets.map((target) => {
+            <ul className="rows access-pick">{intent.access.targets.map((target) => {
               const id = targetKey(target);
               const checked = accessSelected[id] ?? target.selected;
               return <li key={`${target.agentId ?? "connection"}-${id}`} className="row">
-                <label><input type="checkbox" checked={checked} disabled={target.disabledReason !== undefined} onChange={(event) => setAccessSelected((current) => ({ ...current, [id]: event.target.checked }))} /> <span>{target.label}</span></label>
+                <label><Checkbox checked={checked} disabled={target.disabledReason !== undefined} onCheckedChange={(next) => setAccessSelected((current) => ({ ...current, [id]: next === true }))} /><span>{target.label}</span></label>
                 <span className="thing-meta">{target.disabledReason ?? (target.mixed ? "Mixed" : target.limit === "read" ? "Read only" : target.limit === "ask" ? "Ask first" : "Can make changes")}</span>
               </li>;
             })}</ul>
