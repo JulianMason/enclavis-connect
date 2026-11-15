@@ -166,7 +166,8 @@ export const openHerdrClient = async (binaryPath: string): Promise<PaneClient> =
 
 /**
  * "shown": the pane window is open, in the app named when known. "launched":
- * a Terminal was started but its window had not connected within the wait.
+ * a Terminal this open started still runs but its window had not connected
+ * within the wait.
  * "opening": another open is starting the window and it had not connected
  * within the wait, so this open started none. "failed": Terminal did not open.
  */
@@ -235,10 +236,17 @@ const launch = async (binaryPath: string, additional: Readonly<Record<string, st
     if (last.status === "open") return { window: { status: "shown", ...(last.terminalPid === undefined ? {} : { terminalPid: last.terminalPid }) } };
   }
   lookupFailed(last);
-  /* Without a Terminal list from before the launch, the new one cannot be told apart from the owner's. */
+  /* An open that exits cleanly proves nothing: a window counts only when its
+     client connected or a Terminal this open started still runs. Without a
+     Terminal list from before the launch, the new one cannot be told apart
+     from the owner's, so the open counts as failed. */
   const started = before === undefined ? [] : await processTable().then((table) => [...terminalPids(table)].filter((pid) => !before.has(pid)), () => []);
-  if (started.length > 0 && size !== undefined) void sizeWhenConnected(binaryPath, started, size);
-  return { window: { status: "launched" }, ...(started.length === 0 ? {} : { pending: started }) };
+  if (started.length === 0) {
+    console.error(JSON.stringify({ event: "pane_window_unproved" }));
+    return { window: { status: "failed" } };
+  }
+  if (size !== undefined) void sizeWhenConnected(binaryPath, started, size);
+  return { window: { status: "launched" }, pending: started };
 };
 
 /* A window that connects after the wait is still sized, once, when it connects.
@@ -262,14 +270,15 @@ const sizeWhenConnected = async (binaryPath: string, terminals: readonly number[
 
 /* The window is still opening while its client has not connected and a
    Terminal this open started still runs a session (a closed window leaves the
-   Terminal with no child). A lookup that fails counts as still opening. */
+   Terminal with no child). A process list that cannot be read proves
+   nothing, so the earlier open no longer counts and this open tries again. */
 const stillOpening = async (binaryPath: string, terminals: readonly number[]): Promise<boolean> => {
   const client = await openHerdrClient(binaryPath);
   if (client.status === "open") return false;
   try {
     const table = await processTable();
     return [...table.values()].some((row) => terminals.includes(row.parent));
-  } catch { return true; }
+  } catch { return false; }
 };
 
 /* The last launch for each Herdr server, keyed by its API socket. It stays
@@ -302,19 +311,19 @@ export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record
 
 /**
  * Opens a new Terminal window running one executable file, the way the pane
- * window opens. Names the Terminal it started when exactly one new one shows
- * in the process table within two seconds.
+ * window opens. It counts as opened only when a new Terminal shows in the
+ * process table within two seconds, and names it when exactly one does.
  */
 export const openTerminalRunning = async (executable: string): Promise<{ readonly opened: boolean; readonly terminalPid?: number }> => {
   const before = await processTable().then(terminalPids, () => undefined);
   try { await execFileAsync("/usr/bin/open", ["-n", "-b", "com.apple.Terminal", executable, "--args", "-ApplePersistenceIgnoreState", "YES"], { cwd: homedir(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" }); }
   catch { return { opened: false }; }
-  if (before === undefined) return { opened: true };
+  if (before === undefined) return { opened: false };
   for (const deadline = Date.now() + 2_000; Date.now() < deadline;) {
     const started = await processTable().then((table) => [...terminalPids(table)].filter((pid) => !before.has(pid)), () => []);
     if (started.length === 1) return { opened: true, terminalPid: started[0] };
     if (started.length > 1) return { opened: true };
     await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
   }
-  return { opened: true };
+  return { opened: false };
 };

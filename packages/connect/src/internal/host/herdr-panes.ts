@@ -341,14 +341,15 @@ const reconcilePane = async (binaryPath: string, target: string, folder: string,
   } catch { return "unknown"; }
 };
 
-const focusVisibleSurface = async (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<"live" | "focus_failed" | "window_opening"> => {
+const focusVisibleSurface = async (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<"live" | "window_failed" | "window_opening"> => {
   const window = await showVisibleHerdr(binaryPath, environment);
-  return window.status === "shown" || window.status === "launched" ? "live" : window.status === "opening" ? "window_opening" : "focus_failed";
+  return window.status === "shown" || window.status === "launched" ? "live" : window.status === "opening" ? "window_opening" : "window_failed";
 };
-type FocusReconciliation = "live" | "focus_failed" | "window_opening" | "open_outcome_unknown";
+type FocusReconciliation = "live" | "focus_failed" | "window_failed" | "window_opening" | "open_outcome_unknown";
 /** What an open says when its pane is ready but the window could not show it. */
 const unshown = (reconciled: Exclude<FocusReconciliation, "live">): HerdrOpenOutcome =>
   reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed", cause: "The harness is running, but Connect could not bring its pane to the front.", fix: "Find it in the pane window, or open it again." }
+    : reconciled === "window_failed" ? { status: "unavailable", reason: "pane_window_failed", cause: "Terminal did not open the pane window. The harness still runs in its pane.", fix: "Check that Terminal opens on this Mac, then open it again." }
     : reconciled === "window_opening" ? { status: "unavailable", reason: "pane_window_opening", detail: "Wait a few seconds, then open it again." }
       : { status: "unknown", reason: reconciled };
 const focusAndReconcile = async (binaryPath: string, target: string, folder: string, harness: PaneHarness, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string, shown = false): Promise<FocusReconciliation> => {
