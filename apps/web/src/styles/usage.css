@@ -8,9 +8,32 @@
 .scroll {
   flex: 1; min-height: 0; overflow: auto; padding-right: 4px; margin-right: -4px;
   margin-top: -12px; padding-top: 12px;
-  mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+  mask-image: linear-gradient(to bottom, transparent calc(var(--fade-under, 12px) - 32px), #000 var(--fade-under, 12px));
+}
+/* Once the page moves, the fade grows deep enough to swallow a line cut in
+   half by the edge, and its top is fully clear, so no trace of a cut number
+   shows under the row above it. At rest it is the gap again. */
+@property --fade-under { syntax: "<length>"; inherits: false; initial-value: 12px; }
+@keyframes fade-under { to { --fade-under: 56px; } }
+@supports (animation-timeline: scroll()) {
+  .scroll { animation: fade-under linear both; animation-timeline: scroll(self); animation-range: 0 44px; }
 }
 .scroll .rows, .scroll .fields { flex: none; overflow: visible; }
+/* The window tabs keep the scroll fade below them, so a list scrolled up dissolves in a gap of its own instead of under the tabs. */
+.tabs.window { margin-bottom: 20px; }
+/* A day needs ten figures, so each field is as wide as a date and the two read
+   as one span with a plain word between them. The figures keep one width so the
+   field does not shift while a day is typed. The picker mark is as quiet as the
+   word between the fields until the pointer reaches it. */
+.hunt.days input { flex: none; width: 11.5em; font-variant-numeric: tabular-nums; }
+.hunt.days input::-webkit-calendar-picker-indicator { opacity: 0.5; cursor: pointer; transition: opacity 0.2s var(--ease); }
+.hunt.days input::-webkit-calendar-picker-indicator:hover { opacity: 0.9; }
+.hunt.days .days-to { color: var(--ink3); font-size: 12.5px; }
+.hunt.days .add { margin-left: 4px; }
+/* Grouping is the same segmented control as the chart ranges: the chosen
+   segment is raised on its own surface, so it reads as chosen in either theme.
+   It is set off from the readings by the gap every heading on the page uses. */
+.seg.group-by { width: fit-content; margin: 24px 0 8px; }
 
 /* A quiet label is enough to part one kind of number from another. */
 .a-head {

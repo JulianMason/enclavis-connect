@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
+import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { plain } from "./plain";
 import type { ControlTransport } from "./types";
@@ -56,7 +57,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
             const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.settingNames.length ? ` · Uses ${item.settingNames.join(", ")}` : ""}`;
             const agents = item.agents.join(", ");
             return <li key={item.itemId} className={item.status === "new" ? undefined : "shut"}><label>
-              <input type="checkbox" checked={chosen.has(item.itemId)} disabled={item.status !== "new" || busy} onChange={(event) => toggle(item.itemId, event.target.checked)} />
+              <Checkbox checked={chosen.has(item.itemId)} disabled={item.status !== "new" || busy} onCheckedChange={(checked) => toggle(item.itemId, checked === true)} />
               <span className="what"><h4 title={item.label}>{item.label}</h4><span className="note" title={detail}>{detail}</span></span>
               <span className="note used-by" title={agents}>{agents}</span>
               <span className={item.status === "new" ? "state" : item.status === "imported" ? "state idle" : "state off"}>{item.status === "new" ? "New" : item.status === "imported" ? "In Connect" : "Not supported"}</span>

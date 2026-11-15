@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join, relative, resolve, sep } from "node:path";
@@ -105,12 +105,13 @@ const sourceFrom = (source: string | undefined): OpenCodeSourceV1 | undefined =>
   } catch { return undefined; }
 };
 const pluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.js");
-const legacyPluginPathFor = (installation: AgentInstallationV1): string => join(dirname(installation.configPath), "plugins", "enclavis-connect.mjs");
 /**
  * A plugin file in the shape every Connect build wrote: the mark (older builds
  * had none), one line that defines the plugin, and the end of the file. The
- * body changed between builds, so the shape is what is checked; a line of the
- * owner's anywhere breaks it.
+ * body changed between builds, so only the shape can be checked, and a shape
+ * is not proof the file is Connect's. A file in it comes out only with a copy
+ * kept; a file out of it stops the attach. OpenCode loads only `.js` and `.ts`
+ * plugins, so the `.mjs` an early build wrote is never loaded and is left.
  */
 const connectPluginShape = /^(?:\/\/ ENCLAVIS_CONNECT_PLUGIN_V1\n)?export const EnclavisConnect = async \(\) => \(\{ config: async \(config\) => \{[^\n]* \} \}\);\n$/;
 const ownPlugin = (bytes: string | undefined): boolean => bytes !== undefined && connectPluginShape.test(bytes);
@@ -305,8 +306,8 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     ];
     const found = [
       ...pieces.flatMap((piece) => { const lines = jsonMemberLines(text, piece.path); return lines === undefined ? [] : [{ what: piece.what, file: installation.configPath, ...lines, exact: piece.exact }]; }),
-      // The plugin goes with the config lines, so it goes only when it is
-      // exactly Connect's. A file the owner changed stops the attach.
+      // The plugin goes with the config lines, and the attach keeps a copy of
+      // it. A file out of Connect's shape stops the attach.
       ...(prior.plugin === undefined ? [] : [{ what: "the Connect plugin", file: pluginPathFor(installation), from: 1, to: Math.max(1, prior.plugin.split("\n").length - (prior.plugin.endsWith("\n") ? 1 : 0)), exact: ownPlugin(prior.plugin) }]),
     ];
     const next: Record<string, unknown> = { ...held };
@@ -333,7 +334,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const configPath = installation.configPath; const pluginPath = pluginPathFor(installation);
     if (readOwnedFile(configPath) !== before.config || readOwnedFile(pluginPath) !== before.plugin) throw new Error("the OpenCode source changed underneath this write");
     replaceOwnedFile(configPath, after.config, before.config);
-    try { replaceOwnedFile(pluginPath, after.plugin, before.plugin); if (ownPlugin(readOwnedFile(legacyPluginPathFor(installation)))) unlinkSync(legacyPluginPathFor(installation)); }
+    try { replaceOwnedFile(pluginPath, after.plugin, before.plugin); }
     catch (error) { try { replaceOwnedFile(configPath, before.config, after.config); } catch { /* retain the original failure */ } throw error; }
   };
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {

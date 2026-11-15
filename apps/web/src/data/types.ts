@@ -150,8 +150,6 @@ export interface Thing {
   /** What happens when the key doing the work stops working. Only a place
    *  holding keys is ever asked. */
   turn?: Turn;
-  /** Two letters, where the service published no mark and carries no logo. */
-  letters?: string;
   /** Everything a connection is: how it gets in, who the provider said you
    *  are, what it may do, and how it stands. Absent on everything that is not
    *  a connection. */

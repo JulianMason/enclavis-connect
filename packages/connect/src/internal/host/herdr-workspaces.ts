@@ -53,7 +53,9 @@ const refusal = (ordinal: number, agentId: string, refused: HerdrRefusal): Works
   if (refused.reason.startsWith("herdr_")) return { ordinal, agentId, status: "failed", cause: "The pane window is not ready on this Mac.", fix: "Install or repair it from Connect, then retry.", next: "retry" };
   return { ordinal, agentId, status: "failed", cause: "Connect could not get this harness ready for its pane.", fix: "Retry this harness.", next: "retry" };
 };
-const FOLDER_GONE = "Folder not found. It was moved or deleted, or Connect cannot read it.";
+const FOLDER_GONE = "Connect cannot find that folder. It was moved or deleted, or Connect cannot read it. Choose the folder again.";
+/* A saved workspace names where its folder was, so the owner knows what to put back. */
+const savedFolderGone = (path: string): string => `Connect cannot find ${shortFolder(path)}. It was moved or deleted, or Connect cannot read it. Put the folder back there and open the workspace again, or remove the workspace from the list. Removing it leaves your files as they are.`;
 
 export const createWorkspaces = (options: { readonly database: DatabaseSync; readonly herdr: HerdrHost }): Workspaces => {
   const { database, herdr } = options;
@@ -104,7 +106,7 @@ export const createWorkspaces = (options: { readonly database: DatabaseSync; rea
       }
       const record = readWorkspaceRecord(database, input.workspaceId);
       if (record === undefined) return { schema: "WorkspaceOpenResultV1", status: "refused", message: "That workspace is no longer saved.", panes: [] };
-      if (!await folderPresent(record.folderPath)) return { schema: "WorkspaceOpenResultV1", status: "refused", message: FOLDER_GONE, panes: [] };
+      if (!await folderPresent(record.folderPath)) return { schema: "WorkspaceOpenResultV1", status: "refused", message: savedFolderGone(record.folderPath), panes: [] };
       return run(record.folderPath, record.name, record.harnesses, record.workspaceId, record, input.ordinals);
     }),
     rename: async (workspaceId, name) => {

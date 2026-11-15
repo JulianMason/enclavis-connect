@@ -515,6 +515,7 @@ const codexDriver = (): string => {
     'import { join } from "node:path";',
     'const args = process.argv.slice(2);',
     'if (args[0] === "--version") { console.log("codex-cli 0.152.0"); process.exit(0); }',
+    'if (args[0] === "mcp" && args[1] === "logout") { console.log(`No OAuth credentials stored for \'${args[2]}\'.`); process.exit(0); }',
     'const home = process.env.CODEX_HOME;',
     'const config = readFileSync(join(home, "config.toml"), "utf8");',
     'const value = (key) => JSON.parse(new RegExp(`^${key} = (.*)$`, "m").exec(config)[1]);',

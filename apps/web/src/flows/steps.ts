@@ -7,7 +7,6 @@ export interface Faced {
   name: string;
   logo?: string | undefined;
   mark?: string | undefined;
-  letters?: string | undefined;
   icon?: string | undefined;
 }
 

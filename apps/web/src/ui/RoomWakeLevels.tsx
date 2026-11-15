@@ -4,7 +4,7 @@ import type { RoomWakeChange } from "./account-live";
 import { Confirm } from "./AccountSheets";
 import { Face } from "./Cluster";
 import { CopyName } from "./Note";
-import { AgentFace, ago, initials } from "./RoomWakeRows";
+import { AgentFace, ago } from "./RoomWakeRows";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
 import { ICONS } from "./icons";
@@ -122,7 +122,7 @@ export function AgentLevels({ agent, teammates, busy, run }: { agent: EnclavisRo
                   {choices.map((teammate) => (
                     <li key={teammate.accountId} className="go">
                       <button type="button" className="go-btn" onClick={() => add(teammate)}>
-                        <span className="row-face"><Face item={{ letters: initials(teammate.name) }} /><span className="row-say"><h4>{teammate.name}</h4></span></span>
+                        <span className="row-face"><Face item={{ icon: "who" }} /><span className="row-say"><h4>{teammate.name}</h4></span></span>
                         <span className="note">Add rule</span>
                       </button>
                     </li>

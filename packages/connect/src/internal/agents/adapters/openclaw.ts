@@ -137,5 +137,5 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
     child.on("close", (code) => finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the harness returned a model reply" } : { ran: false, detail: `the harness exited without a model reply (code ${String(code ?? -1)})` }));
   });
-  return { agentId, displayName, pane: paneRefusedForEnvironmentPass(agentId), detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, opensKeychain: true, pane: paneRefusedForEnvironmentPass(agentId), detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments, runCanary };
 };

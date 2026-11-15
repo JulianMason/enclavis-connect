@@ -19,23 +19,28 @@ const linesOf = (piece: ConnectLeftoversV1["found"][number]): string => piece.fr
  * is exactly Connect's. One piece Connect cannot tell from the owner's own
  * keeps the whole file as it is, and the owner is told where to look.
  */
-const clearedLeftovers = (leftovers: ConnectLeftoversV1, configPath: string): { readonly reason: "leftover_connect_lines"; readonly detail: string } | { readonly bytes: string | undefined; readonly backupPath: string; readonly changes: readonly string[] } => {
+const clearedLeftovers = (leftovers: ConnectLeftoversV1, configPath: string): { readonly reason: "leftover_connect_lines"; readonly detail: string } | { readonly bytes: string | undefined; readonly backups: PreparedPlan["backups"]; readonly changes: readonly string[] } => {
   const blocking = leftovers.found.filter((piece) => !piece.exact);
   if (leftovers.found.length === 0) return { reason: "leftover_connect_lines", detail: `Connect found a mark of its own in ${configPath} but none of the lines it writes beside it.` };
   if (blocking.length > 0) return { reason: "leftover_connect_lines", detail: `Connect cannot tell these lines from your own: ${blocking.map((piece) => `${piece.file} ${linesOf(piece)}, ${piece.what}`).join("; ")}.` };
-  const backupPath = `${configPath}.before-connect-${new Date().toISOString().replaceAll(/[:.]/g, "-")}`;
-  const elsewhere = [...new Set(leftovers.found.map((piece) => piece.file).filter((file) => file !== configPath))];
+  const stamp = new Date().toISOString().replaceAll(/[:.]/g, "-");
+  const backups = [...new Set([configPath, ...leftovers.found.map((piece) => piece.file)])].map((from) => ({ from, to: `${from}.before-connect-${stamp}` }));
   return {
     bytes: leftovers.bytes,
-    backupPath,
+    backups,
     changes: [
       ...leftovers.found.map((piece) => `Takes out ${piece.what}, left by an older Connect in ${piece.file}, ${linesOf(piece)}.`),
       ...(leftovers.model === undefined ? [] : [leftovers.model]),
-      `Keeps a copy of ${configPath} as it was, at ${backupPath}.`,
-      ...(elsewhere.length === 0 ? [] : [`The copy covers that file only. What comes out of ${elsewhere.join(" and ")} is exactly what an older Connect wrote, so no copy of it is kept.`]),
+      ...backups.map((backup) => `Keeps a copy of ${backup.from} as it was, at ${backup.to}.`),
     ],
   };
 };
+/**
+ * The owner's file as it was before Connect wrote in it. No file at all is an
+ * earlier state too. Nothing back means Connect kept no copy it can put back.
+ */
+const earlierCopy = (live: { readonly restoreBytes: string | undefined; readonly restoreDigest: string }): { readonly bytes: string | undefined } | undefined =>
+  live.restoreBytes !== undefined || live.restoreDigest === sourceDigest(undefined) ? { bytes: live.restoreBytes } : undefined;
 interface AgentPlannerOptions extends Pick<AgentDiscoveryOwner, "byId" | "installationFor" | "capabilities"> {
   readonly database: DatabaseSync;
   readonly modelOrigin: () => string;
@@ -130,34 +135,42 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     // the current literal endpoint onto that baseline. Shape-only or arbitrary
     // loopback configuration is never rewritten.
     const repairingExactManagedSource = command.kind === "repair" && live !== undefined && expectedSourceDigest === live.managedDigest && selectedToolkitId === live.toolkitId;
-    let repairBaseline: string | undefined;
+    const kept = repairingExactManagedSource ? earlierCopy(live) : undefined;
+    let repairBaseline: { readonly bytes: string | undefined } | undefined;
     if (repairingExactManagedSource) {
-      if (live.restoreBytes === undefined) return { reason: "conflict" };
-      if (!adapter.holdsConnect(source, modelOrigin())) repairBaseline = live.restoreBytes;
+      if (kept === undefined) return { reason: "conflict" };
+      if (!adapter.holdsConnect(source, modelOrigin())) repairBaseline = kept;
+    }
+    // A row kept for repair has no earlier copy that can go back, so the
+    // owner's file is the one there now with Connect's lines taken out.
+    if (command.kind === "repair" && live !== undefined && adapter.restoreLeansOnClearedLogin?.(live.restoreBytes) === true) {
+      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false, generation: live.generation });
+      if (removal === undefined) return { reason: "conflict", detail: `Look in ${installation.configPath}.` };
+      repairBaseline = { bytes: removal.bytes };
     }
     const adapterCapabilities = capabilities(adapter);
     if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0", detail: `${adapter.displayName} cannot take its models from Connect. Attach it for tools instead.` };
     if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0", detail: `${adapter.displayName} cannot take models or tools from Connect yet, so there is nothing to attach. Pick another harness in Connect.` };
 
-    let baseline = repairBaseline ?? source;
-    let restoreAfterApply: string | undefined;
+    let baseline = repairBaseline === undefined ? source : repairBaseline.bytes;
+    let restoreAfterApply: { readonly bytes: string | undefined } | undefined;
     let leftoverChanges: readonly string[] = [];
-    let backupPath: string | undefined;
+    let backups: PreparedPlan["backups"];
     if (repairBaseline !== undefined) restoreAfterApply = repairBaseline;
     if ((command.kind === "attach" || command.kind === "attach_model" || command.kind === "repair") && source !== undefined && adapter.holdsOwnFragment(source) && !adapter.holdsConnect(source, modelOrigin())) {
       // Lines an older Connect left, with no attachment on record, are not a
-      // change in progress. They go when each is exactly Connect's.
+      // change in progress. They go when each is in Connect's shape, with a copy kept.
       const leftovers = live === undefined ? adapter.leftovers?.(installation, source) : undefined;
       if (leftovers !== undefined) {
         const cleared = clearedLeftovers(leftovers, installation.configPath);
         if ("reason" in cleared) return cleared;
-        ({ bytes: baseline, changes: leftoverChanges, backupPath } = cleared);
+        ({ bytes: baseline, changes: leftoverChanges, backups } = cleared);
       } else {
         const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false, generation: live?.generation });
         if (removal === undefined) return { reason: live === undefined ? "leftover_connect_lines" : "conflict", detail: `Look in ${installation.configPath}.` };
         baseline = removal.bytes;
       }
-      restoreAfterApply = baseline;
+      restoreAfterApply = { bytes: baseline };
     }
     const installationIdentity = binaryIdentity(installation.binaryPath);
     if (installationIdentity === undefined) return { reason: "conflict" };
@@ -186,7 +199,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so the transition tells it.
       const removal = adapter.removeManagedFragment(installation, source, {
-        fileExistedBefore: live?.sourceDigest !== sourceDigest(undefined),
+        fileExistedBefore: live?.restoreDigest !== sourceDigest(undefined),
         restoreBytes: live?.restoreBytes, generation: live?.generation,
         // A repair can be an ownership-only transition: the owner changed an
         // unrelated field while Connect's fragment already has the exact
@@ -233,19 +246,19 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
           ? `Connect cannot read ${clash.file} whole, so it will not write over it. It may hold a comment or a trailing comma. Take that out, then attach again.`
           : `Your setting ${clash.key} in ${clash.file} is one Connect would have to replace. Take it out of that file, then attach again.` };
     }
-    if (repairingExactManagedSource && repairBaseline === undefined) {
+    if (kept !== undefined && repairBaseline === undefined) {
       // A restart deliberately leaves an accepted attachment alone. An owner
       // can explicitly repair it when the current deterministic projection no
       // longer matches the exact bytes Connect recorded as its own.
-      if (live?.restoreBytes === undefined) return { reason: "conflict" };
-      const current = adapter.compileManagedFragment(installation, live.restoreBytes, { ...surface, credentialLeaf: credentialLeafFor(live.generation) }, live.generation);
+      const current = adapter.compileManagedFragment(installation, kept.bytes, { ...surface, credentialLeaf: credentialLeafFor(live!.generation) }, live!.generation);
       if (current === undefined || sourceDigest(current.bytes) === expectedSourceDigest) return { reason: "conflict" };
-      repairBaseline = live.restoreBytes;
-      restoreAfterApply = repairBaseline;
-      fragment = adapter.compileManagedFragment(installation, repairBaseline, plannedSurface, live.generation);
+      repairBaseline = kept;
+      restoreAfterApply = kept;
+      fragment = adapter.compileManagedFragment(installation, kept.bytes, plannedSurface, live!.generation);
       if (fragment === undefined) return { reason: "unsupported_in_c0", detail: `Connect cannot rebuild its lines in ${installation.configPath} from the copy of your file it kept. Detach ${installation.displayName}, then attach it again.` };
     }
-    const completedPlan = { ...shared, ...(backupPath === undefined ? {} : { backupPath }), bytes: fragment.bytes, changes: [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges], surface: plannedSurface };
+    const clearsLogin = adapter.clearsEarlierLogin?.(source, fragment.bytes);
+    const completedPlan = { ...shared, ...(backups === undefined ? {} : { backups }), bytes: fragment.bytes, changes: [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges, ...(clearsLogin === undefined ? [] : [clearsLogin])], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
   return planned;

@@ -34,10 +34,13 @@ export const updateSignatureMatches = (publicKey: string, signature: string, art
   } catch { return false; }
 };
 
-/** The installed app's designated requirement, or undefined when it is ad hoc signed and so names one exact build. */
+/**
+ * The installed app's designated requirement, or undefined when it is ad hoc signed and so names one exact build.
+ * codesign marks a requirement it derived rather than read from the signature with "# ", as it does for every ad hoc app.
+ */
 export const stableSignerRequirement = async (appPath: string): Promise<string | undefined> => {
   const { stdout } = await run("/usr/bin/codesign", ["-d", "-r-", appPath], { timeout: 30_000 });
-  const requirement = /^designated => (.+)$/m.exec(stdout)?.[1]?.trim();
+  const requirement = /^(?:# )?designated => (.+)$/m.exec(stdout)?.[1]?.trim();
   if (requirement === undefined) throw new Error("no designated requirement");
   return requirement.startsWith("cdhash ") ? undefined : requirement;
 };

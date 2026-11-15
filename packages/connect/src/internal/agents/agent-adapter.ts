@@ -313,6 +313,8 @@ export interface AgentAdapter {
   readonly displayName: string;
   /** Opt-in native credential delivery contract for the attachment cutover. */
   readonly attachmentCredentialLeaf?: import("./attachment-credentials.js").AttachmentCredentialLeafV1;
+  /** Its binary may open the macOS keychain while Connect attaches or repairs it, so Connect first checks that no dialog can follow. */
+  readonly opensKeychain?: true;
   /** Omitted means the historical model-and-tools contract. */
   readonly capabilities?: AgentCapabilitiesV1;
   /** Whether this harness opens in the Harness Orchestration Pane, and how. */
@@ -399,6 +401,17 @@ export interface AgentAdapter {
    */
   acceptCanaryRewrite?(applied: string | undefined, after: string | undefined, restore: string | undefined): { readonly restore: string | undefined } | undefined;
   /**
+   * Whether these earlier bytes lean on a sign in that applying Connect's
+   * lines clears for good. Putting them back would leave the agent on a sign
+   * in that is gone, so a failed attempt keeps Connect's new lines instead.
+   */
+  restoreLeansOnClearedLogin?(restoreBytes: string | undefined): boolean;
+  /**
+   * The plan line saying that applying `bytes` over `current` clears any sign in
+   * the agent kept from an earlier Connect. Nothing when the apply clears none.
+   */
+  clearsEarlierLogin?(current: string | undefined, bytes: string | undefined): string | undefined;
+  /**
    * Agent-specific arguments Connect must add when it starts this agent.
    *
    * Most agents select Connect exclusively from their managed configuration.
@@ -417,3 +430,6 @@ export interface AgentAdapter {
   launchEnvironment?(request: AgentLaunchEnvironmentRequestV1): AgentLaunchEnvironmentV1 | undefined;
   runCanary(request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1>;
 }
+
+/** An apply that wrote its bytes but could not finish, with the reason in the owner's words. */
+export class AgentApplyError extends Error {}

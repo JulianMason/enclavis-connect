@@ -1,4 +1,5 @@
 import { isAbsolute } from "node:path";
+import { loopbackHost } from "../agents/adapters/local-address.js";
 
 export interface AppUpdateConfigV1 {
   /** True only in a build made with ENCLAVIS_RELEASE_MODE=production; the key and address are then fixed at build time. */
@@ -11,6 +12,9 @@ export interface AppUpdateConfigV1 {
 export type AppUpdateConfigResultV1 = { readonly status: "ready"; readonly config: AppUpdateConfigV1 } | { readonly status: "unavailable"; readonly reason: string };
 
 const unavailable = (reason: string): AppUpdateConfigResultV1 => ({ status: "unavailable", reason });
+
+/** Updates travel over HTTPS. Only a scratch build may use plain HTTP, and only to this machine. */
+export const updateTransportAllowed = (url: URL, releaseMode: boolean): boolean => url.protocol === "https:" || (!releaseMode && url.protocol === "http:" && loopbackHost(url.hostname));
 const text = (value: unknown): string | undefined => typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
 
 /**
@@ -36,7 +40,7 @@ export const appUpdateConfig = (): AppUpdateConfigResultV1 => {
   if (manifestUrl === undefined || publicKey === undefined) return unavailable("This build of Connect does not check for updates. To update, install the newest Connect the way you installed this one.");
   let url: URL;
   try { url = new URL(manifestUrl); } catch { return unavailable("The update address is not valid."); }
-  if (url.protocol !== "https:" && (releaseMode || url.protocol !== "http:")) return unavailable("The update address must use HTTPS.");
+  if (!updateTransportAllowed(url, releaseMode)) return unavailable("The update address must use HTTPS.");
   const installPath = text(process.env.ENCLAVIS_CONNECT_INSTALL_PATH);
   if (installPath === undefined || !isAbsolute(installPath) || !installPath.endsWith(".app")) return unavailable("Connect was not started from its app, so it cannot update itself. Update it the way it was installed.");
   // macOS runs a downloaded app that was not moved out of its disk image or download folder from a temporary read only copy.

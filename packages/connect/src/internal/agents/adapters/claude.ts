@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
+import { requireUsableKeychain } from "../../credentials/keychain-state.js";
 import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { jsonMemberLines } from "./json-lines.js";
@@ -499,6 +500,8 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     const wanted = sourceFrom(bytes);
     const before = sourceFrom(expected);
+    // Claude Code's mcp commands can read its keychain item, so they never run while that could raise a dialog.
+    if (JSON.stringify(wanted.tools ?? null) !== JSON.stringify(before.tools ?? null)) await requireUsableKeychain();
     replaceOwnedFile(installation.configPath, wanted.settings, before.settings);
     await applyToolEntry(installation, wanted.tools, before.tools);
   };
@@ -611,5 +614,5 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     return ["--settings", installation.configPath, ...toolArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "claude" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
+  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "claude" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, acceptCanaryRewrite, migrateLegacyHelper, launchArguments, runCanary };
 };

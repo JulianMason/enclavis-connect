@@ -3,6 +3,8 @@ import { execFile, type ExecFileException } from "node:child_process";
 import { homedir, userInfo } from "node:os";
 import { join, resolve } from "node:path";
 
+import { KeychainUnavailableError, requireUsableKeychain } from "./keychain-state.js";
+
 /**
  * The one local credential namespace.
  *
@@ -14,6 +16,9 @@ import { join, resolve } from "node:path";
  * than accepting a pipe. The macOS-bundled `expect` utility supplies that
  * private pseudo-terminal; its own source and command line contain only the
  * prompt protocol, never the secret.
+ *
+ * No `security` command runs unless the default keychain exists and is
+ * unlocked, so none of them can raise a system dialog; see keychain-state.ts.
  */
 const securityExecutable = "/usr/bin/security";
 const expectExecutable = "/usr/bin/expect";
@@ -88,21 +93,24 @@ const passwordPromptProgram = [
   "exit [lindex $outcome 3]",
 ].join("\n");
 
-const runSecurity = (args: readonly string[], maxBuffer = 1024 * 1024, timeout = commandTimeoutMs): Promise<CommandOutcome> =>
-  new Promise((resolve, reject) => {
+const runSecurity = async (args: readonly string[], maxBuffer = 1024 * 1024, timeout = commandTimeoutMs): Promise<CommandOutcome> => {
+  await requireUsableKeychain();
+  return new Promise((resolve, reject) => {
     const child = execFile(securityExecutable, [...args], { timeout, maxBuffer, encoding: "utf8" }, (error, stdout, stderr) => {
       settleCommand(error, stdout, stderr, resolve, reject);
     });
     child.stdin?.end();
   });
+};
 
 /**
  * `security` deliberately refuses a pipe for `-w`: it reads the password from
  * a terminal and asks for the same value twice. A pseudo-terminal lets us keep
  * the password off argv while preserving the OS command's normal verification.
  */
-const writeSecurityPassword = (locator: CredentialLocator, secret: string): Promise<CommandOutcome> =>
-  new Promise((resolve, reject) => {
+const writeSecurityPassword = async (locator: CredentialLocator, secret: string): Promise<CommandOutcome> => {
+  await requireUsableKeychain();
+  return new Promise((resolve, reject) => {
     const child = execFile(expectExecutable, ["-c", passwordPromptProgram], {
       timeout: commandTimeoutMs,
       maxBuffer: 1024 * 1024,
@@ -121,6 +129,7 @@ const writeSecurityPassword = (locator: CredentialLocator, secret: string): Prom
       input.end(secret);
     }
   });
+};
 
 /**
  * Removes the one line terminator `security` prints after the value.
@@ -182,9 +191,14 @@ export const createOsCredentialStore = (): CredentialStore => {
     if (removed.code !== 0 && removed.code !== 44) throw new Error("the macOS credential store did not retain the credential and refused to remove the unusable item");
     throw new Error("the macOS credential store did not retain the credential");
   };
+  // A read the keychain cannot answer without a dialog reads as nothing stored,
+  // exactly as a refused read always has; the store status says why.
   const readOne = async (locator: CredentialLocator): Promise<string | undefined> => {
-    const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"]);
-    if (outcome.code !== 0) return undefined;
+    const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName, "-w"]).catch((error: unknown) => {
+      if (error instanceof KeychainUnavailableError) return undefined;
+      throw error;
+    });
+    if (outcome === undefined || outcome.code !== 0) return undefined;
     return storedValue(outcome.stdout);
   };
   const removeOne = async (locator: CredentialLocator): Promise<void> => {

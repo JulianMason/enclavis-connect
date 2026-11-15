@@ -15,7 +15,7 @@ import type {
   OwnerConfirmationV1,
 } from "../contracts/types.js";
 import { defaultToolkitId } from "../contracts/types.js";
-import { agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
+import { AgentApplyError, agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
 import { grantLifetimeMs } from "../internal/agents/grants.js";
 import {
   findLiveAttachment,
@@ -24,6 +24,7 @@ import {
   liveAttachments,
   nextAttachmentGeneration,
   recordAttachmentCanaries,
+  recordAttachmentKeptCopies,
   replaceVendorPendingAttachment,
   releaseAttachment,
   reinstateSupersededAttachment,
@@ -38,6 +39,7 @@ import { rejectPendingForAttachmentRelease } from "../internal/persistence/invoc
 import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
+import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import type { VendorManagedAgentAcquisition } from "./acquisition-registry.js";
 import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
@@ -63,7 +65,7 @@ import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpMarker, externa
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, keepCopy, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -99,6 +101,7 @@ export const createLocalAgentAccess = ({
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
   const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) pending.delete(planId); };
+  const supersede = createPlanSupersede((planId) => pending.has(planId) || vendorAcquisitions.has(planId) || acquisition.pending(planId) !== undefined, (planId) => { pending.delete(planId); vendorAcquisitions.delete(planId); acquisition.cancel(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
   /**
@@ -188,7 +191,7 @@ export const createLocalAgentAccess = ({
 
   const summaries = createAgentSummaries({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, cachedAttachmentCredential, capabilities });
 
-  const { externalPendingResult, settledResult } = createAttachmentResults({ database, modelOrigin });
+  const { externalPendingResult, settledResult } = createAttachmentResults({ database, modelOrigin, byId });
 
   const planned = createAgentPlanner({ database, modelOrigin, credentials, toolkits, byId, installationFor, capabilities, surfaceNow });
 
@@ -288,7 +291,7 @@ export const createLocalAgentAccess = ({
 
     // SAFETY: implementation overloads are runtime-dispatched by the private
     // package brand before host commands enter this function.
-    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
+    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1, session?: string): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
       if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
       await serialize(recoverStaged);
       // A legacy detached fragment is relevant only to the agent the owner is
@@ -298,6 +301,7 @@ export const createLocalAgentAccess = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
+      const subject = [command.kind === "update" ? "agents.update" : "agents.attach", command.agentId];
       if (command.kind === "acquire" || command.kind === "update") {
         const expiresAt = new Date(at.getTime() + planTimeToLiveMs).toISOString();
         const vendorRecord = findAgentAcquisition(command.agentId);
@@ -308,6 +312,7 @@ export const createLocalAgentAccess = ({
           const acquisition = { agentId: vendorRecord.agentId, displayName: vendorRecord.displayName, officialUrl: vendorRecord.officialUrl, distribution: "vendor" as const, vendorJourneyUrl: vendorRecord.vendorJourneyUrl, journey: vendorRecord.journey, detection: vendorRecord.detection, normalAttachmentRequired: true as const };
           const planDigest = digest(JSON.stringify({ planId, command, expiresAt, generation, acquisition }));
           vendorAcquisitions.set(planId, { record: vendorRecord, planDigest, expiresAtMs: Date.parse(expiresAt), generation, kind: command.kind });
+          supersede(session, subject, planId);
           return {
             schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt,
             expectedGeneration: existing?.generation ?? 0, nextGeneration: generation,
@@ -320,6 +325,7 @@ export const createLocalAgentAccess = ({
         if ("reason" in acquisitionPlan) return rejectedPlan(planId, acquisitionPlan.reason, acquisitionPlan.detail);
         const planDigest = acquisition.pending(planId)?.planDigest;
         if (planDigest === undefined) return rejectedPlan(planId, "conflict");
+        supersede(session, subject, planId);
         return {
           schema: "AgentPlanV1",
           planId,
@@ -359,6 +365,7 @@ export const createLocalAgentAccess = ({
         changeSummary,
       }));
       pending.set(planId, { ...outcome, planId, planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: at.getTime(), expiresAtMs });
+      supersede(session, subject, planId);
       const readyPlan: ReadyAgentPlanV1 = {
         schema: "AgentPlanV1",
         planId,
@@ -387,9 +394,9 @@ export const createLocalAgentAccess = ({
       const arrivedMs = elapsedMs();
       const arrivedAt = now();
       arriving.set(planId, [...(arriving.get(planId) ?? []), arrivedMs]);
-      // The copy of the settings this attempt keeps. It stays only when the change
-      // committed or when the file could not be put back; every other end removes it.
-      let backupPath: string | undefined;
+      // The copies of the files this attempt keeps. They stay only when the change
+      // committed or when the file could not be put back; every other end removes them.
+      const kept: string[] = [];
       let keepBackup = false;
       try {
         return await change(async () => {
@@ -533,7 +540,7 @@ export const createLocalAgentAccess = ({
           if (plan.command.kind === "detach") {
             if (live === undefined) return rejectedResult(planId, "generation_conflict");
             try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
-            catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
+            catch (error) { const failed = failedApply(planId, installation.displayName, error); refused.set(planId, failed); return failed; }
             rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
             releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
             attachmentCredentials.delete(live.agentId);
@@ -557,6 +564,8 @@ export const createLocalAgentAccess = ({
 
           const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
           if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
+          const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || (credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined));
+          if (keychainBlocked !== undefined) return keychainBlocked;
 
           // The durable record is written before the file is touched. From here
           // on, a daemon that dies has everything it needs to put the file back.
@@ -608,21 +617,22 @@ export const createLocalAgentAccess = ({
             try {
               await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
               if (row.verifierDigest !== undefined) attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret: attachmentSecret });
-            } catch {
-              return rejectedResult(planId, "apply_failed");
+            } catch (error) {
+              return failedApply(planId, installation.displayName, error);
             }
           }
 
           let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
           const canaryDetail: { model?: string; tool?: string } = {};
+          let applyError: string | undefined;
           try {
             // The surface is the one the owner's plan was composed against. The
             // canaries must prove the model and the tool this file names, not
             // whatever the catalogue happens to hold now.
             const surface = plan.surface;
             if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
-            if (plan.backupPath !== undefined && existsSync(installation.configPath)) backupPath = keepCopy(installation.configPath, plan.backupPath);
+            for (const backup of plan.backups ?? []) if (existsSync(backup.from)) kept.push(keepCopy(backup.from, backup.to));
             await adapter.applyManagedFragment(installation, plan.bytes, source);
             // One pass for each check, never one pass for both.
             //
@@ -673,7 +683,8 @@ export const createLocalAgentAccess = ({
               tool = await proveToolCanary(proveCurrentTool, surface.toolCanaryRetrySafe === true);
             }
             else if (surface.toolKey !== undefined) tool = "skipped";
-          } catch {
+          } catch (error) {
+            if (error instanceof AgentApplyError) applyError = error.message;
             model = model === "pass" || model === "skipped" ? model : "fail";
             tool = tool === "skipped" ? "skipped" : "fail";
           }
@@ -692,7 +703,7 @@ export const createLocalAgentAccess = ({
             // from the exact previous managed file and retains that earlier
             // owner pre-image.
             const restore = plan.restoreAfterApply !== undefined
-              ? { restoreDigest: sourceDigest(plan.restoreAfterApply), restoreBytes: plan.restoreAfterApply }
+              ? { restoreDigest: sourceDigest(plan.restoreAfterApply.bytes), restoreBytes: plan.restoreAfterApply.bytes }
               : plan.command.kind === "repair"
               ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
               : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
@@ -723,7 +734,8 @@ export const createLocalAgentAccess = ({
             // Connect's to overwrite, so the record stays open: the owner still
             // sees the change, and a detach can still take the fragment out.
             keepBackup = true;
-            const failed = rejectedResult(planId, "apply_failed", `${installation.configPath} changed while Connect checked ${adapter.displayName}, so Connect left it as it is.${backupPath === undefined ? "" : ` Your copy from before is at ${backupPath}.`} Detach ${adapter.displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
+            recordAttachmentKeptCopies(database, row.attachmentId, kept, at.toISOString());
+            const failed = adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, installation.configPath, adapter.displayName, kept);
             refused.set(planId, failed);
             return failed;
           }
@@ -740,15 +752,16 @@ export const createLocalAgentAccess = ({
           // Nothing was proved and the file is back, so nothing this attempt
           // issued may still be used.
           grants.revokeFor(plan.command.agentId);
-          if (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
-            const changed = rejectedResult(planId, "generation_conflict");
+          // A write that could not finish ran no check, so its own reason is the answer.
+          if (applyError !== undefined || (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped"))) {
+            const changed = applyError === undefined ? rejectedResult(planId, "generation_conflict") : rejectedResult(planId, "apply_failed", applyError);
             refused.set(planId, changed);
             return changed;
           }
           return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest, ...(Object.keys(canaryDetail).length === 0 ? {} : { canaryDetail }) };
         });
       } finally {
-        if (backupPath !== undefined && !keepBackup) rmSync(backupPath, { force: true });
+        if (!keepBackup) for (const copy of kept) rmSync(copy, { force: true });
         // The hold ends with the wait, so a plan whose confirmation never came
         // back is swept like any other. A second window confirming the same
         // plan holds it too, and the last one out lets go.

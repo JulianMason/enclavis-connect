@@ -1,7 +1,9 @@
 import { load } from "js-yaml";
+import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { loopbackHost } from "../agents/adapters/local-address.js";
-import { mayCarryCredential, OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
+import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
+import { addressRefusal, listedServerRoute, onward, type Route, serverRefused, serverRoute } from "./server-route.js";
 
 const methods = new Set<string>(["get", "put", "post", "delete", "patch", "head", "options"]);
 type OpenApiMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
@@ -180,7 +182,7 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
       const required: string[] = [];
       for (const entry of resolvedParameters) { properties[entry.name] = entry.schema; if (entry.required) required.push(entry.name); }
       if (body.accepts) { properties.body = body.schema; if (body.required) required.push("body"); }
-      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server, label: text(operation.summary) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required });
+      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server, label: text(operation.summary) ?? routeOperationLabel(key) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required });
       if (operations.length > maximumOperations) return undefined;
     }
   }
@@ -188,22 +190,6 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
   return keys.size === operations.length && operations.length > 0 ? operations : undefined;
 };
 
-/**
- * How Connect may go on to an address a server named, from a call the owner
- * started at `start`: why it may not, or how the next call must connect.
- *
- * The same host is the owner's own choice and goes as it is, except from https
- * down to plain http. Any other host must be https, and the call connects only
- * to an address that is public when it connects. That holds wherever the call
- * started, so an API on the owner's own network cannot send a call on to
- * another machine there either. The start is never looked up again.
- */
-const onward = (start: URL, to: URL): { readonly refusal: string } | { readonly requireCheckedAddress?: true } => {
-  if (to.host === start.host) return start.protocol === "https:" && to.protocol !== "https:" ? { refusal: "it drops https" } : {};
-  if (to.protocol !== "https:") return { refusal: "it is not an https address" };
-  return { requireCheckedAddress: true };
-};
-const notPublic = "it points at an address that is not public. Connect sends a call on to another host only when that host is public, even when the API runs on your own network";
 
 /**
  * A spec that names a public server over plain http is asked once over https on
@@ -244,6 +230,10 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     const named = [...new Set(operations.map((operation) => operation.server))];
     if (named.length > maximumServers) return { serverLabel, protocolVersion, tools: [], refusal: `This API description names ${named.length} servers, and Connect reads at most ${maximumServers} for one source. Ask the API's owner for a description with fewer servers, or add each part as its own source.` };
     const secured = new Map(await Promise.all(named.map(async (server) => [server, await secureServer(server, source)] as const)));
+    for (const server of new Set(secured.values())) {
+      const route = await listedServerRoute(source, server);
+      if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(server, route.refusal) };
+    }
     // A key for a server that only speaks plain http could never be sent.
     const plain = [...secured.values()].find((server) => secret !== undefined && !mayCarryCredential(server));
     if (plain !== undefined) return { serverLabel, protocolVersion, tools: [], refusal: keyOverPlainHttp(new URL(plain).origin) };
@@ -255,11 +245,15 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     let sourceOrigin: string;
     let serverOrigin: string;
     let audienceOrigin: string | undefined;
+    let first: Route;
     try {
       sourceOrigin = new URL(source).origin;
       serverOrigin = new URL(operation.server).origin;
       audienceOrigin = credentialAudience === undefined ? undefined : new URL(credentialAudience).origin;
+      first = serverRoute(source, operation.server);
     } catch { return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." }; }
+    // A recipe stored by an older build is checked again, not trusted.
+    if ("refusal" in first) return { outcome: "refused", message: serverRefused(operation.server, first.refusal) };
     if (secret !== undefined && !mayCarryCredential(operation.server)) return { outcome: "refused", message: keyOverPlainHttp(serverOrigin) };
     if (secret !== undefined && serverOrigin !== sourceOrigin && serverOrigin !== audienceOrigin) return { outcome: "refused", message: "This OpenAPI server cannot carry the owner's credential safely." };
     let target: URL;
@@ -294,7 +288,9 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       // only to the host the owner connected; any other host gets the call
       // without it.
       let address = target;
-      let answer = await sendOutbound({ url: address.toString(), method: operation.method, headers, body, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024 });
+      let answer: Awaited<ReturnType<typeof sendOutbound>>;
+      try { answer = await sendOutbound({ url: address.toString(), method: operation.method, headers, body, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...first }); }
+      catch (error) { const refused = addressRefusal(error); if (refused !== undefined) return { outcome: "refused", message: serverRefused(operation.server, refused) }; throw error; }
       for (let hop = 0; (operation.method === "GET" || operation.method === "HEAD") && answer.status >= 300 && answer.status <= 399 && answer.headers.location !== undefined; hop += 1) {
         let next: URL;
         try { next = new URL(answer.headers.location, address); } catch { return { outcome: "refused", message: "The OpenAPI server sent this call on to an address that is not a URL. Ask the API's owner for its current address." }; }
@@ -303,7 +299,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
         if ("refusal" in route) return unfollowed(route.refusal);
         address = next;
         try { answer = await sendOutbound({ url: address.toString(), method: operation.method, headers: address.host === target.host ? headers : withoutCredential, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...route }); }
-        catch (error) { if (error instanceof OutboundTransportError && error.refusal !== undefined) return unfollowed(error.refusal === "address_not_public" ? notPublic : "Connect cannot check this address through your proxy"); throw error; }
+        catch (error) { const refused = addressRefusal(error); if (refused !== undefined) return unfollowed(refused); throw error; }
       }
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.` };
       const result = parse(answer.body);

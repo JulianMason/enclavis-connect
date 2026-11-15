@@ -2,15 +2,17 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentResultV1 } from "../contracts/types.js";
 import { findAttachmentByPlan, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { externalMcpAgentId, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
-import { rejectedResult, rollbackReason } from "./agent-access-primitives.js";
+import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
+import { changedWhileChecking, keptForRepair, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
 
 interface AttachmentResultsOptions {
   readonly database: DatabaseSync;
   readonly modelOrigin: () => string;
+  readonly byId: ReadonlyMap<string, AgentAdapter>;
 }
 
 /** What the durable attachment record answers for the plan that made it. */
-export const createAttachmentResults = ({ database, modelOrigin }: AttachmentResultsOptions) => {
+export const createAttachmentResults = ({ database, modelOrigin, byId }: AttachmentResultsOptions) => {
   const externalPendingResult = (row: AttachmentRow, credential?: string): AgentResultV1 => ({
     schema: "AgentResultV1",
     status: "external_configuration_pending",
@@ -39,7 +41,9 @@ export const createAttachmentResults = ({ database, modelOrigin }: AttachmentRes
       // are already recorded is a rollback that could not put the file back:
       // the record is deliberately still open, and saying it was rolled back
       // would claim the owner's file is something it is not.
-      return (row.modelCanary === "pending" || row.modelCanary === "skipped") && row.toolCanary === "pending" ? undefined : rejectedResult(planId, "apply_failed");
+      if ((row.modelCanary === "pending" || row.modelCanary === "skipped") && row.toolCanary === "pending") return undefined;
+      const adapter = byId.get(row.agentId);
+      return adapter?.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, row.configPath, adapter?.displayName ?? "the agent", row.keptCopies ?? []);
     }
     if (row.lifecycleState === "attached") {
       return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: row.modelCanary === "skipped" ? "not_configured" : "pass", mcpToolCanary: row.toolCanary === "skipped" ? "not_configured" : "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : row.toolCanary === "skipped" ? "model_only" : "model_and_tools" } };

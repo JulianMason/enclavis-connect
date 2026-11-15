@@ -65,6 +65,7 @@ import { createCredentialRecovery, purgeTarget } from "./credential-recovery.js"
 import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
+import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
 
 /** Private hand-off from PackageExecutionHost to Connections. */
@@ -198,6 +199,7 @@ export const createLocalConnections = ({
   // memory on time even if the owner walks away, so the sweep is its own clock.
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
+  const supersede = createPlanSupersede((planId) => pending.has(planId), (planId) => { pending.delete(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
 
   /**
    * One writer at a time.
@@ -579,7 +581,7 @@ export const createLocalConnections = ({
       return snapshotOf(database, currentState(), pendingAuthorizations);
     },
 
-    prepare: async (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => {
+    prepare: async (command: ConnectionCommandV1, session?: string): Promise<ConnectionPlanV1> => {
       await ensureRecovered();
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
@@ -618,6 +620,8 @@ export const createLocalConnections = ({
         expectedRevision: authorityRevision(state),
         change: outcome.change,
       });
+      const proposed = outcome.command;
+      supersede(session, "connectionId" in proposed ? [proposed.kind, proposed.connectionId] : proposed.kind === "add_model" ? [proposed.kind, proposed.provider, proposed.endpoint] : proposed.kind === "add_tool_source" ? [proposed.kind, proposed.protocol, proposed.source] : proposed.kind === "add_agentcard" ? [proposed.kind] : command.kind === "configure_model_route" && command.routeId !== undefined ? [proposed.kind, command.routeId] : undefined, planId);
       return {
         schema: "ConnectionPlanV1",
         planId,

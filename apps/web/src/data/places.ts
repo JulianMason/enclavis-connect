@@ -27,8 +27,6 @@ export interface Place {
   unavailable?: string;
   /** The shelf it stands on. Written by SHELVES, never by hand. */
   aisle?: string;
-  /** Two letters, for a place nobody drew a mark for. Written below. */
-  letters?: string;
   kit?: Array<[name: string, context: string]>;
 }
 
@@ -192,16 +190,9 @@ export const SHELVES: Array<{ name: string; of: Place[] }> = [
   },
 ];
 
-/* A place nobody drew a mark for wears two letters of its own name, the way
-   the service catalogue does for the thousands of rows with no logo file. The
-   letters are read off the name here rather than typed beside it, so adding a
-   lab is one line and never a line and a picture. */
-const letterFace = (name: string): string =>
-  name.replace(/[^A-Za-z0-9]/g, "").slice(0, 2).toUpperCase();
-
 export const PLACES: Place[] = SHELVES.flatMap((s) => s.of.map((p) => ({
   ...p, aisle: s.name,
-  ...(p.logo || p.mark || p.icon ? {} : { letters: letterFace(p.name) }),
+  icon: p.icon ?? "models",
 })));
 
 /* What the check reports and what lands on the shelf are the same number,

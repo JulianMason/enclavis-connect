@@ -6,6 +6,8 @@ type Reader = (headers: Headers, readAt: number) => readonly ProviderLimitWindow
 
 const second = 1000;
 const latestReset = 400 * 86_400_000;
+/** The longest window a provider plan can name: 366 days. A longer one is a bad reading, not a plan. */
+export const longestLimitWindowMinutes = 366 * 24 * 60;
 const figure = (text: string | undefined): number | undefined => text !== undefined && /^\d+(\.\d+)?$/.test(text.trim()) ? Number(text) : undefined;
 const share = (value: number | undefined): number | undefined => value !== undefined && Number.isFinite(value) && value >= 0 && value <= 1 ? value : undefined;
 /** A reset the provider names, kept only when it falls between a day ago and about a year ahead. */
@@ -32,7 +34,7 @@ const codexPlan: Reader = (headers, readAt) => (["primary", "secondary"] as cons
   const minutes = figure(headers[`x-codex-${slot}-window-minutes`]);
   const after = figure(headers[`x-codex-${slot}-reset-after-seconds`]);
   const reset = resetAt(epochSeconds(headers[`x-codex-${slot}-reset-at`]) ?? (after === undefined ? undefined : readAt + after * second), readAt);
-  return limitWindow("plan", share(percent === undefined ? undefined : percent / 100), reset, minutes !== undefined && Number.isSafeInteger(minutes) && minutes > 0 ? minutes : undefined);
+  return limitWindow("plan", share(percent === undefined ? undefined : percent / 100), reset, minutes !== undefined && Number.isSafeInteger(minutes) && minutes > 0 && minutes <= longestLimitWindowMinutes ? minutes : undefined);
 });
 const anthropicKey: Reader = (headers, readAt) => measures.flatMap(([name, measure]) =>
   limitWindow(measure, usedOf(figure(headers[`anthropic-ratelimit-${name}-limit`]), figure(headers[`anthropic-ratelimit-${name}-remaining`])), resetAt(Date.parse(headers[`anthropic-ratelimit-${name}-reset`] ?? ""), readAt)));

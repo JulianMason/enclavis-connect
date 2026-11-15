@@ -53,7 +53,7 @@
 .snag .working { margin-bottom: 9px; color: var(--ink); }
 .snag .a-more { margin: 0 0 4px; font-size: 11.5px; }
 .snag .at-tech { margin: 0 0 6px; }
-.snag .k-acts { display: flex; gap: 8px; padding-top: 12px; }
+.snag .note-acts { padding-top: 12px; }
 
 /* What a step is about to do, one line each, so nothing is a surprise. */
 .lines { list-style: none; margin: 0 0 22px; padding: 0; }
@@ -97,7 +97,7 @@
    and gives up only its colour. */
 .hand-say.off { margin-bottom: 14px; color: var(--ink2); }
 
-.k-acts.one { padding-top: 4px; }
+.note-acts.one { padding-top: 4px; }
 
 /* Three beads of one body. Away from you they swim apart and the goo stretches
    between them; when your browser gives you back they fall together and the
@@ -189,9 +189,20 @@
    side. One button on a screen whose point is that something else has to
    happen first is an explanation with no door out of it. */
 .note-acts { display: flex; align-items: center; gap: 10px; }
-/* The quiet way out beside the one action stands as tall as it, so the two
-   read as one choice. */
-.note-acts .cta ~ .pill { height: 40px; padding: 0 18px; border-radius: 20px; font-size: 12.5px; }
+/* Every way out in a dialog stands as tall as the one action, with or
+   without it beside them, so each sheet's buttons read as one choice. */
+.note-acts > .pill { height: 40px; padding: 0 18px; border-radius: 20px; font-size: 12.5px; }
 
 .copy-line { display: flex; gap: 8px; align-items: center; }
 .copy-line input { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* Between the press and the answer the button turns, so a commit that takes
+   seconds reads as work. Without motion, the verb on the button says it. */
+.cta[aria-busy="true"] { display: inline-flex; align-items: center; gap: 8px; opacity: 1; }
+.spin {
+  width: 12px; height: 12px; flex: none; border-radius: 50%;
+  border: 1.6px solid currentColor; border-right-color: transparent;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-right-color: currentColor; opacity: 0.6; } }

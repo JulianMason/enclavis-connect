@@ -9,6 +9,7 @@ import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeCont
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import type { Packages } from "./index.js";
+import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizePackageSourceCandidate } from "./package-source-candidate-normalizer.js";
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
@@ -18,7 +19,7 @@ import { resolvePackageSourceCandidate, searchPackageSourceCandidates } from "./
 import { normalizePublishedIntegrationSource, PublishedIntegrationSourceChangedError, searchPublishedIntegrationSources } from "./published-integration-source.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
-import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
+import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt, type PackageInstallationRowV1, type PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
 import type { PackageExecutionHostV1 } from "../internal/host/package-execution-host-v1.js";
 
 const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
@@ -88,6 +89,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
   const clock = options.now ?? now;
   const pending = new Map<string, ReadyPackagePlanV1>();
   const pendingSnapshots = new Map<string, readonly PackageProjectionSnapshotFileV1[]>();
+  const supersede = createPlanSupersede((planId) => { const plan = pending.get(planId); return plan !== undefined && Date.parse(plan.expiresAt) > Date.parse(clock()); }, (planId) => { const plan = pending.get(planId); if (plan !== undefined) pending.set(planId, { ...plan, expiresAt: new Date(0).toISOString() }); });
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
     schema: "PackageSnapshotV1",
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
@@ -128,7 +130,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     if (contribution === undefined) return undefined;
     return contribution;
   };
-  const prepare = async (command: PackageCommandV1): Promise<PackagePlanV1> => {
+  const prepare = async (command: PackageCommandV1, session?: string): Promise<PackagePlanV1> => {
     const planId = randomUUID();
     let manifest: PackageManifestV1;
     if (command.kind === "install") {
@@ -166,6 +168,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const recoveryChoices: readonly PackageRecoveryChoiceV1[] = ["complete_original_generation", "rollback_original_generation"];
         const recoveryPlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: Object.freeze({ ...manifest }), planDigest: digest(canonicalJson({ command, manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), recoveryChoices };
         pending.set(planId, recoveryPlan);
+        supersede(session, [manifest.packageId], planId);
         return recoveryPlan;
       }
       if (command.kind === "enable" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
@@ -237,7 +240,21 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         return rejected(planId, "source_changed");
       }
     }
+    supersede(session, [manifest.packageId], planId);
     return plan;
+  };
+  /**
+   * Every target of the change is back where it started, so the installation goes back too:
+   * an update to the revision it started from, any other change to the state it had before.
+   */
+  const settleRolledBackGeneration = (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]): "enabled" | "disabled" => {
+    const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
+    const retargetingGeneration = installation.currentRevision === installation.revision && intents.length > 1;
+    const removingGeneration = intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
+    const lifecycleState = removingGeneration || updatingGeneration || retargetingGeneration ? "enabled" : "disabled";
+    if (updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
+    else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
+    return lifecycleState;
   };
   const apply = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
@@ -292,14 +309,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           else settle(settled, settled.status);
           updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
         }
-        const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
-        const retargetingGeneration = installation.currentRevision === installation.revision && intents.length > 1;
-        const allAbsent = intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
-        const uninstallingGeneration = installation.desiredState === "enabled" && allAbsent;
-        const disablingGeneration = installation.desiredState === "disabled" && allAbsent;
-        const lifecycleState = choice === "rollback_original_generation" ? (uninstallingGeneration || disablingGeneration || updatingGeneration || retargetingGeneration ? "enabled" : "disabled") : installation.desiredState;
-        if (choice === "rollback_original_generation" && updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
-        else if (choice === "complete_original_generation" && uninstallingGeneration) {
+        const uninstallingGeneration = installation.desiredState === "enabled" && intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
+        const lifecycleState = choice === "rollback_original_generation" ? settleRolledBackGeneration(installation, intents) : installation.desiredState;
+        if (choice === "complete_original_generation" && uninstallingGeneration) {
           setPackageInstallationState(options.database, installation.installationId, "disabled", installation.revision, clock());
           try {
             options.database.exec("BEGIN IMMEDIATE");
@@ -309,7 +321,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
             try { options.database.exec("ROLLBACK"); } catch { /* preserve durable recovery state */ }
             throw error;
           }
-        } else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
+        } else if (choice === "complete_original_generation") setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState };
       } catch {
@@ -462,11 +474,12 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const additionalPrepared: { readonly plan: ReadyProjectionPlan; readonly desiredState: "enabled" | "disabled" }[] = [];
     try {
       const readsPriorProjection = plan.command.kind === "update" || plan.command.kind === "retarget" || plan.command.kind === "disable" || plan.command.kind === "uninstall";
-      const priorReceipts = readsPriorProjection && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId).filter((receipt) => receipt.status === "applied") : [];
       const priorIntents = readsPriorProjection && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId) : [];
+      const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId);
+      // A settled rollback put back what was there before it, so an earlier revision it put back is the projection in place.
+      const priorReceipts = readsPriorProjection && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intentForReceipt(receipt)?.preimageState === "present")) : [];
       const currentTargets = (plan.projectionTargets ?? []);
       const retargetAttachmentId = plan.command.kind === "retarget" ? plan.command.targetAttachmentId : undefined;
-      const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId);
       const coveredPriorPairs = new Set<string>();
       const currentPairKeys = new Set<string>();
       for (const target of currentTargets) {
@@ -659,7 +672,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       let inspectedAll = true;
       let settledAll = true;
-      let rolledBackAll = true;
+      let rolledBackCount = 0;
       for (const intent of intents) {
         const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
         if (receipt === undefined) { inspectedAll = false; settledAll = false; continue; }
@@ -673,12 +686,25 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         // A settled rollback still holds the exact preimage. Recovery accepts
         // that same proof, and it already wrote the state the owner sees.
         const rolledBack = receipt.status === "rolled_back" && inspectionPlan.inspection.state === "not_applied";
-        rolledBackAll = rolledBackAll && rolledBack;
+        if (rolledBack) rolledBackCount += 1;
         settledAll = settledAll && (inspectionPlan.inspection.state === "settled_exact" || rolledBack);
       }
-      if (intents.length === 0 || !inspectedAll || (settledAll && rolledBackAll)) continue;
-      // An unfinished update keeps its old revision as the anchor recovery rolls back to.
-      if (!settledAll) setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock());
+      if (intents.length === 0 || !inspectedAll) continue;
+      // Every target rolled back. A row already settled shows that; an update
+      // still in flight goes back to the revision it started from, and a row
+      // waiting for recovery goes back the way the owner's rollback would.
+      if (settledAll && rolledBackCount === intents.length) {
+        if (installation.lifecycleState === "updating" && installation.currentRevision !== undefined) {
+          try { settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", clock(), installation.generation, installation.desiredState); } catch { /* preserve the durable updating row for a later recovery attempt */ }
+        } else if (installation.lifecycleState === "recovery_required") {
+          try { settleRolledBackGeneration(installation, intents); } catch { /* keep the row waiting for the owner's recovery */ }
+        }
+        continue;
+      }
+      // An unfinished update keeps its old revision as the anchor recovery rolls
+      // back to. Some targets rolled back and others on the new revision is not
+      // finished either: only every target settled on it records the new revision.
+      if (!settledAll || rolledBackCount > 0) setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock());
       else setPackageInstallationState(options.database, installation.installationId, intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
     }
   };

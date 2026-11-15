@@ -105,7 +105,7 @@ const agentStep = (world: World, f: PackFacts): FlowStep => ({
   id: "who", kind: "multi",
   title: `Which harnesses should ${f.name} write to?`,
   options: ableAgents(world, f).map((a) => ({
-    name: a.name, logo: a.logo, mark: a.mark, letters: a.letters, icon: a.icon,
+    name: a.name, logo: a.logo, mark: a.mark, icon: a.icon,
     note: agentAttached(a) ? `${a.state} · written for this package` : "Not attached, so nothing can be written to it",
     shut: !agentAttached(a),
   })) as Option[],
@@ -134,7 +134,7 @@ const accountSteps = (world: World, f: PackFacts): FlowStep[] =>
       id: useKey(service), kind: "pick",
       title: `Which ${service} account should ${f.name} use?`,
       options: forNeed(world, service).map((t) => ({
-        name: t.name, show: titleOf(t), logo: t.logo, mark: t.mark, letters: t.letters, icon: t.icon,
+        name: t.name, show: titleOf(t), logo: t.logo, mark: t.mark, icon: t.icon,
         note: `${accountOf(t)} · ${t.state}`,
       })) as Option[],
     } as FlowStep));
@@ -318,7 +318,7 @@ export const installPackageFlow = (world: World, only?: string): Flow => {
       id: "pack", kind: "pick",
       title: "Which package?",
       options: offered(world).map((p) => ({
-        name: p.name, icon: "packages", letters: p.letters,
+        name: p.name, icon: "packages",
         note: `${p.who} · ${p.said}`,
       })) as Option[],
       /* Somebody who was sent a link did not come here to browse. The two

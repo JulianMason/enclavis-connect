@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import type { WorkspaceHarnessV1, WorkspaceListV1, WorkspaceOpenResultV1, WorkspacePaneOutcomeV1, WorkspaceV1 } from "../../../../packages/connect/src/contracts/workbench-types";
 import type { Thing } from "../data/types";
+import { Checkbox } from "../ui/Checkbox";
 import { ICONS, markIn } from "../ui/icons";
 import { WarnNote } from "../ui/Note";
 import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, workspacesChanged } from "../ui/workspaces-live";
@@ -129,6 +130,9 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
           view.workspaceId && view.result.panes.some((pane) => pane.status === "failed" && pane.next === "retry")
             ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => void open({ workspaceId: view.workspaceId, ordinals: view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry").map((pane) => pane.ordinal) }, view.title, view.back)}>Retry the ones that failed</button>
             : null,
+          view.result.status === "refused" && view.workspaceId && list?.workspaces.some((workspace) => workspace.workspaceId === view.workspaceId && workspace.folderState === "missing")
+            ? <button key="remove" className="pill" type="button" disabled={busy} onClick={() => { void remove(view.workspaceId!); setView({ kind: "all" }); }}>Remove from the list</button>
+            : null,
           <button key="back" className="pill" type="button" disabled={busy} onClick={() => setView({ kind: view.back })}>Back</button>,
           close,
         )}
@@ -166,7 +170,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
         {eligible.length === 0 ? <WarnNote>None of your attached harnesses can open in the Harness Orchestration Pane now. Why is listed below.</WarnNote> : <ul className="rows ws-pick">{eligible.map((harness) => {
           const count = counts[harness.agentId] ?? 0;
           return <li key={harness.agentId} className="ws-harness">
-            <label><input type="checkbox" checked={count > 0} disabled={count === 0 && total >= PANE_BOUND} onChange={(event) => step(harness.agentId, event.target.checked ? 1 : -count)} /><span className="ava">{markIn(harness.thing)}</span><span>{harness.label}</span></label>
+            <label><Checkbox checked={count > 0} disabled={count === 0 && total >= PANE_BOUND} onCheckedChange={(checked) => step(harness.agentId, checked === true ? 1 : -count)} /><span className="ava">{markIn(harness.thing)}</span><span>{harness.label}</span></label>
             {count > 0 ? <span className="ws-step" role="group" aria-label={`Panes for ${harness.label}`}>
               <button type="button" aria-label={`One pane fewer for ${harness.label}`} title="One pane fewer" disabled={count <= 1} onClick={() => step(harness.agentId, -1)}>{ICONS.minus}</button>
               <span className="num" aria-live="polite">{count}</span>

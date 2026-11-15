@@ -479,7 +479,6 @@ export const aConnection = (o: {
   acts?: Area[];
   logo?: string;
   mark?: string;
-  letters?: string;
   icon?: string;
   address?: string;
   /** Who may use it, and how far each may go. Every attached agent, asking
@@ -501,7 +500,6 @@ export const aConnection = (o: {
     ...(o.acts ? { acts: o.acts } : {}),
     ...(o.logo ? { logo: o.logo } : {}),
     ...(o.mark ? { mark: o.mark } : {}),
-    ...(o.letters ? { letters: o.letters } : {}),
     ...(o.icon ? { icon: o.icon } : {}),
     ...(o.address ? { address: o.address } : {}),
     warn: o.state === "Needs attention",

@@ -261,7 +261,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       version: daemonVersion,
       runtimeIdentity: runtimeIdentity.status,
       database: { path: database.path, schemaVersion: database.schemaVersion },
-      credentialStore: () => ({ available: inspectCredentialStore().available }),
+      credentialStore: inspectCredentialStore,
     });
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;

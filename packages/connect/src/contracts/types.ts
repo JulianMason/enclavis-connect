@@ -680,6 +680,9 @@ export type InvocationResultV1 = InvocationCompletedV1 | InvocationFailedV1 | In
 export interface InvocationContinuationV1 { readonly schema: "InvocationContinuationV1"; readonly status: "continuation"; readonly authorityId?: AuthorityIdV1; readonly invocationId: string; readonly continuationId: string; readonly continuationKind: "approval" | "authorization"; readonly decisionDigest: string; readonly prompt: string }
 export type InvocationOutcomeV1 = InvocationResultV1 | InvocationContinuationV1;
 
+/** Why the credential store cannot be used: the default keychain's state, then the last real read or write. */
+export type CredentialStoreReasonV1 = "keychain_missing" | "keychain_locked" | "keychain_unchecked" | "store_refused";
+
 export interface ProductDaemonDiagnosticsV1 {
   /** The running daemon's own clock; no client clock is used for this fact. */
   readonly startedAt: string;
@@ -687,7 +690,7 @@ export interface ProductDaemonDiagnosticsV1 {
   readonly version: string;
   readonly runtimeIdentity: RuntimeIdentityBindingV1;
   readonly database: { readonly status: "ready"; readonly schemaVersion: number; readonly path: string };
-  readonly credentialStore: { readonly mode: "os-credential-store"; readonly status: "ready" | "unavailable" };
+  readonly credentialStore: { readonly mode: "os-credential-store"; readonly status: "ready" | "unavailable"; readonly reason?: CredentialStoreReasonV1 };
   readonly inventory: { readonly attachedAgents: number; readonly models: number; readonly connections: number; readonly healthyConnections: number };
   /** Error text is deliberately unavailable until a redacting error owner exists. */
   readonly lastMeaningfulError: { readonly status: "unavailable"; readonly reason: "not_recorded" };
@@ -735,7 +738,7 @@ export interface InvocationInspectionV1 { readonly schema: "InvocationInspection
 export interface InvocationContinuationUnsupportedV1 { readonly schema: "InvocationContinuationResultV1"; readonly status: "unsupported"; readonly operation: "cancel" | "retry"; readonly reason: "owner_not_supported" }
 export interface RuntimeIdentityV1 { readonly schema_version: "enclavis-runtime-identity.v1"; readonly repo_path: string; readonly commit: string; readonly launch_config_digest: string; readonly public_entrypoints_digest: string; readonly executable_digest: string; readonly process_identity: { readonly kind: "pid"; readonly value: string } }
 export type RuntimeIdentityBindingV1 = { readonly status: "verified"; readonly identity: RuntimeIdentityV1 } | { readonly status: "unavailable"; readonly reason: "unconfigured"; readonly version?: string } | { readonly status: "unavailable"; readonly reason: "binding_changed" }
-export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: number }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" }; readonly runtimeIdentity: RuntimeIdentityBindingV1; readonly agent: { readonly modelOrigin: string; readonly transport: "loopback-grant" }; readonly pendingApprovals: readonly PendingInvocationApprovalV1[] }
+export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly product: ProductProjectionV1; readonly database: { readonly owner: "connectd"; readonly schemaVersion: number }; readonly credentialStore: { readonly mode: "os-credential-store"; readonly available: boolean; readonly reason?: CredentialStoreReasonV1; readonly secretMaterialRead: false }; readonly browser: { readonly origin: string; readonly transport: "authenticated-same-origin" }; readonly runtimeIdentity: RuntimeIdentityBindingV1; readonly agent: { readonly modelOrigin: string; readonly transport: "loopback-grant" }; readonly pendingApprovals: readonly PendingInvocationApprovalV1[] }
 
 export interface BrowserOpenReceiptV1 {
   readonly schema: "BrowserOpenReceiptV1";

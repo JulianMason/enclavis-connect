@@ -1,53 +1,45 @@
-import { randomBytes } from "node:crypto";
-
-import type { CredentialLocator, CredentialStore } from "./os-credential-store.js";
+import type { CredentialStoreReasonV1 } from "../../contracts/types.js";
+import { checkKeychain, keychainState, KeychainUnavailableError } from "./keychain-state.js";
+import type { CredentialStore } from "./os-credential-store.js";
 
 export interface CredentialStoreStatus {
   readonly mode: "os-credential-store";
   readonly available: boolean;
+  readonly reason?: CredentialStoreReasonV1;
   readonly secretMaterialRead: false;
 }
 
-/* Whether the store works is only known by using it. A probe writes and then
-   deletes one throwaway item; every real write or delete after that updates the
-   answer too, so a store that starts refusing shows as unavailable at once. */
-const probeLocator: CredentialLocator = { kind: "api_key", account: "enclavis-connect-store-probe" };
-const staleAfterMs = 10 * 60_000;
-let known: { readonly available: boolean; readonly at: number } | undefined;
-let probing: Promise<void> | undefined;
-let watched: CredentialStore | undefined;
+/* The store's state comes from two facts, and finding either out writes
+   nothing: the default keychain's state, read with dialogs switched off, and
+   how the last real credential read or write went. A keychain Connect did not
+   touch because it was missing or locked is not a refusal; the state says it. */
+let refused = false;
 
-const note = (available: boolean): void => { known = { available, at: Date.now() }; };
+const reasons = { missing: "keychain_missing", locked: "keychain_locked", unchecked: "keychain_unchecked" } as const;
 
-const probe = (store: CredentialStore): Promise<void> => probing ??= (async () => {
-  try {
-    await store.put(probeLocator, randomBytes(16).toString("hex"));
-    await store.remove(probeLocator);
-  } catch { /* the wrapped store has already noted the failure */ }
-  finally { probing = undefined; }
-})();
-
-/** Wraps the store so each write and delete says whether the store still works, and probes it once now. */
+/** Wraps the store so each real read and write says whether the store still works, and checks the keychain once now. */
 export const watchCredentialStore = (store: CredentialStore): CredentialStore => {
-  const noted = async <T>(work: Promise<T>): Promise<T> => {
-    try { const value = await work; note(true); return value; } catch (error) {
+  const noted = async <T>(work: Promise<T>, failures = true): Promise<T> => {
+    try { const value = await work; refused = false; return value; } catch (error) {
       // Material Connect refused to send is the caller's problem, not the store's.
-      if (error instanceof Error && error.message.startsWith("the macOS credential store")) note(false);
+      if (failures && error instanceof Error && error.message.startsWith("the macOS credential store") && !(error instanceof KeychainUnavailableError)) refused = true;
       throw error;
     }
   };
-  watched = {
+  void checkKeychain();
+  return {
     put: (locator, secret) => noted(store.put(locator, secret)),
-    read: (locator) => store.read(locator),
-    present: (locator) => store.present(locator),
+    // A read error names one item's material, not the store.
+    read: (locator) => noted(store.read(locator), false),
+    present: (locator) => noted(store.present(locator)),
     remove: (locator) => noted(store.remove(locator)),
   };
-  void probe(watched);
-  return watched;
 };
 
-/** The last thing the store did, probed again when that is old. Unknown until the first probe ends. */
+/** The keychain's state, then the last real read or write. Unavailable with no reason until the first check ends. */
 export const inspectCredentialStore = (): CredentialStoreStatus => {
-  if (watched !== undefined && (known === undefined || Date.now() - known.at > staleAfterMs)) void probe(watched);
-  return { mode: "os-credential-store", available: known?.available ?? false, secretMaterialRead: false };
+  const state = keychainState();
+  const reason = state === undefined ? undefined : state !== "ready" ? reasons[state] : refused ? "store_refused" : undefined;
+  const available = state === "ready" && !refused;
+  return { mode: "os-credential-store", available, ...(reason === undefined ? {} : { reason }), secretMaterialRead: false };
 };

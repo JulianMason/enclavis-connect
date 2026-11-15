@@ -18,7 +18,7 @@ export const handleWorkbenchFolder = async (herdr: HerdrHost, raw: string): Prom
   const result = await herdr.issueFolderHandle(value.folderPath);
   return { status: 200, body: JSON.stringify(result) };
 };
-export const handleWorkbenchUpdatePrepare = async (herdr: HerdrHost): Promise<CommandResponse> => ({ status: 200, body: JSON.stringify(await herdr.prepareUpdate()) });
+export const handleWorkbenchUpdatePrepare = async (herdr: HerdrHost, session?: string): Promise<CommandResponse> => ({ status: 200, body: JSON.stringify(await herdr.prepareUpdate(session)) });
 export const handleWorkbenchUpdateApply = async (herdr: HerdrHost, raw: string): Promise<CommandResponse> => {
   let value: unknown; try { value = JSON.parse(raw); } catch { return { status: 400, body: JSON.stringify({ error: "invalid_owner_confirmation" }) }; }
   const wire = parseWireObject(value);

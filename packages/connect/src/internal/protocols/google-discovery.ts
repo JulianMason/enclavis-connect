@@ -1,5 +1,6 @@
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
+import { addressRefusal, listedServerRoute, type Route, serverRefused, serverRoute } from "./server-route.js";
 
 // Compute Engine's public Discovery document is about 6.3 MiB. Keep the raw
 // generation bounded, but admit that normal first-party document rather than
@@ -77,11 +78,19 @@ export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
   discoverTools: async (source) => {
     const value = await document(source); const operations = value === undefined ? undefined : compile(source, value);
     if (operations === undefined) return undefined;
-    return { serverLabel: text(value?.title) ?? "Google Discovery", protocolVersion: text(value?.revision) ?? "discovery", tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
+    const serverLabel = text(value?.title) ?? "Google Discovery"; const protocolVersion = text(value?.revision) ?? "discovery";
+    // Every operation shares the one endpoint the document names.
+    const route = await listedServerRoute(source, operations[0]!.endpoint);
+    if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(operations[0]!.endpoint, route.refusal) };
+    return { serverLabel, protocolVersion, tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
   callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This Google Discovery catalogue entry has no valid durable delivery recipe; reconnect the source." };
+    let route: Route;
+    try { route = serverRoute(source, operation.endpoint); } catch { return { outcome: "refused", message: "The Google operation could not form a safe request URL." }; }
+    // A recipe stored by an older build is checked again, not trusted.
+    if ("refusal" in route) return { outcome: "refused", message: serverRefused(operation.endpoint, route.refusal) };
     if (secret !== undefined && (!mayCarryCredential(operation.endpoint) || new URL(operation.endpoint).origin !== new URL(source).origin)) return { outcome: "refused", message: "This Google API endpoint cannot carry the owner's credential safely." };
     if (Object.keys(input).some((key) => key !== "body" && !operation.parameters.some((parameter) => parameter.name === key))) return { outcome: "refused", message: "The Google operation received an undeclared argument." };
     let target: URL;
@@ -95,9 +104,9 @@ export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
     const body = operation.body && input.body !== undefined ? JSON.stringify(input.body) : undefined;
     if (operation.bodyRequired && body === undefined) return { outcome: "refused", message: "The Google operation requires a JSON body." };
     try {
-      const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) }, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024 });
+      const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers: { accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(secret === undefined ? {} : { authorization: `Bearer ${secret}` }) }, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024, ...route });
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The Google API returned HTTP ${answer.status}.` };
       const result = parse(answer.body); return result === undefined ? { outcome: "refused", message: "The Google API did not return a JSON object." } : { outcome: "answered", result };
-    } catch { return { outcome: "unreachable", message: "The Google API did not answer." }; }
+    } catch (error) { const refused = addressRefusal(error); return refused === undefined ? { outcome: "unreachable", message: "The Google API did not answer." } : { outcome: "refused", message: serverRefused(operation.endpoint, refused) }; }
   },
 });

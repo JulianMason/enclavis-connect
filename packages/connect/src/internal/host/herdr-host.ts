@@ -11,6 +11,7 @@ import { hasCurrentOpenCodeIntegration, installCurrentOpenCodeIntegration } from
 import { type HerdrOpenOutcome, openInPane, type PaneHarness } from "./herdr-panes.js";
 import { digest, inspectBinary, type Inspection, inspectUpdateCandidate, installHerdrRelease, managedHerdrPath, stableManifest, UPDATE_INSPECTION_TTL_MS } from "./herdr-release.js";
 import { ensureServer, SERVER_START_TIMEOUT_MS, type ServerReadiness, type ServerState, serverState } from "./herdr-server.js";
+import { createPlanSupersede } from "../plan-supersede.js";
 
 const FOLDER_HANDLE_TTL_MS = 10 * 60 * 1000;
 const HERDR_PROVENANCE: HerdrProvenanceV1 = { source: "herdr", expectedRevision: "065ef9d6a531c49fb8bee7e818ef837065b21ee9", update: "direct_handoff" };
@@ -26,7 +27,8 @@ export type PreparedPane = { readonly binaryPath: string; readonly harness: Pane
 
 export interface HerdrHost {
   snapshot(): Promise<WorkbenchSnapshotV1>;
-  prepareUpdate(): Promise<HerdrUpdatePlan>;
+  /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
+  prepareUpdate(session?: string): Promise<HerdrUpdatePlan>;
   applyUpdate(planId: string, confirmation: { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }): Promise<HerdrUpdateResult>;
   issueFolderHandle(folderPath: string): Promise<HerdrFolderHandleResult>;
   openAgentPane(input: { readonly folderHandle: string; readonly agentKind: string }): Promise<HerdrOpenOutcome>;
@@ -85,6 +87,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
   };
   const handles = new Map<string, FolderHandle>();
   const updates = new Map<string, Extract<HerdrUpdatePlan, { readonly status: "ready" }> & { readonly targetProtocol: number; readonly integrationLeaf?: HerdrAttachmentLeaf }>();
+  const supersede = createPlanSupersede((planId) => updates.has(planId), (planId) => updates.delete(planId));
   let snapshotCache: { readonly at: number; readonly value: WorkbenchSnapshotV1 } | undefined;
   let serverStartAttempt: Promise<ServerReadiness> | undefined;
   const ensureInstanceServer = (binaryPath: string, expectedVersion: string, environment: Readonly<Record<string, string>>): Promise<ServerReadiness> => {
@@ -144,7 +147,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       snapshotCache = { at: Date.now(), value };
       return value;
     },
-    prepareUpdate: async () => {
+    prepareUpdate: async (session) => {
       const manifest = await stableManifest();
       const now = Date.now();
       for (const [id, update] of updates) if (Date.parse(update.expiresAt) <= now) updates.delete(id);
@@ -164,11 +167,13 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       const planDigest = createHash("sha256").update(JSON.stringify(planBase)).digest("hex");
       const plan = { schema: "WorkbenchUpdatePlanV1" as const, status: "ready" as const, ...planBase, planDigest };
       updates.set(planId, { ...plan, targetProtocol: manifest.protocol, ...(repairLeaf === undefined ? {} : { integrationLeaf: repairLeaf }) });
+      supersede(session, [], planId);
       return plan;
     },
     applyUpdate: async (planId, confirmation) => {
       try {
         const plan = updates.get(planId); updates.delete(planId);
+        if (plan === undefined && supersede.withdrew(planId)) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "plan_expired" };
         if (plan === undefined || plan.planDigest !== confirmation.planDigest || plan.planId !== confirmation.planId || Date.parse(plan.expiresAt) <= Date.now()) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_or_expired_update_plan" };
         if (confirmation.decision === "deny") return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "owner_denied" };
         const manifest = await stableManifest();

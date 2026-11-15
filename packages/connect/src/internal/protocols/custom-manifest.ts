@@ -1,5 +1,6 @@
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
+import { addressRefusal, listedServerRoute, type Route, serverRefused, serverRoute } from "./server-route.js";
 
 /**
  * A portable manifest is deliberately a small declaration language, rather
@@ -67,11 +68,19 @@ export const createCustomManifestProtocolAdapter = (): ProtocolAdapter => ({
   discoverTools: async (source) => {
     const manifest = await sourceManifest(source); const compiled = manifest === undefined ? undefined : compile(manifest);
     if (compiled === undefined) return undefined;
-    return { serverLabel: compiled.label.slice(0, 128), protocolVersion: compiled.version.slice(0, 128), tools: compiled.operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
+    const serverLabel = compiled.label.slice(0, 128); const protocolVersion = compiled.version.slice(0, 128);
+    // Every operation shares the one origin the manifest names.
+    const route = await listedServerRoute(source, compiled.operations[0]!.origin);
+    if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(compiled.operations[0]!.origin, route.refusal) };
+    return { serverLabel, protocolVersion, tools: compiled.operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
   callTool: async (source, secret, operationKey, deliveryRecipe, input, budgetMs) => {
     const operation = recipe(deliveryRecipe, operationKey);
     if (operation === undefined) return { outcome: "refused", message: "This custom-manifest catalogue entry has no valid durable delivery recipe; reconnect the source." };
+    let route: Route;
+    try { route = serverRoute(source, operation.origin); } catch { return { outcome: "refused", message: "The custom-manifest operation could not form a safe request URL." }; }
+    // A recipe stored by an older build is checked again, not trusted.
+    if ("refusal" in route) return { outcome: "refused", message: serverRefused(operation.origin, route.refusal) };
     if (secret !== undefined && (!mayCarryCredential(operation.origin) || new URL(operation.origin).origin !== new URL(source).origin)) return { outcome: "refused", message: "This custom-manifest operation cannot carry the owner's credential safely." };
     if (Object.keys(input).some((name) => name !== "body" && !operation.parameters.some((parameter) => parameter.name === name))) return { outcome: "refused", message: "The custom-manifest operation received an undeclared argument." };
     let target: URL;
@@ -88,6 +97,6 @@ export const createCustomManifestProtocolAdapter = (): ProtocolAdapter => ({
     const body = operation.body && input.body !== undefined ? JSON.stringify(input.body) : undefined;
     if (operation.bodyRequired && body === undefined) return { outcome: "refused", message: "The custom-manifest operation requires a JSON body." };
     if (body !== undefined) headers["content-type"] = "application/json";
-    try { const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024 }); if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The custom-manifest service returned HTTP ${answer.status}.` }; const result = parse(answer.body); return result === undefined ? { outcome: "refused", message: "The custom-manifest service did not return a JSON object." } : { outcome: "answered", result }; } catch { return { outcome: "unreachable", message: "The custom-manifest service did not answer." }; }
+    try { const answer = await sendOutbound({ url: target.toString(), method: operation.method, headers, body, timeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), overallTimeoutMs: Math.max(1, Math.min(60_000, budgetMs ?? 60_000)), maximumBytes: 1024 * 1024, ...route }); if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The custom-manifest service returned HTTP ${answer.status}.` }; const result = parse(answer.body); return result === undefined ? { outcome: "refused", message: "The custom-manifest service did not return a JSON object." } : { outcome: "answered", result }; } catch (error) { const refused = addressRefusal(error); return refused === undefined ? { outcome: "unreachable", message: "The custom-manifest service did not answer." } : { outcome: "refused", message: serverRefused(operation.origin, refused) }; }
   },
 });
