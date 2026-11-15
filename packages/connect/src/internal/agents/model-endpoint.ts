@@ -17,7 +17,7 @@ import { chatRequestToResponses, completedCodexResponse, createResponsesToChatCo
 import { chatToMessage, chatToMessages, chatToResponse, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, type ModelConversionFailure, type ModelConversionState } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
-import { chatCompletionToSse, geminiNativeCall, geminiNativeUpstream, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
+import { chatCompletionToSse, GeminiDialectRefusal, geminiNativeCall, geminiNativeUpstream, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
@@ -462,6 +462,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         response.once("close", halt);
         if (!counted) {
           let observedCodexFailure: ModelConversionFailure | undefined;
+          let refusedDialect: string | undefined;
           const idempotencyKeyHeader = request.headers["idempotency-key"];
           const attachmentId = principal.kind === "attachment" ? principal.attachmentId : (principal.agentId === undefined ? undefined : findLiveAttachment(database, principal.agentId)?.attachmentId) ?? `grant:${principal.agentId ?? "local"}`;
           const idempotencyKey = Array.isArray(idempotencyKeyHeader) ? "" : idempotencyKeyHeader ?? "";
@@ -500,7 +501,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 try {
                   const chat = path === "/v1/messages" ? messagesToChat(outboundAsked) : path === "/v1/chat/completions" ? outboundAsked : responsesToChat(outboundAsked);
                   nativeRequest = nativeMessages ? chatToAnthropic(chat) : chatToGemini(chat);
-                } catch { return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" }; }
+                } catch (error) {
+                  if (error instanceof GeminiDialectRefusal) refusedDialect = `The Gemini connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
+                  return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" };
+                }
                 if (nativeRequest === undefined) return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" };
               }
               const nativeGeminiStreaming = nativeGemini && asked.stream === true && path === "/v1/chat/completions";
@@ -622,7 +626,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           if (outcome.status === "completed" && !response.headersSent) {
             if (outcome.output.kind === "inline_json") sendRaw(response, 200, outcome.output.canonicalJson);
             else sendArtifact(response, artifacts, outcome.output.artifactId, outcome.output.sha256, outcome.output.size);
-          } else if (outcome.status === "failed" && !response.headersSent) {
+          } else if (outcome.status === "failed" && !response.headersSent && refusedDialect !== undefined) send(response, 400, failure(refusedDialect, "unsupported_model_dialect"));
+          else if (outcome.status === "failed" && !response.headersSent) {
             const settled = currentModelAttempt(database, outcome.invocationId);
             const status = settled?.providerStatus ?? 503;
             const retry = settled?.providerRetryAfterMs;
@@ -637,10 +642,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           let call: UpstreamCallV1;
           if (geminiCall !== undefined) call = { connection, requestPath: path, ...geminiNativeUpstream(geminiCall, model, asked), carried: {}, anthropic: false };
           else if (connection.wireProfile === "gemini_api") {
-            let geminiRequest: WireObject | undefined;
-            try { geminiRequest = chatToGemini(messagesToChat(asked)); } catch { geminiRequest = undefined; }
-            if (geminiRequest === undefined) { send(response, 400, failure("This token-count request uses fields the Gemini connection does not support.", "unsupported_model_dialect")); response.off("close", halt); return; }
-            call = { connection, requestPath: path, path: `/models/${encodeURIComponent(model)}:countTokens`, search: "", body: JSON.stringify(geminiRequest), carried: {}, anthropic: false };
+            let geminiRequest: WireObject;
+            try { geminiRequest = chatToGemini(messagesToChat(asked)); } catch (error) { send(response, 400, failure(`The Gemini connection ${connection.label} cannot count ${error instanceof GeminiDialectRefusal ? error.message : "this request"}.`, "unsupported_model_dialect")); response.off("close", halt); return; }
+            // countTokens takes a system instruction and tools only inside a whole generateContent request.
+            call = { connection, requestPath: path, path: `/models/${encodeURIComponent(model)}:countTokens`, search: "", body: JSON.stringify({ generateContentRequest: { model: `models/${model}`, ...geminiRequest } }), carried: {}, anthropic: false };
           } else {
             call = { connection, requestPath: path, path: upstreamPath, search: askedUrl.search, body: JSON.stringify(asked), carried: carriedFrom(request), anthropic: anthropicDialect(path) };
           }

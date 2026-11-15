@@ -3,56 +3,135 @@ import type { IncrementalModelEventV1 } from "./model-contract.js";
 import type { ModelStreamRewriter } from "./opencode-responses-compat.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireObject, type WireObject, type WireValue } from "./wire-value.js";
 
-const contentText = (value: WireValue | undefined): string | undefined => {
+/** A part of the request Gemini cannot take as it was asked. The message names it for the owner to read. */
+export class GeminiDialectRefusal extends Error {}
+function refuse(what: string): never { throw new GeminiDialectRefusal(what); }
+
+const contentText = (value: WireValue | undefined, where: string): string => {
+  if (value === null || value === undefined) return "";
   if (isWireText(value)) return value;
-  if (!isWireArray(value)) return undefined;
+  if (!isWireArray(value)) return refuse(`${where} in a shape Connect cannot read`);
   const text: string[] = [];
   for (const part of value) {
-    if (!isWireObject(part) || part.type !== "text" || !isWireText(part.text)) return undefined;
-    text.push(part.text);
+    if (isWireObject(part) && (part.type === "text" || part.type === "input_text" || part.type === "output_text") && isWireText(part.text)) text.push(part.text);
+    else refuse(`${where} that carries ${isWireObject(part) && isWireText(part.type) && part.type.includes("image") ? "an image" : "something other than text"}`);
   }
   return text.join("");
 };
 
-/** Converts the supported OpenAI chat subset into Gemini's native request body. */
-export const chatToGemini = (asked: WireObject): WireObject | undefined => {
-  if (!isWireArray(asked.messages) || asked.tools !== undefined || asked.tool_choice !== undefined) return undefined;
+const toolArguments = (value: WireValue | undefined): WireObject | undefined => {
+  if (!isWireText(value)) return undefined;
+  try { return parseWireObject(JSON.parse(value.length === 0 ? "{}" : value)); } catch { return undefined; }
+};
+
+/** Gemini's rule for a function name. */
+const geminiName = /^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$/;
+
+// Gemini signs its own reasoning onto the function calls it makes and asks for the signature back
+// with the call. Chat has no field for it, so Connect keeps it by call id.
+// ponytail: in memory for the last 2048 calls; a call from before a restart goes back unsigned.
+const signatures = new Map<string, string>();
+const rememberSignature = (callId: string, signature: string): void => {
+  signatures.delete(callId);
+  signatures.set(callId, signature);
+  if (signatures.size > 2048) signatures.delete(signatures.keys().next().value!);
+};
+
+const toolConfig = (choice: WireValue | undefined): WireObject | undefined => {
+  if (choice === undefined || choice === "auto") return undefined;
+  if (choice === "none") return { functionCallingConfig: { mode: "NONE" } };
+  if (choice === "required") return { functionCallingConfig: { mode: "ANY" } };
+  if (isWireObject(choice) && choice.type === "function" && isWireObject(choice.function) && isWireText(choice.function.name)) return { functionCallingConfig: { mode: "ANY", allowedFunctionNames: [choice.function.name] } };
+  return refuse("the tool choice the harness asked for");
+};
+
+/**
+ * Converts an OpenAI chat request into Gemini's native request body, tools
+ * included. Throws GeminiDialectRefusal for a part Gemini cannot take as asked.
+ */
+export const chatToGemini = (asked: WireObject): WireObject => {
+  if (!isWireArray(asked.messages)) refuse("a request without messages");
   const contents: WireObject[] = [];
   const system: string[] = [];
+  const callNames = new Map<string, string>();
+  const append = (role: "user" | "model", part: WireObject): void => {
+    const last = contents.at(-1);
+    if (last?.role === role && isWireArray(last.parts)) last.parts = [...last.parts, part];
+    else contents.push({ role, parts: [part] });
+  };
   for (const entry of asked.messages) {
-    if (!isWireObject(entry) || !isWireText(entry.role)) return undefined;
-    const text = contentText(entry.content);
-    if (text === undefined) return undefined;
-    if (entry.role === "system" || entry.role === "developer") { system.push(text); continue; }
-    if (entry.role !== "user" && entry.role !== "assistant") return undefined;
-    contents.push({ role: entry.role === "assistant" ? "model" : "user", parts: [{ text }] });
+    if (!isWireObject(entry) || !isWireText(entry.role)) refuse("a message without a role");
+    if (entry.role === "system" || entry.role === "developer") { system.push(contentText(entry.content, "a system message")); continue; }
+    if (entry.role === "tool") {
+      const name = isWireText(entry.tool_call_id) ? callNames.get(entry.tool_call_id) : undefined;
+      if (name === undefined) refuse("a tool result whose call is not in the conversation");
+      append("user", { functionResponse: { name, response: { result: contentText(entry.content, "a tool result") } } });
+      continue;
+    }
+    if (entry.role !== "user" && entry.role !== "assistant") refuse(`a message from the role ${entry.role.slice(0, 40)}`);
+    const text = contentText(entry.content, "a message");
+    if (text.length > 0) append(entry.role === "assistant" ? "model" : "user", { text });
+    if (entry.role !== "assistant" || entry.tool_calls === undefined) continue;
+    if (!isWireArray(entry.tool_calls)) refuse("tool calls in a shape Connect cannot read");
+    for (const call of entry.tool_calls) {
+      if (!isWireObject(call) || !isWireText(call.id) || !isWireObject(call.function) || !isWireText(call.function.name)) refuse("a tool call without an id or a name");
+      const args = toolArguments(call.function.arguments) ?? refuse(`the arguments of the tool call ${call.function.name.slice(0, 64)}, which are not a JSON object`);
+      callNames.set(call.id, call.function.name);
+      const signature = signatures.get(call.id);
+      append("model", { functionCall: { name: call.function.name, args }, ...(signature === undefined ? {} : { thoughtSignature: signature }) });
+    }
   }
-  if (contents.length === 0) return undefined;
+  if (contents.length === 0) refuse("a request with no user or model message");
   const request: WireObject = { contents };
   if (system.length > 0) request.systemInstruction = { parts: [{ text: system.join("\n") }] };
+  if (asked.tools !== undefined) {
+    if (!isWireArray(asked.tools)) refuse("tools in a shape Connect cannot read");
+    const declarations: WireObject[] = [];
+    for (const tool of asked.tools) {
+      if (!isWireObject(tool) || tool.type !== "function" || !isWireObject(tool.function) || !isWireText(tool.function.name)) refuse(`a tool of the kind ${isWireObject(tool) && isWireText(tool.type) ? tool.type.slice(0, 40) : "unknown"}`);
+      if (!geminiName.test(tool.function.name)) refuse(`the tool name ${tool.function.name.slice(0, 80)}, as Gemini takes only names up to 64 letters, digits, underscores, dots, colons or hyphens`);
+      declarations.push({ name: tool.function.name, ...(isWireText(tool.function.description) ? { description: tool.function.description } : {}), parametersJsonSchema: isWireObject(tool.function.parameters) ? tool.function.parameters : { type: "object", properties: {} } });
+    }
+    if (declarations.length > 0) request.tools = [{ functionDeclarations: declarations }];
+  }
+  const config = toolConfig(asked.tool_choice);
+  if (config !== undefined && request.tools !== undefined) request.toolConfig = config;
   const generationConfig: WireObject = {};
   if (isWireNumber(asked.temperature)) generationConfig.temperature = asked.temperature;
   if (isWireNumber(asked.top_p)) generationConfig.topP = asked.top_p;
-  if (isWireNumber(asked.max_tokens)) generationConfig.maxOutputTokens = asked.max_tokens;
+  if (isWireNumber(asked.max_completion_tokens)) generationConfig.maxOutputTokens = asked.max_completion_tokens;
+  else if (isWireNumber(asked.max_tokens)) generationConfig.maxOutputTokens = asked.max_tokens;
+  if (isWireText(asked.stop)) generationConfig.stopSequences = [asked.stop];
+  else if (isWireArray(asked.stop) && asked.stop.every(isWireText)) generationConfig.stopSequences = asked.stop;
   if (Object.keys(generationConfig).length > 0) request.generationConfig = generationConfig;
   return request;
 };
 
-const responseText = (response: WireObject): string | undefined => {
+/** The answer in the first candidate: its text that is not a thought, and its function calls as Chat tool calls. Undefined for a part that is neither. */
+const answerParts = (response: WireObject): { readonly text: string; readonly toolCalls: readonly WireObject[] } | undefined => {
   if (!isWireArray(response.candidates) || response.candidates.length === 0) return undefined;
   const candidate = response.candidates[0];
-  if (!isWireObject(candidate) || !isWireObject(candidate.content) || !isWireArray(candidate.content.parts)) return undefined;
+  if (!isWireObject(candidate)) return undefined;
+  const parts = isWireObject(candidate.content) && isWireArray(candidate.content.parts) ? candidate.content.parts : [];
   const text: string[] = [];
-  for (const part of candidate.content.parts) {
-    if (!isWireObject(part) || !isWireText(part.text)) return undefined;
-    text.push(part.text);
+  const toolCalls: WireObject[] = [];
+  for (const part of parts) {
+    if (!isWireObject(part)) return undefined;
+    if (isWireObject(part.functionCall) && isWireText(part.functionCall.name)) {
+      const id = isWireText(part.functionCall.id) && part.functionCall.id.length > 0 ? part.functionCall.id : `call_${randomBytes(12).toString("hex")}`;
+      if (isWireText(part.thoughtSignature)) rememberSignature(id, part.thoughtSignature);
+      toolCalls.push({ id, type: "function", function: { name: part.functionCall.name, arguments: JSON.stringify(isWireObject(part.functionCall.args) ? part.functionCall.args : {}) } });
+    } else if (isWireText(part.text)) { if (part.thought !== true) text.push(part.text); }
+    else if (part.thought !== true) return undefined;
   }
-  return text.join("");
+  return { text: text.join(""), toolCalls };
 };
 
-const finishReason = (response: WireObject): string => {
+const finishReason = (response: WireObject, calledTools: boolean): string => {
   const candidate = isWireArray(response.candidates) && isWireObject(response.candidates[0]) ? response.candidates[0] : undefined;
-  return candidate?.finishReason === "MAX_TOKENS" ? "length" : candidate?.finishReason === "STOP" || candidate?.finishReason === undefined ? "stop" : "content_filter";
+  if (candidate?.finishReason === "MAX_TOKENS") return "length";
+  if (candidate?.finishReason === "STOP" || candidate?.finishReason === undefined) return calledTools ? "tool_calls" : "stop";
+  return "content_filter";
 };
 
 const usage = (response: WireObject): WireObject | undefined => {
@@ -69,14 +148,16 @@ export const geminiToChatCompletion = (body: string, model: string): WireObject 
   try {
     const response = parseWireObject(JSON.parse(body));
     if (response === undefined) return undefined;
-    const text = responseText(response);
-    if (text === undefined) return undefined;
+    const parts = answerParts(response);
+    if (parts === undefined) return undefined;
+    const message: WireObject = { role: "assistant", content: parts.text.length === 0 && parts.toolCalls.length > 0 ? null : parts.text };
+    if (parts.toolCalls.length > 0) message.tool_calls = [...parts.toolCalls];
     const answer: WireObject = {
       id: `gemini-${randomBytes(12).toString("hex")}`,
       object: "chat.completion",
       created: Math.floor(Date.now() / 1_000),
       model,
-      choices: [{ index: 0, message: { role: "assistant", content: text }, finish_reason: finishReason(response) }],
+      choices: [{ index: 0, message, finish_reason: finishReason(response, parts.toolCalls.length > 0) }],
     };
     const measured = usage(response);
     if (measured !== undefined) answer.usage = measured;
@@ -112,22 +193,24 @@ export const createGeminiToChatStreamRewriter = (model: string, withUsage = fals
   let succeeded = false;
   let emittedRole = false;
   let reported: WireObject | undefined;
+  let toolCount = 0;
   const id = `gemini-${randomBytes(12).toString("hex")}`;
   const record = (value: WireObject): Buffer => Buffer.from(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1_000), model, ...value })}\n\n`, "utf8");
   const chunk = (choice: WireObject): Buffer => record({ choices: [choice] });
   const process = (event: IncrementalModelEventV1): Buffer => {
     if (finished || event.kind !== "data") return Buffer.alloc(0);
     reported = usage(event.payload) ?? reported;
-    const text = responseText(event.payload);
+    if (!isWireArray(event.payload.candidates)) return Buffer.alloc(0);
+    const answer = answerParts(event.payload);
+    // A part Connect cannot turn into Chat ends the stream as failed rather than dropping it.
+    if (answer === undefined) { finished = true; return Buffer.alloc(0); }
     const parts: Buffer[] = [];
-    if (text !== undefined && text.length > 0) {
-      const delta: WireObject = { content: text };
-      if (!emittedRole) { delta.role = "assistant"; emittedRole = true; }
-      parts.push(chunk({ index: 0, delta, finish_reason: null }));
-    }
-    const candidate = isWireArray(event.payload.candidates) && isWireObject(event.payload.candidates[0]) ? event.payload.candidates[0] : undefined;
+    const withRole = (delta: WireObject): WireObject => { if (!emittedRole) { emittedRole = true; return { role: "assistant", ...delta }; } return delta; };
+    if (answer.text.length > 0) parts.push(chunk({ index: 0, delta: withRole({ content: answer.text }), finish_reason: null }));
+    for (const call of answer.toolCalls) parts.push(chunk({ index: 0, delta: withRole({ tool_calls: [{ index: toolCount++, ...call }] }), finish_reason: null }));
+    const candidate = isWireObject(event.payload.candidates[0]) ? event.payload.candidates[0] : undefined;
     if (candidate?.finishReason !== undefined) {
-      const reason = finishReason(event.payload);
+      const reason = finishReason(event.payload, toolCount > 0);
       finished = true;
       succeeded = reason !== "content_filter";
       parts.push(chunk({ index: 0, delta: {}, finish_reason: reason }));
