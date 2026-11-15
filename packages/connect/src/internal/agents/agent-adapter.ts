@@ -380,6 +380,13 @@ export interface AgentAdapter {
    */
   applyManagedFragment(installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void>;
   /**
+   * Puts these exact bytes back with none of the work an attach does around
+   * its write, such as clearing a sign in. A restore returns a file to what it
+   * held; it does not attach again. An agent whose write does nothing else
+   * leaves this out, and its plain write is used.
+   */
+  restoreManagedFragment?(installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void>;
+  /**
    * Whether this configuration sends the agent to this daemon.
    *
    * The launcher asks before it puts a pass into an agent's environment. An

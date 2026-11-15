@@ -64,12 +64,18 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
       bytesToRestore = sourceDigest(removal.bytes) === row.restoreDigest ? row.restoreBytes : removal.bytes;
     }
     // The bytes just read are handed back to the adapter, so a file saved in
-    // the moment between reading and writing is not overwritten.
-    try { await adapter.applyManagedFragment(installation, bytesToRestore, current); } catch { return "changed"; }
-    // A file that still does not read back as Connect found it was written in
-    // by somebody else in the moment since. It is theirs now, and the record
+    // the moment between reading and writing is not overwritten. Only bytes go
+    // back: a restore does not attach again, so nothing an attach does around
+    // its write runs here.
+    try {
+      if (adapter.restoreManagedFragment !== undefined) await adapter.restoreManagedFragment(installation, bytesToRestore, current);
+      else await adapter.applyManagedFragment(installation, bytesToRestore, current);
+    } catch { /* the file read next decides the answer, not the error */ }
+    // A file that does not read back as Connect meant was written in by
+    // somebody else in the moment since. It is theirs now, and the record
     // stays open: a file Connect cannot return to the owner or its verified
-    // fragment-only removal is not a file Connect decides about.
+    // fragment-only removal is not a file Connect decides about. A file that
+    // does read back that way is restored, whatever the write reported.
     const after = await adapter.readSource(installation);
     return sourceDigest(after) === sourceDigest(bytesToRestore) ? { source: after } : "changed";
   };
