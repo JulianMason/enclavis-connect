@@ -503,7 +503,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                   nativeRequest = nativeMessages ? chatToAnthropic(chat) : chatToGemini(chat);
                 } catch (error) {
                   if (error instanceof GeminiDialectRefusal) refusedDialect = `The Gemini connection ${targetConnection.label} cannot take ${error.message}. Connect did not send the request.`;
-                  return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" };
+                  return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send", ...(refusedDialect === undefined ? {} : { message: refusedDialect }) };
                 }
                 if (nativeRequest === undefined) return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" };
               }
@@ -613,7 +613,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               } catch (error) {
                 if (error instanceof OutboundTransportError) return error.dispatch === "not_sent" ? { outcome: "proved_not_dispatched", reason: "transport_not_sent" } : { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
                 if (error instanceof ModelDispatchabilityError) return { outcome: "proved_not_dispatched", reason: error.reason };
-                if (error instanceof EndpointRefusal && error.dispatch === "not_sent") return { outcome: "proved_not_dispatched", reason: error.kind === "invalid_grant" ? "authority_changed_before_send" : error.kind === "credential_unavailable" || error.kind === "subscription_unavailable" ? "credential_unavailable_before_send" : error.kind === "unsupported_model_dialect" ? "unsupported_dialect_before_send" : "unsafe_endpoint_before_send" };
+                if (error instanceof EndpointRefusal && error.dispatch === "not_sent") return { outcome: "proved_not_dispatched", reason: error.kind === "invalid_grant" ? "authority_changed_before_send" : error.kind === "credential_unavailable" || error.kind === "subscription_unavailable" ? "credential_unavailable_before_send" : error.kind === "unsupported_model_dialect" ? "unsupported_dialect_before_send" : "unsafe_endpoint_before_send", message: error.plain };
                 return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false };
               } finally { carrying -= 1; }
             },

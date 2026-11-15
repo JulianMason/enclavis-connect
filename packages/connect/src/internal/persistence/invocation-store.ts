@@ -69,7 +69,7 @@ export type ModelAdmissionResult =
   | Exclude<BeginInvocation, { readonly status: "accepted" }>
   | { readonly status: "accepted"; readonly invocationId: string; readonly route: ModelRouteGenerationRow; readonly target: ModelRouteTargetV1 }
   | { readonly status: "refused"; readonly reason: "stale_route" | "target_unavailable" };
-export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly providerStatus?: number; readonly providerRetryAfterMs?: number; readonly providerNoEffect?: ProviderNoEffectFactV1; readonly effectReason?: "provider_timeout" | "connection_lost" | "process_crash" }
+export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly providerStatus?: number; readonly providerRetryAfterMs?: number; readonly providerNoEffect?: ProviderNoEffectFactV1; readonly effectReason?: "provider_timeout" | "connection_lost" | "process_crash"; readonly failureMessage?: string }
 export type BeginInvocation = { readonly status: "accepted"; readonly invocationId: string } | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "conflict"; readonly invocationId: string };
 export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
@@ -354,7 +354,8 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
   const lifecycle = settlement.terminalClass === "success" && replayable ? "succeeded" : uncertain ? "effect_unknown" : "failed";
   const outputDigest = inline === undefined ? artifact?.sha256 ?? null : createHash("sha256").update(inline.canonicalJson).digest("hex");
   const failureReason = lifecycle === "failed" ? "dispatch_failed" : null;
-  const failureMessage = lifecycle === "failed" ? "The model did not answer." : null;
+  // A request Connect refused before sending keeps the reason it was refused, not a guess that the model was silent.
+  const failureMessage = lifecycle === "failed" ? settlement.failureMessage?.slice(0, 2048) || "The model did not answer." : null;
   const reconciliationId = lifecycle === "effect_unknown" ? invocationId : null;
   const effectReason = lifecycle === "effect_unknown" ? settlement.effectReason ?? "connection_lost" : null;
   const settledAttempt = settleAttemptFact(attempt, at, settlement.terminalClass, { ...settlement, outputStarted });

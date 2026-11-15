@@ -185,7 +185,7 @@ describe("what Connect refuses to pass on", () => {
     });
 
     expect(called.status).toBe(503);
-    expect(await called.json()).toEqual({ error: { message: "The model did not answer.", type: "dispatch_failed" } });
+    expect(await called.json()).toEqual({ error: { message: "This model address cannot carry your key safely, so Connect did not call it.", type: "dispatch_failed" } });
     expect(server.seen).toEqual([]);
   });
 

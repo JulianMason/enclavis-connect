@@ -55,6 +55,7 @@ interface PhysicalSettlementDraft {
   providerStatus?: number;
   providerRetryAfterMs?: number;
   providerNoEffect?: ModelAttemptSettlement["providerNoEffect"];
+  failureMessage?: string;
 }
 interface EmittedModelOutput {
   started: boolean;
@@ -67,7 +68,7 @@ interface EmittedModelOutput {
 export type ModelPhysicalResultV1 =
   | { readonly outcome: "completed"; readonly completion: "json" | "stream"; readonly providerRequestId?: string; readonly usage?: ModelUsageV1 }
   | { readonly outcome: "provider_rejected"; readonly status: number; readonly retryAfterMs?: number; readonly noEffectEvidence?: ProviderNoEffectEvidenceV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1 }
-  | { readonly outcome: "proved_not_dispatched"; readonly reason: "cancelled_before_send" | "authority_changed_before_send" | "target_stale_before_send" | "credential_unavailable_before_send" | "unsafe_endpoint_before_send" | "unsupported_dialect_before_send" | "transport_not_sent" }
+  | { readonly outcome: "proved_not_dispatched"; readonly reason: "cancelled_before_send" | "authority_changed_before_send" | "target_stale_before_send" | "credential_unavailable_before_send" | "unsafe_endpoint_before_send" | "unsupported_dialect_before_send" | "transport_not_sent"; readonly message?: string }
   | { readonly outcome: "effect_unknown"; readonly reason: "provider_timeout" | "connection_lost" | "process_crash"; readonly outputStarted: boolean; readonly providerRequestId?: string; readonly usage?: ModelUsageV1 };
 export type ModelPhysicalTransportV1 = (lease: ModelDispatchLeaseV1, output: ModelOutputObserverV1) => Promise<ModelPhysicalResultV1>;
 
@@ -93,6 +94,7 @@ const resultFor = (value: ModelPhysicalResultV1, observedOutputStarted = false):
     terminalClass: value.outcome === "completed" ? "success" : value.outcome === "provider_rejected" ? "provider_failure" : value.outcome === "effect_unknown" ? "effect_unknown" : "local_failure",
   };
   if (value.outcome === "effect_unknown") result.effectReason = value.reason;
+  if (value.outcome === "proved_not_dispatched" && value.message !== undefined) result.failureMessage = value.message;
   if ("providerRequestId" in value && value.providerRequestId !== undefined) result.providerRequestId = value.providerRequestId;
   if ("usage" in value && value.usage !== undefined) result.usage = value.usage;
   if (value.outcome === "provider_rejected") {
