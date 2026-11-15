@@ -57,6 +57,12 @@ export const chatRequestToResponses = (asked: WireObject): WireObject => {
   const toolChoice = asked.tool_choice;
   if (isWireObject(toolChoice) && toolChoice.type === "function" && isWireObject(toolChoice.function) && isWireText(toolChoice.function.name)) converted.tool_choice = { type: "function", name: toolChoice.function.name };
   if (isWireBoolean(asked.parallel_tool_calls)) converted.parallel_tool_calls = asked.parallel_tool_calls;
+  const format = asked.response_format;
+  if (isWireObject(format) && format.type === "json_schema" && isWireObject(format.json_schema) && isWireObject(format.json_schema.schema)) converted.text = { format: { type: "json_schema", name: isWireText(format.json_schema.name) ? format.json_schema.name : "answer", schema: format.json_schema.schema, ...(isWireBoolean(format.json_schema.strict) ? { strict: format.json_schema.strict } : {}) } };
+  else if (isWireObject(format) && format.type === "json_object") converted.text = { format: { type: "json_object" } };
+  // The Codex subscription refuses these two, so its request seam takes them out again.
+  if (isWireNumber(asked.temperature)) converted.temperature = asked.temperature;
+  if (isWireNumber(asked.top_p)) converted.top_p = asked.top_p;
   return converted;
 };
 
