@@ -5,6 +5,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
 import { plain } from "./plain";
+import { onAnsweredAgain } from "./transport";
 import type { ControlTransport } from "./types";
 
 const where = (item: AgentImportItemV1): string => {
@@ -33,6 +34,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
     finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, [transport]);
+  useEffect(() => onAnsweredAgain(load), [transport]);
 
   const confirm = async () => {
     setMessage(null);

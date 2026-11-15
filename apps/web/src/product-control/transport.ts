@@ -1,5 +1,5 @@
 import { refused } from "./plain";
-import type { ControlSession, ControlTransport, ProductControlEnvelope, ProductControlError, ProductStatus } from "./types";
+import type { ControlSession, ControlTransport, ProductControlEnvelope, ProductControlError, ProductControlOperation, ProductStatus } from "./types";
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
 const REQUEST_TIMEOUT_MS = 30_000;
@@ -9,18 +9,56 @@ const SESSION_KEY = "enclavis-connect-session";
 const SURFACE_KEY = "enclavis-connect-surface";
 /** The shape of a refusal code connectd answers with, which the desktop bridge passes on as is. Bridge faults are sentences. */
 const DAEMON_CODE = /^[a-z][a-z0-9_]*$/;
+/* The desktop bridge could not open the socket (no such file, connection refused), so the request never left this window. */
+const NOT_SENT = /\(os error (2|61)\)$|^invalid Product Control envelope$|^unsupported connectd command path$|^connectd command exceeded 8 KiB$|^Connect could not reach its window\.$/;
+const CHANGES: readonly ProductControlOperation[] = ["commit", "resume"];
+const ANSWERED = "connect-answered-again";
 
 class ControlTransportFailure extends Error {
   readonly code: string;
   readonly status?: number;
+  /** A change went to Connect and got no answer, so it may have run. */
+  readonly mayHaveRun: boolean;
 
-  constructor(code: string, message: string, status?: number) {
+  constructor(code: string, message: string, status?: number, mayHaveRun = false) {
     super(message);
     this.name = "ControlTransportFailure";
     this.code = code;
     this.status = status;
+    this.mayHaveRun = mayHaveRun;
   }
 }
+
+/** The words for a call that got no answer. Only a change that never left this window surely changed nothing. */
+const noAnswerWords = (operation: ProductControlOperation, sent: boolean): string =>
+  !CHANGES.includes(operation) ? "Connect is not answering. Try again in a moment."
+    : sent ? "Connect did not answer, so it is not known if the change ran. When Connect answers again, this window shows what is true now."
+      : "Connect is not answering, so nothing was changed. Check that Connect is open on this Mac, then try again.";
+
+export const mayHaveRun = (error: unknown): boolean => error instanceof ControlTransportFailure && error.mayHaveRun;
+
+/** Calls `then` once Connect answers again after a change that got no answer. Returns the way to stop listening. */
+export const onAnsweredAgain = (then: () => unknown): (() => void) => {
+  const heard = () => void then();
+  window.addEventListener(ANSWERED, heard);
+  return () => window.removeEventListener(ANSWERED, heard);
+};
+
+/* One wait for the whole window: it reads the status on a beat until Connect answers, then tells every screen to read again. */
+let asking: Promise<void> | undefined;
+const askUntilAnswered = (status: () => Promise<unknown>): void => {
+  asking ??= (async () => {
+    for (;;) {
+      await new Promise((done) => window.setTimeout(done, 2_000));
+      try { await status(); break; } catch { /* Connect is still not answering. */ }
+    }
+    asking = undefined;
+    window.dispatchEvent(new Event(ANSWERED));
+  })();
+};
+
+const unanswered = (code: "timeout" | "unreachable", operation: ProductControlOperation, sent: boolean): ControlTransportFailure =>
+  new ControlTransportFailure(code, noAnswerWords(operation, sent), undefined, sent && CHANGES.includes(operation));
 
 const readJson = async <T>(response: Response): Promise<T> => {
   const reader = response.body?.getReader();
@@ -56,17 +94,15 @@ const readJson = async <T>(response: Response): Promise<T> => {
   return value as T;
 };
 
-const request = async <T>(url: string, init: RequestInit, timeoutMs: number): Promise<T> => {
+const request = async <T>(url: string, init: RequestInit, timeoutMs: number, operation: ProductControlOperation): Promise<T> => {
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await readJson<T>(await fetch(url, { ...init, signal: controller.signal }));
   } catch (error) {
-    if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ControlTransportFailure("timeout", "Connect took too long to answer, so nothing was changed. Try again in a moment. If it happens again, restart Connect.");
-    }
     if (error instanceof ControlTransportFailure) throw error;
-    throw new ControlTransportFailure("unreachable", "Connect is not answering, so nothing was changed. Check that Connect is open on this Mac, then try again.");
+    /* A page cannot tell a request that never left from one whose answer was lost, so it says neither. */
+    throw unanswered(error instanceof DOMException && error.name === "AbortError" ? "timeout" : "unreachable", operation, true);
   } finally {
     window.clearTimeout(timer);
   }
@@ -122,7 +158,7 @@ const browserTransport = (): ControlTransport => {
       method: "POST",
       headers: { authorization: `Bearer ${ticket}`, "content-type": "application/json" },
       body: "{}",
-    }, REQUEST_TIMEOUT_MS);
+    }, REQUEST_TIMEOUT_MS, "query");
   };
   const ensureSession = async (): Promise<ControlSession> => {
     if (session) return session;
@@ -136,15 +172,17 @@ const browserTransport = (): ControlTransport => {
         method: "POST",
         headers: { authorization: `Bearer ${active.token}`, "content-type": "application/json" },
         body: JSON.stringify(envelope),
-      }, envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS);
+      }, envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS, envelope.operation);
     } catch (error) {
       if (error instanceof ControlTransportFailure && error.code === "invalid_or_expired_session") { session = undefined; clearSession(); }
+      if (mayHaveRun(error)) askUntilAnswered(status);
       throw error;
     }
   };
+  const status = () => call<ProductStatus>({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} });
   return {
     kind: "browser",
-    status: () => call<ProductStatus>({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }),
+    status,
     action: call,
     prepareSkillImport: async () => { throw new ControlTransportFailure("unsupported_host", "Only the Connect app can import a Skill folder. Open the Connect app on this Mac and import it there."); },
     exportUsage: async (name, body, mediaType) => browserDownload(name, body, mediaType),
@@ -164,22 +202,27 @@ const tauriInvoke = (): TauriInvoke | undefined => {
 const tauriTransport = (): ControlTransport => {
   const invoke = tauriInvoke();
   if (!invoke) throw new ControlTransportFailure("unsupported_host", "The desktop control bridge is unavailable.");
-  const call = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
+  const answer = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
-    try { return await Promise.race([invoke("connect_control", { envelope }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new ControlTransportFailure("timeout", "Connect took too long to answer. Try again in a moment. If it happens again, restart Connect.")), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
+    try { return await Promise.race([invoke("connect_control", { envelope }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
     catch (error) {
       if (error instanceof ControlTransportFailure) throw error;
       if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length));
       /* Connect answered with a refusal code, such as an action this build does not know; only a call that got no answer is "not answering". */
       if (typeof error === "string" && DAEMON_CODE.test(error)) throw new ControlTransportFailure(error, refused(error));
       if (error === "connectd refused that request") throw new ControlTransportFailure("refused", refused(error));
-      throw new ControlTransportFailure("unreachable", "Connect is not answering, so nothing was changed. Check that Connect is open on this Mac, then try again.");
+      throw unanswered("unreachable", envelope.operation, !(typeof error === "string" && NOT_SENT.test(error)));
     }
     finally { if (timer !== undefined) window.clearTimeout(timer); }
   };
+  const call = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
+    try { return await answer<T>(envelope); }
+    catch (error) { if (mayHaveRun(error)) askUntilAnswered(status); throw error; }
+  };
+  const status = () => answer<ProductStatus>({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} });
   return {
     kind: "tauri",
-    status: () => call<ProductStatus>({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }),
+    status,
     action: call,
     prepareSkillImport: async () => {
       let timer: number | undefined;

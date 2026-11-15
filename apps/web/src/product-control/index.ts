@@ -1,4 +1,4 @@
-export { createControlTransport, ControlTransportFailure } from "./transport";
+export { createControlTransport, ControlTransportFailure, mayHaveRun, onAnsweredAgain } from "./transport";
 export { projectControlStatus } from "./projection";
 export { Ceremony } from "./Ceremony";
 export type { ControlTransport, ProductControlEnvelope, ProductProjection, ProductStatus } from "./types";

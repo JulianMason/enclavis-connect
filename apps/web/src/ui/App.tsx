@@ -6,7 +6,7 @@ import { keychainSaid } from "../product-control/keychain";
 import { refused } from "../product-control/plain";
 import { settledRepairs } from "../product-control/repair-said";
 import { useProductChanges } from "../product-control/useProductChanges";
-import { Ceremony, ControlTransportFailure, createControlTransport, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
+import { Ceremony, ControlTransportFailure, createControlTransport, mayHaveRun, onAnsweredAgain, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
 import type { ControlStatusV1, EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import type { UsageQueryV1, UsageReportV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
@@ -142,7 +142,7 @@ export function App() {
       // The daemon answers a cancel with the account it went back to, so the note says which one that is.
       if (actionId === "enclavis.cancel_sign_in") setAccountNote({ text: result.state === "ready" ? "You cancelled the new sign in. You are still signed in as before." : "You cancelled the sign in. Nothing was signed in and nothing was written.", warn: false });
     } catch (error) {
-      setAccountNote({ warn: true, text: error instanceof ControlTransportFailure && error.code === "enclavis_signing_out" ? "Enclavis is still signing out. Sign in again once it finishes." : `Enclavis ${actionId === "enclavis.sign_out" ? "sign out did not finish" : actionId === "enclavis.sign_in" ? "sign in could not start" : "sign in did not cancel"}. ${error instanceof Error ? error.message : ""}`.trim() });
+      setAccountNote({ warn: true, text: error instanceof ControlTransportFailure && error.code === "enclavis_signing_out" ? "Enclavis is still signing out. Sign in again once it finishes." : mayHaveRun(error) ? (error as Error).message : `Enclavis ${actionId === "enclavis.sign_out" ? "sign out did not finish" : actionId === "enclavis.sign_in" ? "sign in could not start" : "sign in did not cancel"}. ${error instanceof Error ? error.message : ""}`.trim() });
     } finally { await refresh(); }
   }, [refresh, status, transport]);
   /* The Account screen shows its own refusals, so this only commits and then refreshes, which
@@ -202,6 +202,8 @@ export function App() {
     URL.revokeObjectURL(url);
   }, [status]);
   useEffect(() => { if (!SCENARIOS) { void refresh(); void refreshPackageSources(); } }, [refresh, refreshPackageSources]);
+  /* A change that got no answer may have run, so the window reads everything again as soon as Connect answers. */
+  useEffect(() => SCENARIOS ? undefined : onAnsweredAgain(refresh), [refresh]);
   useEffect(() => {
     const connected = (status?.product.connections.toolSources.length ?? 0) + (status?.product.enclavisConnections.toolSources.length ?? 0);
     if (connected === 0 || catalogueAsked.current) return;

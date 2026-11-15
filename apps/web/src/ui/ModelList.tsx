@@ -1,5 +1,6 @@
 import { useState } from "react";
 
+import { mayHaveRun } from "../product-control";
 import { commas } from "../data/say";
 import { ableOf, kitOf, listOf, marksOf } from "../data/world";
 import { offerWord } from "../data/ways-in";
@@ -106,7 +107,7 @@ export function ModelList({ world, from, onModel, onOffer, onSwitch }: {
       ? ids.map((connectionId) => ({ connectionId, enabled }))
       : list.flatMap((m) => (m.modelControl?.connectionIds ?? []).map((connectionId) => ({ connectionId, operationKey: idOf(m), enabled })));
     void onSwitch(changes)
-      .catch((error: unknown) => setFailed(`Connect did not change ${whole ? "these models" : list[0]?.name ?? "that model"}. ${error instanceof Error ? error.message : ""}`.trim()))
+      .catch((error: unknown) => setFailed(mayHaveRun(error) ? (error as Error).message : `Connect did not change ${whole ? "these models" : list[0]?.name ?? "that model"}. ${error instanceof Error ? error.message : ""}`.trim()))
       .finally(() => setMoving((now) => Object.fromEntries(Object.entries(now).filter(([key]) => !list.some((m) => keyOf(m) === key)))));
   };
 

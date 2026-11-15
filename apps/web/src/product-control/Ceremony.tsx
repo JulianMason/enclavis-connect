@@ -17,6 +17,7 @@ import { UninstallHeld } from "./UninstallHeld";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
 import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
+import { mayHaveRun } from "./transport";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
@@ -59,7 +60,6 @@ const envelope = (actionId: string, operation: ProductControlEnvelope["operation
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 /* An approval that got no answer may have run, so its sheet never says that nothing changed. */
 const LOST = "Connect stopped before it answered this change. Try again to see what it did.";
-const noAnswer = (error: unknown): boolean => error instanceof Error && ["unreachable", "timeout"].includes(String((error as { readonly code?: unknown }).code));
 const BUSY = "herdr_update_in_progress";
 /* A plan turned down, or one that ran out, can no longer run. */
 const ENDED = ["owner_denied", "plan_expired", "invalid_or_expired_update_plan"];
@@ -362,7 +362,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const run = async (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): Promise<unknown> => {
     setBusy(true); setMessage(null);
     try { return await transport.action(envelope(actionId, operation, input)); }
-    catch (error) { setMessage(operation === "commit" && input.decision === "approve" && noAnswer(error) ? LOST : errorText(error)); await refresh(); return undefined; }
+    catch (error) { setMessage(operation === "commit" && input.decision === "approve" && mayHaveRun(error) ? LOST : errorText(error)); await refresh(); return undefined; }
     finally { setBusy(false); }
   };
   const settle = async (result: unknown, cancelled = false): Promise<void> => {

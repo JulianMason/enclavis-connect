@@ -4,11 +4,13 @@ import type { ConnectionSnapshotV1 } from "../../../../packages/connect/src/cont
 import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
 import { plain } from "./plain";
+import { mayHaveRun } from "./transport";
 import type { ControlTransport } from "./types";
 
 /** A plan sign in that went to the browser. The plan stays here so Connect can finish it. */
 export type SignInWaiting = { readonly actionId: "connections.add" | "connections.reauthorize"; readonly planId: string; readonly planDigest: string; readonly label: string; readonly connectionId?: string };
-type Stage = { readonly at: "waiting" | "finishing" | "connected" | "ended" } | { readonly at: "failed"; readonly message: string; readonly replan: boolean };
+type Decision = "approve" | "deny";
+type Stage = { readonly at: "waiting" | "finishing" | "connected" | "ended" } | { readonly at: "failed"; readonly message: string; readonly replan: boolean; /** Sent and not answered, so sending it again reads the answer Connect kept. */ readonly resend?: Decision };
 type Answer = { readonly status?: unknown; readonly reason?: unknown; readonly detail?: unknown; readonly authorizationUrl?: unknown };
 /* A plan that ran out, one a newer sign in replaced, or one Connect no longer holds changed nothing, so only a new plan goes on. */
 const REPLAN = ["plan_expired", "generation_conflict", "invalid_confirmation"];
@@ -27,8 +29,8 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
   const model = connections?.models.find((item) => item.connectionId === connectionId.current);
   const label = entry?.label ?? model?.label ?? waiting.label;
 
-  const commit = (decision: "approve" | "deny") => transport.action<Answer>({ schema: "connect.control.v1", actionId: waiting.actionId, operation: "commit", input: { planId: waiting.planId, planDigest: waiting.planDigest, decision } });
-  const failed = (reason: unknown, detail?: unknown) => setStage({ at: "failed", message: reason instanceof Error ? reason.message : typeof detail === "string" ? detail : plain(typeof reason === "string" ? reason : "apply_failed"), replan: !adding && REPLAN.includes(String(reason)) });
+  const commit = (decision: Decision) => transport.action<Answer>({ schema: "connect.control.v1", actionId: waiting.actionId, operation: "commit", input: { planId: waiting.planId, planDigest: waiting.planDigest, decision } });
+  const failed = (reason: unknown, detail?: unknown, decision: Decision = "approve") => setStage({ at: "failed", message: reason instanceof Error ? reason.message : typeof detail === "string" ? detail : plain(typeof reason === "string" ? reason : "apply_failed"), replan: !adding && REPLAN.includes(String(reason)), ...(mayHaveRun(reason) ? { resend: decision } : {}) });
   const answered = async (answer: Answer): Promise<boolean> => {
     if (answer.status === "authorization_pending") return false;
     await refresh();
@@ -47,7 +49,7 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     } catch (error) { failed(error); }
   };
   const cancel = async () => {
-    try { await commit("deny"); await refresh(); onDone(); } catch (error) { failed(error); }
+    try { await commit("deny"); await refresh(); onDone(); } catch (error) { failed(error, undefined, "deny"); }
   };
 
   useEffect(() => {
@@ -85,8 +87,8 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     if (stage.at === "failed") return <>
       <WarnNote role="alert">{stage.message}</WarnNote>
       <div className="note-acts">
-        {adding ? button("Try again", finish, "cta") : stage.replan ? button("Plan again", onPlanAgain, "cta") : null}
-        {adding ? button("Remove", cancel) : button("Close", onDone)}
+        {stage.resend === "deny" ? button("Try again", cancel, "cta") : adding || stage.resend ? button("Try again", finish, "cta") : stage.replan ? button("Plan again", onPlanAgain, "cta") : null}
+        {adding && stage.resend !== "deny" ? button("Remove", cancel) : button("Close", onDone)}
       </div>
     </>;
     return <>

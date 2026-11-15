@@ -8,6 +8,7 @@ import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
 import { onDesktop } from "../ui/account-live";
 import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, revealWorkspaceFolder, showTerminal, workspacesChanged } from "../ui/workspaces-live";
+import { onAnsweredAgain } from "./transport";
 import type { ProductIntent, WorkspaceHarness } from "./Ceremony";
 import type { ControlTransport } from "./types";
 
@@ -81,6 +82,9 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
     if (intent.view !== "resume") chooseWorkspaceFolder(false).then((value) => { if (!gone && value) setFolder((current) => current ?? value); }, () => undefined);
     return () => { gone = true; };
   }, [intent, transport]);
+
+  /* An open, rename or remove that got no answer may have run, so the list is read again once Connect answers. */
+  useEffect(() => onAnsweredAgain(() => { workspacesChanged(); return listWorkspaces(transport).then(setList, () => undefined); }), [transport]);
 
   const choose = async () => {
     setMessage(null);
