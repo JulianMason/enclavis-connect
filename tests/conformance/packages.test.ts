@@ -475,7 +475,7 @@ describe("C2 Package and native projection foundation", () => {
     const installation = { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true };
     const effect = createCodexPackageProjectionEffect({ installation, home: join(root, "codex"), attachmentGeneration: 1 });
     const target = join(root, "codex", "skills", "source"); mkdirSync(target, { recursive: true }); writeFileSync(join(target, "SKILL.md"), skillDocument("source", "Same bytes"));
-    await expect(effect.prepare(manifest, "foreign", 1)).rejects.toThrow(/foreign content/);
+    await expect(effect.prepare(manifest, "foreign", 1)).rejects.toThrow(/that Connect did not write/);
     rmSync(join(root, "codex"), { recursive: true, force: true });
     const realSkills = join(root, "real-skills"); mkdirSync(realSkills, { recursive: true }); mkdirSync(join(root, "codex")); symlinkSync(realSkills, join(root, "codex", "skills"));
     const symlinkPrepared = await effect.prepare(manifest, "symlink", 1);

@@ -7,6 +7,10 @@ import { containedFilePath, portableRelativePath, readBoundedTree, type BoundedT
 import { canonicalJson } from "../canonical-json.js";
 import { createCodexNativeSkillsLeaf, type NativeSkillsLeafV1 } from "./native-skills.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
+import { shownPath } from "./adapters/owned-file.js";
+
+/** A change Connect will not make, with what it found and what the owner can do, in their words. */
+export class PackageProjectionRefusal extends Error {}
 
 /**
  * Package projection is an internal, non-serializable variant of AgentAccess.
@@ -93,6 +97,8 @@ export interface RejectedSealedPackageProjectionPlanV1 {
   readonly status: "rejected";
   readonly planDigest: string;
   readonly reason: "invalid_command" | "conflict" | "generation_conflict" | "apply_failed";
+  /** What stopped it and what to do, in the owner's words. */
+  readonly detail?: string;
 }
 export type SealedPackageProjectionPlanV1 = ReadySealedPackageProjectionPlanV1 | RejectedSealedPackageProjectionPlanV1;
 
@@ -122,6 +128,8 @@ export interface PackageProjectionReceiptV1 {
   readonly rollbackDigest: string;
   readonly status: "staged" | "applied" | "removed" | "rolled_back" | "recovery_required";
   readonly receiptDigest: string;
+  /** Why a change did not settle, in the owner's words. Never stored. */
+  readonly detail?: string;
 }
 
 const digest = (value: Uint8Array | string): string => createHash("sha256").update(value).digest("hex");
@@ -469,7 +477,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const afterDigest = digestFiles(files);
       const effectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
       const existingMarker = markerIntent(targetRoot);
-      if (before.length !== 0 && existingMarker === undefined) throw new Error("Codex native Skill projection conflicts with foreign content");
+      if (before.length !== 0 && existingMarker === undefined) throw new PackageProjectionRefusal(`${options.installation.displayName} already has a Skill folder at ${shownPath(targetRoot)} that Connect did not write, so Connect left it alone. Rename or move that folder, then try again.`);
       if (existingMarker !== undefined && existingMarker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId) throw new Error("Codex native Skill projection target conflicts");
       const preimageState = before.length === 0 ? "absent" : "present" as const;
       const rollback = rollbackArtifact ?? rollbackArtifactFromFiles(before, preimageState);
@@ -492,7 +500,9 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       // marker is the ownership proof that makes removal safe.
       const marker = markerIntent(targetRoot);
       const nativeFiles = beforeFiles.filter((file) => file.path !== ownershipMarkerName);
-      if (marker === undefined || marker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId || marker.desiredDigest !== digestFiles(expectedFiles) || digestFiles(nativeFiles) !== digestFiles(expectedFiles)) throw new Error("Codex native Skill projection is not the managed Package contribution");
+      if (beforeFiles.length === 0) throw new PackageProjectionRefusal(`The copy for ${options.installation.displayName} at ${shownPath(targetRoot)} is gone already. Turn the Skill on, then off again, so Connect can record that.`);
+      if (marker === undefined) throw new PackageProjectionRefusal(`The Skill folder at ${shownPath(targetRoot)} has no mark from Connect, so Connect left it alone. Remove it yourself if you do not want it.`);
+      if (marker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId || marker.desiredDigest !== digestFiles(expectedFiles) || digestFiles(nativeFiles) !== digestFiles(expectedFiles)) throw new PackageProjectionRefusal(`The copy for ${options.installation.displayName} at ${shownPath(targetRoot)} was changed after Connect wrote it, so Connect left it alone. Undo that change, or remove the folder yourself, then try again.`);
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles([]), rollbackDigest: beforeDigest };
       // The removal records what it takes away, marker included, so undoing it
       // puts back these exact bytes rather than replaying the install's undo.
@@ -502,9 +512,9 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     apply: async (prepared) => {
       if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
       const scratch = projectionScratchPaths(prepared.targetRoot, prepared.receipt, prepared.canonicalTarget?.canonicalTargetId ?? "");
-      if (existsSync(scratch.backup)) throw new Error("Codex native Skill has a backup from an earlier change that did not finish");
+      if (existsSync(scratch.backup)) throw new PackageProjectionRefusal(`An earlier change to ${shownPath(prepared.targetRoot)} did not finish. Restart Connect so it can settle that change, then try again.`);
       if (prepared.operation === "remove") {
-        if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed during removal");
+        if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new PackageProjectionRefusal(`${shownPath(prepared.targetRoot)} changed while Connect was taking it out, so Connect left it as it is now. Try again.`);
         const backup = scratch.backup;
         try {
           if (existsSync(prepared.targetRoot)) renameSync(prepared.targetRoot, backup);
@@ -520,7 +530,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const parent = dirname(prepared.targetRoot);
       mkdirSync(parent, { recursive: true, mode: 0o700 });
       if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
-      if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new Error("Codex native Skill changed before projection");
+      if (digestFiles(readTree(prepared.targetRoot)) !== prepared.receipt.beforeDigest) throw new PackageProjectionRefusal(`${shownPath(prepared.targetRoot)} changed while Connect was writing it, so Connect left it as it is now. Try again.`);
       const temporary = scratch.stage;
       const backup = scratch.backup;
       rmSync(temporary, { recursive: true, force: true });
