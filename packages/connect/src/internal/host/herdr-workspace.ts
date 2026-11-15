@@ -4,7 +4,7 @@ import type { WorkspacePaneOutcomeV1 } from "../../contracts/workbench-types.js"
 import { COMMAND_TIMEOUT_MS, isRecord, type JsonRecord, responseResult, runHerdr, text } from "./herdr-command.js";
 import type { PreparedPane } from "./herdr-host.js";
 import { attachmentAgentName, paneAgent, paneEnvironmentArguments, paneHasCurrentAttachmentGeneration, paneId, processInfoIsShell, recordsFrom, sameFolder, startFreshAgent } from "./herdr-panes.js";
-import { launchVisibleHerdr } from "./herdr-server.js";
+import { showVisibleHerdr } from "./herdr-server.js";
 
 /** The whole open stops waiting after this, so a hung call fails the harnesses after it plainly. */
 const OPEN_DEADLINE_MS = 360_000;
@@ -40,7 +40,7 @@ const ratio = (share: number): string => String(Math.min(0.9, Math.max(0.1, shar
  * retry uses that pane again instead of adding one. A pane whose
  * harness failed to start is closed, so no dead shell stays in the tab.
  */
-export const fillWorkspace = async (folder: string, label: string, slots: readonly WorkspaceSlot[], prior: { readonly herdrWorkspace?: string; readonly panes: readonly WorkspacePaneRecord[] }): Promise<{ readonly herdrWorkspace?: string; readonly outcomes: readonly SlotOutcome[] }> => {
+export const fillWorkspace = async (folder: string, label: string, slots: readonly WorkspaceSlot[], prior: { readonly herdrWorkspace?: string; readonly panes: readonly WorkspacePaneRecord[] }): Promise<{ readonly herdrWorkspace?: string; readonly terminalPid?: number; readonly outcomes: readonly SlotOutcome[] }> => {
   if (slots.length === 0) return { outcomes: [] };
   const deadline = Date.now() + OPEN_DEADLINE_MS;
   const remaining = (): number => deadline - Date.now();
@@ -115,11 +115,12 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
     try { await runHerdr(binaryPath, ["workspace", "close", herdrWorkspace], environment); } catch { /* Nothing started in it. */ }
     herdrWorkspace = undefined;
   }
+  let terminalPid: number | undefined;
   if (live.length > 0 && herdrWorkspace !== undefined) {
     try { await runHerdr(binaryPath, ["workspace", "focus", herdrWorkspace], environment); } catch { /* The window still opens on the server's current tab. */ }
-    await launchVisibleHerdr(binaryPath, environment);
+    terminalPid = (await showVisibleHerdr(binaryPath, environment))?.terminalPid;
   }
-  return { ...(herdrWorkspace === undefined ? {} : { herdrWorkspace }), outcomes: slots.map((slot) => outcomes.get(slot.ordinal) ?? failed(slot, START_FAILED)) };
+  return { ...(herdrWorkspace === undefined ? {} : { herdrWorkspace }), ...(terminalPid === undefined ? {} : { terminalPid }), outcomes: slots.map((slot) => outcomes.get(slot.ordinal) ?? failed(slot, START_FAILED)) };
 };
 
 type Herdr = (args: readonly string[]) => Promise<unknown>;

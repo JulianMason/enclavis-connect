@@ -10,7 +10,7 @@ import { COMMAND_TIMEOUT_MS, commandEnvironment, execFileAsync, launchEnvironmen
 import { hasCurrentOpenCodeIntegration, installCurrentOpenCodeIntegration } from "./herdr-opencode-integration.js";
 import { type HerdrOpenOutcome, openInPane, type PaneHarness } from "./herdr-panes.js";
 import { digest, inspectBinary, type Inspection, inspectUpdateCandidate, installHerdrRelease, managedHerdrPath, stableManifest, UPDATE_INSPECTION_TTL_MS } from "./herdr-release.js";
-import { ensureServer, SERVER_START_TIMEOUT_MS, type ServerReadiness, type ServerState, serverState } from "./herdr-server.js";
+import { ensureServer, openHerdrClient, SERVER_START_TIMEOUT_MS, type ServerReadiness, type ServerState, serverState } from "./herdr-server.js";
 
 const FOLDER_HANDLE_TTL_MS = 10 * 60 * 1000;
 const HERDR_PROVENANCE: HerdrProvenanceV1 = { source: "herdr", expectedRevision: "065ef9d6a531c49fb8bee7e818ef837065b21ee9", update: "direct_handoff" };
@@ -253,7 +253,10 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       if (typeof folder !== "string") return folder;
       const prepared = await preparePane(agentKind, folder);
       if (!("binaryPath" in prepared)) return prepared;
-      return openInPane(prepared.binaryPath, folder, prepared.harness, prepared.leaf, prepared.environment, async () => prepared.readiness);
+      const opened = await openInPane(prepared.binaryPath, folder, prepared.harness, prepared.leaf, prepared.environment, async () => prepared.readiness);
+      if (!("paneId" in opened)) return opened;
+      const terminalPid = (await openHerdrClient(prepared.binaryPath))?.terminalPid;
+      return terminalPid === undefined ? opened : { ...opened, terminalPid };
     },
     takeFolder,
     preparePane,

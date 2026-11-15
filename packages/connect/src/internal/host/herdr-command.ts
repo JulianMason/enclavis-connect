@@ -64,7 +64,7 @@ export const runHerdr = async (binaryPath: string, args: readonly string[], envi
   }
 };
 
-const herdrSocketPath = (): string => process.env.HERDR_SOCKET_PATH ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "herdr", "herdr.sock");
+export const herdrSocketPath = (): string => process.env.HERDR_SOCKET_PATH ?? join(process.env.XDG_CONFIG_HOME ?? join(homedir(), ".config"), "herdr", "herdr.sock");
 export const runHerdrApi = (method: string, params: Readonly<Record<string, unknown>>, timeout = COMMAND_TIMEOUT_MS): Promise<unknown> => new Promise((resolvePromise, rejectPromise) => {
   const id = `connect:${randomUUID()}`;
   const socket = createConnection({ path: herdrSocketPath() });

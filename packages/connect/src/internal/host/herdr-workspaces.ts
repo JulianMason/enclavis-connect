@@ -89,7 +89,7 @@ export const createWorkspaces = (options: { readonly database: DatabaseSync; rea
     const panes = [...kept, ...filled.outcomes.flatMap((outcome) => outcome.pane === undefined ? [] : [outcome.pane])].sort((a, b) => a.ordinal - b.ordinal);
     const record: WorkspaceRecord = { workspaceId, name, folderPath: folder, harnesses, herdrWorkspace: filled.herdrWorkspace, panes, lastOpenedAt: new Date().toISOString() };
     saveWorkspaceRecord(database, record);
-    return { schema: "WorkspaceOpenResultV1", status: "opened", workspace: await view(record), panes: outcomes };
+    return { schema: "WorkspaceOpenResultV1", status: "opened", workspace: await view(record), panes: outcomes, ...(filled.terminalPid === undefined ? {} : { terminalPid: filled.terminalPid }) };
   };
 
   return {

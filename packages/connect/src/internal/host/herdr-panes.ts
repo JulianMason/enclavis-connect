@@ -5,13 +5,13 @@ import { realpath } from "node:fs/promises";
 import type { AgentAttachmentLeafV1 as HerdrAttachmentLeaf } from "../../agent-access/index.js";
 import type { AgentPaneV1 } from "../agents/agent-adapter.js";
 import { COMMAND_TIMEOUT_MS, commandEnvironment, commandErrorCode, execFileAsync, HerdrCommandError, isRecord, type JsonRecord, responseError, responseErrorCode, responseResult, runHerdr, text } from "./herdr-command.js";
-import { launchVisibleHerdr, type ServerReadiness } from "./herdr-server.js";
+import { showVisibleHerdr, type ServerReadiness } from "./herdr-server.js";
 
 /** A harness whose adapter says it opens in the pane, and how. */
 export type PaneHarness = Extract<AgentPaneV1, { readonly opens: true }>;
 const AGENT_START_TIMEOUT_MS = 30_000;
 const AGENT_START_PROCESS_TIMEOUT_MS = AGENT_START_TIMEOUT_MS + 5_000;
-export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string } | { readonly status: "unavailable"; readonly reason: "focus_failed" | string } | { readonly status: "unsupported" | "unknown"; readonly reason: string; readonly cause?: string; readonly fix?: string };
+export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string; readonly terminalPid?: number } | { readonly status: "unavailable"; readonly reason: "focus_failed" | string } | { readonly status: "unsupported" | "unknown"; readonly reason: string; readonly cause?: string; readonly fix?: string };
 
 export const recordsFrom = (value: unknown, key: string): readonly JsonRecord[] => {
   const result = responseResult(value);
@@ -315,7 +315,7 @@ const reconcilePane = async (binaryPath: string, target: string, folder: string,
 };
 
 const focusVisibleSurface = async (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<"live" | "focus_failed"> =>
-  await launchVisibleHerdr(binaryPath, environment) ? "live" : "focus_failed";
+  await showVisibleHerdr(binaryPath, environment) !== undefined ? "live" : "focus_failed";
 type FocusReconciliation = "live" | "focus_failed" | "open_outcome_unknown";
 const focusAndReconcile = async (binaryPath: string, target: string, folder: string, harness: PaneHarness, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<FocusReconciliation> => {
   try {

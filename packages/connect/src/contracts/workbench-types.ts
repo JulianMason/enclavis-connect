@@ -93,5 +93,6 @@ export interface WorkspacePaneOutcomeV1 {
   readonly next?: "attach" | "retry";
 }
 export type WorkspaceOpenResultV1 =
-  | { readonly schema: "WorkspaceOpenResultV1"; readonly status: "opened"; readonly workspace: WorkspaceV1; readonly panes: readonly WorkspacePaneOutcomeV1[] }
+  /** `terminalPid` is the app showing the pane window when it was already open, so the window can bring it forward. */
+  | { readonly schema: "WorkspaceOpenResultV1"; readonly status: "opened"; readonly workspace: WorkspaceV1; readonly panes: readonly WorkspacePaneOutcomeV1[]; readonly terminalPid?: number }
   | { readonly schema: "WorkspaceOpenResultV1"; readonly status: "refused"; readonly message: string; readonly panes: readonly WorkspacePaneOutcomeV1[] };
