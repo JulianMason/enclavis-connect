@@ -64,9 +64,12 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
   const closePlan = (planId: string): void => {
     const held = plans.plan(planId);
     if (held === undefined) return;
+    // The kept answer holds scalars only, so the plan record and its files leave memory with the plan.
     const command = held.plan.command;
+    const packageId = command.kind === "install" ? undefined : command.packageId;
+    const madeAgainst = held.madeAgainst;
     plans.close(planId, async (ask): Promise<PackageResultV1> => {
-      if (ask.decision === "approve" && command.kind !== "install" && await stateOf(command.packageId) !== held.madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      if (ask.decision === "approve" && packageId !== undefined && await stateOf(packageId) !== madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired", ...supersede.withdrew(planId) ? { detail: "A newer plan for this Package replaced this one, so nothing changed. Plan again." } : {} };
     });
   };
