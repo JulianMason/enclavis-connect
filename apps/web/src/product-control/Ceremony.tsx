@@ -229,6 +229,16 @@ const afterRelease = (intent: Extract<ProductIntent, { kind: "package_action" }>
 };
 const readersChange = (intent: ProductIntent): intent is Extract<ProductIntent, { kind: "package_action" }> => intent.kind === "package_action" && (intent.command === "enable" || intent.command === "disable" || intent.command === "set_targets" || intent.command === "release_copy");
 
+/* The change an approval with no answer belongs to, so the sheet opened again sends that approval, not a new plan. A recovery is left out: its choice is not in the plan, and a sheet opened again could send another one. */
+const subjectOf = (intent: ProductIntent): string | undefined => {
+  switch (intent.kind) {
+    case "agent_action": return `agent:${intent.agentId}:${intent.command}`;
+    case "package_action": return intent.command === "recover" ? undefined : `package:${intent.packageId}:${intent.command}:${intent.agentIds?.join(",") ?? intent.target ?? ""}`;
+    case "workbench_update": return `workbench:${intent.operation}`;
+    case "disconnect": case "reauthorize": return `${intent.kind}:${intent.connectionId}`;
+    default: return undefined;
+  }
+};
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
@@ -297,10 +307,11 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     return await deny() || await deny();
   };
   /* A change that writes into the owner's own files shows its lines before they choose it. */
-  const lostApproval = () => intent.kind === "agent_action" ? unanswered(intent.agentId, intent.command) : undefined;
+  const subject = subjectOf(intent);
+  const lostApproval = () => subject === undefined ? undefined : unanswered(subject);
   const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair") || (intent.kind === "package_action" && intent.command === "uninstall") || readersChange(intent);
   /* A plan Connect refused to make has nothing to approve, so the button makes it again. */
-  const refused = previewed && planned === null && message !== null;
+  const refused = (previewed && planned === null && message !== null) || lostApproval() !== undefined;
   /* A removal an edited copy holds back cannot go ahead, so its sheet offers only the ways out. */
   const held = intent.kind === "package_action" && intent.command === "uninstall" && planned !== null && onSwitch !== undefined && heldBack(intent, planned.plan).length > 0;
   const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
@@ -314,8 +325,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   useEffect(() => {
     setPlanned(null);
+    if (!("unavailableReason" in intent && intent.unavailableReason) && lostApproval() !== undefined) { setMessage("Connect stopped before it answered this change. Try again to see what it did."); return; }
     if (!previewed || intent.unavailableReason) return;
-    if (lostApproval() !== undefined) { setMessage("Connect stopped before it answered this change. Try again to see what it did."); return; }
     let open = true;
     void show(() => open);
     return () => {
@@ -329,7 +340,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     setSecret("");
     const plan = shown.current;
     shown.current = null;
-    if (intent.kind === "agent_action") awaitAnswer(intent.agentId, intent.command, undefined);
+    if (subject !== undefined) awaitAnswer(subject, undefined);
     if (plan !== null && !await turnDown(plan)) {
       setPlanned(null);
       setMessage("Connect could not cancel the change it planned. Nothing was written, and the plan runs out by itself within five minutes.");
@@ -441,9 +452,9 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const go = async () => {
     setGoing(true); setReplan(false);
     try {
-      if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
       const lost = lostApproval();
       if (lost !== undefined) { confirmed.current = null; await decide(lost, "approve"); return; }
+      if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
       const held = planned;
@@ -470,7 +481,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   const decide = async (pending: Pending, decision: Decision) => {
     const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision, ...(recovering && decision === "approve" ? { recoveryChoice: recovery } : {}) });
-    if (decision === "approve" && intent.kind === "agent_action") awaitAnswer(intent.agentId, intent.command, result === undefined ? pending : undefined);
+    if (decision === "approve" && subject !== undefined) awaitAnswer(subject, result === undefined ? pending : undefined);
     setPending(null); setSecret("");
     await refresh();
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
