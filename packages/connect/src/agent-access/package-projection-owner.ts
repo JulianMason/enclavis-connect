@@ -30,7 +30,7 @@ interface PackageProjectionOwnerOptions {
 }
 
 /** A Skill root by its real path, so a link and its target compare equal; a root not made yet compares by name. */
-const realRoot = (root: string): string => existsSync(root) ? realpathSync(root) : root;
+export const realRoot = (root: string): string => existsSync(root) ? realpathSync(root) : root;
 
 export const createPackageProjectionOwner = ({ database, byId, initialDiscovery, newId }: PackageProjectionOwnerOptions) => {
   const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1; readonly untilMs: number }>();

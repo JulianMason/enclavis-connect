@@ -1,4 +1,4 @@
-import type { PlanChangeSummaryV1, PlanExpiredReasonV1, PlanRejectReasonV1, ResultRejectReasonV1 } from "./types.js";
+import type { PackageSkillReaderV1, PlanChangeSummaryV1, PlanExpiredReasonV1, PlanRejectReasonV1, ResultRejectReasonV1 } from "./types.js";
 
 /**
  * AgentAccess contracts: the agents Connect can see, the plans that attach,
@@ -87,6 +87,8 @@ export interface AgentSkillProjectionV1 {
   readonly desiredState: "present" | "absent";
   readonly outcome?: "applied" | "removed" | "rolled_back" | "recovery_required";
   readonly reason?: "projection_conflict" | "projection_write_failed" | "recovery_required";
+  /** Other installed harnesses that read this copy's folder too, so they see the Skill without a copy of their own. Present only while the copy is there. */
+  readonly alsoSeenBy?: readonly PackageSkillReaderV1[];
   /** Workbench project-local discovery is a separate host capability and is
    *  deliberately typed unavailable until a folder-open observation exists. */
   readonly projectScope: {

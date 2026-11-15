@@ -1,3 +1,4 @@
+import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentQueryV1, AgentRepairNeedV1, AgentSkillProjectionV1, AgentSummaryV1 } from "../contracts/types.js";
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
@@ -5,6 +6,7 @@ import { readAttachmentCredential } from "../internal/agents/attachment-credenti
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../internal/agents/external-mcp-client.js";
 import { nativeSkillsLeaves } from "../internal/agents/native-skills.js";
+import { canonicalTargetPath } from "../internal/agents/package-projection.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import { findLiveAttachment, lastAttachmentGeneration, liveAttachments } from "../internal/persistence/attachment-store.js";
@@ -13,6 +15,7 @@ import { compareVersions } from "../internal/update/update-verify.js";
 import { nativeProjectionHome } from "./agent-access-primitives.js";
 import { findAgentAcquisition, findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease } from "./acquisition-registry.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
+import { realRoot } from "./package-projection-owner.js";
 
 interface AgentSummaryProjectionV1 { readonly agents: readonly AgentSummaryV1[]; readonly degraded: boolean; readonly stale: boolean }
 type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
@@ -27,11 +30,20 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
   const summaries = async (query: AgentQueryV1): Promise<AgentSummaryProjectionV1> => {
     const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
     const skillProjections = new Map<string, AgentSkillProjectionV1[]>();
+    // Installed harnesses that read other harnesses' Skill folders, the same rule a plan uses.
+    const readers = adapters.flatMap((adapter) => {
+      const discovery = discoveries.get(adapter.agentId);
+      const installation = discovery?.status === "ready" ? discovery.installation : undefined;
+      const leaf = installation?.supported === true ? nativeSkillsLeaves.find((candidate) => candidate.agentId === adapter.agentId)?.leaf(installation, nativeProjectionHome(adapter.agentId, installation.configPath)) : undefined;
+      return leaf === undefined || leaf.alsoReads.length === 0 ? [] : [{ agentId: adapter.agentId, displayName: adapter.displayName, roots: leaf.alsoReads.map(realRoot) }];
+    });
     for (const installation of listPackageInstallations(database)) {
       if (installation.lifecycleState === "uninstalled") continue;
       const receipts = new Map(listPackageProjectionReceipts(database, installation.installationId).map((receipt) => [`${receipt.attachmentId}:${receipt.contributionId}:${receipt.canonicalTargetId}`, receipt]));
       for (const intent of listPackageProjectionIntents(database, installation.installationId)) {
         const receipt = receipts.get(`${intent.targetId}:${intent.contributionId}:${intent.canonicalTarget.canonicalTargetId}`);
+        const root = realRoot(dirname(canonicalTargetPath(intent.canonicalTarget)));
+        const alsoSeenBy = readers.filter((reader) => reader.roots.includes(root) && !intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === reader.agentId)).map(({ agentId, displayName }) => Object.freeze({ agentId, displayName }));
         for (const consumer of intent.consumerAttachmentGenerations) {
           const attachment = live.get(consumer.attachmentId);
           if (attachment?.lifecycleState !== "attached" || attachment.generation !== consumer.generation) continue;
@@ -63,6 +75,7 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
                 : managedCopyState === "failed"
                   ? { reason: "projection_write_failed" as const }
                   : {}),
+            ...((managedCopyState === "present" || managedCopyState === "edited") && alsoSeenBy.length > 0 ? { alsoSeenBy: Object.freeze(alsoSeenBy) } : {}),
             projectScope: { status: "unavailable", reason: "project_scope_not_projected", provenance: "herdr" },
           };
           const current = skillProjections.get(consumer.attachmentId) ?? [];
