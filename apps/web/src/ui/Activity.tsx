@@ -22,7 +22,9 @@ const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
 };
 const PAGE = 100;
 
-const toolName = (entry: Entry): string => entry.tool.kind === "code" ? "Run code" : toolWords(entry.tool.operationKey);
+/* The catalogue's own name for the tool. A row from an older build, or from a
+   connection since removed, has only its key, and the key is read as words. */
+const toolName = (entry: Entry): string => entry.tool.kind === "code" ? "Run code" : entry.tool.label ?? toolWords(entry.tool.operationKey);
 const when = (iso: string): string => {
   const at = Date.parse(iso);
   return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${dayName(at)}, ${clock(at)}`;

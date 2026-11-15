@@ -10,7 +10,10 @@ export interface ToolCallLogEntryV1 {
   readonly occurredAt: string;
   readonly settledAt?: string;
   readonly agent: { readonly attachmentId: string; readonly label: string };
-  readonly tool: { readonly kind: "tool" | "code"; readonly operationKey: string };
+  /** `label` is the tool's name in its connection's catalogue. It is absent for
+   *  code, for a tool whose connection is gone, and where the catalogue holds
+   *  only the key. */
+  readonly tool: { readonly kind: "tool" | "code"; readonly operationKey: string; readonly label?: string };
   readonly account?: { readonly connectionId: string; readonly label: string };
   readonly outcome: ToolCallOutcomeV1;
   readonly failure?: { readonly reason: string; readonly message: string };
