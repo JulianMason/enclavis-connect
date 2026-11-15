@@ -1,6 +1,7 @@
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/types.js";
 import type { UsageAmountV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageModelCallV1, UsageQueryV1, UsageReportV1, UsageTimingV1 } from "../../contracts/usage-types.js";
+import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { agentLabelFor, agentLabelResolver } from "./agent-label.js";
 import { isToolCall } from "./tool-call-log.js";
 
@@ -154,15 +155,10 @@ const namesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<stri
   ...connections.flatMap((snapshot) => snapshot.models.map((item) => [item.connectionId, { label: item.label, provider: item.provider }] as const)),
 ]);
 
-/** A tool's name for people. An OpenAPI operation the spec gave no summary is keyed
- *  "get:/info.0.json"; its method and path then read as words, "Get info.0.json". */
-const toolName = (operationKey: string, label?: string): string => {
-  if (label !== undefined && label !== operationKey) return label;
-  const parts = /^(get|put|post|delete|patch|head|options|trace):\/(.*)$/i.exec(operationKey);
-  if (parts === null) return label ?? operationKey;
-  const method = parts[1]!.toLowerCase(); const path = parts[2]!.split("/").filter(Boolean).map((part) => part.replace(/^\{(.+)\}$/, "$1")).join(" ");
-  return `${method[0]!.toUpperCase()}${method.slice(1)}${path === "" ? "" : ` ${path}`}`;
-};
+/** A tool's name for people. A catalogue stored by an older build labels an OpenAPI
+ *  operation the spec gave no summary with its key, so that key reads as words too. */
+const toolName = (operationKey: string, label?: string): string =>
+  label !== undefined && label !== operationKey ? label : routeOperationLabel(operationKey) ?? label ?? operationKey;
 
 /** The catalogue name of each tool a connected source offers. */
 const toolNamesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<string, string> => new Map(

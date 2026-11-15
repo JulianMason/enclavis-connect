@@ -1,4 +1,5 @@
 import { load } from "js-yaml";
+import { routeOperationLabel } from "../../contracts/operation-label.js";
 import { loopbackHost } from "../agents/adapters/local-address.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
@@ -181,7 +182,7 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
       const required: string[] = [];
       for (const entry of resolvedParameters) { properties[entry.name] = entry.schema; if (entry.required) required.push(entry.name); }
       if (body.accepts) { properties.body = body.schema; if (body.required) required.push("body"); }
-      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server, label: text(operation.summary) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required });
+      operations.push({ key, method: method.toUpperCase() as OpenApiMethod, path, server, label: text(operation.summary) ?? routeOperationLabel(key) ?? key, description: text(operation.description) ?? "", schema: JSON.stringify({ type: "object", properties, ...(required.length === 0 ? {} : { required }), additionalProperties: false }), parameters: resolvedParameters, acceptsBody: body.accepts, bodyRequired: body.required });
       if (operations.length > maximumOperations) return undefined;
     }
   }
