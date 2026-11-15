@@ -24,9 +24,10 @@ export const checkModelConnection = async ({ database, credentials, oauth, probe
   if (isOAuthAccountLabel(row.accountLabel) && row.credentialLocator !== undefined) {
     if (oauth === undefined) return "not_checked";
     const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator } }).catch(() => undefined);
-    // Only a refresh the provider refused says the sign in is gone; a grant Connect could not read sent nothing.
+    // Only a refresh the provider refused says the sign in is gone. A refresh sent with no answer
+    // is a provider that did not answer; a grant Connect could not read sent nothing.
     if (maintained === undefined) return "not_checked";
-    if (maintained.status === "unavailable") return maintained.reason === "refresh_failed" || maintained.reason === "effect_unknown" ? checked("credential_rejected") : "not_checked";
+    if (maintained.status === "unavailable") return maintained.reason === "refresh_failed" ? checked("credential_rejected") : maintained.reason === "effect_unknown" ? checked("no_answer") : "not_checked";
   }
   const credential = await readConnectionCredential(credentials, row).catch(() => undefined);
   if (credential === undefined || row.credentialKind === "api_key" && credential.secret === undefined) return "not_checked";
