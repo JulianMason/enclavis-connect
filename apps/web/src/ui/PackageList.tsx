@@ -57,7 +57,10 @@ export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalog
 
   const hunt = text.trim().toLowerCase();
   const met = (name: string, said: string) => !hunt || `${name} ${said}`.toLowerCase().includes(hunt);
-  const saidOf = (t: Thing) => packFacts(t.name)?.said ?? t.fields[0]?.[1] ?? "";
+  const saidOf = (t: Thing) => {
+    const brings = t.fields.find(([label]) => label === "Brings")?.[1];
+    return packFacts(t.name)?.said ?? (brings ? `Brings ${brings}` : "");
+  };
 
   const mine = rows.filter((r) => met(r.name, saidOf(r)));
   const sore = mine.filter((r) => r.warn);
@@ -81,7 +84,7 @@ export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalog
                 <Face item={row} />
                 <div className="row-say">
                   <h4>{row.name}</h4>
-                  <p>{saidOf(row)}</p>
+                  {saidOf(row) ? <p>{saidOf(row)}</p> : null}
                   {/* What it is waiting for, on the row. It used to be two
                       clicks inside the package, which is nowhere for somebody
                       scanning a list to find the one thing that is stuck. */}
