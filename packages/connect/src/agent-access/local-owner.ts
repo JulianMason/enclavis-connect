@@ -208,6 +208,7 @@ export const createLocalAgentAccess = ({
     packageProjectionTargets,
     packageTargetRefusal,
     planOpen: plans.isOpen,
+    planCommand: (planId: string) => { const held = plans.plan(planId); return held !== undefined && "command" in held ? held.command : undefined; },
 
     attachmentLeaf: attachmentLeaf = async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
       const adapter = byId.get(agentId);

@@ -253,13 +253,15 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ panes: new Map(adapters.map((adapter) => [adapter.agentId, adapter.pane])), attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
     const workspaces = createWorkspaces({ database: database.database, herdr });
-    /* Herdr's OpenCode pane files are part of an OpenCode attach, as its plan says: whichever door the owner
-       confirms it through, the files go in before the result comes back. Packages keep the plain seam. */
+    /* Herdr's OpenCode pane files are part of an OpenCode change, as its plan says: whichever door the owner
+       confirms it through, the files go in before the result comes back. Only a Repair of OpenCode writes
+       them again over what is there. A change to another harness leaves them alone. Packages keep the plain seam. */
     const ownerAgentAccess: AgentAccess = {
       ...agentAccess,
       apply: (async (planId: string, confirmation: OwnerConfirmationV1) => {
+        const command = agentAccess.planCommand?.(planId);
         const result = await agentAccess.apply(planId, confirmation);
-        if (result.status === "applied" || result.status === "updated") await herdr.settleOpenCode(true).catch(() => undefined);
+        if (command?.agentId === "opencode" && (result.status === "applied" || result.status === "updated")) await herdr.settleOpenCode(command.kind === "repair").catch(() => undefined);
         return result;
       }) as AgentAccess["apply"],
     };
