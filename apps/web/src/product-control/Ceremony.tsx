@@ -32,7 +32,7 @@ type Pending = { readonly label: string; readonly actionId: string; readonly pla
 type Planned = Pending & { readonly changes: readonly string[]; readonly expiresAtMs: number };
 
 /** A harness a workspace can name: whether it is attached, why it cannot open in a pane if it cannot, and how to attach it. */
-export type WorkspaceHarness = { readonly agentId: string; readonly label: string; readonly thing: Thing; readonly attached: boolean; readonly refusal?: { readonly cause: string; readonly fix: string }; readonly attach: ProductIntent };
+export type WorkspaceHarness = { readonly agentId: string; readonly label: string; readonly thing: Thing; readonly attached: boolean; readonly needsRepair?: true; readonly refusal?: { readonly cause: string; readonly fix: string }; readonly attach: ProductIntent };
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
@@ -60,6 +60,7 @@ const record = (value: unknown): Record<string, unknown> | undefined => typeof v
 /* An approval that got no answer may have run, so its sheet never says that nothing changed. */
 const LOST = "Connect stopped before it answered this change. Try again to see what it did.";
 const noAnswer = (error: unknown): boolean => error instanceof Error && ["unreachable", "timeout"].includes(String((error as { readonly code?: unknown }).code));
+const BUSY = "herdr_update_in_progress";
 const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
 const disposition = (result: unknown, packageChange = false): ResultDisposition => {
@@ -86,6 +87,8 @@ const disposition = (result: unknown, packageChange = false): ResultDisposition 
     : "Connect could not finish the change and did not say why. Part of it may have changed: the page now shows what each harness holds. Try again. If it fails again, restart Connect first.") };
   /* A plan that ran out, one made before another change, or one Connect no longer holds after a restart, changed nothing and is made again from what is there now. Its own detail says what changed. */
   if (reason === "plan_expired" || reason === "generation_conflict" || reason === "invalid_confirmation") return { kind: "failure", message: detail ?? (packageChange && reason === "generation_conflict" ? "This Package changed since you opened this. Review it again." : plain(reason)) };
+  /* Another pane change was running, so this one waits, still open, and its own words say so. */
+  if (reason === BUSY) return { kind: "failure", message: detail ?? plain(reason) };
   /* A refusal that names its own cause and fix says what happened and what to do; the code's general words would not. */
   if (typeof value.cause === "string" && typeof value.fix === "string") return { kind: "failure", message: `${value.cause} ${value.fix}` };
   const said = plain(reason);
@@ -314,7 +317,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const lostApproval = () => subject === undefined ? undefined : unanswered(subject);
   const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair") || (intent.kind === "package_action" && intent.command === "uninstall") || readersChange(intent);
   /* A plan Connect refused to make has nothing to approve, so the button makes it again. */
-  const refused = (previewed && planned === null && message !== null) || lostApproval() !== undefined;
+  const refused = ((previewed || intent.kind === "workbench_update") && planned === null && message !== null) || lostApproval() !== undefined;
   /* A removal an edited copy holds back cannot go ahead, so its sheet offers only the ways out. */
   const held = intent.kind === "package_action" && intent.command === "uninstall" && planned !== null && onSwitch !== undefined && heldBack(intent, planned.plan).length > 0;
   const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
@@ -456,7 +459,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     setGoing(true); setReplan(false);
     try {
       const lost = lostApproval();
-      if (lost !== undefined) { confirmed.current = plannedOf(lost); await decide(lost, "approve"); return; }
+      if (lost !== undefined) { shown.current = null; confirmed.current = plannedOf(lost); await decide(lost, "approve"); return; }
       if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
@@ -484,7 +487,10 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   const decide = async (pending: Pending, decision: Decision) => {
     const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision, ...(recovering && decision === "approve" ? { recoveryChoice: recovery } : {}) });
-    if (decision === "approve" && subject !== undefined) awaitAnswer(subject, result === undefined ? pending : undefined);
+    /* A pane change that waited on another stays open, so Try again sends this same approval, and closing the sheet turns it down. */
+    const waited = record(result)?.reason === BUSY;
+    if (decision === "approve" && subject !== undefined) awaitAnswer(subject, result === undefined || waited ? pending : undefined);
+    if (decision === "approve" && waited) shown.current = pending;
     setPending(null); setSecret("");
     await refresh();
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.

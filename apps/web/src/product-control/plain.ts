@@ -38,6 +38,7 @@ const SAID: Record<string, string> = {
   opencode_profile_not_canonical: "Connect only repairs an OpenCode settings folder that is a plain folder in its usual place.",
   opencode_attachment_changed: "OpenCode's attachment changed while Connect was repairing it.",
   herdr_update_failed: "Connect could not finish this Harness Orchestration Pane change.",
+  herdr_update_in_progress: "Another Harness Orchestration Pane change is running. Try again when it finishes.",
   herdr_observed_bytes_changed: "The Harness Orchestration Pane on this Mac changed while you were looking. Start again.",
   herdr_manifest_unavailable: "Connect could not reach herdr.dev to check the Harness Orchestration Pane release. Check that this Mac is online, then try again.",
   herdr_already_current: "The Harness Orchestration Pane is already up to date and set up.",
