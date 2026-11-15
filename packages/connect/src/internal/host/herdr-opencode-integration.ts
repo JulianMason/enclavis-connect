@@ -7,9 +7,10 @@ import JSON5 from "json5";
 import type { AgentAttachmentLeafV1 as HerdrAttachmentLeaf } from "../../agent-access/index.js";
 import { COMMAND_TIMEOUT_MS, execFileAsync, expectedCanonicalPath, hasExpectedCanonicalPath, isRecord, SYSTEM_PATH } from "./herdr-command.js";
 
-const HERDR_OPENCODE_INTEGRATION_V12 = [
-  { path: "plugins/herdr-agent-state.js", sha256: "1a6aebf6632324fec63d1de226737b9fa6b35f3ddb51ce687439e66b6c7cb475", marker: "// HERDR_INTEGRATION_ID=opencode\n// HERDR_INTEGRATION_VERSION=12\n" },
-  { path: "herdr-tui-session.js", sha256: "f9b5c2db169b0f0c38a78bc2c8341178673bc0d00e5f7057765aea73ddc57f95", marker: "// HERDR_INTEGRATION_ID=opencode-tui\n// HERDR_INTEGRATION_VERSION=12\n" },
+/* The files Herdr 0.9.5 writes; Connect only accepts the Herdr release herdr.dev lists as latest. */
+const HERDR_OPENCODE_INTEGRATION_V13 = [
+  { path: "plugins/herdr-agent-state.js", sha256: "f70a7d2193f4a9409838b078acee5a35f72f0925af08f63c142ec9cbf0ba5fcd", marker: "// HERDR_INTEGRATION_ID=opencode\n// HERDR_INTEGRATION_VERSION=13\n" },
+  { path: "herdr-tui-session.js", sha256: "50659d47db3cf4e7de3028e56f2666a656efaaddc24711b72f5b6baa9f99c5d3", marker: "// HERDR_INTEGRATION_ID=opencode-tui\n// HERDR_INTEGRATION_VERSION=13\n" },
 ] as const;
 
 const certifiedIntegrationFile = async (path: string, sha256: string, marker: string): Promise<boolean> => {
@@ -26,7 +27,7 @@ export const hasCurrentOpenCodeIntegration = async (leaf: HerdrAttachmentLeaf): 
     const effectiveRoot = dirname(leaf.configPath);
     const root = await lstat(effectiveRoot);
     if (!root.isDirectory() || root.isSymbolicLink() || !await hasExpectedCanonicalPath(effectiveRoot)) return false;
-    const certified = await Promise.all(HERDR_OPENCODE_INTEGRATION_V12.map((file) => certifiedIntegrationFile(join(effectiveRoot, file.path), file.sha256, file.marker)));
+    const certified = await Promise.all(HERDR_OPENCODE_INTEGRATION_V13.map((file) => certifiedIntegrationFile(join(effectiveRoot, file.path), file.sha256, file.marker)));
     if (!certified.every(Boolean)) return false;
     const configPath = join(effectiveRoot, "tui.jsonc");
     const configFile = await lstat(configPath);
