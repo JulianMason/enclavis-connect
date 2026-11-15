@@ -176,6 +176,8 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       if (command.kind === "disable" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
       if (command.kind === "retarget" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
+      // A retarget moves the Package off another target. When only the new target holds it, there is nothing to move.
+      if (command.kind === "retarget" && !projectionInPlace(installation.installationId).some((receipt) => receipt.attachmentId !== command.targetAttachmentId)) return rejected(planId, "conflict");
       manifest = revision.manifest;
     }
     const revision = command.kind === "install" || command.kind === "update" ? nextPackageRevision(options.database, manifest.packageId) : manifest.revision;
@@ -243,6 +245,11 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     }
     holdNewest(session, [manifest.packageId], planId);
     return plan;
+  };
+  // A settled rollback put back what was there before it, so an earlier revision it put back is the projection in place.
+  const projectionInPlace = (installationId: string): readonly PackageProjectionReceiptV1[] => {
+    const intents = listPackageProjectionIntents(options.database, installationId);
+    return listPackageProjectionReceipts(options.database, installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId)?.preimageState === "present"));
   };
   /**
    * Every target of the change is back where it started, so the installation goes back too:
@@ -485,8 +492,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       const readsPriorProjection = plan.command.kind === "update" || plan.command.kind === "retarget" || plan.command.kind === "disable" || plan.command.kind === "uninstall";
       const priorIntents = readsPriorProjection && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId) : [];
       const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId);
-      // A settled rollback put back what was there before it, so an earlier revision it put back is the projection in place.
-      const priorReceipts = readsPriorProjection && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intentForReceipt(receipt)?.preimageState === "present")) : [];
+      const priorReceipts = readsPriorProjection && existing !== undefined ? projectionInPlace(existing.installationId) : [];
       const currentTargets = (plan.projectionTargets ?? []);
       const retargetAttachmentId = plan.command.kind === "retarget" ? plan.command.targetAttachmentId : undefined;
       const coveredPriorPairs = new Set<string>();
@@ -535,7 +541,10 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         }
       }
       if (plan.command.kind === "retarget") {
+        const installing = new Set(preparedProjections.map((projection) => `${projection.receipt?.attachmentId}\u0000${projection.receipt?.contributionId}`));
         for (const receipt of priorReceipts) {
+          // The new target may already hold the Package. Its fragment is the one just installed, so it stays.
+          if (installing.has(`${receipt.attachmentId}\u0000${receipt.contributionId}`)) continue;
           const intent = intentForReceipt(receipt);
           if (intent === undefined) throw new Error("Package retarget has no durable prior target intent");
           oldRemovalPlans.push(await prepareProjection({ kind: "remove_package_fragment", attachmentId: receipt.attachmentId, attachmentGeneration: receipt.attachmentGeneration, contributionId: receipt.contributionId, desiredState: "disabled", canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity }));
