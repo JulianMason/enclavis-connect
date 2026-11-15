@@ -219,7 +219,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, 
         <ProviderLimits limits={usage.providerLimits} faces={faces} />
         <p className="a-sub">Latest calls</p>
         {report.calls.length === 0 ? <p className="a-none">No calls in this window.</p> : <ul className="rows activity">{report.calls.map((call) => <UsageCallRow key={`${call.kind}:${call.invocationId}:${call.attempt}`} call={call} faces={faces} />)}</ul>}
-        <p className="a-note">Exports hold counts, times and costs. They never hold prompts or keys.</p>
+        <p className="a-note foot">Exports hold counts, times and costs. They never hold prompts or keys.</p>
       </>}
     </div>
   </div>;

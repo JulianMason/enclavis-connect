@@ -140,6 +140,8 @@
 /* A thing that has done nothing still says so, in the same quiet voice. */
 .a-none { margin: 0; font-size: 12.5px; color: var(--ink3); }
 .a-none + .a-note { margin-top: 10px; }
+/* The export note closes the page with the same space above it as a section heading. */
+.a-note.foot { margin-top: 24px; }
 
 /* The rest of the list is one word away, and it opens where it stands. */
 .a-more {
