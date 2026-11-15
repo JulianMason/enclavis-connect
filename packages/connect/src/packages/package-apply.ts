@@ -47,10 +47,11 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       let putMarkBack: (() => void) | undefined;
       try {
         options.database.exec("BEGIN IMMEDIATE");
+        // A copy let go is not written again when the Package is turned on. No choice means every harness, so an older
+        // installation without one starts from the harnesses that hold its copies now.
+        const choice = findPackageTargetChoice(options.database, installation.installationId) ?? heldAgents(copiesInPlace(installation.installationId));
         deletePackageProjectionTarget(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId });
-        // A copy let go is not written again when the Package is turned on.
-        const choice = findPackageTargetChoice(options.database, installation.installationId);
-        if (choice !== undefined) recordPackageTargetChoice(options.database, installation.installationId, choice.filter((agentId) => !heldAgents([intent]).includes(agentId)), clock());
+        recordPackageTargetChoice(options.database, installation.installationId, choice.filter((agentId) => !heldAgents([intent]).includes(agentId)), clock());
         putMarkBack = releaseManagedCopy(intent.canonicalTarget);
         options.database.exec("COMMIT");
       } catch (error) {
