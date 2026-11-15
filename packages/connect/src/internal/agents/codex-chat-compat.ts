@@ -161,14 +161,15 @@ const responseCompletionUsage = (value: WireValue | undefined): WireObject | und
   const output = value.output_tokens;
   const total = value.total_tokens;
   if (![input, output, total].every((count) => isWireNumber(count) && Number.isSafeInteger(count) && count >= 0)) return undefined;
-  const inputDetails = isWireObject(value.input_tokens_details) ? value.input_tokens_details : {};
-  const outputDetails = isWireObject(value.output_tokens_details) ? value.output_tokens_details : {};
+  // Chat's detail objects are optional, so a figure the provider did not send stays absent.
+  const cached = isWireObject(value.input_tokens_details) ? value.input_tokens_details.cached_tokens : undefined;
+  const reasoning = isWireObject(value.output_tokens_details) ? value.output_tokens_details.reasoning_tokens : undefined;
   return {
     prompt_tokens: input,
     completion_tokens: output,
     total_tokens: total,
-    prompt_tokens_details: { cached_tokens: isWireNumber(inputDetails.cached_tokens) ? inputDetails.cached_tokens : 0 },
-    completion_tokens_details: { reasoning_tokens: isWireNumber(outputDetails.reasoning_tokens) ? outputDetails.reasoning_tokens : 0 },
+    ...(isWireNumber(cached) ? { prompt_tokens_details: { cached_tokens: cached } } : {}),
+    ...(isWireNumber(reasoning) ? { completion_tokens_details: { reasoning_tokens: reasoning } } : {}),
   };
 };
 
@@ -199,8 +200,25 @@ const responseFailure = (events: readonly ResponseEvent[]): ModelConversionFailu
   return undefined;
 };
 
-/** Convert Codex Responses SSE into the Chat stream OpenCode consumes. */
-export const responsesToChatCompletions = (body: string, asked: WireObject, state?: ModelConversionState): string => {
+interface CollectedResponse {
+  readonly id: string;
+  readonly model: string;
+  readonly created: number;
+  readonly text: string;
+  readonly calls: readonly { readonly id?: string; readonly name?: string; readonly arguments: string }[];
+  readonly usage?: WireObject;
+  readonly finishReason: string;
+  readonly failure?: WireObject;
+}
+
+/**
+ * Read one whole Codex Responses stream as the single assistant answer Chat
+ * carries. Responses output indexes name items in the upstream response, so
+ * the text joins in that order into choice zero and each tool call takes its
+ * own index inside that choice. A failed, unfinished or broken stream comes
+ * back as the Chat error to send and leaves the state failed.
+ */
+const collectResponse = (body: string, asked: WireObject, state?: ModelConversionState): CollectedResponse => {
   const events = responseEvents(body);
   const providerFailure = responseFailure(events);
   const failed = providerFailure !== undefined;
@@ -216,6 +234,7 @@ export const responsesToChatCompletions = (body: string, asked: WireObject, stat
   const text = new Map<number, string>();
   const calls = new Map<number, { id?: string; name?: string; arguments: string }>();
   let usage: WireObject | undefined;
+  let incomplete: WireValue | undefined;
   for (const event of events) {
     const value = event.payload;
     if (value === undefined) continue;
@@ -239,26 +258,46 @@ export const responsesToChatCompletions = (body: string, asked: WireObject, stat
         calls.set(index, call);
       }
     }
-    if (event.name === "response.completed" && isWireObject(value.response)) usage = responseCompletionUsage(value.response.usage);
+    if ((event.name === "response.completed" || event.name === "response.incomplete") && isWireObject(value.response)) {
+      usage = responseCompletionUsage(value.response.usage);
+      incomplete = isWireObject(value.response.incomplete_details) ? value.response.incomplete_details.reason : undefined;
+    }
   }
-  const event = (value: WireObject): string => `data: ${JSON.stringify(value)}\n\n`;
-  let output = "";
-  const choices: WireValue[] = [];
-  for (const [index, value] of [...text.entries()].sort(([left], [right]) => left - right)) if (value.length > 0) {
-    choices.push({ index, delta: { role: "assistant", content: value }, finish_reason: null });
+  const ordered = <Value>(entries: Map<number, Value>): Value[] => [...entries.entries()].sort(([left], [right]) => left - right).map(([, value]) => value);
+  const answer = { id, model, created: createdAt, text: ordered(text).join(""), calls: ordered(calls), finishReason: incomplete === "max_output_tokens" ? "length" : incomplete === "content_filter" ? "content_filter" : calls.size > 0 ? "tool_calls" : "stop", ...(usage === undefined ? {} : { usage }) };
+  if (answer.calls.some((call) => !isWireText(call.id) || !isWireText(call.name))) {
+    if (state !== undefined) state.failed = true;
+    return { ...answer, failure: { message: "the model returned an incomplete tool call", type: "upstream_invalid" } };
   }
-  for (const [index, call] of [...calls.entries()].sort(([left], [right]) => left - right)) {
-    if (!isWireText(call.id) || !isWireText(call.name)) { if (state !== undefined) state.failed = true; return event({ error: { message: "the model returned an incomplete tool call", type: "upstream_invalid" } }); }
-    choices.push({ index: 0, delta: { role: "assistant", tool_calls: [{ index, id: call.id, type: "function", function: { name: call.name, arguments: call.arguments } }] }, finish_reason: null });
-  }
-  for (const choice of choices) output += event({ id, object: "chat.completion.chunk", created: createdAt, model, choices: [choice] as readonly WireValue[] });
-  const finishReason = calls.size > 0 ? "tool_calls" : "stop";
-  const finish: WireObject = { id, object: "chat.completion.chunk", created: createdAt, model, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] };
-  if (usage !== undefined) finish.usage = usage;
-  output += event(finish);
-  if (failed || !terminal) return event({ error: providerFailure === undefined ? { message: "the model stream ended early", type: "upstream_invalid" } : { message: providerFailure.message, type: providerFailure.type, ...(providerFailure.code === undefined ? {} : { code: providerFailure.code }), ...(providerFailure.retryAfterMs === undefined ? {} : { retry_after_ms: providerFailure.retryAfterMs }) } });
+  if (failed || !terminal) return { ...answer, failure: providerFailure === undefined ? { message: "the model stream ended early", type: "upstream_invalid" } : { message: providerFailure.message, type: providerFailure.type, ...(providerFailure.code === undefined ? {} : { code: providerFailure.code }), ...(providerFailure.retryAfterMs === undefined ? {} : { retry_after_ms: providerFailure.retryAfterMs }) } };
   if (state !== undefined) { state.succeeded = true; state.failed = false; state.failure = undefined; }
+  return answer;
+};
+
+/**
+ * Convert Codex Responses SSE into the Chat stream OpenCode consumes. Usage
+ * follows the finish as its own chunk with no choices, as OpenAI sends it
+ * under `stream_options.include_usage`, and only when `withUsage` is set.
+ */
+export const responsesToChatCompletions = (body: string, asked: WireObject, state?: ModelConversionState, withUsage = true): string => {
+  const answer = collectResponse(body, asked, state);
+  const event = (value: WireObject): string => `data: ${JSON.stringify(value)}\n\n`;
+  if (answer.failure !== undefined) return event({ error: answer.failure });
+  const chunk = (value: WireObject): string => event({ id: answer.id, object: "chat.completion.chunk", created: answer.created, model: answer.model, ...value });
+  let output = answer.text.length > 0 ? chunk({ choices: [{ index: 0, delta: { role: "assistant", content: answer.text }, finish_reason: null }] }) : "";
+  answer.calls.forEach((call, index) => { output += chunk({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index, id: call.id ?? null, type: "function", function: { name: call.name ?? null, arguments: call.arguments } }] }, finish_reason: null }] }); });
+  output += chunk({ choices: [{ index: 0, delta: {}, finish_reason: answer.finishReason }] });
+  if (withUsage && answer.usage !== undefined) output += chunk({ choices: [], usage: answer.usage });
   return output + "data: [DONE]\n\n";
+};
+
+/** Convert Codex Responses SSE into the one Chat completion a call without `stream` expects. */
+export const responsesToChatCompletion = (body: string, asked: WireObject, state?: ModelConversionState): WireObject => {
+  const answer = collectResponse(body, asked, state);
+  if (answer.failure !== undefined) return { error: answer.failure };
+  const message: WireObject = { role: "assistant", content: answer.text.length === 0 && answer.calls.length > 0 ? null : answer.text };
+  if (answer.calls.length > 0) message.tool_calls = answer.calls.map((call) => ({ id: call.id ?? null, type: "function", function: { name: call.name ?? null, arguments: call.arguments } }));
+  return { id: answer.id, object: "chat.completion", created: answer.created, model: answer.model, choices: [{ index: 0, message, finish_reason: answer.finishReason }], ...(answer.usage === undefined ? {} : { usage: answer.usage }) };
 };
 
 /**
@@ -266,10 +305,11 @@ export const responsesToChatCompletions = (body: string, asked: WireObject, stat
  *
  * Only one SSE record is retained at a time. Text and function arguments are
  * emitted as their upstream deltas arrive; the terminal Responses event is
- * converted into the Chat finish chunk and `[DONE]`. An oversized or malformed
+ * converted into the Chat finish chunk and `[DONE]`, with usage in its own
+ * chunk only under `withUsage`. An oversized or malformed
  * record fails closed with one Chat error rather than leaking Responses bytes.
  */
-export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject): ModelStreamRewriter => {
+export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject, withUsage = true): ModelStreamRewriter => {
   const maximumRecordBytes = 1024 * 1024;
   const id = `chatcmpl_${randomBytes(12).toString("hex")}`;
   const model = isWireText(asked.model) ? asked.model : "unknown";
@@ -333,9 +373,9 @@ export const createResponsesToChatCompletionsStreamRewriter = (asked: WireObject
     if (finished) return Buffer.alloc(0);
     finished = true;
     finishReason = reason;
-    const final: WireObject = { id: responseId, object: "chat.completion.chunk", created, model: responseModel, choices: [{ index: 0, delta: {}, finish_reason: finishReason }] };
-    if (usage !== undefined) final.usage = usage;
-    return Buffer.from(event(final) + "data: [DONE]\n\n", "utf8");
+    const final = chunk({ index: 0, delta: {}, finish_reason: finishReason });
+    const usageChunk = withUsage && usage !== undefined ? event({ id: responseId, object: "chat.completion.chunk", created, model: responseModel, choices: [], usage }) : "";
+    return Buffer.from(final + usageChunk + "data: [DONE]\n\n", "utf8");
   };
   const process = (payload: WireObject | undefined, explicitName: string | undefined, terminal: boolean): Buffer => {
     if (finished) return Buffer.alloc(0);
