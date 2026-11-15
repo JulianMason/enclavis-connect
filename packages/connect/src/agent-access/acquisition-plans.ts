@@ -72,6 +72,8 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, refuse }:
 
   /** An expired plan leaves an answer behind, so a retry of the same confirmation is told it expired. */
   const closeExpired = (planId: string): AgentResultV1 => { const answer = rejectedResult(planId, "plan_expired"); refuse(planId, answer); return answer; };
+  /** A vendor plan that conflicts ends there, so the same confirmation is told so again rather than going ahead later. */
+  const conflict = (planId: string): AgentResultV1 => { vendor.delete(planId); const answer = rejectedResult(planId, "generation_conflict"); refuse(planId, answer); return answer; };
   /** Answers a confirmed acquisition plan, or undefined when the plan is not one. */
   const apply = async (planId: string, confirmation: OwnerConfirmationV1, at: Date): Promise<AgentResultV1 | undefined> => {
     const acquired = acquisition.settled(planId, confirmation.planDigest);
@@ -92,10 +94,10 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, refuse }:
           modelCanary: "pending", toolCanary: "pending", planId, planDigest: vendorAcquisition.planDigest,
         };
         try { insertStagedAttachment(database, staged, at.toISOString()); }
-        catch { return rejectedResult(planId, "generation_conflict"); }
-      } else if (vendorAcquisition.kind === "acquire" && (current === undefined || !current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== vendorAcquisition.generation)) return rejectedResult(planId, "generation_conflict");
+        catch { return conflict(planId); }
+      } else if (vendorAcquisition.kind === "acquire" && (current === undefined || !current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== vendorAcquisition.generation)) return conflict(planId);
       // An update is for the attachment it was planned against; one gone or replaced since has nothing to update.
-      else if (vendorAcquisition.kind === "update" && (current?.lifecycleState !== "attached" || current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== vendorAcquisition.generation)) return rejectedResult(planId, "generation_conflict");
+      else if (vendorAcquisition.kind === "update" && (current?.lifecycleState !== "attached" || current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== vendorAcquisition.generation)) return conflict(planId);
       vendor.delete(planId);
       return { schema: "AgentResultV1", status: "vendor_acquisition_pending", planId, planDigest: confirmation.planDigest, agentId: vendorAcquisition.record.agentId, attachmentGeneration: vendorAcquisition.generation, vendorJourneyUrl: vendorAcquisition.record.vendorJourneyUrl, detection: vendorAcquisition.record.detection };
     }
