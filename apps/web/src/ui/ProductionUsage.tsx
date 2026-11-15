@@ -175,7 +175,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, 
       const all = full.totals.modelCalls + full.totals.toolCalls;
       const saved = full.calls.length < all ? ` It holds the latest ${number(full.calls.length)} of ${count(all, "call")}.` : "";
       setExportState(result === "saved" ? `Saved to Downloads.${saved}` : "Export cancelled.");
-    } catch (error) { setExportState(error instanceof Error ? error.message : "Connect could not save that export."); }
+    } catch (error) { setExportState(error instanceof Error ? error.message : "Connect could not save the export. Try again. If it happens again, restart Connect."); }
   };
   const loadCustom = () => {
     if (!from || !to) return;

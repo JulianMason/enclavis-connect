@@ -107,7 +107,7 @@ export const createWorkspaces = (options: { readonly database: DatabaseSync; rea
         return run(folder, name, input.harnesses, randomUUID(), { panes: [] });
       }
       const record = readWorkspaceRecord(database, input.workspaceId);
-      if (record === undefined) return { schema: "WorkspaceOpenResultV1", status: "refused", message: "That workspace is no longer saved.", panes: [] };
+      if (record === undefined) return { schema: "WorkspaceOpenResultV1", status: "refused", message: "That workspace is no longer saved. Choose New workspace to make it again.", panes: [] };
       if (!await folderPresent(record.folderPath)) return { schema: "WorkspaceOpenResultV1", status: "refused", message: savedFolderGone(record.folderPath), panes: [] };
       return run(record.folderPath, record.name, record.harnesses, record.workspaceId, record, input.ordinals);
     }),

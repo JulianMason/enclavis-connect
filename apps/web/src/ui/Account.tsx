@@ -29,7 +29,7 @@ const ADDS = [
 ] as const;
 
 const fact = (value?: EnclavisAccountFactV1<string>): string | undefined => value?.status === "available" && value.value ? value.value : undefined;
-const failed = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer, so nothing changed.";
+const failed = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer, so nothing changed. Try again.";
 
 /** The account's state in one word, from the sign in and the line to Enclavis. */
 const stateOf = (mood: AccountMood, channel?: string): { word: string; tone: string } =>
@@ -291,7 +291,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
         <Confirm
           title={`Remove the folder for ${open.link.name}?`}
           say={`Your harnesses stop working on ${open.link.name} from this Mac. The folder and its branches stay as they are.`}
-          act="Remove" onConfirm={() => void remove(open.link)} onClose={shut}
+          act="Remove" onConfirm={() => remove(open.link)} onClose={shut}
         />
       ) : null}
       {open?.kind === "review" && proposal ? (
@@ -306,7 +306,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
         <Confirm
           title="Discard this change?"
           say={`The change ${proposal.requestedBy || "a teammate"} proposed to ${proposal.projectName} is deleted from this Mac. Your folder is not touched.`}
-          act="Discard" onConfirm={() => void decide(proposal, false)}
+          act="Discard" onConfirm={() => decide(proposal, false)}
           onClose={open.fromReview ? () => setOpen({ kind: "review", proposalId: proposal.proposalId }) : shut}
         />
       ) : null}

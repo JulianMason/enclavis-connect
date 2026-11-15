@@ -5,6 +5,7 @@ import type { Thing } from "../data/types";
 import { Checkbox } from "../ui/Checkbox";
 import { ICONS, markIn } from "../ui/icons";
 import { WarnNote } from "../ui/Note";
+import { useOnce } from "../ui/use-once";
 import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, showTerminal, workspacesChanged } from "../ui/workspaces-live";
 import type { ProductIntent, WorkspaceHarness } from "./Ceremony";
 import type { ControlTransport } from "./types";
@@ -20,7 +21,7 @@ type View = { readonly kind: "new" } | { readonly kind: "all" } | { readonly kin
 
 /** A name is one short line of plain text, the same rule the daemon keeps. */
 const nameOk = (value: string): boolean => { const name = value.replace(/\s+/g, " ").trim(); return name.length >= 1 && name.length <= 120 && !/\p{Cc}/u.test(name); };
-const said = (error: unknown): string => error instanceof Error ? error.message : "Connect could not do that. Try again.";
+const said = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 const settled = (pane: WorkspacePaneOutcomeV1): boolean => pane.status === "started" || pane.status === "running";
 const STATUS: Record<WorkspacePaneOutcomeV1["status"], string> = { started: "Started", running: "Already open", failed: "Did not start", skipped: "Skipped" };
 
@@ -44,7 +45,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   const [view, setView] = useState<View>(intent.view === "resume" ? { kind: "opening", title: "" } : { kind: intent.view });
   const [list, setList] = useState<WorkspaceListV1 | undefined>(undefined);
   const [message, setMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const { working: busy, once } = useOnce();
   const [folder, setFolder] = useState<ChosenFolder | null>(null);
   const [name, setName] = useState("");
   const [counts, setCounts] = useState<Readonly<Record<string, number>>>(() => eligible.length === 1 ? { [eligible[0]!.agentId]: 1 } : {});
@@ -54,7 +55,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   const act = async <T,>(actionId: string, operation: "query" | "commit", input: Record<string, unknown>): Promise<T> =>
     transport.action<T>({ schema: "connect.control.v1", actionId, operation, input });
   const open = async (input: Record<string, unknown>, title: string, back: "new" | "all") => {
-    setBusy(true); setMessage(null); setView({ kind: "opening", title });
+    setMessage(null); setView({ kind: "opening", title });
     try {
       const result = await act<WorkspaceOpenResultV1>("workspaces.open", "commit", input);
       /* The folder handle is spent whatever the answer, so it is chosen again. */
@@ -66,9 +67,8 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
       const workspaceId = result.status === "opened" ? result.workspace.workspaceId : typeof input.workspaceId === "string" ? input.workspaceId : undefined;
       setView({ kind: "result", result, title: result.status === "opened" ? result.workspace.name : title, back, inTerminal: shown === false, ...(workspaceId ? { workspaceId } : {}) });
     } catch (error) { setMessage(said(error)); setView({ kind: back }); }
-    finally { setBusy(false); }
   };
-  const resume = (workspace: WorkspaceV1) => void open({ workspaceId: workspace.workspaceId }, workspace.name, "all");
+  const resume = (workspace: WorkspaceV1) => once(() => open({ workspaceId: workspace.workspaceId }, workspace.name, "all"));
 
   useEffect(() => {
     let gone = false;
@@ -76,7 +76,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
       if (gone) return;
       setList(value);
       const asked = intent.view === "resume" ? value.workspaces.find((workspace) => workspace.workspaceId === intent.workspaceId) : undefined;
-      if (intent.view === "resume") { if (asked) resume(asked); else { setMessage("That workspace is no longer saved."); setView({ kind: "all" }); } }
+      if (intent.view === "resume") { if (asked) resume(asked); else { setMessage("That workspace is no longer saved. Choose New workspace to make it again."); setView({ kind: "all" }); } }
     }, (error: unknown) => { if (!gone) setMessage(said(error)); });
     if (intent.view !== "resume") chooseWorkspaceFolder(false).then((value) => { if (!gone && value) setFolder((current) => current ?? value); }, () => undefined);
     return () => { gone = true; };
@@ -95,16 +95,14 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   });
   const rename = async () => {
     if (renaming === null || !nameOk(renaming.name)) return;
-    setBusy(true); setMessage(null);
+    setMessage(null);
     try { setList(await act<WorkspaceListV1>("workspaces.rename", "commit", { workspaceId: renaming.workspaceId, name: renaming.name })); setRenaming(null); workspacesChanged(); }
     catch (error) { setMessage(said(error)); }
-    finally { setBusy(false); }
   };
   const remove = async (workspaceId: string) => {
-    setBusy(true); setMessage(null);
+    setMessage(null);
     try { setList(await act<WorkspaceListV1>("workspaces.remove", "commit", { workspaceId })); workspacesChanged(); }
     catch (error) { setMessage(said(error)); }
-    finally { setBusy(false); }
   };
 
   const title = view.kind === "new" ? "New workspace" : view.kind === "all" ? "All workspaces" : view.title || "Opening your workspace";
@@ -118,7 +116,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
     {message ? <WarnNote>{message}</WarnNote> : null}
     {view.kind === "opening" ? <section className="scroll"><p className="ask"><span>Opening the harnesses side by side in one window.</span></p></section>
 
-      : view.kind === "terminal" ? <section className="scroll"><p className="ask">The workspace is open in Terminal.</p>{acts(close)}</section>
+      : view.kind === "terminal" ? <section className="scroll"><p className="ask">The workspace is open in Terminal, behind this window. Click Terminal in the Dock to see it.</p>{acts(close)}</section>
 
       : view.kind === "result" ? <section className="scroll">
         {view.result.status === "refused" ? <WarnNote>{view.result.message}</WarnNote> : <p className="ask">The harnesses that started are open{view.inTerminal ? " in Terminal" : ""}. The rest are listed with what to do.</p>}
@@ -133,10 +131,10 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
         })}</ul>
         {acts(
           view.workspaceId && view.result.panes.some((pane) => pane.status === "failed" && pane.next === "retry")
-            ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => void open({ workspaceId: view.workspaceId, ordinals: view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry").map((pane) => pane.ordinal) }, view.title, view.back)}>Retry the ones that failed</button>
+            ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => once(() => open({ workspaceId: view.workspaceId, ordinals: view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry").map((pane) => pane.ordinal) }, view.title, view.back))}>Retry the ones that failed</button>
             : null,
           view.result.status === "refused" && view.workspaceId && list?.workspaces.some((workspace) => workspace.workspaceId === view.workspaceId && workspace.folderState === "missing")
-            ? <button key="remove" className="pill" type="button" disabled={busy} onClick={() => { void remove(view.workspaceId!); setView({ kind: "all" }); }}>Remove from the list</button>
+            ? <button key="remove" className="pill" type="button" disabled={busy} onClick={() => { const workspaceId = view.workspaceId!; once(() => remove(workspaceId)); setView({ kind: "all" }); }}>Remove from the list</button>
             : null,
           <button key="back" className="pill" type="button" disabled={busy} onClick={() => setView({ kind: view.back })}>Back</button>,
           close,
@@ -148,7 +146,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
           const missing = workspace.folderState === "missing";
           const editing = renaming?.workspaceId === workspace.workspaceId ? renaming : null;
           return <li key={workspace.workspaceId} className={`ws-saved${missing ? " gone" : ""}`}>
-            {editing ? <form className="ws-rename" onSubmit={(event) => { event.preventDefault(); void rename(); }}>
+            {editing ? <form className="ws-rename" onSubmit={(event) => { event.preventDefault(); once(rename); }}>
               <input aria-label={`New name for ${workspace.name}`} value={editing.name} maxLength={120} autoFocus onChange={(event) => setRenaming({ workspaceId: workspace.workspaceId, name: event.target.value })} onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); setRenaming(null); } }} />
               <button className="pill" type="submit" disabled={busy || !nameOk(editing.name)}>Save</button>
               <button className="pill" type="button" disabled={busy} onClick={() => setRenaming(null)}>Cancel</button>
@@ -159,16 +157,16 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
                 <button className="pill" type="button" disabled={busy} onClick={() => resume(workspace)}>Open</button>
                 <button className="pill" type="button" disabled={busy} onClick={() => setRenaming({ workspaceId: workspace.workspaceId, name: workspace.name })}>Rename</button>
               </>}
-              {editing ? null : <button className="pill" type="button" disabled={busy} aria-label={`Remove ${workspace.name} from this list. The folder stays as it is.`} title="Remove from this list. The folder stays as it is." onClick={() => void remove(workspace.workspaceId)}>Remove</button>}
+              {editing ? null : <button className="pill" type="button" disabled={busy} aria-label={`Remove ${workspace.name} from this list. The folder stays as it is.`} title="Remove from this list. The folder stays as it is." onClick={() => once(() => remove(workspace.workspaceId))}>Remove</button>}
             </span>
           </li>;
         })}</ul>}
         {acts(<button key="new" className="cta" type="button" disabled={busy} onClick={() => { setMessage(null); setView({ kind: "new" }); }}>New workspace</button>, close)}
       </section>
 
-      : <form className="scroll" onSubmit={(event) => { event.preventDefault(); if (folder && total >= 1 && !busy) void open({ folderHandle: folder.folderHandle, ...(name.trim() ? { name: name.trim() } : {}), harnesses: Object.entries(counts).map(([agentId, count]) => ({ agentId, count })) }, name.trim() || folder.name, "new"); }}>
+      : <form className="scroll" onSubmit={(event) => { event.preventDefault(); if (folder && total >= 1) once(() => open({ folderHandle: folder.folderHandle, ...(name.trim() ? { name: name.trim() } : {}), harnesses: Object.entries(counts).map(([agentId, count]) => ({ agentId, count })) }, name.trim() || folder.name, "new")); }}>
         <div className="field"><label htmlFor="ws-folder">Folder</label>
-          <span className="ws-folder"><span id="ws-folder" className={folder ? "ws-where" : "ws-none"}>{folder ? folder.folder : "No folder chosen"}</span><button className="pill" type="button" disabled={busy} onClick={() => void choose()}>{folder ? "Change" : "Choose"}</button></span>
+          <span className="ws-folder"><span id="ws-folder" className={folder ? "ws-where" : "ws-none"}>{folder ? folder.folder : "No folder chosen"}</span><button className="pill" type="button" disabled={busy} onClick={() => once(choose)}>{folder ? "Change" : "Choose"}</button></span>
         </div>
         <div className="field"><label htmlFor="ws-name">Name (optional)</label><input id="ws-name" value={name} maxLength={120} placeholder={folder?.name ?? "The folder name"} autoComplete="off" onChange={(event) => setName(event.target.value)} /></div>
         <p className="ws-label">Harnesses</p>

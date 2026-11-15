@@ -8,6 +8,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
+import { useOnce } from "../ui/use-once";
 import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
 import type { KeychainSaid } from "./keychain";
@@ -49,7 +50,7 @@ export type ProductIntent =
 
 const envelope = (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId, operation, input });
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
-const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect could not do that. Try again.";
+const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
 const disposition = (result: unknown): ResultDisposition => {
   const value = record(result);
@@ -210,10 +211,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [waiting, setWaiting] = useState<SignInWaiting | null>(() => waitingOf(intent));
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  /* One press, one commit. The ref answers before React has painted the
-     disabled button, so a second press in the same frame starts nothing. */
-  const inFlight = useRef(false);
-  const [working, setWorking] = useState(false);
+  const { working, once, running } = useOnce();
   const [authorityId, setAuthorityId] = useState<AuthorityId>(authorityOf(intent));
   const [provider, setProvider] = useState(intent.kind === "add_model" ? intent.provider ?? "" : "");
   const [endpoint, setEndpoint] = useState(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
@@ -357,7 +355,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     const value = record(plan);
     if (!value) return undefined;
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
-      setMessage(intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect could not get this change ready. Try again.");
+      setMessage(intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect sent back a plan it could not use, so nothing changed. Try again. If it happens again, restart Connect.");
       return undefined;
     }
     return { label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan };
@@ -435,12 +433,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     }
     return go();
   };
-  const once = (work: () => Promise<void> | void) => {
-    if (inFlight.current) return;
-    inFlight.current = true; setWorking(true);
-    void Promise.resolve(work()).finally(() => { inFlight.current = false; setWorking(false); });
-  };
-  const leave = () => { if (!inFlight.current) void close(); };
+  const leave = () => { if (!running()) void close(); };
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked) once(primary); };
   const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
@@ -459,11 +452,11 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       {message ? warn(message) : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
       {inTerminal ? <section className="scroll">
-        {say("The harness is open in Terminal.")}
+        {say("The harness is open in Terminal, behind this window. Click Terminal in the Dock to see it.")}
         <div className="note-acts"><button className="pill" type="button" onClick={leave}>Close</button></div>
       </section> : pending ? <section className="scroll">
         {say(`${pending.label} comes from the folder you chose. Once you add it, your harnesses can use it.`)}
-        <div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide(pending, "approve")}>Add {pending.label}</button><button className="pill" type="button" disabled={busy} onClick={() => void decide(pending, "deny")}>Cancel</button></div>
+        <div className="note-acts"><button className="cta" type="button" aria-busy={working} disabled={busy || working} onClick={() => once(() => decide(pending, "approve"))}>{pressed(`Add ${pending.label}`)}</button><button className="pill" type="button" disabled={busy || working} onClick={() => once(() => decide(pending, "deny"))}>Cancel</button></div>
       </section> : raised ? <section className="scroll">
         {say("After you save:")}
         <ul className="lines">{raised.map((line) => <li key={line}>{line}</li>)}</ul>

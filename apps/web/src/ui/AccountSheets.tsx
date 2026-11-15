@@ -4,6 +4,7 @@ import { ago, lastPart, plural, proposalTitle, type RoomWakeProposal } from "./R
 import { Face } from "./Cluster";
 import { WarnNote } from "./Note";
 import { Sheet } from "./Sheet";
+import { useOnce } from "./use-once";
 
 type Project = EnclavisRoomWakeSnapshotV1["projects"][number];
 type Link = EnclavisRoomWakeSnapshotV1["links"][number];
@@ -21,16 +22,17 @@ const usePrimary = <T extends HTMLElement>(ready = true) => {
 };
 
 /** Asks once before something is taken away. Enter confirms, Escape keeps it. */
-export function Confirm({ title, say, act, onConfirm, onClose }: { title: string; say: string; act: string; onConfirm: () => void; onClose: () => void }) {
+export function Confirm({ title, say, act, onConfirm, onClose }: { title: string; say: string; act: string; onConfirm: () => unknown; onClose: () => void }) {
   const primary = usePrimary<HTMLButtonElement>();
+  const { working, once } = useOnce();
   return (
     <Sheet label={title} onClose={onClose}>
       <div className="panel acct-confirm">
         <div className="body-top"><h3>{title}</h3></div>
         <p className="acct-say">{say}</p>
         <div className="note-acts">
-          <button type="button" className="cta hot" ref={primary} onClick={onConfirm}>{act}</button>
-          <button type="button" className="pill" onClick={onClose}>Keep it</button>
+          <button type="button" className="cta hot" ref={primary} disabled={working} onClick={() => once(onConfirm)}>{act}</button>
+          <button type="button" className="pill" disabled={working} onClick={onClose}>Keep it</button>
         </div>
       </div>
     </Sheet>
@@ -51,7 +53,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
   const [project, setProject] = useState<Project | undefined>(start);
   const [hunt, setHunt] = useState("");
   const [path, setPath] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { working: busy, once } = useOnce();
   const [refused, setRefused] = useState<string | null>(null);
   const primary = usePrimary<HTMLButtonElement | HTMLInputElement>(project !== undefined);
   const shown = useMemo(() => {
@@ -62,17 +64,16 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
 
   const link = async (folder: string) => {
     if (project === undefined) return;
-    setBusy(true); setRefused(null);
+    setRefused(null);
     const said = await onLink(project, folder);
-    setBusy(false);
     if (said !== undefined) setRefused(said);
   };
   const pick = async () => {
     setRefused(null);
     try { const folder = await onPick(); if (folder !== null) await link(folder); }
-    catch (error) { setRefused(error instanceof Error ? error.message : "The folder picker could not open."); }
+    catch (error) { setRefused(error instanceof Error ? error.message : "The folder picker did not open. Try again. If it happens again, quit and reopen Connect."); }
   };
-  const typed = (event: FormEvent) => { event.preventDefault(); if (path.trim()) void link(path.trim()); };
+  const typed = (event: FormEvent) => { event.preventDefault(); const folder = path.trim(); if (folder) once(() => link(folder)); };
   const back = project !== undefined && start === undefined ? () => { setProject(undefined); setRefused(null); } : undefined;
   const current = project ? linkOf(project) : undefined;
 
@@ -105,7 +106,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
               </ul>
             ) : (
               <p className="acct-say" role="status">
-                {loading ? "Loading your Projects." : hunt ? "No Project has that name." : "Your Enclavis account has no Projects you can open yet."}
+                {loading ? "Loading your Projects." : hunt ? "No Project has that name." : "Your Enclavis account has no Projects you can open yet. Ask a teammate to add you to one in Enclavis."}
               </p>
             )}
           </div>
@@ -115,7 +116,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
           {current ? <p className="acct-say" title={current.folder}>Linked to {lastPart(current.folder)} now. The new folder replaces it.</p> : null}
           {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
           {desktop ? (
-            <button type="button" className="cta" ref={primary as RefObject<HTMLButtonElement>} disabled={busy} onClick={() => void pick()}>
+            <button type="button" className="cta" ref={primary as RefObject<HTMLButtonElement>} disabled={busy} onClick={() => once(pick)}>
               {busy ? "Linking" : refused ? "Choose another folder" : "Choose a folder"}
             </button>
           ) : (

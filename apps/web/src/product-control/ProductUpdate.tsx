@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { WarnNote } from "../ui/Note";
+import { useOnce } from "../ui/use-once";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 
 /* The shapes the Updater answers with. They live behind the daemon's private
@@ -30,13 +31,14 @@ const envelope = (operation: ProductControlEnvelope["operation"], input: Record<
 /** Check, review, update, then restart. Nothing is replaced until the owner says Update. */
 export function ProductUpdate({ transport, onDone, onRestarted }: { transport: ControlTransport; onDone: () => void; onRestarted?: (health: "Ready" | "Stopped") => void }) {
   const [stage, setStage] = useState<Stage>({ at: "checking" });
-  const fail = (error: unknown) => setStage({ at: "lost", message: error instanceof Error ? error.message : "Connect could not check for an update. Try again." });
+  const { working: pressing, once } = useOnce();
+  const fail = (fallback: string) => (error: unknown) => setStage({ at: "lost", message: error instanceof Error ? error.message : fallback });
 
   const check = () => {
     setStage({ at: "checking" });
-    transport.action<AppUpdatePlanV1>(envelope("prepare", {})).then((plan) => setStage({ at: "plan", plan }), fail);
+    return transport.action<AppUpdatePlanV1>(envelope("prepare", {})).then((plan) => setStage({ at: "plan", plan }), fail("Connect did not answer, so it could not check for an update. Try again. If it happens again, restart Connect."));
   };
-  useEffect(check, [transport]);
+  useEffect(() => { void check(); }, [transport]);
 
   const decide = async (plan: Ready, decision: "approve" | "deny") => {
     if (decision === "approve") setStage({ at: "applying" });
@@ -44,7 +46,7 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
       const result = await transport.action<AppUpdateResultV1>(envelope("commit", { planId: plan.planId, planDigest: plan.planDigest, decision }));
       if (decision === "deny") { onDone(); return; }
       setStage({ at: "done", result });
-    } catch (error) { if (decision === "deny") onDone(); else fail(error); }
+    } catch (error) { if (decision === "deny") onDone(); else fail("Connect stopped answering while it installed the update. Check for updates again to see whether it finished.")(error); }
   };
   const restart = async () => {
     setStage({ at: "restarting" });
@@ -55,7 +57,7 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
       setStage(answer.terminal === "stopped"
         ? { at: "lost", message: "Connect did not come back. Start Connect again. Your setup is safe." }
         : { at: "lost", message: "Connect could not restart. The update is installed and starts the next time Connect opens.", again: "restart" });
-    } catch (error) { fail(error); }
+    } catch (error) { fail("Connect did not answer after the restart. Start Connect again. The update is installed and your setup is safe.")(error); }
   };
 
   const working = (text: string) => <p className="working" role="status" aria-live="polite"><span className="beat" />{text}</p>;
@@ -64,13 +66,13 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
     if (stage.at === "checking") return working("Checking for an update");
     if (stage.at === "applying") return working("Installing the update. This can take a minute.");
     if (stage.at === "restarting") return working("Restarting Connect");
-    if (stage.at === "lost") return <><WarnNote>{stage.message}</WarnNote><div className="note-acts"><button className="cta" type="button" onClick={() => void (stage.again === "restart" ? restart() : check())}>Try again</button>{close()}</div></>;
+    if (stage.at === "lost") return <><WarnNote>{stage.message}</WarnNote><div className="note-acts"><button className="cta" type="button" disabled={pressing} onClick={() => once(stage.again === "restart" ? restart : check)}>Try again</button>{close()}</div></>;
     if (stage.at === "done") {
       const applied = stage.result.status === "applied";
       const said = stage.result.reason === undefined ? undefined : SAID[stage.result.reason];
       return <>
         {applied ? <p className="ask" role="status">{stage.result.message}</p> : said ? saidNote(said) : <WarnNote role="status">{stage.result.message}</WarnNote>}
-        <div className="note-acts">{applied ? <button className="cta" type="button" onClick={() => void restart()}>Restart</button> : null}{close(applied ? "Later" : "Close")}</div>
+        <div className="note-acts">{applied ? <button className="cta" type="button" disabled={pressing} onClick={() => once(restart)}>Restart</button> : null}{close(applied ? "Later" : "Close")}</div>
       </>;
     }
     const { plan } = stage;
@@ -88,8 +90,8 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
       <p className="ask">Version {to} is ready. You have version {from}. Your setup and data stay as they are.</p>
       <ul className="lines">{plan.checks.map((line) => <li key={line}>{line}</li>)}</ul>
       <div className="note-acts">
-        <button className="cta" type="button" onClick={() => void decide(plan, "approve")}>Update</button>
-        <button className="pill" type="button" onClick={() => void decide(plan, "deny")}>Not now</button>
+        <button className="cta" type="button" disabled={pressing} onClick={() => once(() => decide(plan, "approve"))}>Update</button>
+        <button className="pill" type="button" disabled={pressing} onClick={() => once(() => decide(plan, "deny"))}>Not now</button>
       </div>
     </>;
   };

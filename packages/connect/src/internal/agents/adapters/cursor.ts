@@ -70,7 +70,7 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
     const servers = held.mcpServers ?? {}; const existing = servers[ownName];
     if (existing !== undefined && !matches(existing, surface)) return undefined;
     const next: CursorConfig = { ...held, mcpServers: { ...servers, [ownName]: { type: "http", url: surface.toolUrl, headers: { Authorization: bearer } } } };
-    return { bytes: pretty(next, source), redactedChanges: ["Adds Cursor CLI's documented global Enclavis Connect MCP server.", "Does not configure or claim a Cursor model provider; Cursor CLI remains MCP-only.", "Stores no upstream key; Cursor expands the short-lived Connect pass from ENCLAVIS_CONNECT_TOKEN at launch."] };
+    return { bytes: pretty(next, source), redactedChanges: ["Adds Connect's tools as a tool server named enclavis-connect.", "Leaves Cursor CLI's models as they are. Connect gives it tools only.", "No key or password is written to the file. Cursor CLI gets a short lived pass only when Connect starts it."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (held === undefined) return undefined;
