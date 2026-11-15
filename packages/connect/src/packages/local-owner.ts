@@ -250,9 +250,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
    */
   const settleRolledBackGeneration = (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]): "enabled" | "disabled" => {
     const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
-    const retargetingGeneration = installation.currentRevision === installation.revision && intents.length > 1;
-    const removingGeneration = intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
-    const lifecycleState = removingGeneration || updatingGeneration || retargetingGeneration ? "enabled" : "disabled";
+    // Only a change from enabled removes a target: a disable or uninstall removes every one, a retarget removes the old one.
+    const removedTarget = intents.some((intent) => intent.installationGeneration === installation.generation && intent.desiredState === "absent");
+    const lifecycleState = updatingGeneration || removedTarget ? "enabled" : "disabled";
     if (updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
     else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
     return lifecycleState;
@@ -620,8 +620,6 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState };
     } catch {
-      const multiRemovalTransition = additionalPrepared.length > 0 && (plan.command.kind === "disable" || plan.command.kind === "uninstall");
-      const recovery = isUpdatingTransition || multiRemovalTransition ? "recovery_required" as const : "rolled_back" as const;
       if (additionalPrepared.length > 0 || isUpdatingTransition) {
         try {
           setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
@@ -629,13 +627,12 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
       }
       if (preparedReceipt !== undefined) {
-        const terminalReceipt = { ...preparedReceipt, status: recovery, receiptDigest: digest(JSON.stringify({ ...preparedReceipt, status: recovery })) };
+        const terminalReceipt = { ...preparedReceipt, status: "rolled_back" as const, receiptDigest: digest(JSON.stringify({ ...preparedReceipt, status: "rolled_back" })) };
         options.database.exec("BEGIN IMMEDIATE");
         try {
-          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, status: recovery, receiptDigest: terminalReceipt.receiptDigest }, clock(), isUpdatingTransition);
+          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, status: terminalReceipt.status, receiptDigest: terminalReceipt.receiptDigest }, clock());
           updatePackageProjectionIntentInspection(options.database, { installationId, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId }, "not_applied", clock());
-          if (isUpdatingTransition) setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
-          else setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
+          setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
           options.database.exec("COMMIT");
         } catch (error) {
           options.database.exec("ROLLBACK");
@@ -646,8 +643,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         // user edited the native Skill). The staged row must not remain
         // misleadingly in `applying`; no native change was proved.
         try {
-          if (isUpdatingTransition) setPackageInstallationState(options.database, installationId, "recovery_required", existing?.revision, clock());
-          else setPackageInstallationState(options.database, installationId, "failed", revision, clock());
+          setPackageInstallationState(options.database, installationId, "failed", revision, clock());
         } catch { /* preserve the durable applying state for recovery */ }
       }
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
