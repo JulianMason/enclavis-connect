@@ -241,7 +241,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
                     control already on the screen. */}
                 {stock.length > FRONT ? (
                   <button type="button" className="see-all" onClick={() => openShelf(a.name)}>
-                    See all
+                    See all {commas(stock.length)}
                   </button>
                 ) : null}
               </section>
