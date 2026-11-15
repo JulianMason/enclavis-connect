@@ -431,20 +431,23 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   for (const landing of product.enclavisAccount.roomWake?.landings ?? []) if (landing.fellBack !== undefined && landing.seen !== true && landing.undone === undefined) add(`room-wake-landing-${landing.landingId}`, `A change to ${landing.projectName} was not merged`, `Connect added it as a new branch because ${landing.fellBack}.`, "Waiting", "account");
   const refusal = product.enclavisAccount.state === "ready" ? product.enclavisAccount.channel?.refusal : undefined;
   if (refusal) { const says = refusalSays(refusal.code, product.agentAccess.agents.filter((item) => refusal.attachmentIds.includes(item.attachmentId ?? "")).map((item) => item.displayName)); add("enclavis-refused", says.title, says.body, "Degraded", "account"); }
-  if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available" || product.workbench.reason === "herdr_integration_unavailable")) {
-    const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : product.workbench.reason === "herdr_integration_unavailable" ? "repair" as const : "update" as const;
+  if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available")) {
+    const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : "update" as const;
     items.push({
       id: "workbench-update",
-      title: operation === "install" ? "Install the Harness Orchestration Pane" : operation === "repair" ? "Repair the Harness Orchestration Pane" : "A Harness Orchestration Pane update is ready",
-      body: operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window." : operation === "repair" ? "OpenCode needs the current Harness Orchestration Pane setup to open in it." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
+      title: operation === "install" ? "Install the Harness Orchestration Pane" : "A Harness Orchestration Pane update is ready",
+      body: operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
       level: "Waiting",
-      act: operation === "install" ? "Install" : operation === "repair" ? "Repair" : "Update",
+      act: operation === "install" ? "Install" : "Update",
       to: { open: "agents" },
       controlAction: "workbench_update",
       controlOperation: operation,
       ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
     });
   } else if (product.workbench.status === "unavailable") add("workbench", "The Harness Orchestration Pane cannot open", `${plain(product.workbench.reason)} Your harnesses still work without it.`, "Degraded", "diagnostics");
+  /* Only the harness that needs Herdr's current setup waits on a repair; the others keep opening in the pane. */
+  const repair = product.workbench.status === "ready" ? product.workbench.refusedAgents.find((refusal) => refusal.reason === "herdr_integration_unavailable") : undefined;
+  if (repair) items.push({ id: "workbench-repair", title: "Repair the Harness Orchestration Pane", body: `${repair.cause} Your other harnesses still open in the pane.`, level: "Waiting", act: "Repair", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "repair" });
   if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Harness Orchestration Pane update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Update", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
   for (const { planId, planDigest, connectionId, label, state } of product.connections.pendingAuthorizations ?? []) {
     const signedIn = state === "authorized";
@@ -531,7 +534,9 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
   }));
   world.connections.marks = tools.map((source) => toolSource(source, accessByConnection.get(`${source.authorityId}:${source.connectionId}`), source.detail && rowAt?.(source.detail.source)));
   const workbenchAgents = product.workbench.status === "ready" ? new Set(product.workbench.compatibleAgentIds) : new Set<string>();
-  const paneRefusals = new Map(product.workbench.status === "ready" ? product.workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : []);
+  /* With no pane on this Mac, every harness is refused for the same reason. */
+  const workbench = product.workbench;
+  const paneRefusals = new Map<string, { readonly cause: string; readonly fix: string }>(workbench.status === "ready" ? workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : workbench.status === "unavailable" ? product.agentAccess.agents.map((item) => [item.agentId, { cause: plain(workbench.reason), fix: "" }] as const) : []);
   world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId)));
   world.agents.marks = world.agents.rows.filter(onThisMac);
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);

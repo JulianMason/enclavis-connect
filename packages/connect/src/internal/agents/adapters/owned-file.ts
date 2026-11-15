@@ -12,12 +12,14 @@ import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readF
 import { homedir } from "node:os";
 import { dirname } from "node:path";
 
-/** The plan line that names the files an attachment changes, with the home folder written as ~, and says how to undo it. */
-export const whereAndUndo = (agent: string, ...paths: readonly string[]): string => {
+/** A path as the owner reads it, with the home folder written as ~. */
+export const shownPath = (path: string): string => {
   const home = homedir();
-  const shown = paths.map((path) => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
-  return `Connect makes these changes in ${shown.join(" and ")}. To undo them, detach ${agent}. Connect then takes out only what it added.`;
+  return path === home ? "~" : path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
 };
+
+/** The plan line that names the files an attachment changes and says how to undo it. */
+export const whereAndUndo = (agent: string, ...paths: readonly string[]): string => `Connect makes these changes in ${paths.map(shownPath).join(" and ")}. To undo them, detach ${agent}. Connect then takes out only what it added.`;
 
 /** The bytes at this path now, or nothing when there is no file. */
 export const readOwnedFile = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);

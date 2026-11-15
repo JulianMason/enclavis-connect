@@ -3,11 +3,12 @@ import { constants } from "node:fs";
 import { homedir } from "node:os";
 import { basename, delimiter, dirname, isAbsolute, resolve, join } from "node:path";
 import { access, realpath, stat } from "node:fs/promises";
-import type { HerdrProvenanceV1, WorkbenchSnapshotV1, WorkbenchUpdatePlanV1, WorkbenchUpdateResultV1 } from "../../contracts/types.js";
+import type { HerdrProvenanceV1, WorkbenchPaneRefusalV1, WorkbenchSnapshotV1, WorkbenchUpdatePlanV1, WorkbenchUpdateResultV1 } from "../../contracts/types.js";
 import type { AgentAttachmentLeafV1 } from "../../agent-access/index.js";
 import type { AgentPaneV1 } from "../agents/agent-adapter.js";
+import { shownPath } from "../agents/adapters/owned-file.js";
 import { COMMAND_TIMEOUT_MS, commandEnvironment, execFileAsync, launchEnvironment, runHerdrApi, SYSTEM_PATH, text } from "./herdr-command.js";
-import { hasCurrentOpenCodeIntegration, installCurrentOpenCodeIntegration } from "./herdr-opencode-integration.js";
+import { HERDR_OPENCODE_FILES, hasCurrentOpenCodeIntegration, installCurrentOpenCodeIntegration, type OpenCodeIntegrationInstall } from "./herdr-opencode-integration.js";
 import { type HerdrOpenOutcome, openInPane, type PaneHarness } from "./herdr-panes.js";
 import { digest, inspectBinary, type Inspection, inspectUpdateCandidate, installHerdrRelease, managedHerdrPath, stableManifest, UPDATE_INSPECTION_TTL_MS } from "./herdr-release.js";
 import { ensureServer, openHerdrClient, SERVER_START_TIMEOUT_MS, type ServerReadiness, type ServerState, serverState } from "./herdr-server.js";
@@ -69,6 +70,25 @@ const isAttachmentLeaf = async (leaf: HerdrAttachmentLeaf | undefined, folder?: 
     return false;
   }
 };
+const listed = (paths: readonly string[]): string => { const shown = paths.map(shownPath); return shown.length < 2 ? shown.join("") : `${shown.slice(0, -1).join(", ")} and ${shown.at(-1)}`; };
+/** What an integration install that did not settle left behind, said for the owner. */
+type FailedInstall = Extract<OpenCodeIntegrationInstall, { readonly status: "failed" }>;
+const wroteSaid = (written: readonly string[]): string => written.length === 0 ? "Herdr changed no files." : `Herdr wrote ${listed(written)}.`;
+const unsettled = (install: FailedInstall): string => [
+  wroteSaid(install.written),
+  install.mismatched.length === 0 ? "" : `${listed(install.mismatched)} ${install.mismatched.length === 1 ? "is" : "are"} not what the Harness Orchestration Pane needs.`,
+].filter(Boolean).join(" ");
+const unsettledFix = (install: FailedInstall): string => install.reason === "opencode_profile_not_canonical"
+  ? "Make the OpenCode settings folder a plain folder, not a link, then repair again."
+  : install.reason === "opencode_integration_not_settled" && install.mismatched.length > 0
+    ? `Move ${listed(install.mismatched)} out of the folder, so Herdr writes ${install.mismatched.length === 1 ? "it as a plain file" : "them as plain files"}, then repair again.`
+    : "Repair again. If it fails again, check for a Connect update.";
+/** Where the Harness Orchestration Pane changes OpenCode, for a plan to name before it runs. */
+const integrationChanges = (leaf: HerdrAttachmentLeaf): readonly string[] => [
+  `Herdr writes its OpenCode files again: ${listed(HERDR_OPENCODE_FILES.map((file) => join(dirname(leaf.configPath), file)))}.`,
+  "Your own OpenCode settings and plugins stay as they are.",
+];
+
 const sameAttachmentLeaf = (left: HerdrAttachmentLeaf, right: HerdrAttachmentLeaf): boolean => left.attachmentGeneration === right.attachmentGeneration
   && left.installationVersion === right.installationVersion
   && left.executablePath === right.executablePath
@@ -84,6 +104,22 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
   const integrationLeaf = async (): Promise<HerdrAttachmentLeaf | undefined> => {
     const leaf = integrated === undefined ? undefined : await options.attachmentLeaf?.(integrated[0]);
     return await isAttachmentLeaf(leaf) ? leaf : undefined;
+  };
+  /* An attachment made while Connect runs gets Herdr's OpenCode files on its own, as its attach plan said.
+     One already there when the pane is first asked about waits for the owner to choose Repair. The first ask
+     comes through a served page, so the agent address a leaf needs is known by then; at start it is not. */
+  let firstGeneration: number | undefined;
+  const noteFirstGeneration = async (): Promise<void> => { firstGeneration ??= (await integrationLeaf().catch(() => undefined))?.attachmentGeneration ?? 0; };
+  const installs = new Map<number, OpenCodeIntegrationInstall>();
+  const settleNewAttachment = async (binaryPath: string, leaf: HerdrAttachmentLeaf): Promise<void> => {
+    if (firstGeneration === undefined || installs.has(leaf.attachmentGeneration) || leaf.attachmentGeneration <= firstGeneration || await hasCurrentOpenCodeIntegration(leaf)) return;
+    installs.set(leaf.attachmentGeneration, await installCurrentOpenCodeIntegration(binaryPath, leaf));
+  };
+  const staleRefusal = (agentId: string, leaf: HerdrAttachmentLeaf): WorkbenchPaneRefusalV1 => {
+    const install = installs.get(leaf.attachmentGeneration);
+    return install?.status === "failed"
+      ? { agentId, reason: "herdr_integration_unavailable", cause: `Connect set up OpenCode for the Harness Orchestration Pane, but it did not settle. ${unsettled(install)}`, fix: `${unsettledFix(install)} Repair is in Needs you.` }
+      : { agentId, reason: "herdr_integration_unavailable", cause: `OpenCode needs the current Harness Orchestration Pane setup in ${shownPath(dirname(leaf.configPath))}.`, fix: "Open Needs you and choose Repair." };
   };
   const handles = new Map<string, FolderHandle>();
   const updates = new Map<string, Extract<HerdrUpdatePlan, { readonly status: "ready" }> & { readonly targetProtocol: number; readonly integrationLeaf?: HerdrAttachmentLeaf }>();
@@ -112,6 +148,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     const harness = options.panes.get(agentKind);
     if (harness === undefined) return { status: "unsupported", reason: "native_session_incompatible" };
     if (!harness.opens) return { status: "unsupported", reason: harness.reason, cause: harness.cause, fix: harness.fix };
+    await noteFirstGeneration();
     const leaf = await options.attachmentLeaf?.(agentKind, folder);
     if (!await isAttachmentLeaf(leaf, folder) || leaf === undefined) return { status: "unavailable", reason: "attachment_not_active" };
     const environment = await agentLaunchEnvironment(harness, leaf);
@@ -119,14 +156,16 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     const inspection = await inspectBinary();
     if ("reason" in inspection) return inspection.reason === "herdr_response_unknown" ? { status: "unknown", reason: "open_outcome_unknown" } : { status: "unavailable", reason: inspection.reason };
     const readiness = await ensureInstanceServer(inspection.path, inspection.version, environment);
-    if (readiness === "already_running" || readiness === "started") {
-      if (harness.integration === "opencode" && !await hasCurrentOpenCodeIntegration(leaf)) return { status: "unavailable", reason: "native_session_incompatible" };
+    if ((readiness === "already_running" || readiness === "started") && harness.integration === "opencode") {
+      await settleNewAttachment(inspection.path, leaf);
+      if (!await hasCurrentOpenCodeIntegration(leaf)) { const { reason, cause, fix } = staleRefusal(agentKind, leaf); return { status: "unsupported", reason, cause, fix }; }
     }
     return { binaryPath: inspection.path, harness, leaf, environment, readiness };
   };
   return {
     snapshot: async () => {
       if (snapshotCache !== undefined && Date.now() - snapshotCache.at < UPDATE_INSPECTION_TTL_MS) return snapshotCache.value;
+      await noteFirstGeneration();
       const manifest = await stableManifest();
       const found = await inspectBinary();
       // A Workbench Connect cannot use, with no managed copy beside it, is fixed
@@ -136,14 +175,14 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       const inspection: Inspection = candidate !== undefined && "operation" in candidate && candidate.operation === "install" ? { reason: "herdr_not_installed" } : found;
       const leaf = "reason" in inspection ? undefined : await integrationLeaf();
       const server = "reason" in inspection ? undefined : await serverState(inspection.path, inspection.version, 1_000);
-      const integrationCurrent = leaf === undefined ? undefined : await hasCurrentOpenCodeIntegration(leaf);
+      if (leaf !== undefined && !("reason" in inspection)) await settleNewAttachment(inspection.path, leaf);
+      /* A stale OpenCode setup keeps only OpenCode out of the pane; every other harness still opens. */
+      const stale = leaf !== undefined && integrated !== undefined && !await hasCurrentOpenCodeIntegration(leaf) ? staleRefusal(integrated[0], leaf) : undefined;
       const value: WorkbenchSnapshotV1 = "reason" in inspection
         ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: inspection.reason === "herdr_response_unknown" ? "herdr_incompatible" : inspection.reason, desktopOnly: true, provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.reason === "herdr_update_available" ? { updateAvailable: true as const } : {}) }
-        : integrationCurrent === false
-          ? { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_integration_unavailable", desktopOnly: true, provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version }
-          : server === "absent" || server === "running"
-              ? { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds, refusedAgents, provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.version !== manifest?.version ? { updateAvailable: true as const } : {}) }
-              : { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_incompatible", desktopOnly: true, provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version };
+        : server === "absent" || server === "running"
+          ? { schema: "WorkbenchSnapshotV1", status: "ready", desktopOnly: true, compatibleAgentIds: stale === undefined ? compatibleAgentIds : compatibleAgentIds.filter((agentId) => agentId !== stale.agentId), refusedAgents: stale === undefined ? refusedAgents : [...refusedAgents, stale], provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version, ...(inspection.version !== manifest?.version ? { updateAvailable: true as const } : {}) }
+          : { schema: "WorkbenchSnapshotV1", status: "unavailable", reason: "herdr_incompatible", desktopOnly: true, provenance: HERDR_PROVENANCE, observedVersion: inspection.version, targetVersion: manifest?.version };
       snapshotCache = { at: Date.now(), value };
       return value;
     },
@@ -164,7 +203,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       const planId = randomUUID(); const expiresAt = new Date(Date.now() + 30_000).toISOString();
       const integration = repairLeaf === undefined || integrated === undefined ? undefined : { agentId: integrated[0], attachmentGeneration: repairLeaf.attachmentGeneration, configPathDigest: createHash("sha256").update(repairLeaf.configPath).digest("hex") };
       const strategy = operation === "repair" ? "integration_repair" as const : inspection.strategy;
-      const planBase = { operation, planId, expiresAt, targetPath: inspection.path, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy, provenance: HERDR_PROVENANCE, ...(integration === undefined ? {} : { integration }), ...(inspection.operation === "update" ? { observedPath: inspection.path, observedVersion: inspection.version, observedDigest: inspection.digest, ...(inspection.command === undefined ? {} : { command: inspection.command }) } : {}) } as const;
+      const planBase = { operation, planId, expiresAt, ...(repairLeaf === undefined ? {} : { changeSummary: { redactedChanges: integrationChanges(repairLeaf) } }), targetPath: inspection.path, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy, provenance: HERDR_PROVENANCE, ...(integration === undefined ? {} : { integration }), ...(inspection.operation === "update" ? { observedPath: inspection.path, observedVersion: inspection.version, observedDigest: inspection.digest, ...(inspection.command === undefined ? {} : { command: inspection.command }) } : {}) } as const;
       const planDigest = createHash("sha256").update(JSON.stringify(planBase)).digest("hex");
       const plan = { schema: "WorkbenchUpdatePlanV1" as const, status: "ready" as const, ...planBase, planDigest };
       updates.set(planId, { ...plan, targetProtocol: manifest.protocol, ...(repairLeaf === undefined ? {} : { integrationLeaf: repairLeaf }) });
@@ -208,9 +247,11 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
           const plannedLeaf = plan.integrationLeaf;
           const currentLeaf = await integrationLeaf();
           if (plannedLeaf === undefined || currentLeaf === undefined || !sameAttachmentLeaf(plannedLeaf, currentLeaf) || currentLeaf.attachmentGeneration !== plan.integration.attachmentGeneration || createHash("sha256").update(currentLeaf.configPath).digest("hex") !== plan.integration.configPathDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "opencode_attachment_changed" };
-          await installCurrentOpenCodeIntegration(settledPath, currentLeaf);
+          const install = await installCurrentOpenCodeIntegration(settledPath, currentLeaf);
+          installs.set(currentLeaf.attachmentGeneration, install);
+          if (install.status === "failed") return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: install.reason, detail: `${unsettled(install)} ${unsettledFix(install)}` };
           const settledLeaf = await integrationLeaf();
-          if (settledLeaf === undefined || !sameAttachmentLeaf(currentLeaf, settledLeaf) || !await hasCurrentOpenCodeIntegration(settledLeaf)) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "opencode_integration_not_settled" };
+          if (settledLeaf === undefined || !sameAttachmentLeaf(currentLeaf, settledLeaf)) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "opencode_attachment_changed", detail: `${wroteSaid(install.written)} Repair again.` };
         }
         if (serverBefore !== "absent") {
           let runtimeState = await serverState(settledPath, plan.targetVersion, 1_000);
@@ -234,7 +275,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
           if (runtimeState !== "running") return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_server_handoff_not_settled" };
         }
         return { schema: "WorkbenchUpdateResultV1", status: "settled", version: settledVersion, digest: plan.targetDigest };
-      } catch (error) { return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: error instanceof Error ? error.message.slice(0, 512) : "herdr_update_failed" }; }
+      } catch { return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_update_failed", detail: "Try again. If it fails again, check for a Connect update." }; }
       finally { snapshotCache = undefined; }
     },
     issueFolderHandle: async (folderPath) => {

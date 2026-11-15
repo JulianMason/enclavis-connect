@@ -97,7 +97,7 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   if (!validHerdrProvenance(projection.workbench.provenance)) return false;
   if (projection.workbench.status === "ready" && (!Array.isArray(projection.workbench.compatibleAgentIds) || !projection.workbench.compatibleAgentIds.every((agentId) => typeof agentId === "string" && agentId.length > 0) || !Array.isArray(projection.workbench.refusedAgents) || !projection.workbench.refusedAgents.every((refusal) => record(refusal) && [refusal.agentId, refusal.reason, refusal.cause, refusal.fix].every((value) => typeof value === "string" && value.length > 0)))) return false;
   if (projection.workbench.status === "unchecked" && projection.workbench.reason !== "open_to_check") return false;
-  if (projection.workbench.status === "unavailable" && !["herdr_not_installed", "herdr_incompatible", "herdr_protocol_unsupported", "herdr_update_available", "herdr_integration_unavailable"].includes(projection.workbench.reason)) return false;
+  if (projection.workbench.status === "unavailable" && !["herdr_not_installed", "herdr_incompatible", "herdr_protocol_unsupported", "herdr_update_available"].includes(projection.workbench.reason)) return false;
   if (projection.workbench.status !== "ready" && projection.workbench.status !== "unchecked" && projection.workbench.status !== "unavailable") return false;
   const connectionsEmpty = projection.connections.status === "empty";
   const catalogueEmpty = projection.catalogue.status === "empty";

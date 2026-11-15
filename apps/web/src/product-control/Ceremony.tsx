@@ -67,7 +67,10 @@ const disposition = (result: unknown): ResultDisposition => {
   if (status === "external_configuration_pending") return { kind: "pending", message: "Copy these details into the other app. Then open it once so it can find its tools.", detail: value };
   if (status === "pending") return { kind: "pending", message: typeof value.reason === "string" ? plain(value.reason) : "Connect is still finishing this change." };
   if (status === "rolled_back") return { kind: "failure", message: rolledBack(typeof value.reason === "string" ? value.reason : undefined, record(value.canaryStop)) };
-  return { kind: "failure", message: `${plain(typeof value.reason === "string" ? value.reason : status)} ${typeof value.detail === "string" ? value.detail : "Nothing changed."}` };
+  const reason = typeof value.reason === "string" ? value.reason : status;
+  const detail = typeof value.detail === "string" ? value.detail : undefined;
+  /* An apply failure that says its own cause and fix stands alone; the general words would give a second, wrong fix. */
+  return { kind: "failure", message: reason === "apply_failed" && detail ? detail : `${plain(reason)} ${detail ?? "Nothing changed."}` };
 };
 const plannedOf = (pending: Pending): Planned => {
   const value = record(pending.plan);
@@ -255,9 +258,11 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
      plan is made as the sheet opens. A plan nobody confirmed, or one a newer
      plan replaced, is turned down, and asked once more if the first ask fails. */
   const turnDown = async (plan: Pending): Promise<boolean> => {
-    const deny = () => transport.action(envelope(plan.actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "deny" })).then((result) => record(result)?.status === "rejected", () => false);
+    const deny = () => transport.action(envelope(plan.actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "deny" })).then((result) => record(result)?.status === "rejected" || record(result)?.reason === "owner_denied", () => false);
     return await deny() || await deny();
   };
+  /* A change that writes into the owner's own files shows its lines before they choose it. */
+  const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair");
   const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
     const plan = await prepare();
     if (plan === undefined) return;
@@ -269,7 +274,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   useEffect(() => {
     setPlanned(null);
-    if (intent.kind !== "agent_action" || intent.unavailableReason) return;
+    if (!previewed || intent.unavailableReason) return;
     let open = true;
     void show(() => open);
     return () => {
@@ -337,6 +342,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   /* A harness change with no lines to show cannot be confirmed: the owner
      would approve writes they were never shown. */
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
+  const changeLines = planned?.changes.length ? <><p className="ask">What changes:</p><ul className="lines">{planned.changes.map((line) => <li key={line}>{line}</li>)}</ul></> : null;
   /* Each of these may save a sign in or a key, so each says why the keychain
      cannot take one where the owner would act. A missing or locked one leaves
      only Try again and Close. Connect looks at the keychain again when the
@@ -365,7 +371,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const go = async () => {
     setGoing(true);
     try {
-      if (intent.kind !== "agent_action") { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
+      if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
       const held = planned;
@@ -481,7 +487,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           : intent.kind === "disconnect" ? say(intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
           : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[intent.command] ? <p className="ask" role="status">{AGENT_TESTING[intent.command]}</p> : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
             {unlisted ? warn("Connect could not list what this change writes, so it cannot make it. Close this and try again.") : null}
-            {planned?.changes.length ? <><p className="ask">What changes:</p><ul className="lines">{planned.changes.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
+            {changeLines}
           </>
           : intent.kind === "access_change" ? <>
             {say(`Choose which ${intent.access.kind === "agent" ? "connections this harness can use" : "harnesses can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
@@ -500,7 +506,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           </>
           : intent.kind === "resume_approval" ? say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))
-          : intent.kind === "workbench_update" ? note(intent.unavailableReason, intent.operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Harness Orchestration Pane." : `Connect updates the Harness Orchestration Pane${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)
+          : intent.kind === "workbench_update" ? <>{note(intent.unavailableReason, intent.operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Harness Orchestration Pane." : `Connect updates the Harness Orchestration Pane${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)}{changeLines}</>
           : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and names the skill before you add it.")
           : intent.kind === "lifecycle" ? note(intent.unavailableReason, intent.action === "stop" ? "Harnesses lose their Connect models and tools until you start it again. Work in progress may stop. Nothing is deleted." : intent.action === "restart" ? "Work in progress may stop. Nothing is deleted, and Connect comes back on its own." : "Connect starts again with everything you set up.")
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")

@@ -57,9 +57,13 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
   const accessIntent = readOnly && onProductIntent ? (access: AccessControl) => onProductIntent({ kind: "access_change", access }) : undefined;
   const openWorkbench = (selected?: Thing) => {
     if (!onProductIntent) return;
-    const candidates = (selected ? [selected] : world.agents.marks).flatMap((thing) => thing.agentControl?.attached && thing.agentControl.workbenchEligible ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
+    const attached = (selected ? [selected] : world.agents.marks).filter((thing) => thing.agentControl?.attached);
+    const candidates = attached.flatMap((thing) => thing.agentControl?.workbenchEligible ? [{ agentId: thing.agentControl.agentId, label: thing.name }] : []);
+    /* Each harness that cannot open says which one and why, from its own refusal. */
+    const refusals = attached.flatMap((thing) => thing.agentControl?.paneRefusal ? [`${thing.name} cannot open in the Harness Orchestration Pane. ${thing.agentControl.paneRefusal.cause} ${thing.agentControl.paneRefusal.fix}`.trim()] : []);
+    const why = attached.length === 0 ? "Attach a harness first. Then it can open in the Harness Orchestration Pane." : refusals.length ? refusals.join(" ") : selected ? `${selected.name} cannot open in the Harness Orchestration Pane yet. Check for a Connect update, then try again.` : "None of your attached harnesses can open in the Harness Orchestration Pane. Attach a harness that can, then try again.";
     /* One harness to choose from is already chosen. */
-    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open the Harness Orchestration Pane, because it opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates, ...(candidates.length === 1 ? { agentId: candidates[0]!.agentId } : {}) } : { kind: "workbench_open", unavailableReason: "None of your attached harnesses can open in the Harness Orchestration Pane. Attach a harness that can, then try again." });
+    onProductIntent(!desktop ? { kind: "workbench_open", unavailableReason: inApp("This page cannot open the Harness Orchestration Pane, because it opens in its own window on this Mac.") } : candidates.length ? { kind: "workbench_open", candidates, ...(candidates.length === 1 ? { agentId: candidates[0]!.agentId } : {}) } : { kind: "workbench_open", unavailableReason: why });
   };
   /* A workspace lists every harness Connect knows, so a saved one can name a
      harness that was detached since and offer to attach it again. */
