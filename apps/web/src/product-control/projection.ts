@@ -339,7 +339,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     drift: item.needsRepair,
     idle: !item.attached,
     warn: agentHurt(status),
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }) },
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }) },
     usageControl: { kind: "agent" as const, agentId: item.agentId },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(

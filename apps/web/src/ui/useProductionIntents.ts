@@ -51,7 +51,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     const command = requestedCommand === "attach" && !control.attached && control.modelCapable && (world.models.rows ?? []).some((model) => model.modelControl?.enabled === true) && (!control.toolsCapable || world.connections.marks.length === 0)
       ? "attach_model"
       : requestedCommand;
-    return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: `Install ${thing.name} on this Mac first. Then Connect can attach it.` } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name };
+    return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: `Install ${thing.name} on this Mac first. Then Connect can attach it.` } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name, ...(command === "repair" && control.repair ? { repairWhy: `${control.repair.cause} ${control.repair.fix}` } : {}) };
   };
   const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update") => onProductIntent(agentIntent(thing, command)) : undefined;
   const accessIntent = readOnly && onProductIntent ? (access: AccessControl) => onProductIntent({ kind: "access_change", access }) : undefined;

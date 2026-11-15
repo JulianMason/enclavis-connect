@@ -121,7 +121,7 @@ export interface Thing {
   packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string; trouble?: string; harnesses?: readonly PackageHarness[] };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
-  agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; supported: boolean; workbenchEligible: boolean; paneRefusal?: { cause: string; fix: string; startsInTerminal?: true } };
+  agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; supported: boolean; workbenchEligible: boolean; paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }; repair?: { cause: string; fix: string } };
   context?: string;
   /** What a model costs, in the provider's own terms. It is on the thing as
    *  well as in its fields, because the list shows it beside the name and a

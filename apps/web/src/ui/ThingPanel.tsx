@@ -293,6 +293,7 @@ export function ThingPanel({
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>
       ) : null}
+      {section.key === "agents" && thing.agentControl?.repair ? <p className="thing-why">{thing.agentControl.repair.cause} {thing.agentControl.repair.fix}</p> : null}
       {deed && !(thing.packageControl && onPackageAction && !makeWhole) ? (
       <div className="thing-do">
           <button className="say-do" onClick={() => {
@@ -315,7 +316,7 @@ export function ThingPanel({
         <div className="thing-do">
           {thing.agentControl.updateAvailable && thing.agentControl.attached ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
           {thing.agentControl.attached && thing.agentControl.toolsCapable && !thing.agentControl.toolsAttached && world.connections.marks.length > 0 ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Add tools</span></button> : null}
-          {thing.agentControl.attached ? null : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
+          {thing.agentControl.attached && !thing.agentControl.needsRepair ? null : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
           {/* A setup that is still pending or needs repair is still Connect's to take out. */}
           {thing.agentControl.attached || thing.agentControl.attachmentId !== undefined ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : null}
           {thing.agentControl.updateAvailable && !thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "update")}>Update</button> : null}
