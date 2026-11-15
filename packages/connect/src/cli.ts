@@ -45,7 +45,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   const agentId = process.argv[3] === undefined ? undefined : agentIdNamed(process.argv[3]);
   const displayName = agentId === undefined ? undefined : agentDisplayName(agentId);
   if (displayName === undefined || agentId === undefined) {
-    console.error(`Usage: enclavis-connect run <harness> [arguments]\nHarnesses Connect can start: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+    console.error(`Usage: enclavis-connect run <harness> [arguments]\nHarnesses Connect can start: ${AGENT_METADATA.map(([, name]) => name).join(", ")}`);
     process.exitCode = 2;
   } else {
       try {

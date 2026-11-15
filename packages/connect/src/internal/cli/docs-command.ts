@@ -9,9 +9,9 @@ const agentState = (agent: AgentSummaryV1 | undefined): string =>
   : agent.supported === false ? `version ${agent.binaryVersion ?? "found"} is not one Connect can set up yet`
   : "installed, not attached";
 
-const attachLine = (agentId: string, name: string, agent: AgentSummaryV1 | undefined): string => {
-  const next = agent?.attached === true ? ` Start it with enclavis-connect run ${agentId}.`
-    : agent?.installed === true && agent.supported !== false && agent.detecting !== true ? ` Attach it in Connect, then start it with enclavis-connect run ${agentId}.`
+const attachLine = (name: string, agent: AgentSummaryV1 | undefined): string => {
+  const next = agent?.attached === true ? ` Start it with enclavis-connect run "${name}".`
+    : agent?.installed === true && agent.supported !== false && agent.detecting !== true ? ` Attach it in Connect, then start it with enclavis-connect run "${name}".`
     : "";
   return `  ${name}: ${agentState(agent)}.${next}`;
 };
@@ -42,7 +42,7 @@ export const runDocsCommand = async (args: readonly string[]): Promise<number> =
     "",
     "Attach a harness",
     "  Open Connect with enclavis-connect open, choose Harnesses, then Attach. Connect writes the harness's settings and checks that a model call and a tool call work before it reports the harness as attached.",
-    ...AGENT_METADATA.map(([agentId, name]) => attachLine(agentId, name, agents.get(agentId))),
+    ...AGENT_METADATA.map(([agentId, name]) => attachLine(name, agents.get(agentId))),
     "  Any other MCP app: choose Other MCP app in Connect and pick a Toolkit. Connect shows the address and the pass once.",
     "",
     "Other commands",
