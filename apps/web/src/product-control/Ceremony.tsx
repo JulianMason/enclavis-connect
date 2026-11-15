@@ -18,7 +18,7 @@ import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
-import { skillsGot, skillsToGet } from "./attach-skills";
+import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
 import { restartWords } from "./running-harness";
 import { partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
 
@@ -340,9 +340,9 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     /* Letting go of copies can stop part way; the copies still managed can be let go of again from the page. */
     const partly = partlyReleased(result);
     if (partly !== null) { setDone(partly); return; }
-    /* An attach that gave Skills says where each went, and a change that gave a running harness a new pass says to restart it, before the sheet closes. */
+    /* An attach or detach that moved Skills says where each went, and a change that gave a running harness a new pass says to restart it, before the sheet closes. */
     if (outcome.kind === "success" && intent.kind === "agent_action") {
-      const skills = skillsGot(intent.label, intent.agentId, result);
+      const skills = [...skillsGot(intent.label, intent.agentId, result), ...skillsLost(intent.label, intent.agentId, result)];
       const restart = restartWords(intent.label, result);
       if (skills.length || restart !== undefined) { setDone({ say: ["Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
     }
@@ -396,6 +396,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
   const readerLines = planned && readersChange(intent) ? <><p className="ask">Who will see it:</p><ul className="lines">{seesBefore(intent, planned.plan).map((line) => <li key={line}>{line}</li>)}</ul></> : null;
   const skillLines = planned && intent.kind === "agent_action" ? skillsToGet(intent.label, planned.plan) : [];
+  const lostLines = planned && intent.kind === "agent_action" ? skillsToLose(intent.label, planned.plan) : [];
   const changeLines = planned?.changes.length ? <><p className="ask">What changes:</p><ul className="lines">{planned.changes.map((line) => <li key={line}>{line}</li>)}</ul></> : null;
   /* Each of these may save a sign in or a key, so each says why the keychain
      cannot take one where the owner would act. A missing or locked one leaves
@@ -548,6 +549,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
             {unlisted ? warn("Connect could not list what this change writes, so it cannot make it. Close this and try again.") : null}
             {changeLines}
             {skillLines.length ? <><p className="ask">Skills it gets:</p><ul className="lines">{skillLines.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
+            {lostLines.length ? <><p className="ask">Skills it loses:</p><ul className="lines">{lostLines.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
           </>
           : intent.kind === "access_change" ? <>
             {say(`Choose which ${intent.access.kind === "agent" ? "connections this harness can use" : "harnesses can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
