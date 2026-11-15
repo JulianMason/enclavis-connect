@@ -34,6 +34,7 @@
 
 .num { font-variant-numeric: tabular-nums; }
 .icon { display: block; }
+.icon * { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 /* A liquid child never paints its own surface. The blob is the surface. */
 .on-liquid { background: transparent; }
