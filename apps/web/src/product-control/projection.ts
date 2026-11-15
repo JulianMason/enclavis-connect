@@ -43,7 +43,7 @@ const addressText = (source: string): string => {
 /* Where a package came from, said the way a person would find it again. A
    folder on this Mac is its path with the home folder written as ~, and a
    remote source is its host and path. Neither keeps the address scheme.
-   Every home on a Mac sits at /Users/<name>, and /Users/Shared is no one's. */
+   Every home on a Mac is a named folder under Users, and Shared is no one's. */
 const sourceText = (locator: string): string => {
   let address: URL;
   try { address = new URL(locator); } catch { return addressText(locator); }
