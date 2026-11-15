@@ -80,7 +80,8 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     let looked = 0;
     let changed = 0;
     const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
-    for (const intent of listPackageProjectionIntents(options.database, installation.installationId).filter((row) => row.installationGeneration === installation.generation)) {
+    // A refused change moves the generation on but leaves each copy with the intent that wrote it, so look at the copies in place.
+    for (const intent of copiesInPlace(installation.installationId)) {
       const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId && candidate.canonicalTargetId === intent.canonicalTarget.canonicalTargetId);
       const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
       if (receipt === undefined || projectionRevision === undefined) continue;
