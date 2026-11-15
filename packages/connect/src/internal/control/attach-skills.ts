@@ -6,7 +6,7 @@ import type { AgentAddedSkillV1, AgentPlanSkillV1, AgentPlanV1, AgentRemovedSkil
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { listPackageInstallations, listPackageProjectionInPlace } from "../persistence/package-store.js";
 import { clearAttachFollowUp, listAttachFollowUps, recordAttachFollowUp } from "../persistence/attach-followup-store.js";
-import { findAttachmentByPlan, findLiveAttachment } from "../persistence/attachment-store.js";
+import { findAttachmentByPlan, findLiveAttachment, findSuccessorAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
 
 /**
  * Attaching a harness also gives it the enabled Packages with a Skill. The
@@ -72,19 +72,49 @@ const removeSkills = async (agents: AgentAccess, packages: Packages, database: D
   return skillsRemoved;
 };
 
+/** Where an approved attach ended. A repair puts a new row in place of a stopped one, so each released row is followed to the one that replaced it. */
+const landingOf = (database: DatabaseSync, planId: string): AttachmentRow | undefined => {
+  let row = findAttachmentByPlan(database, planId);
+  while (row?.lifecycleState === "detached") {
+    const next = findSuccessorAttachment(database, row.attachmentId);
+    if (next === undefined) break;
+    row = next;
+  }
+  return row;
+};
+
 /**
- * Finishes what a stopped daemon owed an approved attach or detach. An attached harness is given
- * each Skill it does not hold yet; a detached one has each copy it still holds taken out. An
- * attach that never landed, or a detach that left the harness attached, owes nothing. A record
- * goes only once this is done.
+ * Settles each approved attach that still owes its harness Skills. One that landed attached is
+ * given each Skill it does not hold yet. One still staged, as a stop can leave it until the owner
+ * repairs it, keeps its record. One rolled back or detached owes nothing. At start every record is
+ * settled; after an apply only this harness's, and a record with no row yet is left to its own apply.
+ */
+const settleOwedSkills = async (agents: AgentAccess, packages: Packages, database: DatabaseSync, only?: { readonly agentId: string; readonly finishedPlanId: string }): Promise<readonly AgentAddedSkillV1[]> => {
+  const settled: AgentAddedSkillV1[] = [];
+  for (const owed of listAttachFollowUps(database)) {
+    if (owed.direction !== "add" || only !== undefined && owed.agentId !== only.agentId) continue;
+    const landed = landingOf(database, owed.planId);
+    if (landed?.lifecycleState === "staging" || landed === undefined && only !== undefined && owed.planId !== only.finishedPlanId) continue;
+    const holds = (skill: AgentPlanSkillV1): boolean => holdersOf(database, skill.packageId, skill.revision).includes(owed.agentId);
+    const added = landed?.lifecycleState === "attached" && landed.agentId === owed.agentId ? await addSkills(agents, packages, database, owed.agentId, owed.skills.filter((skill) => !holds(skill)), owed.confirmationContext) : [];
+    for (const skill of added) console.error(JSON.stringify({ event: "attach_skill_recovered", agentId: owed.agentId, packageId: skill.packageId, status: skill.status }));
+    settled.push(...added);
+    clearAttachFollowUp(database, owed.planId);
+  }
+  return settled;
+};
+
+/**
+ * Finishes what a stopped daemon owed an approved attach or detach. An attach settles as above. A
+ * detached harness has each copy it still holds taken out; a detach that left the harness attached
+ * owes nothing. A record goes only once this is done.
  */
 export const recoverAttachSkills = async (agents: AgentAccess, packages: Packages, database: DatabaseSync): Promise<void> => {
+  await settleOwedSkills(agents, packages, database);
   for (const owed of listAttachFollowUps(database)) {
+    if (owed.direction !== "remove") continue;
     const holds = (skill: AgentPlanSkillV1): boolean => holdersOf(database, skill.packageId, skill.revision).includes(owed.agentId);
-    const attachment = findAttachmentByPlan(database, owed.planId);
-    const settled = owed.direction === "add"
-      ? attachment?.lifecycleState === "attached" && attachment.agentId === owed.agentId ? await addSkills(agents, packages, database, owed.agentId, owed.skills.filter((skill) => !holds(skill)), owed.confirmationContext) : []
-      : findLiveAttachment(database, owed.agentId) === undefined ? await removeSkills(agents, packages, database, owed.agentId, owed.skills.filter(holds), owed.confirmationContext) : [];
+    const settled = findLiveAttachment(database, owed.agentId) === undefined ? await removeSkills(agents, packages, database, owed.agentId, owed.skills.filter(holds), owed.confirmationContext) : [];
     for (const skill of settled) console.error(JSON.stringify({ event: "attach_skill_recovered", agentId: owed.agentId, packageId: skill.packageId, status: skill.status }));
     clearAttachFollowUp(database, owed.planId);
   }
@@ -185,18 +215,25 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     const shownAs = confirmedAs.get(planId)?.planDigest;
     const result = shownAs !== undefined && "planDigest" in settled ? { ...settled, planDigest: shownAs } : settled;
     const held = shown.get(planId);
-    if (held === undefined) return result;
+    if (held === undefined) {
+      // A repair finishes an attach a stop left staged, so that attach's Skills are added now and named in this answer.
+      const agentId = findAttachmentByPlan(database, planId)?.agentId;
+      const owed = agentId === undefined ? [] : await settleOwedSkills(agents, packages, database, { agentId, finishedPlanId: planId });
+      return result.status === "applied" && owed.length > 0 ? { ...result, skillsAdded: owed } : result;
+    }
     if (result.status === "rejected" && result.reason === "generation_conflict") { shown.set(planId, { ...held, applying: false }); clearAttachFollowUp(database, planId); return result; }
     shown.delete(planId);
-    if (result.status === "detached" && held.direction === "remove") {
-      const skillsRemoved = await removeSkills(agents, packages, database, held.agentId, held.skills, confirmationContext);
+    if (held.direction === "remove") {
+      const answer = result.status === "detached" ? { ...result, skillsRemoved: await removeSkills(agents, packages, database, held.agentId, held.skills, confirmationContext) } : result;
       clearAttachFollowUp(database, planId);
-      return { ...result, skillsRemoved };
+      // A detach ends an attach a stop left staged, which then owes nothing.
+      await settleOwedSkills(agents, packages, database, { agentId: held.agentId, finishedPlanId: planId });
+      return answer;
     }
-    if (result.status !== "applied" || held.direction !== "add") { clearAttachFollowUp(database, planId); return result; }
+    if (result.status !== "applied") { await settleOwedSkills(agents, packages, database, { agentId: held.agentId, finishedPlanId: planId }); return result; }
     const skillsAdded = await addSkills(agents, packages, database, held.agentId, held.skills, confirmationContext);
     clearAttachFollowUp(database, planId);
-    return { ...result, skillsAdded };
+    return { ...result, skillsAdded: [...skillsAdded, ...await settleOwedSkills(agents, packages, database, { agentId: held.agentId, finishedPlanId: planId })] };
   };
 
   return { plan, confirm, applied };

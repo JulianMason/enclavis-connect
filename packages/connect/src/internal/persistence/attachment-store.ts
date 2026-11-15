@@ -161,6 +161,12 @@ export const findAttachmentByPlan = (db: DatabaseSync, planId: string): Attachme
   return raw === undefined ? undefined : toRow(raw);
 };
 
+/** The newest row a repair or upgrade put in this one's place, if any. */
+export const findSuccessorAttachment = (db: DatabaseSync, attachmentId: string): AttachmentRow | undefined => {
+  const raw = db.prepare(`SELECT ${columns} FROM attachments WHERE predecessor_attachment_id = ? ORDER BY generation DESC LIMIT 1`).get(attachmentId) as unknown as RawRow | undefined;
+  return raw === undefined ? undefined : toRow(raw);
+};
+
 /**
  * The number the next attachment of this agent carries.
  *
