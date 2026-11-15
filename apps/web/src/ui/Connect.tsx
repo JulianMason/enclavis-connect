@@ -158,6 +158,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const shut = () => { setMenu(false); setFlow(null); };
   const go = (place: Place) => {
     shut();
+    if (place.open === open && place.detail === detail && place.spot === spot) return;
     setPast((p) => [...p.slice(-39), here()]);
     setFuture([]);
     land(place);
@@ -404,12 +405,16 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const canOn = !flow && future.length > 0;
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
+      /* Escape goes up, never back through history: from a thing to its list,
+         from a list to Home. History could hold the thing a list was reached
+         from, so Escape on a list opened the thing again. An open dialog or
+         menu takes the key for itself. */
       if (event.key === "Escape") {
+        if (document.querySelector("[aria-modal=true], [role=menu], [role=listbox]")) return;
         setMenu(false);
         if (flow) { outFlow(); return; }
-        if (past.length) { back(); return; }
         if (spot) { setSpot(null); return; }
-        if (detail) setDetail(null); else setOpen(null);
+        if (open !== null) go({ open: detail ? open : null, detail: null, spot: null });
         return;
       }
       const typing = event.target instanceof HTMLElement && event.target.closest("input,textarea,select,[contenteditable]");
