@@ -1,6 +1,6 @@
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
-import { addressRefusal, type Route, serverRefused, serverRoute } from "./server-route.js";
+import { addressRefusal, listedServerRoute, type Route, serverRefused, serverRoute } from "./server-route.js";
 
 /**
  * A portable manifest is deliberately a small declaration language, rather
@@ -70,7 +70,7 @@ export const createCustomManifestProtocolAdapter = (): ProtocolAdapter => ({
     if (compiled === undefined) return undefined;
     const serverLabel = compiled.label.slice(0, 128); const protocolVersion = compiled.version.slice(0, 128);
     // Every operation shares the one origin the manifest names.
-    const route = serverRoute(source, compiled.operations[0]!.origin);
+    const route = await listedServerRoute(source, compiled.operations[0]!.origin);
     if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(compiled.operations[0]!.origin, route.refusal) };
     return { serverLabel, protocolVersion, tools: compiled.operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },

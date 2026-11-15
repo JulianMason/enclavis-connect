@@ -96,9 +96,22 @@ export interface OutboundRequest {
    * owner did not name. The name is judged by the same resolution the
    * connection uses, so a second answer from the name server cannot swap it.
    * Behind a proxy the proxy resolves the name, so the call does not go.
+   * `when_direct` checks a direct call the same way, and lets a call through
+   * the owner's proxy go as the proxy resolves it, for a host the owner named.
    */
-  readonly requireCheckedAddress?: true;
+  readonly requireCheckedAddress?: true | "when_direct";
 }
+
+/**
+ * The check a call with `requireCheckedAddress` makes, asked before any call,
+ * by the same resolver. A name that does not resolve is left to the call.
+ */
+export const checkedAddressRefusal = (url: URL, mode: true | "when_direct"): Promise<OutboundRefusal | undefined> => {
+  const literal = literalAddressIsPublic(url.hostname);
+  if (literal !== undefined) return Promise.resolve(literal ? undefined : "address_not_public");
+  if (outboundAgent(url.protocol === "https:" ? "https:" : "http:") !== undefined) return Promise.resolve(mode === true ? "proxy_cannot_check" : undefined);
+  return new Promise((resolve) => publicLookup(url.hostname, undefined, (error) => resolve(error?.code === "ENOTPUBLIC" ? "address_not_public" : undefined)));
+};
 
 export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overallTimeoutMs, maximumBytes, complete, incremental, stop, requireCheckedAddress }: OutboundRequest): Promise<OutboundResponse> =>
   new Promise((resolve, reject) => {
@@ -106,7 +119,7 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
     try { target = new URL(url); } catch { reject(new OutboundTransportError("the address is not a URL", "not_sent")); return; }
     if (target.protocol !== "http:" && target.protocol !== "https:") { reject(new OutboundTransportError("only HTTP addresses can be called", "not_sent")); return; }
     if (stop?.aborted === true) { reject(new OutboundTransportError("the call was stopped before it was sent", "not_sent")); return; }
-    if (requireCheckedAddress === true && literalAddressIsPublic(target.hostname) === false) { reject(new OutboundTransportError(`${target.hostname} is not a public address`, "not_sent", undefined, "address_not_public")); return; }
+    if (requireCheckedAddress !== undefined && literalAddressIsPublic(target.hostname) === false) { reject(new OutboundTransportError(`${target.hostname} is not a public address`, "not_sent", undefined, "address_not_public")); return; }
 
     // One answer only. Ending a stream early destroys the request, and a
     // destroyed request raises afterwards; that raise must not overturn an
@@ -142,8 +155,9 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         path: `${target.pathname}${target.search}`,
         method,
         headers: outboundHeaders,
-        agent,
-        ...(requireCheckedAddress === true ? { lookup: publicLookup } : {}),
+        // A checked call opens its own connection. A kept socket was opened
+        // by an earlier call's lookup, so reusing it would skip this check.
+        ...(requireCheckedAddress !== undefined && agent === undefined ? { agent: false, lookup: publicLookup } : { agent }),
       },
       (response) => {
         dispatch = "possibly_sent";

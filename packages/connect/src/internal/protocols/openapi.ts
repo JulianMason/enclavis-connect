@@ -2,7 +2,7 @@ import { load } from "js-yaml";
 import { loopbackHost } from "../agents/adapters/local-address.js";
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
-import { addressRefusal, onward, type Route, serverRefused, serverRoute } from "./server-route.js";
+import { addressRefusal, listedServerRoute, onward, type Route, serverRefused, serverRoute } from "./server-route.js";
 
 const methods = new Set<string>(["get", "put", "post", "delete", "patch", "head", "options"]);
 type OpenApiMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
@@ -230,7 +230,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     if (named.length > maximumServers) return { serverLabel, protocolVersion, tools: [], refusal: `This API description names ${named.length} servers, and Connect reads at most ${maximumServers} for one source. Ask the API's owner for a description with fewer servers, or add each part as its own source.` };
     const secured = new Map(await Promise.all(named.map(async (server) => [server, await secureServer(server, source)] as const)));
     for (const server of new Set(secured.values())) {
-      const route = serverRoute(source, server);
+      const route = await listedServerRoute(source, server);
       if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(server, route.refusal) };
     }
     // A key for a server that only speaks plain http could never be sent.

@@ -1,6 +1,6 @@
 import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
-import { addressRefusal, type Route, serverRefused, serverRoute } from "./server-route.js";
+import { addressRefusal, listedServerRoute, type Route, serverRefused, serverRoute } from "./server-route.js";
 
 // Compute Engine's public Discovery document is about 6.3 MiB. Keep the raw
 // generation bounded, but admit that normal first-party document rather than
@@ -80,7 +80,7 @@ export const createGoogleDiscoveryProtocolAdapter = (): ProtocolAdapter => ({
     if (operations === undefined) return undefined;
     const serverLabel = text(value?.title) ?? "Google Discovery"; const protocolVersion = text(value?.revision) ?? "discovery";
     // Every operation shares the one endpoint the document names.
-    const route = serverRoute(source, operations[0]!.endpoint);
+    const route = await listedServerRoute(source, operations[0]!.endpoint);
     if ("refusal" in route) return { serverLabel, protocolVersion, tools: [], refusal: serverRefused(operations[0]!.endpoint, route.refusal) };
     return { serverLabel, protocolVersion, tools: operations.map((operation) => ({ operationKey: operation.key, label: operation.label.slice(0, 128), description: operation.description.slice(0, 2048), inputSchema: operation.schema, deliveryRecipe: recipeFor(operation) })) };
   },
