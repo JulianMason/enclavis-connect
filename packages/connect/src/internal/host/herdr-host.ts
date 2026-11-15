@@ -238,9 +238,12 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     applyUpdate: async (planId, confirmation) => {
       try {
         dropExpiredUpdates();
-        const plan = updates.get(planId); updates.delete(planId);
+        const plan = updates.get(planId);
         if (plan === undefined && closedUpdates.get(planId) === true) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "plan_expired" };
-        if (plan === undefined || plan.planDigest !== confirmation.planDigest || plan.planId !== confirmation.planId || Date.parse(plan.expiresAt) <= Date.now()) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_or_expired_update_plan" };
+        if (plan === undefined || Date.parse(plan.expiresAt) <= Date.now()) { closeUpdate(planId); return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_or_expired_update_plan" }; }
+        /* A confirmation made for another plan, from another window, leaves this one open for the window that made it. */
+        if (plan.planDigest !== confirmation.planDigest || plan.planId !== confirmation.planId) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_confirmation" };
+        updates.delete(planId);
         if (confirmation.decision === "deny") return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "owner_denied" };
         const manifest = await stableManifest();
         if (manifest === undefined) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_manifest_unavailable" };
