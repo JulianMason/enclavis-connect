@@ -29,7 +29,7 @@ const ADDS = [
 ] as const;
 
 const fact = (value?: EnclavisAccountFactV1<string>): string | undefined => value?.status === "available" && value.value ? value.value : undefined;
-const failed = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer, so nothing changed. Try again.";
+const failed = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not say what happened. This page shows what is true now.";
 
 /** The account's state in one word, from the sign in and the line to Enclavis. */
 const stateOf = (mood: AccountMood, channel?: string): { word: string; tone: string } =>

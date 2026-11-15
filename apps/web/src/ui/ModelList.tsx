@@ -66,6 +66,10 @@ const ordered = (rows: Thing[]): Thing[] => {
 export const modelRows = (world: World, from?: string): Thing[] =>
   ordered([...new Map((from ? kitOf(world, from) : listOf(world, "models")).map((m) => [keyOf(m), m])).values()]);
 
+/* A switch that got no answer may have moved, so only a refusal says it did not change. */
+const notChanged = (what: string, error: unknown): string =>
+  mayHaveRun(error) ? (error as Error).message : `Connect did not change ${what}. ${error instanceof Error ? error.message : ""}`.trim();
+
 /** One change to the owner's switch: a model, or every model of one sign in. */
 export type ModelSwitch = { connectionId: string; operationKey?: string; enabled: boolean };
 
@@ -107,7 +111,7 @@ export function ModelList({ world, from, onModel, onOffer, onSwitch }: {
       ? ids.map((connectionId) => ({ connectionId, enabled }))
       : list.flatMap((m) => (m.modelControl?.connectionIds ?? []).map((connectionId) => ({ connectionId, operationKey: idOf(m), enabled })));
     void onSwitch(changes)
-      .catch((error: unknown) => setFailed(mayHaveRun(error) ? (error as Error).message : `Connect did not change ${whole ? "these models" : list[0]?.name ?? "that model"}. ${error instanceof Error ? error.message : ""}`.trim()))
+      .catch((error: unknown) => setFailed(notChanged(whole ? "these models" : list[0]?.name ?? "that model", error)))
       .finally(() => setMoving((now) => Object.fromEntries(Object.entries(now).filter(([key]) => !list.some((m) => keyOf(m) === key)))));
   };
 
@@ -233,7 +237,7 @@ export function ModelSwitchRow({ thing, onSwitch }: { thing: Thing; onSwitch: (c
     setFailed(null);
     setMoving(!on);
     void onSwitch(control.connectionIds.map((connectionId) => ({ connectionId, operationKey: control.operationKey, enabled: !on })))
-      .catch((error: unknown) => setFailed(`Connect did not change ${thing.name}. ${error instanceof Error ? error.message : ""}`.trim()))
+      .catch((error: unknown) => setFailed(notChanged(thing.name, error)))
       .finally(() => setMoving(null));
   };
   return (
