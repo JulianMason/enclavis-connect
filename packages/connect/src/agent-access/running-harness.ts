@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentResultV1, RunningHarnessV1 } from "../contracts/types.js";
-import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
+import { AgentApplyError, type AgentAdapter, type AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import { attachmentCredentialEffectDigest, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
@@ -110,12 +110,18 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
 
     const tally: CanaryTally = { model: capabilities(adapter).model ? "pending" : "skipped", tool: plan.surface.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
     let wrote = false;
+    // An apply error is raised only after the bytes were written, so the
+    // harness may have cleared the sign in its old lines used, as a write that
+    // finished may have.
+    let touched = false;
     try {
       markAttachmentRepairAttempted(database, planId);
       await adapter.applyManagedFragment(installation, plan.bytes, source);
       wrote = true;
+      touched = true;
       await runCanaries(adapter, live.agentId, installation, plan.surface, secret, tally);
-    } catch {
+    } catch (error) {
+      if (error instanceof AgentApplyError) touched = true;
       tally.model = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
       tally.tool = tally.tool === "skipped" ? "skipped" : "fail";
     }
@@ -140,7 +146,7 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
 
     // Nothing new was proved, so the file and the record go back to the
     // attachment that was already working, or the harness needs repair.
-    const loginCleared = wrote && adapter.restoreLeansOnClearedLogin?.(source) === true;
+    const loginCleared = touched && adapter.restoreLeansOnClearedLogin?.(source) === true;
     const failed = (): AgentResultV1 => {
       if (!wrote) return rejectedResult(planId, "apply_failed", `Connect could not write ${name}'s settings, so it left them as they were. Try again.`);
       const outcome = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";

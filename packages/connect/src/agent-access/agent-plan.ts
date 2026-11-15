@@ -7,6 +7,7 @@ import { externalMcpAgentId, externalMcpDisplayName, externalMcpMarker, isExtern
 import { controlSocketPath } from "../internal/control/control-client.js";
 import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { attachmentRepairRequired } from "../internal/persistence/attachment-repair-store.js";
 import { findLiveAttachment, nextAttachmentGeneration } from "../internal/persistence/attachment-store.js";
 import type { Toolkits } from "../toolkits/index.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
@@ -260,8 +261,9 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       // can explicitly repair it when the current deterministic projection no
       // longer matches the exact bytes Connect recorded as its own.
       const current = adapter.compileManagedFragment(installation, kept.bytes, { ...surface, credentialLeaf: credentialLeafFor(live!.generation) }, live!.generation);
-      // Lines that already match still need writing again when the agent keeps a sign in that Repair must clear.
-      if (current === undefined || (sourceDigest(current.bytes) === expectedSourceDigest && await adapter.heldToolLogin?.(installation, source) === undefined)) return { reason: "conflict" };
+      // Lines that already match still need writing again when the agent keeps a sign in that Repair must clear,
+      // or when an earlier repair ended with lines nothing checked.
+      if (current === undefined || (sourceDigest(current.bytes) === expectedSourceDigest && !attachmentRepairRequired(database, live!.attachmentId, live!.generation) && await adapter.heldToolLogin?.(installation, source) === undefined)) return { reason: "conflict" };
       repairBaseline = kept;
       restoreAfterApply = kept;
       fragment = adapter.compileManagedFragment(installation, kept.bytes, plannedSurface, live!.generation);
