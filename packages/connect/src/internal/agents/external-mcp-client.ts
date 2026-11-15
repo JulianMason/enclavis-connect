@@ -12,6 +12,8 @@ export const externalMcpAgentId = "external-mcp-client";
 export const externalMcpDisplayName = "Other MCP app";
 export const externalMcpMarker = "external-mcp-client:streamable-http";
 export const externalMcpDeliveryMode = "one_time_bearer";
+/** What the owner hears when the new pass could not be kept. */
+export const externalMcpPassNotKept = `Connect could not keep a new pass for ${externalMcpDisplayName} in your keychain, so it kept no new pass and gave none out. Attach ${externalMcpDisplayName} again.`;
 
 export const isExternalMcpAttachment = (row: Pick<AttachmentRow, "agentId" | "binaryPath" | "deliveryMode">): boolean =>
   row.agentId === externalMcpAgentId

@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentResultV1 } from "../contracts/types.js";
 import { findAttachmentByPlan, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { findAttachmentRepair } from "../internal/persistence/attachment-repair-store.js";
-import { externalMcpAgentId, externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { externalMcpAgentId, externalMcpDisplayName, externalMcpPassNotKept, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
 import { applyFailureResult, changedThenRestored, changedWhileChecking, keptForRepair, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
 
@@ -67,7 +67,7 @@ export const createAttachmentResults = ({ database, modelOrigin, byId }: Attachm
     if ((row.modelCanary === "pass" || row.modelCanary === "skipped") && (row.toolCanary === "pass" || row.toolCanary === "skipped")) return rejectedResult(planId, "generation_conflict");
     // An external client is never test called and has no file to put back. Its
     // released failure is a pass that could not be stored, not a rollback.
-    if (isExternalMcpAttachment(row)) return rejectedResult(planId, "apply_failed");
+    if (isExternalMcpAttachment(row)) return rejectedResult(planId, "apply_failed", externalMcpPassNotKept);
     return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: row.planDigest, reason: rollbackReason(row.modelCanary, row.toolCanary), restoredStateDigest: row.restoreDigest, ...(row.canaryDetail === undefined ? {} : { canaryDetail: row.canaryDetail }), ...(row.canaryStop === undefined ? {} : { canaryStop: row.canaryStop }) };
   };
 

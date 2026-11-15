@@ -3,9 +3,9 @@ import type { AgentResultV1 } from "../contracts/types.js";
 import type { Toolkits } from "../toolkits/index.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { attachmentCredentialBindingDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
-import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpPassNotKept, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import { findLiveAttachment, insertStagedAttachment, lastAttachmentGeneration, liveAttachments, releaseLiveAttachment, releaseStagedAttachment, settleStagedAttachment, supersedeAttachment, type AttachmentRow } from "../internal/persistence/attachment-store.js";
-import { applyFailureOf, digest, keychainRefusal, rejectedResult, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
+import { applyFailureOf, applyFailureResult, digest, keychainRefusal, rejectedResult, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
 
 interface ExternalMcpAccessOptions {
   readonly database: DatabaseSync;
@@ -110,7 +110,9 @@ export const createExternalMcpAccess = ({ database, credentials, toolkits, now, 
       console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
       // No pass reached the app, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
       let reinstated: boolean | undefined;
-      try { reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true, applyFailureOf(error)); }
+      const caught = applyFailureOf(error);
+      const failure = caught.kind === "write" ? { kind: "write", detail: externalMcpPassNotKept } as const : caught;
+      try { reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true, failure); }
       catch { console.error(JSON.stringify({ event: "external_mcp_release_deferred", generation: row.generation })); }
       finally {
         // A store can keep the pass and still report a failure, so the staged row's pass goes too.
@@ -119,7 +121,7 @@ export const createExternalMcpAccess = ({ database, credentials, toolkits, now, 
       // A row still staged has no pass now, so the next recovery pass releases it and settles the earlier generation's pass.
       if (live !== undefined && reinstated === false) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
       // A row the release could not end still reads as waiting, but it holds no pass, so the owner hears the failure.
-      return (reinstated === undefined ? undefined : settledResult(planId, plan.planDigest)) ?? rejectedResult(planId, "apply_failed");
+      return (reinstated === undefined ? undefined : settledResult(planId, plan.planDigest)) ?? applyFailureResult(planId, externalMcpDisplayName, failure);
     }
     if (live !== undefined) {
       handshakeStages.delete(live.attachmentId);
