@@ -354,7 +354,7 @@ export const settleModelInvocation = (db: DatabaseSync, invocationId: string, ex
   const lifecycle = settlement.terminalClass === "success" && replayable ? "succeeded" : uncertain ? "effect_unknown" : "failed";
   const outputDigest = inline === undefined ? artifact?.sha256 ?? null : createHash("sha256").update(inline.canonicalJson).digest("hex");
   const failureReason = lifecycle === "failed" ? "dispatch_failed" : null;
-  // A request Connect refused before sending keeps the reason it was refused, not a guess that the model was silent.
+  // A request Connect refused before sending, or one the provider refused for a cause Connect knows, keeps that cause, not a guess that the model was silent.
   const failureMessage = lifecycle === "failed" ? settlement.failureMessage?.slice(0, 2048) || "The model did not answer." : null;
   const reconciliationId = lifecycle === "effect_unknown" ? invocationId : null;
   const effectReason = lifecycle === "effect_unknown" ? settlement.effectReason ?? "connection_lost" : null;

@@ -39,6 +39,16 @@ const rememberSignature = (callId: string, signature: string): void => {
   if (signatures.size > 2048) signatures.delete(signatures.keys().next().value!);
 };
 
+/** The owner's cause when Gemini refuses a past tool call that went back without the signature Connect no longer has. */
+export const geminiLostSignature = (label: string, status: number, body: string): string | undefined => {
+  if (status !== 400) return undefined;
+  try {
+    const error = parseWireObject(JSON.parse(body))?.error;
+    if (!isWireObject(error) || !isWireText(error.message) || !/thought.?signature/i.test(error.message)) return undefined;
+  } catch { return undefined; }
+  return `The Gemini connection ${label} refused this conversation because an earlier tool call lost the signature Gemini put on it. Connect keeps those signatures only while it runs. Start a new conversation.`;
+};
+
 const toolConfig = (choice: WireValue | undefined): WireObject | undefined => {
   if (choice === undefined || choice === "auto") return undefined;
   if (choice === "none") return { functionCallingConfig: { mode: "NONE" } };

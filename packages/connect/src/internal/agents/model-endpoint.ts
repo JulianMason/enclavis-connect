@@ -17,7 +17,7 @@ import { chatRequestToResponses, completedCodexResponse, createResponsesToChatCo
 import { chatToMessage, chatToMessages, chatToResponse, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, type ModelConversionFailure, type ModelConversionState } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
-import { chatCompletionToSse, GeminiDialectRefusal, geminiNativeCall, geminiNativeUpstream, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
+import { chatCompletionToSse, GeminiDialectRefusal, geminiLostSignature, geminiNativeCall, geminiNativeUpstream, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
 import { normalizeModelRequest } from "./model-contract.js";
 import { grantLifetimeMs } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
@@ -524,7 +524,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 if (nativeGeminiStreaming) {
                   const rewrite = createGeminiToChatStreamRewriter(model, harnessAsksUsage);
                   const relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
-                  if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
+                  if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) {
+                    refusedDialect = geminiLostSignature(targetConnection.label, relayed.status, relayed.body?.toString("utf8") ?? "");
+                    return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? ""), ...(refusedDialect === undefined ? {} : { message: refusedDialect }) };
+                  }
                   if (relayed.completed && relayed.outputStarted && rewrite.succeeded()) { witness?.saw(token, "model", model); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
                   return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: relayed.providerRequestId, usage: relayed.usage };
                 }
@@ -532,7 +535,11 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 const answerProviderRequestId = providerRequestId(answer.headers);
                 const answerUsage = usageFromBody(answer.body);
                 const answerRetryAfterMs = retryAfterMs(answer.headers);
-                if (answer.status < 200 || answer.status > 299) return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body) };
+                if (answer.status < 200 || answer.status > 299) {
+                  // A past tool call Gemini refuses for its lost signature is answered with that cause, typed as a dialect gap.
+                  refusedDialect = nativeGemini ? geminiLostSignature(targetConnection.label, answer.status, answer.body) : undefined;
+                  return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body), ...(refusedDialect === undefined ? {} : { message: refusedDialect }) };
+                }
                 const chat = nativeMessages ? anthropicToChatCompletion(answer.body, model) : geminiToChatCompletion(answer.body, model);
                 const stream = chat === undefined ? undefined : chatCompletionToSse(chat, path !== "/v1/chat/completions" || harnessAsksUsage);
                 if (chat === undefined || stream === undefined) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
