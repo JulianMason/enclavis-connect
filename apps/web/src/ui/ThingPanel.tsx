@@ -274,7 +274,7 @@ export function ThingPanel({
         <span className={`state${section.key === "connections" ? toneOf(thing) : `${thing.idle ? " idle" : ""}${thing.warn ? " warn" : ""}`}`}>
           {section.key === "connections" ? wordOf(thing) : thing.state}
         </span>
-        <span className="thing-meta">{thing.meta}</span>
+        {thing.meta === titleOf(thing) ? null : <span className="thing-meta">{thing.meta}</span>}
       </p>
       {/* What the state means, in a sentence, on the one page where somebody
           has stopped to ask. The word alone told people what to call it and

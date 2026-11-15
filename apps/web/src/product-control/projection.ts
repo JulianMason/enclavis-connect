@@ -40,6 +40,17 @@ const addressText = (source: string): string => {
   } catch { /* an address, not a launch line */ }
   return source.startsWith("/") ? fileName(source) : source;
 };
+/* Where a package came from, said the way a person would find it again. A
+   folder on this Mac is its path with the home folder written as ~, and a
+   remote source is its host and path. Neither keeps the address scheme.
+   Every home on a Mac sits at /Users/<name>, and /Users/Shared is no one's. */
+const sourceText = (locator: string): string => {
+  let address: URL;
+  try { address = new URL(locator); } catch { return addressText(locator); }
+  if (address.protocol !== "file:") return `${address.host}${address.pathname === "/" ? "" : address.pathname.replace(/\/$/, "")}`;
+  const path = decodeURIComponent(address.pathname).replace(/\/$/, "");
+  return /^\/Users\/(?!Shared(\/|$))[^/]+/.test(path) ? path.replace(/^\/Users\/[^/]+/, "~") : path;
+};
 const PACKAGE_STATES: Record<string, string> = { enabled: "Ready", disabled: "Off", installing: "Installing", updating: "Updating", recovery_required: "Needs attention", failed: "Needs attention", uninstalled: "Removed" };
 const packageState = (state: string): string => PACKAGE_STATES[state] ?? plain(state).replace(/\.$/, "");
 /* A connection that is not answering is said as that, with where to look.
@@ -351,7 +362,7 @@ const packageRow = (item: ControlStatusV1["product"]["packages"]["packages"][num
   fields: fields(
     ["Version", String(item.revision)],
     ...(item.publisher ? [["Publisher", item.publisher] as Field] : []),
-    ...(item.source ? [["From", addressText(item.source.locator)] as Field] : []),
+    ...(item.source ? [["From", sourceText(item.source.locator)] as Field] : []),
     ...(item.license ? [["Licence", item.license] as Field] : []),
     ...(item.contributions ? [["Brings", item.contributions.map((entry) => entry.label).join(", ")] as Field] : []),
     ...(item.requiredConnections ? [["Needs", item.requiredConnections.map((entry) => `${entry.label} (${entry.selectionState === "selected" ? "connected" : "waiting"})`).join(", ")] as Field] : []),
@@ -390,7 +401,7 @@ const packageSkillRows = (
       ["What it does", entry.description ?? entry.label],
       ["Package", item.label],
       ["Version", String(item.revision)],
-      ...(item.source ? [["From", addressText(item.source.locator)] as Field] : []),
+      ...(item.source ? [["From", sourceText(item.source.locator)] as Field] : []),
       ...(item.license ? [["Licence", item.license] as Field] : []),
       ["Needs", (item.requiredConnections ?? []).map((requirement) => requirement.label).join(", ") || "Nothing else"],
       ["Files", entry.files.length === 1 ? "1 file" : `${entry.files.length} files`],
