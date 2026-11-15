@@ -5,6 +5,7 @@ import type { AgentInstallationV1, ConnectLeftoversV1 } from "../internal/agents
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { externalMcpAgentId, externalMcpDisplayName, externalMcpMarker, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
+import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { findLiveAttachment, nextAttachmentGeneration } from "../internal/persistence/attachment-store.js";
 import type { Toolkits } from "../toolkits/index.js";
@@ -235,7 +236,14 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     // Connect started from anywhere else has no such program to name.
     if (adapter.attachmentCredentialLeaf?.command === "") return { reason: "unsupported_in_c0", detail: "This Connect is not running from its installed place, so a harness has no Connect program to run for its pass. Start Connect from the Connect app." };
     const credentialLeafFor = (generation: number) => adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(generation), "--socket", controlSocketPath()] };
-    const credentialLeaf = credentialLeafFor(shared.nextGeneration);
+    // A repair whose pass still opens, for the same toolkit, model and tool,
+    // keeps that pass and its generation. A harness already running holds the
+    // helper's arguments it read at start, and they then stay true.
+    const keepsPass = command.kind === "repair" && live?.lifecycleState === "attached" && adapter.attachmentCredentialLeaf !== undefined && credentials !== undefined && live.verifierDigest !== undefined
+      && selectedToolkitId === live.toolkitId && surface.modelKey === live.credentialModelKey && surface.toolKey === live.credentialToolKey
+      && await readAttachmentCredential(credentials, live.attachmentId, live.generation, live.verifierDigest) !== undefined;
+    const generation = keepsPass ? live!.generation : shared.nextGeneration;
+    const credentialLeaf = credentialLeafFor(generation);
     const plannedSurface = { ...surface, credentialLeaf };
     let fragment = adapter.compileManagedFragment(installation, baseline, plannedSurface, live?.generation);
     if (fragment === undefined) {
@@ -260,7 +268,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       if (fragment === undefined) return { reason: "unsupported_in_c0", detail: `Connect cannot rebuild its lines in ${shownPath(installation.configPath)} from the copy of your file it kept. Detach ${installation.displayName}, then attach it again.` };
     }
     const clearsLogin = await adapter.clearsEarlierLogin?.(fragment.bytes);
-    const completedPlan = { ...shared, ...(backups === undefined ? {} : { backups }), bytes: fragment.bytes, changes: [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges, ...(clearsLogin === undefined ? [] : [clearsLogin])], surface: plannedSurface };
+    const completedPlan = { ...shared, nextGeneration: generation, ...(backups === undefined ? {} : { backups }), bytes: fragment.bytes, changes: [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges, ...(clearsLogin === undefined ? [] : [clearsLogin]), ...(keepsPass ? [`Keeps the pass ${installation.displayName} already has, so a ${installation.displayName} that is running keeps working.`] : [])], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
   return planned;

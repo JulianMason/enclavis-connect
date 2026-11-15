@@ -185,7 +185,13 @@ export type AgentPlanV1 = ReadyAgentPlanV1 | RejectedAgentPlanV1 | ExpiredAgentP
 /** What this generation actually proved.  A model-first attachment does not
  * pretend a tool canary ran: its tool surface is explicitly not configured. */
 export interface AgentVerificationV1 { readonly modelCanary: "pass" | "not_configured"; readonly mcpToolCanary: "pass" | "not_configured"; readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only" }
-export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1; /** One entry for each Package the plan's skillsToAdd named. */ readonly skillsAdded?: readonly AgentAddedSkillV1[] }
+export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1; /** One entry for each Package the plan's skillsToAdd named. */ readonly skillsAdded?: readonly AgentAddedSkillV1[]; readonly runningHarness?: RunningHarnessV1; /** Connect stopped the harness's own shared background server, so the next window it opens reads the new pass. */ readonly backgroundServerStopped?: true }
+/**
+ * What a copy of the harness that is already running needs after an applied change to an attachment it held.
+ * `kept_working`: the pass did not change, so it keeps working. `restart_required`: the pass changed, and a copy
+ * started before the change still holds the old one; show "Restart Codex to finish". Absent on a first attach.
+ */
+export type RunningHarnessV1 = "kept_working" | "restart_required";
 /** What stopped a check before the harness could call Connect, so the model or tool was never called. */
 export type CanaryStopV1 = "runtime_missing" | "setup_failed" | "harness_wont_start";
 export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string; readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }>; readonly canaryStop?: Readonly<{ readonly model?: CanaryStopV1; readonly tool?: CanaryStopV1 }> }

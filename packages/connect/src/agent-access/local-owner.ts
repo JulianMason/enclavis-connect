@@ -32,7 +32,8 @@ import {
   type AttachmentRow,
   type CanaryOutcomeV1,
 } from "../internal/persistence/attachment-store.js";
-import { proveToolCanary } from "./tool-canary-retry.js";
+import { appliedVerification, createAttachmentCanaries, fileAfterCanaries, restoreOwed, type CanaryTally } from "./attachment-canaries.js";
+import { afterPassChanged, createRepairInPlace } from "./running-harness.js";
 import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
@@ -192,6 +193,9 @@ export const createLocalAgentAccess = ({
 
   const { externalPendingResult, settledResult } = createAttachmentResults({ database, modelOrigin, byId });
   const externalMcp = createExternalMcpAccess({ database, credentials, toolkits, now, newId, verifyDatabaseIdentity, settledResult, externalPendingResult });
+
+  const runCanaries = createAttachmentCanaries({ proves, grants, witness, surfaceNow, capabilities, canaryBudgetMs });
+  const repairInPlace = createRepairInPlace({ database, credentials, modelOrigin, runCanaries, attachmentCredentials, capabilities });
 
   const planned = createAgentPlanner({ database, modelOrigin, credentials, toolkits, byId, installationFor, capabilities, surfaceNow });
 
@@ -394,7 +398,9 @@ export const createLocalAgentAccess = ({
           const live = findLiveAttachment(database, plan.command.agentId);
           if ((live?.generation ?? 0) !== plan.expectedGeneration) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
           const resumingVendorAcquisition = live?.lifecycleState === "staging" && live.binaryPath.startsWith("vendor-acquisition:");
-          if (plan.command.kind !== "detach" && !resumingVendorAcquisition && lastAttachmentGeneration(database, plan.command.agentId) !== plan.nextGeneration - 1) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+          // A repair that keeps its pass stays at the generation it was planned on; every other change takes the next one.
+          const keepsPass = plan.command.kind === "repair" && plan.nextGeneration === plan.expectedGeneration;
+          if (plan.command.kind !== "detach" && !resumingVendorAcquisition && lastAttachmentGeneration(database, plan.command.agentId) !== plan.nextGeneration - (keepsPass ? 0 : 1)) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
           pending.delete(planId);
 
           if (plan.command.kind === "detach") {
@@ -443,6 +449,7 @@ export const createLocalAgentAccess = ({
           if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
           const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || (credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined));
           if (keychainBlocked !== undefined) return keychainBlocked;
+          if (keepsPass && live !== undefined) { verifyDatabaseIdentity(); const repaired = await repairInPlace(adapter, plan, planId, live, source, at); answered.set(planId, repaired); return repaired; }
 
           // The durable record is written before the file is touched. From here
           // on, a daemon that dies has everything it needs to put the file back.
@@ -518,10 +525,7 @@ export const createLocalAgentAccess = ({
             }
           }
 
-          let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
-          let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
-          const canaryDetail: { model?: string; tool?: string } = {};
-          const canaryStop: { model?: CanaryStopV1; tool?: CanaryStopV1 } = {};
+          const tally: CanaryTally = { model: capabilities(adapter).model ? "pending" : "skipped", tool: plan.surface?.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
           let applyFailure: AttachmentApplyFailure | undefined;
           let wrote = false;
           try {
@@ -533,84 +537,18 @@ export const createLocalAgentAccess = ({
             for (const backup of plan.backups ?? []) if (existsSync(backup.from)) kept.push(keepCopy(backup.from, backup.to));
             await adapter.applyManagedFragment(installation, plan.bytes, source);
             wrote = true;
-            // One pass for each check, never one pass for both.
-            //
-            // A pass is minted here and never written to a file: the agent reads
-            // it from its own environment for the length of one check. Each check
-            // may take its whole budget, and two whole budgets outlast a pass, so
-            // one pass covering both would end while the second check was still
-            // working and an agent that answered would be recorded as silent.
-            //
-            // The pass ends with its own check rather than five minutes later, so
-            // nothing that ran for this proof keeps any authority.
-            const prove = async (kind: CanaryKindV1, operationKey: string, proofSurface = surface): Promise<{ readonly outcome: CanaryOutcomeV1; readonly detail?: string; readonly stop?: CanaryStopV1 }> => {
-              const legacy = attachmentSecret === undefined ? grants.issue(plan.command.agentId) : undefined;
-              const authority = attachmentSecret ?? legacy?.token;
-              if (authority === undefined) return { outcome: "fail" };
-              try { return await proves(adapter, { installation, surface: proofSurface, grantToken: authority, toolCanaryRequestId: kind === "tool" ? `canary-${randomUUID()}` : undefined, budgetMs: canaryBudgetMs }, kind, operationKey); }
-              finally { witness.forget(authority); if (legacy !== undefined) grants.revoke(legacy.token); }
-            };
-            if (capabilities(adapter).model) {
-              const proof = await prove("model", surface.modelKey);
-              model = proof.outcome;
-              if (proof.detail !== undefined) canaryDetail.model = proof.detail;
-              if (proof.stop !== undefined) canaryStop.model = proof.stop;
-            }
-            if (surface.toolKey !== undefined && (model === "pass" || model === "skipped")) {
-              // A catalogue revision is intentionally a snapshot boundary. A
-              // model canary is long enough for a background source refresh to
-              // advance that boundary, so do not hand the subsequent tool
-              // canary the address captured before the model ran. The generic
-              // MCP server and the configured model must still be exactly the
-              // planned ones; only its safe, read-only probe is re-read.
-              const proveCurrentTool = async (): Promise<CanaryOutcomeV1> => {
-                const current = await surfaceNow(true, capabilities(adapter).model);
-                if (typeof current !== "object" || current.toolKey === undefined
-                  || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
-                  canaryDetail.tool = "the current tool surface was unavailable before the harness check";
-                  return "fail";
-                }
-                const toolSurface = {
-                  ...surface,
-                  toolKey: current.toolKey,
-                  toolInvocation: current.toolInvocation,
-                  toolCanaryRetrySafe: current.toolCanaryRetrySafe,
-                };
-                const proof = await prove("tool", current.toolKey, toolSurface);
-                if (proof.detail === undefined) delete canaryDetail.tool; else canaryDetail.tool = proof.detail;
-                if (proof.stop === undefined) delete canaryStop.tool; else canaryStop.tool = proof.stop;
-                return proof.outcome;
-              };
-              tool = await proveToolCanary(proveCurrentTool, surface.toolCanaryRetrySafe === true);
-            }
-            else if (surface.toolKey !== undefined) tool = "skipped";
+            await runCanaries(adapter, plan.command.agentId, installation, surface, attachmentSecret, tally);
           } catch (error) {
             // A write that could not finish ran no check, so its own reason is the answer.
             if (!wrote || error instanceof AgentApplyError) applyFailure = error instanceof AgentApplyError ? { kind: "write", detail: error.message } : applyFailureOf(error);
-            model = model === "pass" || model === "skipped" ? model : "fail";
-            tool = tool === "skipped" ? "skipped" : "fail";
+            tally.model = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
+            tally.tool = tally.tool === "skipped" ? "skipped" : "fail";
           }
+          const { model, tool, detail: canaryDetail, stop: canaryStop } = tally;
 
           if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
-            // The file is read once more before anything is called attached. An
-            // agent that rewrote it while proving itself would leave the owner
-            // told they are attached through a file that no longer says so.
-            const after = await adapter.readSource(installation).catch(() => undefined);
-            // A repair's source is the owner's current drifted file. Once
-            // its canaries pass, that is the exact pre-image a later detach
-            // owes the owner. Carrying an older attachment's pre-image here
-            // would make a successful repair silently erase their edits on
-            // detach. A model-only tools upgrade is different: it starts
-            // from the exact previous managed file and retains that earlier
-            // owner pre-image.
-            const restore = plan.restoreAfterApply !== undefined
-              ? { restoreDigest: sourceDigest(plan.restoreAfterApply.bytes), restoreBytes: plan.restoreAfterApply.bytes }
-              : plan.command.kind === "repair"
-              ? { restoreDigest: plan.expectedSourceDigest, restoreBytes: plan.restoreBytes }
-              : { restoreDigest: live?.restoreDigest ?? plan.expectedSourceDigest, restoreBytes: live?.restoreBytes ?? plan.restoreBytes };
-            const rewrite = sourceDigest(after) === row.managedDigest ? undefined : adapter.acceptCanaryRewrite?.(plan.bytes, after, restore.restoreBytes);
-            const holds = sourceDigest(after) === row.managedDigest || (rewrite !== undefined && adapter.holdsConnect(after, modelOrigin(), row.generation))
-              || adapter.holdsConnectAfterCanary?.(after, modelOrigin()) === true;
+            const restore = restoreOwed(plan, live);
+            const { after, rewrite, holds } = await fileAfterCanaries(adapter, installation, plan.bytes, row.managedDigest, restore.restoreBytes, row.generation, modelOrigin());
             // The agent's own rewrite becomes the file on record, for launch, attest and detach alike, in the same write that settles it.
             // A record that cannot be written ends the attempt like a failed check, so the file goes back too.
             let settled = false;
@@ -625,7 +563,8 @@ export const createLocalAgentAccess = ({
               keepBackup = true;
               if (rewrite !== undefined) { const cached = attachmentCredentials.get(row.agentId); if (cached?.attachmentId === row.attachmentId) attachmentCredentials.set(row.agentId, { ...cached, managedDigest: sourceDigest(after) }); }
               if (live !== undefined && (live.attachmentId !== row.attachmentId || live.generation !== row.generation)) await forgetAttachmentSecrets(credentials, live);
-              return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: { modelCanary: model === "skipped" ? "not_configured" : "pass", mcpToolCanary: tool === "skipped" ? "not_configured" : "pass", attachmentMode: model === "skipped" ? "mcp_only" : tool === "skipped" ? "model_only" : "model_and_tools" } };
+              const applied: AgentResultV1 = { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: appliedVerification(model, tool) };
+              return live?.lifecycleState !== "attached" || adapter.attachmentCredentialLeaf === undefined ? applied : { ...applied, ...await afterPassChanged(adapter, installation) };
             }
           }
 

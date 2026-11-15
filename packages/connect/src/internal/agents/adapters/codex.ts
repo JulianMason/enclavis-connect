@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { AgentRepairNeedV1 } from "../../../contracts/types.js";
 import { requireUsableKeychain } from "../../credentials/keychain-state.js";
 import { itemPresent } from "../../credentials/os-credential-store.js";
@@ -462,5 +462,21 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return supplied;
   };
 
-  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary };
+  /**
+   * Codex keeps one shared app server for each Codex home, and its windows
+   * talk to it. That server read the helper's arguments when it started, so
+   * after the pass changes it keeps asking for the old one. Codex's own
+   * `app-server daemon stop` ends it, and the next Codex window starts it
+   * again from the file with the owner's environment. A restart from here
+   * would give it this daemon's environment instead, so Connect only stops it.
+   */
+  const stopBackgroundServer = async (installation: AgentInstallationV1): Promise<boolean> => {
+    const environment = { ...probeEnvironment(), CODEX_HOME: dirname(installation.configPath) };
+    const daemon = (verb: string): Promise<string | undefined> => ask(installation.binaryPath, ["app-server", "daemon", verb], 30_000, environment);
+    if (await daemon("version") === undefined) return false;
+    await daemon("stop");
+    return await daemon("version") === undefined;
+  };
+
+  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary, stopBackgroundServer };
 };

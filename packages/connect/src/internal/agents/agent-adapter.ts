@@ -321,6 +321,11 @@ export interface AgentAdapter {
   readonly displayName: string;
   /** Opt-in native credential delivery contract for the attachment cutover. */
   readonly attachmentCredentialLeaf?: import("./attachment-credentials.js").AttachmentCredentialLeafV1;
+  /**
+   * Stops the harness's own shared background server for this install, when one is running, using the
+   * harness's documented command. True only when one was running and no longer answers.
+   */
+  stopBackgroundServer?(installation: AgentInstallationV1): Promise<boolean>;
   /** Its binary may open the macOS keychain while Connect attaches or repairs it, so Connect first checks that no dialog can follow. */
   readonly opensKeychain?: true;
   /** Omitted means the historical model-and-tools contract. */

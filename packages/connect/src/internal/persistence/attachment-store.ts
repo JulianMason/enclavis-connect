@@ -280,9 +280,12 @@ export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, r
 
 /** Records the bytes a reconciled attachment now holds, only while the row is
  * still attached at the generation and digest it was read with. Its generation
- * and credential are unchanged. */
-export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, managedDigest: string, managedEffectDigest: string | undefined, at: string): boolean => {
-  const changed = Number(db.prepare("UPDATE attachments SET managed_digest = ?, managed_effect_digest = COALESCE(?, managed_effect_digest), updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND managed_digest = ?").run(managedDigest, managedEffectDigest ?? null, at, row.attachmentId, row.generation, row.managedDigest).changes) === 1;
+ * and credential are unchanged. A repair made at the same generation also
+ * records the owner's file it now owes back on detach. */
+export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, managedDigest: string, managedEffectDigest: string | undefined, at: string, restore?: Pick<AttachmentRow, "restoreDigest" | "restoreBytes">): boolean => {
+  const changed = Number((restore === undefined
+    ? db.prepare("UPDATE attachments SET managed_digest = ?, managed_effect_digest = COALESCE(?, managed_effect_digest), updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND managed_digest = ?").run(managedDigest, managedEffectDigest ?? null, at, row.attachmentId, row.generation, row.managedDigest)
+    : db.prepare("UPDATE attachments SET managed_digest = ?, managed_effect_digest = COALESCE(?, managed_effect_digest), restore_digest = ?, restore_bytes = ?, updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND managed_digest = ?").run(managedDigest, managedEffectDigest ?? null, restore.restoreDigest, restore.restoreBytes ?? null, at, row.attachmentId, row.generation, row.managedDigest)).changes) === 1;
   if (changed) projectionChanged(db);
   return changed;
 };
