@@ -199,6 +199,8 @@ export const createLocalConnections = ({
   const closeExpired = (planId: string): ConnectionResultV1 => { pending.delete(planId); const answer = rejectedResult(planId, "plan_expired"); refused.set(planId, answer); return answer; };
   const dropExpired = (atMs: number, wallMs: number): void => {
     for (const [planId, plan] of pending) if (expired(plan, atMs, wallMs)) closeExpired(planId);
+    // A started reauthorization is only looked up for an open plan, so its mark goes with the plan.
+    for (const planId of reauthorizationStarted) if (!pending.has(planId)) reauthorizationStarted.delete(planId);
   };
   // Nothing calling in is what expires a plan. The key a plan holds must leave
   // memory on time even if the owner walks away, so the sweep is its own clock.
