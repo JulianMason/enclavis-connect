@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { homeCount } from "../data/world";
 import { LENSES } from "../data/ways";
-import { type Action, MENU, menuTop } from "../flows/lifecycle";
+import { type Action, MENU, menuPitch, menuTop } from "../flows/lifecycle";
 import type { World } from "../data/types";
 import { BEAD, bead, type Box, coreY, cx, MORPH, NAV, type Layout } from "./geometry";
 import { ICONS } from "./icons";
@@ -15,6 +15,8 @@ import { menuKeys } from "./menuKeys";
  *  cannot drift apart. */
 const OFF_NOTE = "menu-unavailable-why";
 const MENU_ID = "connect-menu";
+/** The gap the goo needs to keep the column apart from a circle above it. */
+const MENU_CLEAR = 24;
 
 /** Everything the goo holds as one body: Connect itself at the core, the three
  *  inventory nodes, the usage button with its lenses, and the application menu.
@@ -112,13 +114,16 @@ export function Spine({
   /* One reason, not one per row: all the unavailable rows are unavailable
      for the same reason, so it is said once, at the head of the menu. */
   const off = actions.find((a) => a.off)?.off ?? null;
+  /* On the canvas the column keeps clear of the lowest circle, with its note. */
+  const lowest = spine ? 0 : Math.max(...NAV.map((_, i) => { const seat = layout.seat(i, box); return seat.top + seat.size; }));
+  const pitch = menuPitch(actions.length, box.h, lowest + MENU_CLEAR + (off ? 34 : 0));
 
   /* The note stands above the column, on the same left edge, so the goo holds
      it as part of the same body. */
   const whyStyle = () => {
     if (!ready || !menu) return { ...trigStyle, opacity: 0 };
     return {
-      left: MENU.left, top: menuTop(0, actions.length, box.h) - 34,
+      left: MENU.left, top: menuTop(0, actions.length, box.h, pitch) - 34,
       width: MENU.width, height: 28, borderRadius: 14, opacity: 1,
     };
   };
@@ -126,7 +131,7 @@ export function Spine({
   const actStyle = (i: number) => {
     if (!ready || !menu) return { ...trigStyle, opacity: 0 };
     return {
-      left: MENU.left, top: menuTop(i, actions.length, box.h),
+      left: MENU.left, top: menuTop(i, actions.length, box.h, pitch),
       width: MENU.width, height: MENU.height, borderRadius: 17, opacity: 1,
     };
   };

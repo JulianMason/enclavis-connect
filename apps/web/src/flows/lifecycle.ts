@@ -235,8 +235,14 @@ export const menuFor = (health: Health, signed: SignedState, who?: string): Acti
    the corner however tall the window is. */
 export const MENU = { left: 74, width: 190, height: 34, pitch: 40, rise: 54 };
 
-export const menuTop = (i: number, count: number, height: number): number =>
-  height - MENU.rise - (count - i) * MENU.pitch;
+export const menuTop = (i: number, count: number, height: number, pitch: number = MENU.pitch): number =>
+  height - MENU.rise - (count - i) * pitch;
+
+/* In a short window the column would reach the circles above it and the goo
+   would fuse the two. There the rows close up, never nearer than a row and a
+   hair, so the column stays its own body below the lowest point it may reach. */
+export const menuPitch = (count: number, height: number, floor: number): number =>
+  Math.min(MENU.pitch, Math.max(MENU.height + 2, (height - MENU.rise - floor) / count));
 
 /** The same menu, told the truth about where it is running. A browser tab
  *  cannot start, stop or remove the app on your Mac, so those rows stay in
