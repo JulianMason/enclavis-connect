@@ -506,7 +506,13 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       return await finish();
     } catch (error) {
       const cause = error instanceof PackageProjectionRefusal ? error.message : `Connect could not finish this change to ${manifest.label}. Restart Connect, then try again.`;
-      const failed = (detail = cause): PackageResultV1 => applyFailed(planId, detail);
+      // Edited copies let go before this failed stay let go, so the answer names them as well as what stopped the rest.
+      const failed = (detail = cause): PackageResultV1 => leftInPlace.length === 0 ? applyFailed(planId, detail) : {
+        schema: "PackageResultV1", status: "partially_applied", planId, packageId: manifest.packageId, revision, installationId,
+        lifecycleState: listPackageInstallations(options.database).find((row) => row.installationId === installationId)?.lifecycleState ?? existing!.lifecycleState,
+        released: leftInPlace.map(copyTarget), notReleased: [],
+        detail: `Connect let go of the copy in ${leftInPlace.map((intent) => copyTarget(intent).folder).join(" and ")}, so your edit stays there and Connect no longer manages it. ${detail}`,
+      };
       // Nothing was staged, so no copy changed: the row says again what it said before.
       if (!staged) {
         try { restorePredecessor(); } catch { /* the staged row stays for startup reconciliation */ }
