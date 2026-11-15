@@ -35,11 +35,13 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
 
 /** Applies a Package plan the owner confirmed: records the change, writes or removes each copy through AgentAccess, and settles or recovers it. */
 export const createPackageApply = (ctx: PackageOwnerContext) => {
-  const { options, clock, pending, pendingSnapshots, closedPlans, closePlan, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration } = ctx;
-  return async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
+  const { options, clock, pending, pendingSnapshots, closedPlans, closePlan, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, planStates, stateOf } = ctx;
+  const applyOne = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
     if (plan === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: closedPlans.get(planId) === true && validateOwnerConfirmation(confirmation) && confirmation.planId === planId ? "plan_expired" : "invalid_confirmation" };
     const pendingSnapshot = pendingSnapshots.get(planId);
+    const madeAgainst = planStates.get(planId);
+    planStates.delete(planId);
     // An expired plan closes with its tombstone, so a retry of the same confirmation is told it expired.
     const expired = Date.parse(plan.expiresAt) <= Date.parse(clock());
     if (expired) closePlan(planId);
@@ -47,6 +49,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== plan.planId || confirmation.planDigest !== plan.planDigest) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
     if (expired) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
+    // A plan describes the installation and the copies it saw. Another change since, from any session, makes it stale.
+    if (plan.command.kind !== "install" && stateOf(plan.command.packageId) !== madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     if (plan.command.kind === "recover") {
       const recoveryCommand = plan.command;
       const choice = confirmation.recoveryChoice;
@@ -479,5 +483,12 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       } catch { return needsRecovery(); }
       return failed();
     }
+  };
+  // One change at a time, so the state a plan is checked against stays the state it applies to.
+  let queue: Promise<unknown> = Promise.resolve();
+  return (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
+    const run = queue.then(() => applyOne(planId, confirmation));
+    queue = run.catch(() => undefined);
+    return run;
   };
 };

@@ -57,7 +57,7 @@ export const resolveSource = async (source: PackageSourceInputV1, metadata: { re
 
 /** Plans a Package change. Nothing on disk or in the records changes until the owner confirms it. */
 export const createPackagePrepare = (ctx: PackageOwnerContext) => {
-  const { options, clock, pending, pendingSnapshots, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace } = ctx;
+  const { options, clock, pending, pendingSnapshots, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, planStates, stateOf } = ctx;
   /** Copies in place in a folder this change does not write, for a harness it writes elsewhere: each leaves its old folder once the new copy lands. */
   const copyMoves = (inPlace: readonly PackageProjectionIntentV1[], targets: readonly PackageProjectionTargetV1[]): readonly PackageCopyMoveV1[] => inPlace.flatMap((intent) => {
     const from = shownPath(canonicalTargetPath(intent.canonicalTarget));
@@ -69,6 +69,8 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     dropExpired();
     const holdNewest = supersede.claim();
     const planId = randomUUID();
+    // Read before anything else, so a change that lands while this plan is made still makes it stale.
+    const madeAgainst = command.kind === "install" ? undefined : stateOf(command.packageId);
     let manifest: PackageManifestV1;
     if (command.kind === "install") {
       try {
@@ -106,6 +108,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         const recoveryChoices: readonly PackageRecoveryChoiceV1[] = ["complete_original_generation", "rollback_original_generation"];
         const recoveryPlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: Object.freeze({ ...manifest }), planDigest: digest(canonicalJson({ command, manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), recoveryChoices };
         pending.set(planId, recoveryPlan);
+        planStates.set(planId, madeAgainst);
         holdNewest(session, [manifest.packageId], planId);
         return recoveryPlan;
       }
@@ -116,6 +119,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         const notes = releasedTargets.map((target) => `Connect stops managing the copy in ${target.folder}. It stays as it is, with any change you made, and Connect will not update it or take it out.${target.readers.length > 1 ? " Every harness that reads that folder keeps seeing it." : ""}`);
         const releasePlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: revision.manifest, planDigest: digest(canonicalJson({ command, manifest: revision.manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), notes, releasedTargets };
         pending.set(planId, releasePlan);
+        planStates.set(planId, madeAgainst);
         holdNewest(session, [command.packageId], planId);
         return releasePlan;
       }
@@ -182,6 +186,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const notes = [...skillAlsoSeenNotes(projectionTargets ?? []), ...moves.map((move) => `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`), ...overwrites];
     const plan: ReadyPackagePlanV1 = { ...planBase, ...projectionTargets === undefined ? {} : { projectionTargets }, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves }, ...removedTargets.length === 0 ? {} : { removedTargets } };
     pending.set(planId, plan);
+    planStates.set(planId, madeAgainst);
     if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {
       try {
         const contributions = manifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
@@ -216,6 +221,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         pendingSnapshots.set(planId, [...projectedSnapshots, ...executableSnapshots]);
       } catch {
         pending.delete(planId);
+        planStates.delete(planId);
         return rejected(planId, "source_changed");
       }
     }

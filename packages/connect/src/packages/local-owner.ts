@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import type { PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1 } from "../contracts/types.js";
@@ -31,6 +32,10 @@ export interface PackageOwnerContext {
   /** The record of each copy Connect has in place now. */
   readonly copiesInPlace: (installationId: string) => readonly PackageProjectionIntentV1[];
   readonly settleRolledBackGeneration: (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]) => "enabled" | "disabled";
+  /** The state each open plan was made against, by plan id. */
+  readonly planStates: Map<string, string | undefined>;
+  /** A digest of a Package's installation generation and the copies Connect has in place for it. A plan applies only while it is unchanged. */
+  readonly stateOf: (packageId: string) => string | undefined;
 }
 const now = (): string => new Date().toISOString();
 const sourcePublisher = (source: PackageManifestV1["source"]): string | undefined => {
@@ -60,7 +65,8 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
   // A plan the owner never confirms leaves memory, files and all, once it is withdrawn or expires.
   // Only its id stays a while, so a late confirmation is still told the plan expired.
   const closedPlans = createPlanTombstones<true>();
-  const closePlan = (planId: string): void => { if (pending.delete(planId)) closedPlans.set(planId, true); pendingSnapshots.delete(planId); };
+  const planStates = new Map<string, string | undefined>();
+  const closePlan = (planId: string): void => { if (pending.delete(planId)) closedPlans.set(planId, true); pendingSnapshots.delete(planId); planStates.delete(planId); };
   const dropExpired = (): void => { const atMs = Date.parse(clock()); for (const [planId, plan] of pending) if (Date.parse(plan.expiresAt) <= atMs) closePlan(planId); };
   setInterval(dropExpired, 30_000).unref();
   const supersede = createPlanSupersede((planId) => { const plan = pending.get(planId); return plan !== undefined && Date.parse(plan.expiresAt) > Date.parse(clock()); }, closePlan);
@@ -108,7 +114,13 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;
   };
-  const ctx: PackageOwnerContext = { options, clock, pending, pendingSnapshots, closedPlans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration };
+  const stateOf = (packageId: string): string | undefined => {
+    const installation = listPackageInstallations(options.database).find((row) => row.packageId === packageId && row.lifecycleState !== "uninstalled");
+    if (installation === undefined) return undefined;
+    const copies = copiesInPlace(installation.installationId).map((intent) => [intent.targetId, intent.contributionId, intent.canonicalTarget.canonicalTargetId, intent.packageRevision, intent.installationGeneration].join("\u0000")).sort();
+    return createHash("sha256").update(JSON.stringify([installation.installationId, installation.generation, installation.revision, copies])).digest("hex");
+  };
+  const ctx: PackageOwnerContext = { options, clock, pending, pendingSnapshots, closedPlans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, planStates, stateOf };
   const prepare = createPackagePrepare(ctx);
   const apply = createPackageApply(ctx);
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
