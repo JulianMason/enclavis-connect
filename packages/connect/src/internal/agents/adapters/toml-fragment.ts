@@ -523,31 +523,40 @@ export const tomlFragmentLines = (source: string | undefined): readonly { readon
 export interface TomlMarkedTableV1 { readonly name: string; readonly from: number; readonly to: number; readonly values: Readonly<Record<string, string>> }
 
 /**
- * The tables inside Connect's one marked block, read by name and setting.
- * Nothing when the file holds no block or more than one, or when a table in it
- * holds a line that is not one whole setting or a blank line, so a caller that
- * rewrites these tables never rewrites a line it did not read.
+ * The tables inside Connect's marked blocks, read by name and setting, with
+ * line numbers from the start of the file. A file may hold more than one block:
+ * Codex keeps top level settings ahead of any table, so Connect's own top line
+ * sits in a block of its own. Nothing when the file holds no block, a block
+ * that does not close, or a table named twice, or when a table holds a line
+ * that is not one whole setting or a blank line, so a caller that rewrites
+ * these tables never rewrites a line it did not read.
  */
 export const tomlMarkedTables = (source: string | undefined): readonly TomlMarkedTableV1[] | undefined => {
   const lines = (source ?? "").split("\n");
-  const from = lines.findIndex((line) => line.trim() === opens);
-  const to = lines.findIndex((line) => line.trim() === closes);
-  if (from < 0 || to < from || lines.slice(to + 1).some((line) => line.trim() === opens || line.trim() === closes)) return undefined;
   const tables: { name: string; from: number; to: number; values: Record<string, string> }[] = [];
-  for (let index = from + 1; index < to; index += 1) {
-    const line = lines[index] ?? "";
+  let open: number | undefined;
+  for (const [index, line] of lines.entries()) {
+    const trimmed = line.trim();
+    if (trimmed === opens) { if (open !== undefined) return undefined; open = index; continue; }
+    if (trimmed === closes) {
+      if (open === undefined) return undefined;
+      const last = tables.at(-1); if (last !== undefined && last.from > open) last.to = index;
+      open = undefined; continue;
+    }
+    if (open === undefined) continue;
     const header = tableOn(line);
     if (header !== undefined) {
-      if (header.array || header.name === undefined) return undefined;
-      const last = tables.at(-1); if (last !== undefined) last.to = index;
-      tables.push({ name: header.name, from: index, to, values: {} });
+      if (header.array || header.name === undefined || tables.some((table) => table.name === header.name)) return undefined;
+      const last = tables.at(-1); if (last !== undefined && last.from > open) last.to = index;
+      tables.push({ name: header.name, from: index, to: index + 1, values: {} });
       continue;
     }
     const table = tables.at(-1);
-    if (table === undefined || line.trim().length === 0) continue;
+    if (table === undefined || table.from < open || trimmed.length === 0) continue;
     const key = keyOn(line);
     if (key === undefined || !wholeLine(line) || Object.hasOwn(table.values, key)) return undefined;
     table.values[key] = valueOn(line);
   }
+  if (open !== undefined || !lines.some((line) => line.trim() === opens)) return undefined;
   return tables;
 };

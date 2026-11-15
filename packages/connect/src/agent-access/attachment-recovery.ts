@@ -4,7 +4,7 @@ import type { GrantRegister } from "../internal/agents/grants.js";
 import { attachmentCredentialLocator } from "../internal/agents/attachment-credentials.js";
 import { isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { detachedAttachments, findLiveAttachment, releaseStagedAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { detachedAttachments, findLiveAttachment, recordAttachmentLeftChanged, releaseStagedAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import type { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { sourceDigest } from "./agent-access-primitives.js";
@@ -131,6 +131,10 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         if (restored !== "changed") {
           releaseStagedAttachment(database, row, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString(), adapter.holdsConnect(restored.source, modelOrigin()));
           grants.revokeFor(row.agentId);
+        } else if (row.leftChangedAt === undefined) {
+          // The file stays as it is and the record says so, so the attempt
+          // answers and the owner is offered what fits: a repair or a detach.
+          recordAttachmentLeftChanged(database, row.attachmentId, row.keptCopies ?? [], now().toISOString());
         }
       } catch { /* left staged, so the next call tries again */ }
     }

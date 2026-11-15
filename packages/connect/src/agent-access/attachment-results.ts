@@ -38,10 +38,11 @@ export const createAttachmentResults = ({ database, modelOrigin, byId }: Attachm
     if (row.lifecycleState === "staging") {
       if (isExternalMcpAttachment(row)) return externalPendingResult(row);
       // A change still in progress has no outcome to give. One whose canaries
-      // are already recorded is a rollback that could not put the file back:
+      // are already recorded, or that recovery after a restart left open, is
+      // a rollback that could not put the file back:
       // the record is deliberately still open, and saying it was rolled back
       // would claim the owner's file is something it is not.
-      if ((row.modelCanary === "pending" || row.modelCanary === "skipped") && row.toolCanary === "pending") return undefined;
+      if (row.leftChangedAt === undefined && (row.modelCanary === "pending" || row.modelCanary === "skipped") && row.toolCanary === "pending") return undefined;
       const adapter = byId.get(row.agentId);
       return adapter?.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, row.configPath, adapter?.displayName ?? "the agent", row.keptCopies ?? []);
     }

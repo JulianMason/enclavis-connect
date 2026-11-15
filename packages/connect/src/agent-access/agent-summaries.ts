@@ -105,6 +105,8 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       // The same answer the helper would get now, so an owner's save that has
       // since settled reads as attached again rather than needing repair.
       if (attached && row !== undefined && adapter.attachmentCredentialLeaf !== undefined && await cachedAttachmentCredential(adapter.agentId, row.generation) === undefined) { attached = false; needsRepair = true; }
+      // An attempt kept open because the agent already cleared the login it replaced.
+      if (row?.lifecycleState === "staging" && row.leftChangedAt !== undefined && adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) needsRepair = true;
       if (attached && installation !== undefined) {
         try {
           const source = await adapter.readSource(installation);
