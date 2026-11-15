@@ -30,7 +30,7 @@ export function Confirm({ title, say, act, onConfirm, onClose }: { title: string
         <p className="acct-say">{say}</p>
         <div className="note-acts">
           <button type="button" className="cta hot" ref={primary} onClick={onConfirm}>{act}</button>
-          <button type="button" className="add" onClick={onClose}>Keep it</button>
+          <button type="button" className="pill" onClick={onClose}>Keep it</button>
         </div>
       </div>
     </Sheet>
@@ -204,7 +204,7 @@ export function ChangesSheet({ proposal, agent, project, busy, refused, onAccept
         {onAccept || onDiscard ? (
           <div className="note-acts acct-foot">
             {onAccept ? <button type="button" className="cta" ref={primary} disabled={busy} onClick={onAccept}>{busy ? "Working" : "Accept"}</button> : null}
-            {onDiscard ? <button type="button" className="add" disabled={busy} onClick={(event) => onDiscard(event.currentTarget)}>Discard</button> : null}
+            {onDiscard ? <button type="button" className="pill" disabled={busy} onClick={(event) => onDiscard(event.currentTarget)}>Discard</button> : null}
           </div>
         ) : null}
       </div>
