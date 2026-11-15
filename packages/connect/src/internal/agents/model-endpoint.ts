@@ -28,7 +28,7 @@ import { externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-c
 
 import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
-import { relayModelAnswer } from "./model-endpoint-relay.js";
+import { askStreamUsage, relayModelAnswer } from "./model-endpoint-relay.js";
 import { providerLimitsFrom } from "./provider-limits.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, codexFailureStatus, codexFailureEvidence, asks, toolNamed, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, bearer, readBody, beforeDeadline, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
@@ -487,6 +487,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               const compatibility = codexCompatibility || !speaksMessagesOnly(targetConnection) && targetConnection.wireProfile !== "gemini_api" && needsChatCompatibility(targetConnection.provider, path, outboundAsked, targetConnection.endpoint);
               const directCodexResponses = targetConnection.subscriptionProfile === "codex_subscription" && path === "/v1/responses" && !compatibility;
               const upstreamRequest = codexCompatibility ? normalizeCodexSubscriptionRequest(codexMessagesCompatibility ? { ...chatRequestToResponses(messagesToChat(outboundAsked)), stream: true } : chatRequestToResponses(outboundAsked)) : directCodexResponses ? normalizeCodexSubscriptionRequest(outboundAsked) : targetConnection.provider === "ollama" ? lowerOllamaAdditionalTools(outboundAsked) : outboundAsked;
+              const chatUsage = native || compatibility || path !== "/v1/chat/completions" ? undefined : askStreamUsage(upstreamRequest);
               let nativeRequest: WireObject | undefined;
               if (native) {
                 try {
@@ -496,7 +497,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 if (nativeRequest === undefined) return { outcome: "proved_not_dispatched", reason: "unsupported_dialect_before_send" };
               }
               const nativeGeminiStreaming = nativeGemini && asked.stream === true && path === "/v1/chat/completions";
-              const call: UpstreamCallV1 = geminiCall !== undefined ? { connection: targetConnection, requestPath: path, ...geminiNativeUpstream(geminiCall, lease.target.upstreamModelId, outboundAsked), carried: {}, anthropic: false } : { connection: targetConnection, requestPath: path, path: nativeMessages ? "/messages" : nativeGemini ? `/models/${encodeURIComponent(lease.target.upstreamModelId)}:${nativeGeminiStreaming ? "streamGenerateContent" : "generateContent"}` : codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: nativeGeminiStreaming ? "?alt=sse" : native ? "" : askedUrl.search, body: JSON.stringify(native ? nativeRequest : codexCompatibility ? upstreamRequest : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : upstreamRequest), carried: native ? {} : { ...(compatibility ? {} : carriedFrom(request)), ...openCodeSessionHeaders(targetConnection, request, invocationId) }, anthropic: nativeMessages || !nativeGemini && !compatibility && anthropicDialect(path) };
+              const call: UpstreamCallV1 = geminiCall !== undefined ? { connection: targetConnection, requestPath: path, ...geminiNativeUpstream(geminiCall, lease.target.upstreamModelId, outboundAsked), carried: {}, anthropic: false } : { connection: targetConnection, requestPath: path, path: nativeMessages ? "/messages" : nativeGemini ? `/models/${encodeURIComponent(lease.target.upstreamModelId)}:${nativeGeminiStreaming ? "streamGenerateContent" : "generateContent"}` : codexCompatibility ? "/responses" : compatibility ? "/chat/completions" : upstreamPath, search: nativeGeminiStreaming ? "?alt=sse" : native ? "" : askedUrl.search, body: JSON.stringify(native ? nativeRequest : codexCompatibility ? upstreamRequest : compatibility ? askStreamUsage(path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked)).request : chatUsage?.request ?? upstreamRequest), carried: native ? {} : { ...(compatibility ? {} : carriedFrom(request)), ...openCodeSessionHeaders(targetConnection, request, invocationId) }, anthropic: nativeMessages || !nativeGemini && !compatibility && anthropicDialect(path) };
               carrying += 1;
               try {
               if (native) {
@@ -566,7 +567,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               }
               if (asked.stream === true) {
                   const rewrite = codexChatCompatibility ? createResponsesToChatCompletionsStreamRewriter(asked) : targetConnection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
-                  const relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
+                  const relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable, chatUsage?.added === true);
                   if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
                   if (relayed.completed && relayed.outputStarted && (rewrite === undefined || rewrite.succeeded())) { witness?.saw(token, "model", model); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
                   return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: relayed.providerRequestId, usage: relayed.usage };

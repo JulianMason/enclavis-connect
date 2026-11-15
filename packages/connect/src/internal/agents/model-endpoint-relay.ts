@@ -1,17 +1,38 @@
 import type { ServerResponse } from "node:http";
 import { ModelDispatchabilityError, type ModelOutputObserverV1, type ModelUsageV1 } from "../../catalogue/model-delivery.js";
 import { OutboundTransportError } from "../upstream/http-request.js";
-import { createIncrementalModelEventParser } from "./model-contract.js";
+import { createIncrementalModelEventParser, type IncrementalModelEventV1 } from "./model-contract.js";
 import { EndpointRefusal, bodyRefuses, failure, mergeUsage, providerRequestId, retryAfterMs, send, usageFromBody, usageFromEventValue, waitForRoom, type AuthenticatedPrincipal, type Relay, type RelayAnswer, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 import { classifyStreamEvent, streamFailureOf, type StreamEventClass, type StreamFailureClass, type StreamSettlementClass } from "./model-stream-settlement.js";
 import type { ModelStreamRewriter } from "./opencode-responses-compat.js";
-import { isWireText } from "./wire-value.js";
+import { isWireArray, isWireObject, isWireText, type WireObject } from "./wire-value.js";
 
 /** Sends one settled call upstream under its pass, optionally relaying its stream as it arrives. */
 export type ModelForward = (call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, relay?: Relay, bufferedSse?: boolean, assertDispatchable?: () => void) => Promise<{ status: number; headers: Readonly<Record<string, string>>; body: string }>;
 
+/**
+ * A streamed Chat Completions call carries the provider's own usage figures
+ * only when it asks for them. Connect asks on every one it sends, so each call
+ * is counted from what the provider reports. `added` says the harness did not
+ * ask, so the relay keeps those figures from it.
+ */
+export const askStreamUsage = (request: WireObject): { readonly request: WireObject; readonly added: boolean } => {
+  if (request.stream !== true) return { request, added: false };
+  const options = isWireObject(request.stream_options) ? request.stream_options : {};
+  if (options.include_usage === true) return { request, added: false };
+  return { request: { ...request, stream_options: { ...options, include_usage: true } }, added: true };
+};
+
+/** The event as the harness would have had it without the usage Connect asked for: the usage only chunk goes, and other chunks lose the field. */
+const withoutUsage = (event: IncrementalModelEventV1): IncrementalModelEventV1 | undefined => {
+  if (event.kind !== "data" || !Object.hasOwn(event.payload, "usage")) return event;
+  if (isWireArray(event.payload.choices) && event.payload.choices.length === 0) return undefined;
+  const { usage: _usage, ...payload } = event.payload;
+  return { ...event, payload, raw: Buffer.from(`${event.event === undefined ? "" : `event: ${event.event}\n`}data: ${JSON.stringify(payload)}\n\n`, "utf8") };
+};
+
 /** Relays a stream progressively while Catalogue captures its durable result. */
-export const relayModelAnswer = async (forward: ModelForward, response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, rewrite?: ModelStreamRewriter, buffer = false, output?: ModelOutputObserverV1, assertDispatchable?: () => void): Promise<RelayAnswer> => {
+export const relayModelAnswer = async (forward: ModelForward, response: ServerResponse, call: UpstreamCallV1, token: string | undefined, principal: AuthenticatedPrincipal, stop: AbortController, rewrite?: ModelStreamRewriter, buffer = false, output?: ModelOutputObserverV1, assertDispatchable?: () => void, hideUsage = false): Promise<RelayAnswer> => {
   // The status the upstream gave, and nothing else, is what this reports. A
   // model that refuses in a tidy stream of events is still a model that
   // refused, and calling that an answer would let Connect tell an owner
@@ -53,8 +74,10 @@ export const relayModelAnswer = async (forward: ModelForward, response: ServerRe
     if (event.kind === "terminal" && event.event === undefined) doneMarker = true;
     if (!malformed) {
       validForwardedEventCount += 1;
-      if (rewrite !== undefined) converted.push(rewrite.pushEvent(event));
-      else framed.push(event.raw);
+      const shown = hideUsage ? withoutUsage(event) : event;
+      if (shown === undefined) return;
+      if (rewrite !== undefined) converted.push(rewrite.pushEvent(shown));
+      else framed.push(shown.raw);
     }
   });
   const write = (bytes: Buffer): boolean => {
