@@ -10,7 +10,7 @@ import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInst
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
-import { closes, holdsTomlFragment, stripTomlFragment, tomlFragmentClash, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { holdsTomlFragment, stripTomlFragment, tomlFragmentConflict, tomlFragmentLines, tomlMarkedTables, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -52,8 +52,25 @@ const headersHelperLine = (command: string, args: readonly string[]): string | u
  * holding it, or a login left from it, keeps the tools on a pass that ends at
  * the next repair.
  */
-const earlierOAuthToolTable = new RegExp(`^\\[mcp_servers\\.enclavis-connect\\]\\nurl = ("http://127\\.0\\.0\\.1:[1-9][0-9]{3,4}/mcp")\\noauth_resource = \\1\\n\\n\\[mcp_servers\\.enclavis-connect\\.oauth\\]\\nclient_id = "com\\.enclavis\\.connect\\.codex"\\ncallback_url = "http://127\\.0\\.0\\.1:[1-9][0-9]{3,4}/callback/[A-Za-z0-9_-]{16,128}"\\n(?=${closes}$)`, "gm");
-const holdsEarlierOAuthToolTable = (source: string | undefined): boolean => source !== undefined && [...source.matchAll(earlierOAuthToolTable)].length > 0;
+const earlierToolOrigin = /^"http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/mcp"$/;
+const earlierCallback = /^"http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/callback\/[A-Za-z0-9_-]{16,128}"$/;
+const exactly = (values: Readonly<Record<string, string>>, keys: readonly string[]): boolean => Object.keys(values).length === keys.length && keys.every((key) => Object.hasOwn(values, key));
+/**
+ * The earlier tool server tables, read by table and setting inside Connect's
+ * own block rather than by the bytes an earlier Connect printed, so a blank
+ * line or a line moved inside the block does not hide them from repair.
+ */
+const earlierOAuthTables = (source: string | undefined) => {
+  const tables = tomlMarkedTables(source);
+  const server = tables?.find((table) => table.name === `mcp_servers.${ownName}`);
+  const login = tables?.find((table) => table.name === `mcp_servers.${ownName}.oauth`);
+  const toolUrl = server?.values.url;
+  if (server === undefined || login === undefined || toolUrl === undefined) return undefined;
+  if (!exactly(server.values, ["url", "oauth_resource"]) || server.values.oauth_resource !== toolUrl || !earlierToolOrigin.test(toolUrl)) return undefined;
+  if (!exactly(login.values, ["client_id", "callback_url"]) || login.values.client_id !== '"com.enclavis.connect.codex"' || !earlierCallback.test(login.values.callback_url ?? "")) return undefined;
+  return { server, login, toolUrl };
+};
+const holdsEarlierOAuthToolTable = (source: string | undefined): boolean => earlierOAuthTables(source) !== undefined;
 /**
  * Codex otherwise gives an existing ChatGPT session transport priority over a
  * configured custom provider. These process-local overrides make its own
@@ -229,8 +246,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   };
 
   const settingsClash = (installation: AgentInstallationV1, source: string | undefined): SettingsClashV1 | undefined => {
-    const base = stripTomlFragment(source, ours);
-    const key = base === undefined ? undefined : tomlFragmentClash(base, ours);
+    const key = tomlFragmentConflict(source, ours);
     return key === undefined ? undefined : { file: installation.configPath, key };
   };
 
@@ -321,9 +337,13 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const args = wordsOf(tomlValueAt(source, `model_providers.${ownName}.auth.args`));
     const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
     const headersHelper = headersHelperLine(helperCommand, args);
-    const found = [...source.matchAll(earlierOAuthToolTable)];
-    if (args[4] !== String(generation) || headersHelper === undefined || found.length !== 1 || found[0]?.[1] !== toolUrl) return undefined;
-    return source.replace(earlierOAuthToolTable, () => `[mcp_servers.${ownName}]\nurl = ${toolUrl}\nhttp_headers_helper = ${headersHelper}\n`);
+    const earlier = earlierOAuthTables(source);
+    if (args[4] !== String(generation) || headersHelper === undefined || earlier === undefined || earlier.toolUrl !== toolUrl) return undefined;
+    const { server, login } = earlier;
+    const lines = source.split("\n");
+    const rewritten = (range: { readonly from: number; readonly to: number }) => range.from === server.from ? [`[mcp_servers.${ownName}]`, `url = ${toolUrl}`, `http_headers_helper = ${headersHelper}`] : [];
+    const [first, second] = server.from < login.from ? [server, login] : [login, server];
+    return [...lines.slice(0, first.from), ...rewritten(first), ...lines.slice(first.to, second.from), ...rewritten(second), ...lines.slice(second.to)].join("\n");
   };
 
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {

@@ -118,6 +118,49 @@ const keyOn = (line: string): string | undefined => {
   return name;
 };
 
+/** A name no table header can produce, so no key can be read as being inside one. */
+const unreadableTable = "\u0000";
+const occurrences = (text: string, part: string): number => text.split(part).length - 1;
+
+/**
+ * Each line with the table TOML reads it in, the way the agent reading the
+ * file does. A table is decided by the last header above a line, never by
+ * Connect's marker comments, which TOML does not read. A line inside a string
+ * that runs over several lines is part of that value, not a header or a
+ * setting, so it is passed over rather than read as one.
+ */
+const linesInContext = function* (source: string): Generator<{ readonly line: string; readonly table: string; readonly header: ReturnType<typeof tableOn> }> {
+  let table = "";
+  let open: string | undefined;
+  for (const line of source.split("\n")) {
+    if (open !== undefined) { if (occurrences(line, open) % 2 === 1) open = undefined; continue; }
+    const header = tableOn(line);
+    if (header !== undefined) { table = header.array || header.name === undefined ? unreadableTable : header.name; yield { line, table, header }; continue; }
+    const sign = line.indexOf("=");
+    if (sign > 0 && !line.trim().startsWith("#")) open = ['"""', "'''"].find((delimiter) => occurrences(line.slice(sign + 1), delimiter) % 2 === 1);
+    yield { line, table, header: undefined };
+  }
+};
+
+/**
+ * The first setting, by its whole dotted name, that writes inside a table
+ * Connect owns from somewhere TOML does not read as that table: a dotted key at
+ * the top or under another table, or an inline table over one of Connect's
+ * names. With Connect's own table also in the file, TOML reads one name defined
+ * twice; without it, the setting is left as part of a table that holds nothing
+ * else. Either way Connect cannot add or take out its own table safely.
+ */
+const dottedIntoOwned = (source: string, owned: readonly string[]): string | undefined => {
+  for (const { line, table, header } of linesInContext(source)) {
+    if (header !== undefined || owned.includes(table) || table === unreadableTable) continue;
+    const name = assignmentOn(line);
+    if (name === undefined) continue;
+    const path = table === "" ? name : `${table}.${name}`;
+    if (owned.some((own) => path === own || path.startsWith(`${own}.`) || own.startsWith(`${path}.`))) return path;
+  }
+  return undefined;
+};
+
 /**
  * Whether a value ends on the line it starts on.
  *
@@ -156,6 +199,7 @@ export const tomlString = (value: string): string | undefined => {
  */
 export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): string | undefined => {
   if (source === undefined) return "";
+  if (dottedIntoOwned(source, ours.tables.map((table) => table.name)) !== undefined) return undefined;
   const keys = new Set(ours.keys);
   const tables = new Map(ours.tables.map((table) => [table.name, new Set(table.keys)] as const));
   const kept: string[] = [];
@@ -222,6 +266,8 @@ export const stripTomlFragment = (source: string | undefined, ours: TomlOwnV1): 
  * than one line. Nothing when there is none.
  */
 export const tomlFragmentClash = (base: string, ours: TomlOwnV1): string | undefined => {
+  const dotted = dottedIntoOwned(base, ours.tables.map((table) => table.name));
+  if (dotted !== undefined) return dotted;
   const owned = new Set(ours.tables.map((table) => table.name));
   const ownedKeys = new Set(ours.keys);
   let beforeTables = true;
@@ -236,6 +282,20 @@ export const tomlFragmentClash = (base: string, ours: TomlOwnV1): string | undef
     if (key !== undefined && ownedKeys.has(key) && !wholeLine(line)) return key;
   }
   return undefined;
+};
+
+/**
+ * The owner's setting, by its dotted name, that stops Connect writing or taking
+ * out its lines in this file as it stands: one that writes inside Connect's
+ * tables from outside them, then any clash `tomlFragmentClash` finds once
+ * Connect's own lines are out. Nothing when there is none.
+ */
+export const tomlFragmentConflict = (source: string | undefined, ours: TomlOwnV1): string | undefined => {
+  if (source === undefined) return undefined;
+  const dotted = dottedIntoOwned(source, ours.tables.map((table) => table.name));
+  if (dotted !== undefined) return dotted;
+  const base = stripTomlFragment(source, ours);
+  return base === undefined ? undefined : tomlFragmentClash(base, ours);
 };
 
 /**
@@ -321,9 +381,6 @@ const valueOn = (line: string): string => {
   return rest.trim();
 };
 
-/** A name no table header can produce, so no key can be read as being inside one. */
-const unreadableTable = "\u0000";
-
 /**
  * The value this file finally gives a key, as the agent reading it would.
  *
@@ -334,11 +391,9 @@ const unreadableTable = "\u0000";
  * gets none rather than a guess.
  */
 export const tomlValueAt = (source: string, path: string): string | undefined => {
-  let table = "";
   let found: string | undefined;
-  for (const line of source.split("\n")) {
-    const header = tableOn(line);
-    if (header !== undefined) { table = header.array || header.name === undefined ? unreadableTable : header.name; continue; }
+  for (const { line, table, header } of linesInContext(source)) {
+    if (header !== undefined) continue;
     const name = assignmentOn(line);
     if (name === undefined) continue;
     if ((table === "" ? name : `${table}.${name}`) !== path) continue;
@@ -363,10 +418,8 @@ const tomlData = (value: string): unknown => {
  */
 export const tomlTables = (source: string): ReadonlyMap<string, Readonly<Record<string, unknown>>> => {
   const tables = new Map<string, Record<string, unknown>>();
-  let table = "";
-  for (const line of source.split("\n")) {
-    const header = tableOn(line);
-    if (header !== undefined) { table = header.array || header.name === undefined ? unreadableTable : header.name; continue; }
+  for (const { line, table, header } of linesInContext(source)) {
+    if (header !== undefined) continue;
     const name = assignmentOn(line);
     if (name === undefined || !wholeLine(line)) continue;
     const value = tomlData(valueOn(line));
@@ -464,4 +517,37 @@ export const tomlFragmentLines = (source: string | undefined): readonly { readon
     else if (open === undefined && trimmed.startsWith(asideOpens)) found.push({ from: index + 1, to: index + 1, aside: true });
   }
   return found;
+};
+
+/** One table inside Connect's block: where its lines run, from its header up to the next, and what it sets. */
+export interface TomlMarkedTableV1 { readonly name: string; readonly from: number; readonly to: number; readonly values: Readonly<Record<string, string>> }
+
+/**
+ * The tables inside Connect's one marked block, read by name and setting.
+ * Nothing when the file holds no block or more than one, or when a table in it
+ * holds a line that is not one whole setting or a blank line, so a caller that
+ * rewrites these tables never rewrites a line it did not read.
+ */
+export const tomlMarkedTables = (source: string | undefined): readonly TomlMarkedTableV1[] | undefined => {
+  const lines = (source ?? "").split("\n");
+  const from = lines.findIndex((line) => line.trim() === opens);
+  const to = lines.findIndex((line) => line.trim() === closes);
+  if (from < 0 || to < from || lines.slice(to + 1).some((line) => line.trim() === opens || line.trim() === closes)) return undefined;
+  const tables: { name: string; from: number; to: number; values: Record<string, string> }[] = [];
+  for (let index = from + 1; index < to; index += 1) {
+    const line = lines[index] ?? "";
+    const header = tableOn(line);
+    if (header !== undefined) {
+      if (header.array || header.name === undefined) return undefined;
+      const last = tables.at(-1); if (last !== undefined) last.to = index;
+      tables.push({ name: header.name, from: index, to, values: {} });
+      continue;
+    }
+    const table = tables.at(-1);
+    if (table === undefined || line.trim().length === 0) continue;
+    const key = keyOn(line);
+    if (key === undefined || !wholeLine(line) || Object.hasOwn(table.values, key)) return undefined;
+    table.values[key] = valueOn(line);
+  }
+  return tables;
 };
