@@ -8,7 +8,7 @@ import type { WorkspaceHarnessV1, WorkspaceListV1, WorkspaceOpenResultV1, Worksp
 import { listWorkspaceRecords, readWorkspaceRecord, removeWorkspaceRecord, renameWorkspaceRecord, saveWorkspaceRecord, type WorkspaceRecord } from "../persistence/workspace-store.js";
 import { shownPath } from "../agents/adapters/owned-file.js";
 import type { HerdrHost, HerdrRefusal, PreparedPane } from "./herdr-host.js";
-import { fillWorkspace, type WorkspaceSlot } from "./herdr-workspace.js";
+import { closeDeadConnectTabs, fillWorkspace, type WorkspaceSlot } from "./herdr-workspace.js";
 
 /** An input bound, not a product limit: one Herdr tab stays usable up to this many panes. */
 export const WORKSPACE_PANE_BOUND = 16;
@@ -74,6 +74,10 @@ export const createWorkspaces = (options: { readonly database: DatabaseSync; rea
     for (const slot of wanted) {
       const pane = prepared.get(slot.agentId)!;
       if ("binaryPath" in pane) ready.push({ ...slot, prepared: pane }); else refused.push(refusal(slot.ordinal, slot.agentId, pane));
+    }
+    if (ready.length > 0) {
+      const saved = new Map(listWorkspaceRecords(database).flatMap((record) => record.herdrWorkspace === undefined ? [] : [[record.herdrWorkspace, record.name] as const]));
+      await closeDeadConnectTabs(ready[0].prepared.binaryPath, ready[0].prepared.environment, saved, prior.herdrWorkspace);
     }
     const filled = await fillWorkspace(folder, name, ready, prior);
     const outcomes = [...refused, ...filled.outcomes.map(({ pane: _pane, ...outcome }) => outcome)].sort((a, b) => a.ordinal - b.ordinal);

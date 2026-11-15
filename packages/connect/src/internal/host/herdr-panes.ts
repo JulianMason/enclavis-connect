@@ -13,6 +13,9 @@ const AGENT_START_TIMEOUT_MS = 30_000;
 const AGENT_START_PROCESS_TIMEOUT_MS = AGENT_START_TIMEOUT_MS + 5_000;
 export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string; readonly terminalPid?: number } | { readonly status: "unavailable"; readonly reason: "focus_failed" | string; readonly detail?: string } | { readonly status: "unsupported" | "unknown"; readonly reason: string; readonly cause?: string; readonly fix?: string };
 
+/** The label of the tab a single harness opens in; Connect made every tab that carries it. */
+export const SINGLE_OPEN_LABEL = "Enclavis Connect";
+
 export const recordsFrom = (value: unknown, key: string): readonly JsonRecord[] => {
   const result = responseResult(value);
   if (result === undefined || !Array.isArray(result[key]) || !result[key].every(isRecord)) throw new Error(`invalid Herdr response: ${key}`);
@@ -164,12 +167,14 @@ const waitingAgent = async (binaryPath: string, target: string, name: string, en
   return agents.length === 1 ? agents[0] : undefined;
 };
 
-export const startFreshAgent = async (binaryPath: string, target: string, folder: string, harness: PaneHarness, name: string, argv: readonly string[], environment: Readonly<Record<string, string>>): Promise<JsonRecord | undefined> => {
+/** The agent Herdr started, and whether it stopped at a question of its own that the owner answers in the pane. */
+export type FreshAgent = { readonly agent: JsonRecord; readonly waiting: boolean };
+export const startFreshAgent = async (binaryPath: string, target: string, folder: string, harness: PaneHarness, name: string, argv: readonly string[], environment: Readonly<Record<string, string>>): Promise<FreshAgent | undefined> => {
   const args = ["agent", "start", name, "--kind", harness.kind, "--pane", target, "--timeout", String(AGENT_START_TIMEOUT_MS), "--", ...argv];
   for (let attempt = 0; attempt < 2; attempt += 1) {
-    try { return startedAgent(await runHerdr(binaryPath, args, environment, AGENT_START_PROCESS_TIMEOUT_MS)); }
+    try { const agent = startedAgent(await runHerdr(binaryPath, args, environment, AGENT_START_PROCESS_TIMEOUT_MS)); return agent === undefined ? undefined : { agent, waiting: false }; }
     catch (error) {
-      if (commandErrorCode(error) === "agent_not_ready") return await waitingAgent(binaryPath, target, name, environment);
+      if (commandErrorCode(error) === "agent_not_ready") { const agent = await waitingAgent(binaryPath, target, name, environment); return agent === undefined ? undefined : { agent, waiting: true }; }
       const retryable = new Set(["timeout", "agent_start_failed", "agent_name_not_found"]).has(commandErrorCode(error) ?? "");
       if (attempt !== 0 || !retryable || !await freshPaneRemainsAvailable(binaryPath, target, folder, harness, environment)) throw error;
     }
@@ -281,14 +286,14 @@ export const openInPane = async (binaryPath: string, folder: string, harness: Pa
   if (shells.length > 1) return { status: "unavailable", reason: "workspace_or_pane_ambiguous" };
   let targetPane: JsonRecord | undefined;
   try {
-    const created = responseResult(await runHerdr(binaryPath, ["workspace", "create", "--cwd", folder, "--label", "Enclavis Connect", ...paneEnvironmentArguments(environment), "--no-focus"], environment));
+    const created = responseResult(await runHerdr(binaryPath, ["workspace", "create", "--cwd", folder, "--label", SINGLE_OPEN_LABEL, ...paneEnvironmentArguments(environment), "--no-focus"], environment));
     targetPane = created?.type === "workspace_created" && isRecord(created.root_pane) ? created.root_pane : undefined;
   } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
   const target = targetPane === undefined ? undefined : paneId(targetPane);
   if (target === undefined) return { status: "unknown", reason: "open_outcome_unknown" };
   const name = attachmentAgentName(leaf.attachmentGeneration);
   try {
-    const agent = await startFreshAgent(binaryPath, target, folder, harness, name, leaf.argv.slice(1), environment);
+    const agent = (await startFreshAgent(binaryPath, target, folder, harness, name, leaf.argv.slice(1), environment))?.agent;
     if (!isRecord(agent) || agent.agent !== harness.kind || agent.pane_id !== target || !paneHasCurrentAttachmentGeneration(agent, leaf)) return { status: "unknown", reason: "open_outcome_unknown" };
     const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, harness, leaf, environment);
     return reconciled === "live" ? { status: "fresh_start", paneId: target } : unshown(reconciled);

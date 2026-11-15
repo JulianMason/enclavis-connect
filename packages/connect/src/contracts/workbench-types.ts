@@ -89,7 +89,8 @@ export interface WorkspaceListV1 {
 export interface WorkspacePaneOutcomeV1 {
   readonly ordinal: number;
   readonly agentId: string;
-  readonly status: "started" | "running" | "failed" | "skipped";
+  /** "waiting": the harness is asking the owner something in its pane before it starts. */
+  readonly status: "started" | "running" | "waiting" | "failed" | "skipped";
   readonly cause?: string;
   readonly fix?: string;
   /** What the owner can do next for this pane. */

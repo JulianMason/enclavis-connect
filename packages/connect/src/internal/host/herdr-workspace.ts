@@ -1,15 +1,17 @@
 /* Opening a workspace: every harness side by side in one Herdr tab, each in its own pane. */
 import type { WorkspacePaneRecord } from "../persistence/workspace-store.js";
 import type { WorkspacePaneOutcomeV1 } from "../../contracts/workbench-types.js";
-import { COMMAND_TIMEOUT_MS, isRecord, type JsonRecord, responseResult, runHerdr, text } from "./herdr-command.js";
+import { COMMAND_TIMEOUT_MS, commandErrorCode, isRecord, type JsonRecord, responseResult, runHerdr, text } from "./herdr-command.js";
 import type { PreparedPane } from "./herdr-host.js";
-import { attachmentAgentName, paneAgent, paneEnvironmentArguments, paneHasCurrentAttachmentGeneration, paneId, processInfoIsShell, recordsFrom, sameFolder, startFreshAgent } from "./herdr-panes.js";
+import { attachmentAgentName, paneAgent, paneEnvironmentArguments, paneHasCurrentAttachmentGeneration, paneId, processInfoIsShell, recordsFrom, sameFolder, SINGLE_OPEN_LABEL, startFreshAgent } from "./herdr-panes.js";
 import { type PaneWindow, showVisibleHerdr } from "./herdr-server.js";
 
 /** The whole open stops waiting after this, so a hung call fails the harnesses after it plainly. */
 const OPEN_DEADLINE_MS = 360_000;
 /** An agent start waits up to its own timeout plus process slack. */
 const AGENT_START_BUDGET_MS = 35_000;
+/** How long a harness Herdr called ready must stay up before Connect reports it started. */
+const SETTLE_MS = 6_000;
 /** Up to three panes sit side by side; more form rows under them. */
 const MAX_COLUMNS = 3;
 
@@ -17,28 +19,61 @@ export type WorkspaceSlot = { readonly ordinal: number; readonly agentId: string
 export type SlotOutcome = WorkspacePaneOutcomeV1 & { readonly pane?: WorkspacePaneRecord };
 type Reason = { readonly cause: string; readonly fix: string };
 
-const START_FAILED: Reason = { cause: "The harness did not start in its pane.", fix: "Retry this harness. If it fails again, open it on its own to see its message." };
+/* A harness that did not start keeps its pane, so what it printed stays where the owner can read it. */
+const START_FAILED: Reason = { cause: "The harness stopped before it was ready.", fix: "Its pane stays open with what it printed. Read it there, then retry this harness." };
+const NOT_READY: Reason = { cause: "The harness did not say it was ready in time.", fix: "Its pane stays open with what it printed. Read it there, then retry this harness." };
+const WAITING: Reason = { cause: "The harness is asking you something in its pane before it starts, for example whether you trust this folder.", fix: "Answer it in the pane window." };
 const PANE_FAILED: Reason = { cause: "The pane window could not make a pane for this harness.", fix: "Retry this harness." };
 const OUT_OF_TIME: Reason = { cause: "Connect stopped waiting before this harness could start.", fix: "Retry this harness." };
 const STALE: Reason = { cause: "This pane still runs the harness from before it was attached again.", fix: "Quit the harness in that pane, then retry." };
 
 const failed = (slot: WorkspaceSlot, reason: Reason): SlotOutcome => ({ ordinal: slot.ordinal, agentId: slot.agentId, status: "failed", ...reason, next: "retry" });
 
+/**
+ * Closes the tabs Connect made that nothing runs in any more: each pane is an
+ * idle shell with no harness, or the tab has no pane. Connect made a tab when
+ * it carries the single open label, or when a saved workspace names it with
+ * its own label. Any other tab is the owner's and is never touched, and so is
+ * the tab this open is about to use.
+ */
+export const closeDeadConnectTabs = async (binaryPath: string, environment: Readonly<Record<string, string>>, saved: ReadonlyMap<string, string>, keep: string | undefined): Promise<void> => {
+  let tabs: readonly JsonRecord[];
+  try { tabs = recordsFrom(await runHerdr(binaryPath, ["workspace", "list"], environment), "workspaces"); } catch { return; }
+  for (const tab of tabs) {
+    const id = tab.workspace_id;
+    if (!text(id) || id === keep || !(tab.label === SINGLE_OPEN_LABEL || (saved.has(id) && saved.get(id) === tab.label))) continue;
+    try {
+      const panes = recordsFrom(await runHerdr(binaryPath, ["pane", "list", "--workspace", id], environment), "panes");
+      let dead = true;
+      for (const pane of panes) { if (paneAgent(pane) !== undefined || await processInfoIsShell(binaryPath, pane, environment) !== true) { dead = false; break; } }
+      if (dead) await runHerdr(binaryPath, ["workspace", "close", id], environment);
+    } catch { /* A tab Connect cannot read stays as it is. */ }
+  }
+};
+
 /** Where each new pane goes: the column and row of a balanced grid, filled a row at a time. */
 const gridOf = (count: number): { readonly columns: number; readonly rowsIn: (column: number) => number } => {
   const columns = count <= MAX_COLUMNS ? count : Math.min(MAX_COLUMNS, Math.ceil(Math.sqrt(count)));
   return { columns, rowsIn: (column) => Math.ceil((count - column) / columns) };
 };
+/** A new pane window wide and tall enough for the grid, beside Herdr's sidebar. */
+export const windowFor = (count: number): { readonly columns: number; readonly rows: number } => {
+  const grid = gridOf(Math.max(1, count));
+  return { columns: 30 + grid.columns * 90, rows: Math.max(40, grid.rowsIn(0) * 24 + 2) };
+};
 const ratio = (share: number): string => String(Math.min(0.9, Math.max(0.1, share)));
 
 /**
  * Opens the slots in one Herdr workspace tab, or fills the tab a saved
- * workspace already has: a harness still running there is left as it is, an
- * idle shell it left behind is used again, and only the rest get new panes.
+ * workspace already has: a harness still running there is left as it is, and
+ * the rest get new panes.
  * Each start is checked against its own attachment generation. A pane still
  * running an earlier attachment stays recorded, so once the owner quits it the
- * retry uses that pane again instead of adding one. A pane whose
- * harness failed to start is closed, so no dead shell stays in the tab.
+ * retry uses that pane again instead of adding one. A pane whose harness
+ * did not start stays open and recorded, so the owner reads why in it. Its
+ * retry opens a fresh pane in the same place and closes the old one, because a
+ * harness that died can leave its shell in terminal modes that garble the next
+ * start typed into it.
  */
 export const fillWorkspace = async (folder: string, label: string, slots: readonly WorkspaceSlot[], prior: { readonly herdrWorkspace?: string; readonly panes: readonly WorkspacePaneRecord[] }): Promise<{ readonly herdrWorkspace?: string; readonly terminalPid?: number; readonly windowOpening?: true; readonly outcomes: readonly SlotOutcome[] }> => {
   if (slots.length === 0) return { outcomes: [] };
@@ -61,6 +96,7 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
     } catch { herdrWorkspace = undefined; }
   }
   const needed: WorkspaceSlot[] = [];
+  const replaced: (readonly [WorkspaceSlot, string])[] = [];
   if (herdrWorkspace !== undefined) {
     let agents: readonly JsonRecord[] = [];
     try { agents = recordsFrom(await herdr(["agent", "list"]), "agents"); } catch { agents = []; }
@@ -73,7 +109,7 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
       }
       const leftover = recorded === undefined ? undefined : existing.find((pane) => paneId(pane) === recorded.paneId);
       if (leftover !== undefined && paneAgent(leftover) === undefined && await sameFolder(leftover, folder) && await processInfoIsShell(binaryPath, leftover, environment) === true) {
-        targets.set(slot.ordinal, recorded!.paneId);
+        replaced.push([slot, recorded!.paneId]);
         continue;
       }
       needed.push(slot);
@@ -89,36 +125,58 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
         targets.set(slot.ordinal, made); anchor = made; present += 1;
       } catch { outcomes.set(slot.ordinal, failed(slot, remaining() <= 0 ? OUT_OF_TIME : PANE_FAILED)); }
     }
+    for (const [slot, old] of replaced) {
+      try {
+        targets.set(slot.ordinal, await split(herdr, old, "right", 0.5, folder, slot));
+        await herdr(["pane", "close", old]).catch(() => undefined);
+      } catch { outcomes.set(slot.ordinal, failed(slot, remaining() <= 0 ? OUT_OF_TIME : PANE_FAILED)); }
+    }
   } else {
     needed.push(...slots);
     herdrWorkspace = await layOutGrid(herdr, folder, label, needed, targets, outcomes, remaining);
   }
 
+  /* The window opens on the new panes before any harness starts in them, so
+     each harness first draws at the size it keeps. A window attaching while a
+     harness starts resizes it mid start, and OpenCode 1.18 crashes on that. */
+  let window: PaneWindow | undefined;
+  if (targets.size > 0 && herdrWorkspace !== undefined) {
+    try { await herdr(["workspace", "focus", herdrWorkspace]); } catch { /* The window still opens on the server's current tab. */ }
+    window = await showVisibleHerdr(binaryPath, environment, windowFor(slots.length));
+  }
+
+  let lastStart = 0;
   for (const slot of slots) {
     const target = targets.get(slot.ordinal);
     if (target === undefined || outcomes.has(slot.ordinal)) continue;
     if (remaining() < AGENT_START_BUDGET_MS) { outcomes.set(slot.ordinal, failed(slot, OUT_OF_TIME)); continue; }
     const name = attachmentAgentName(slot.prepared.leaf.attachmentGeneration);
+    const pane = { ordinal: slot.ordinal, agentId: slot.agentId, paneId: target, agentName: name };
     try {
-      const agent = await startFreshAgent(binaryPath, target, folder, slot.prepared.harness, name, slot.prepared.leaf.argv.slice(1), slot.prepared.environment);
+      const fresh = await startFreshAgent(binaryPath, target, folder, slot.prepared.harness, name, slot.prepared.leaf.argv.slice(1), slot.prepared.environment);
+      const agent = fresh?.agent;
+      lastStart = Date.now();
       const started = isRecord(agent) && agent.agent === slot.prepared.harness.kind && agent.pane_id === target && paneHasCurrentAttachmentGeneration(agent, slot.prepared.leaf);
-      outcomes.set(slot.ordinal, started ? { ordinal: slot.ordinal, agentId: slot.agentId, status: "started", pane: { ordinal: slot.ordinal, agentId: slot.agentId, paneId: target, agentName: name } } : failed(slot, START_FAILED));
-    } catch { outcomes.set(slot.ordinal, failed(slot, remaining() <= 0 ? OUT_OF_TIME : START_FAILED)); }
+      outcomes.set(slot.ordinal, !started ? { ...failed(slot, START_FAILED), pane } : fresh?.waiting === true ? { ordinal: slot.ordinal, agentId: slot.agentId, status: "waiting", ...WAITING, pane } : { ordinal: slot.ordinal, agentId: slot.agentId, status: "started", pane });
+    } catch (error) { outcomes.set(slot.ordinal, { ...failed(slot, remaining() <= 0 ? OUT_OF_TIME : commandErrorCode(error) === "timeout" ? NOT_READY : START_FAILED), pane }); }
   }
 
-  /* A pane whose harness did not start would be an empty shell in the tab. */
-  for (const [ordinal, target] of targets) {
-    if (outcomes.get(ordinal)?.status === "failed") { try { await runHerdr(binaryPath, ["pane", "close", target], environment); } catch { /* It may already be gone. */ } }
-  }
-  const live = [...outcomes.values()].filter((outcome) => outcome.status === "started" || outcome.status === "running");
-  if (live.length === 0 && herdrWorkspace !== undefined && prior.herdrWorkspace !== herdrWorkspace) {
+  /* A tab Connect just made, where no pane was made for any harness, is closed. */
+  const held = [...outcomes.values()].filter((outcome) => outcome.pane !== undefined);
+  if (held.length === 0 && herdrWorkspace !== undefined && prior.herdrWorkspace !== herdrWorkspace) {
     try { await runHerdr(binaryPath, ["workspace", "close", herdrWorkspace], environment); } catch { /* Nothing started in it. */ }
     herdrWorkspace = undefined;
   }
-  let window: PaneWindow | undefined;
-  if (live.length > 0 && herdrWorkspace !== undefined) {
-    try { await runHerdr(binaryPath, ["workspace", "focus", herdrWorkspace], environment); } catch { /* The window still opens on the server's current tab. */ }
-    window = await showVisibleHerdr(binaryPath, environment);
+  /* Herdr calls a harness ready once its first screen is up. One that dies a
+     moment later is caught here, and its pane stays. */
+  const started = slots.flatMap((slot) => { const outcome = outcomes.get(slot.ordinal); return outcome?.status === "started" && outcome.pane !== undefined ? [[slot, outcome.pane] as const] : []; });
+  if (started.length > 0) {
+    const settle = Math.min(SETTLE_MS - (Date.now() - lastStart), remaining());
+    if (settle > 0) await new Promise((resolve) => setTimeout(resolve, settle));
+    try {
+      const live = recordsFrom(await runHerdr(binaryPath, ["agent", "list"], environment), "agents");
+      for (const [slot, pane] of started) if (!live.some((item) => paneId(item) === pane.paneId && item.name === pane.agentName)) outcomes.set(slot.ordinal, { ...failed(slot, START_FAILED), pane });
+    } catch { /* The starts stand as Herdr reported them. */ }
   }
   return { ...(herdrWorkspace === undefined ? {} : { herdrWorkspace }), ...(window?.status === "shown" && window.terminalPid !== undefined ? { terminalPid: window.terminalPid } : {}), ...(window?.status === "opening" ? { windowOpening: true as const } : {}), outcomes: slots.map((slot) => outcomes.get(slot.ordinal) ?? failed(slot, START_FAILED)) };
 };
