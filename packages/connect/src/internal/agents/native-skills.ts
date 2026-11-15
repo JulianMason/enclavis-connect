@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { isPortableSegment } from "../bounded-files.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
 import { atLeast, versionOf } from "./adapters/agent-binary.js";
@@ -140,7 +140,7 @@ export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1
   if (installation.agentId !== "opencode" || !installation.supported || version === undefined) return undefined;
   if (!atLeast(version, openCodeSkillsFrom) || atLeast(version, openCodeSkillsBelow)) return undefined;
   const configDirectory = dirname(installation.configPath);
-  if (!configDirectory.endsWith(join(".config", "opencode"))) return undefined;
+  if (resolve(configDirectory) !== resolve(home, ".config", "opencode")) return undefined;
   return nativeSkillLeaf("opencode", installation.binaryVersion, join(configDirectory, "skills"), "new_process", [join(home, ".claude", "skills"), sharedAgentsSkills()], [join(home, ".agents", "skills")]);
 };
 

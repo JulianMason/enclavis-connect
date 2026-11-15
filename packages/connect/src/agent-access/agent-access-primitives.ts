@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { constants, copyFileSync, realpathSync, statSync } from "node:fs";
 import type { DatabaseSync } from "node:sqlite";
 import type { Catalogue } from "../catalogue/index.js";
@@ -40,9 +40,11 @@ const sourceDigest = (source: string | undefined): string => digest(source === u
 const binaryIdentity = (path: string): string | undefined => { try { const stat = statSync(path); return `${realpathSync(path)}:${stat.dev}:${stat.ino}:${stat.size}:${stat.mtimeMs}`; } catch { return undefined; } };
 export const nativeProjectionHome = (agentId: string, configPath: string): string => {
   const directory = dirname(configPath);
-  if (agentId === "pi") return directory.endsWith(join(".pi", "agent")) ? dirname(dirname(directory)) : dirname(directory);
-  if (agentId === "opencode") return directory.endsWith(join(".config", "opencode")) ? dirname(dirname(directory)) : directory;
-  if (agentId === "kilo-code" && directory.endsWith(join(".config", "kilo"))) return join(dirname(dirname(directory)), ".kilo");
+  // Whole folder names, so a folder such as profile.config/opencode is not taken for .config/opencode.
+  const within = (parent: string, child: string): boolean => basename(directory) === child && basename(dirname(directory)) === parent;
+  if (agentId === "pi") return within(".pi", "agent") ? dirname(dirname(directory)) : dirname(directory);
+  if (agentId === "opencode") return within(".config", "opencode") ? dirname(dirname(directory)) : directory;
+  if (agentId === "kilo-code" && within(".config", "kilo")) return join(dirname(dirname(directory)), ".kilo");
   return directory;
 };
 const canonicalExecutablePath = (path: string): string | undefined => {
