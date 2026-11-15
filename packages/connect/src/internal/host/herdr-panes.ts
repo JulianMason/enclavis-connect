@@ -56,6 +56,8 @@ const paneSession = (pane: JsonRecord, harness: PaneHarness): PaneSession => {
 const paneSessionId = (pane: JsonRecord, harness: PaneHarness): string | undefined => { const session = paneSession(pane, harness); return session.status === "valid" ? session.id : undefined; };
 const resumeTail = (harness: PaneHarness, sessionId: string | undefined): readonly string[] | undefined =>
   sessionId === undefined || harness.resume === undefined ? undefined : [harness.resume.argument, sessionId];
+/** What a harness that quit is started again with: its own session when Herdr holds one for it, else the attachment's arguments. */
+export const restartArguments = (agent: JsonRecord, harness: PaneHarness, leaf: HerdrAttachmentLeaf): readonly string[] => resumeTail(harness, paneSessionId(agent, harness)) ?? leaf.argv.slice(1);
 const hasValidAgentMetadata = (pane: JsonRecord): boolean => ["agent", "display_agent"].every((key) => {
   const value = pane[key];
   return value === undefined || value === null || text(value);

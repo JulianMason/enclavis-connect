@@ -188,6 +188,37 @@ const sizeWindow = async (tty: string, size: WindowSize): Promise<void> => {
   } catch { /* The window stays at Terminal's own size. */ }
 };
 
+const windowSize = async (tty: string): Promise<WindowSize | undefined> => {
+  try {
+    const { stdout } = await execFileAsync("/bin/stty", ["-f", `/dev/${tty}`, "size"], { timeout: LOOKUP_TIMEOUT_MS, maxBuffer: 1024, encoding: "utf8" });
+    const size = /^(\d+) (\d+)\s*$/.exec(stdout);
+    return size === null ? undefined : { rows: Number(size[1]), columns: Number(size[2]) };
+  } catch { return undefined; }
+};
+
+/**
+ * Grows the pane window already open, before Connect adds panes to it, so the
+ * new grid fits; a window larger than the grid keeps its size. Only a window
+ * Apple Terminal hosts is sized. Returns once Terminal took the new size, or
+ * after a short wait when it did not, so the panes are added at the size they
+ * keep. True when Connect asked for a new size.
+ */
+export const growOpenWindow = async (binaryPath: string, size: WindowSize): Promise<boolean> => {
+  const client = await openHerdrClient(binaryPath);
+  if (client.status !== "open" || client.tty === undefined || client.terminalPid === undefined) return false;
+  const current = await windowSize(client.tty);
+  if (current === undefined || (current.rows >= size.rows && current.columns >= size.columns)) return false;
+  await sizeWindow(client.tty, { rows: Math.max(current.rows, size.rows), columns: Math.max(current.columns, size.columns) });
+  for (const deadline = Date.now() + 2_000; Date.now() < deadline;) {
+    await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
+    const now = await windowSize(client.tty);
+    if (now === undefined || now.rows !== current.rows || now.columns !== current.columns) break;
+  }
+  /* Herdr lays its panes out again after the client reports the new size. */
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  return true;
+};
+
 /* A launch, and the Terminals it started whose window has not connected yet. */
 type Launch = { readonly window: PaneWindow; readonly pending?: readonly number[] };
 
@@ -263,8 +294,8 @@ const launches = new Map<string, Promise<Launch>>();
  * open waits until its window connects. Opens for one server run one after
  * another; while a Terminal an earlier open started has not connected and
  * still runs, a later open reports "opening" and starts none.
- * Only a Terminal this open started is sized; a window the owner already has
- * keeps its size.
+ * Only a Terminal this open started is sized here; a window already open grows
+ * only through growOpenWindow, when panes are added to it.
  */
 export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record<string, string>>, size?: WindowSize): Promise<PaneWindow> => {
   const server = herdrSocketPath();
