@@ -3,6 +3,7 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } fr
 import { agentFace } from "../data/agents";
 import { agentHurt, onThisMac } from "../data/agent-state";
 import { keychainSaid } from "./keychain";
+import { packageBusy, packageOn, packageTrouble } from "./package-truth";
 import { plain, refusalSays } from "./plain";
 import { operationName, plainToolNames } from "./tool-words";
 import { PLACES } from "../data/places";
@@ -350,15 +351,29 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
   };
 };
 
-const packageRow = (item: ControlStatusV1["product"]["packages"]["packages"][number]): Thing => ({
+type PackageItem = ControlStatusV1["product"]["packages"]["packages"][number];
+type AgentItem = ControlStatusV1["product"]["agentAccess"]["agents"][number];
+const packageControlOf = (item: PackageItem, trouble: string | undefined): NonNullable<Thing["packageControl"]> => ({ packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label, ...(trouble === undefined ? {} : { trouble }) });
+/** The harnesses whose folder holds a copy from this package now, by receipt. */
+const copiesIn = (item: PackageItem, agents: readonly AgentItem[], states: readonly string[], contributionId?: string): string[] => agents.filter((agent) => (agent.skillProjections ?? []).some((projection) => projection.packageId === item.packageId && (contributionId === undefined || projection.contributionId === contributionId) && states.includes(projection.managedCopyState))).map((agent) => agent.displayName);
+const holdersOf = (item: PackageItem, agents: readonly AgentItem[], contributionId?: string): string[] => copiesIn(item, agents, ["present", "edited"], contributionId);
+/** The harnesses whose copy a stopped change left unsettled, so it may or may not be there. */
+const unsettledOf = (item: PackageItem, agents: readonly AgentItem[], contributionId?: string): string[] => copiesIn(item, agents, ["pending", "failed"], contributionId);
+
+const packageRow = (item: PackageItem, agents: readonly AgentItem[]): Thing => {
+  const holders = holdersOf(item, agents);
+  const on = packageOn(item.lifecycleState, holders);
+  const trouble = packageTrouble(item.lifecycleState, item.desiredState, holders, unsettledOf(item, agents));
+  const state = trouble ? "Needs attention" : packageBusy(item.lifecycleState) ? packageState(item.lifecycleState) : on ? "Ready" : "Off";
+  return {
   name: item.label,
   icon: "packages",
-  state: packageState(item.lifecycleState),
-  meta: item.publisher ?? `Version ${item.revision}`,
-  on: item.desiredState === "enabled",
-  idle: item.desiredState === "disabled",
-  warn: item.lifecycleState === "recovery_required" || item.lifecycleState === "failed" || item.lifecycleState === "updating",
-  packageControl: { packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label },
+  state,
+  meta: trouble ?? item.publisher ?? `Version ${item.revision}`,
+  on,
+  idle: state === "Off",
+  warn: trouble !== undefined || item.lifecycleState === "updating",
+  packageControl: packageControlOf(item, trouble),
   fields: fields(
     ["Version", String(item.revision)],
     ...(item.publisher ? [["Publisher", item.publisher] as Field] : []),
@@ -367,24 +382,25 @@ const packageRow = (item: ControlStatusV1["product"]["packages"]["packages"][num
     ...(item.contributions ? [["Brings", item.contributions.map((entry) => entry.label).join(", ")] as Field] : []),
     ...(item.requiredConnections ? [["Needs", item.requiredConnections.map((entry) => `${entry.label} (${entry.selectionState === "selected" ? "connected" : "waiting"})`).join(", ")] as Field] : []),
     ...(item.unsupported ? [["Not supported here", item.unsupported.map((entry) => entry.id).join(", ")] as Field] : []),
-    ["Status", item.desiredState === "disabled" ? "Off" : packageState(item.lifecycleState)],
+    ["Status", state],
   ),
-});
+  };
+};
 
 const copyState = (state: NonNullable<ControlStatusV1["product"]["agentAccess"]["agents"][number]["skillProjections"]>[number]["managedCopyState"]): Copy["state"] =>
   state === "present" ? "written" : state === "withdrawn" ? "withdrawn" : state === "edited" ? "edited" : state === "pending" ? "pending" : "failed";
 
-const packageSkillRows = (
-  item: ControlStatusV1["product"]["packages"]["packages"][number],
-  agents: readonly ControlStatusV1["product"]["agentAccess"]["agents"][number][],
-): Thing[] => (item.contributions ?? []).filter((entry) => entry.kind === "skill").map((entry) => {
+const packageSkillRows = (item: PackageItem, agents: readonly AgentItem[]): Thing[] => (item.contributions ?? []).filter((entry) => entry.kind === "skill").map((entry) => {
   const waiting = (item.requiredConnections ?? []).some((requirement) => requirement.selectionState === "waiting");
   const projections = agents.flatMap((agent) => (agent.skillProjections ?? [])
     .filter((projection) => projection.packageId === item.packageId && projection.packageRevision === item.revision && projection.contributionId === entry.contributionId)
     .map((projection) => ({ agent: agent.displayName, projection })));
   const copies = projections.map(({ agent, projection }): Copy => ({ agent, state: copyState(projection.managedCopyState) }));
   const copiesNeedAttention = copies.some((copy) => copy.state === "edited" || copy.state === "failed");
-  const state = item.desiredState === "disabled" ? "Off" : waiting ? "Waiting on a connection" : copiesNeedAttention || item.lifecycleState === "recovery_required" || item.lifecycleState === "failed" ? "Needs attention" : "Enabled";
+  const holders = holdersOf(item, agents, entry.contributionId);
+  const on = packageOn(item.lifecycleState, holders);
+  const trouble = packageTrouble(item.lifecycleState, item.desiredState, holders, unsettledOf(item, agents, entry.contributionId));
+  const state = trouble || copiesNeedAttention ? "Needs attention" : packageBusy(item.lifecycleState) ? "Changing now" : !on ? "Off" : waiting ? "Waiting on a connection" : "Enabled";
   return {
     name: entry.label,
     icon: "skills",
@@ -392,11 +408,11 @@ const packageSkillRows = (
     meta: item.publisher ?? item.label,
     idle: state === "Off",
     warn: state === "Waiting on a connection" || state === "Needs attention",
-    on: item.desiredState === "enabled",
+    on,
     who: item.publisher ?? "From package",
     needs: (item.requiredConnections ?? []).map((requirement) => requirement.label),
     copies,
-    packageControl: { packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label },
+    packageControl: packageControlOf(item, trouble),
     fields: fields(
       ["What it does", entry.description ?? entry.label],
       ["Package", item.label],
@@ -539,7 +555,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
   const paneRefusals = new Map<string, { readonly cause: string; readonly fix: string }>(workbench.status === "ready" ? workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : workbench.status === "unavailable" ? product.agentAccess.agents.map((item) => [item.agentId, { cause: plain(workbench.reason), fix: "" }] as const) : []);
   world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId)));
   world.agents.marks = world.agents.rows.filter(onThisMac);
-  world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map(packageRow);
+  world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map((item) => packageRow(item, product.agentAccess.agents));
   world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));
 
   const attend = attention(status, staleForMs);

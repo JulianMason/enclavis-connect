@@ -235,6 +235,7 @@ button.row-face {
    wrote a skill, and which agents can use it. It is quieter still than the
    line above it, because it is the answer to a second question. */
 .row-sub { color: var(--ink3); opacity: 0.72; }
+.row-trouble { margin-top: 4px; max-width: 60ch; font-size: 12px; line-height: 1.4; color: var(--warn); }
 
 /* The harnesses a skill goes to, as their marks at the end of that line. The
    marks keep full strength: the quiet is for the words, not for who. */

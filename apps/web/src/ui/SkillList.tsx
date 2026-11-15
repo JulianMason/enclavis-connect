@@ -80,6 +80,8 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
      writes it for. It is the question somebody came to this page with. */
   const goesLine = (members: readonly Thing[], on: boolean, from: string) => {
     const marks = on ? goesTo(world, members) : [];
+    /* A package a change left part way cannot promise that no harness has it; its trouble line says who might. */
+    if (!on && members[0]?.packageControl?.trouble) return <p className="row-sub">{from}</p>;
     if (!on) return <p className="row-sub">{from} · {members.length > 1 ? "No harness gets them while they are off" : "No harness gets it while it is off"}</p>;
     if (!marks.length) return <p className="row-sub">{from} · Goes to no harness yet</p>;
     const names = `Goes to ${marks.map((agent) => agent.name).join(", ")}`;
@@ -108,6 +110,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
             <div className="row-say">
               <h4>{title}</h4>
               {goesLine(members, !!lead.on, by && by !== title ? `${counted} · From ${by}` : counted)}
+              {lead.packageControl?.trouble ? <p className="row-trouble">{lead.packageControl.trouble}</p> : null}
               <ul className="kin-rows">
                 {members.map((row) => (
                   <li key={row.name}>
@@ -125,6 +128,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onAdd, onImport, a
               <h4>{title}</h4>
               <p>{saidOf(lead)}</p>
               {goesLine(members, !!lead.on, sourceOf(lead))}
+              {lead.packageControl?.trouble ? <p className="row-trouble">{lead.packageControl.trouble}</p> : null}
             </div>
           </button>
         )}

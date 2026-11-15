@@ -61,6 +61,7 @@ import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
+import { packageCommand } from "../product-control/package-truth";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
   { key: "packages", label: "Packages" },
@@ -250,7 +251,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const importSkillFolder = () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: inApp("This page cannot import a Skill folder, because a web page cannot open folders on this Mac.") });
   const packageAction = (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => {
     const control = thing.packageControl;
-    if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source });
+    if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source, desiredState: control.desiredState });
   };
   const addPlace = (o: Option) => {
     if (readOnly) { onProductIntent?.(modelIntent(o)); return; }
@@ -628,8 +629,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   onPack={(name) => openThing("packages", name)}
                   onDeed={(row) => {
                     if (readOnly && row.packageControl) {
-                      const command = row.state === "Update available" ? "update" : row.state === "Needs attention" ? "recover" : row.state === "Disabled" ? "enable" : "disable";
-                      packageAction(row, command);
+                      const command = row.state === "Update available" ? "update" : packageCommand(row.packageControl.lifecycleState, true);
+                      if (command) packageAction(row, command); else openThing("packages", row.name);
                       return;
                     }
                     const deed = packDeed(row);
@@ -662,13 +663,14 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
                 onSkill={(name) => openThing("skills", name)}
                 onSwitch={(row, on) => {
-                  if (readOnly) { if (row.packageControl) packageAction(row, on ? "enable" : "disable"); return; }
+                  /* The switch asks for what the daemon accepts from where the package settled. A change still running, or a copy left behind, opens the page that says why. */
+                  if (readOnly) { const command = row.packageControl ? packageCommand(row.packageControl.lifecycleState, on) : undefined; if (command) packageAction(row, command); else openThing("skills", row.name); return; }
                   start(on ? enableNamedFlow(world, row.name, stage.skill) : disableSkillFlow(row));
                 }}
                 onDeed={(row) => {
                   if (readOnly) {
-                    if (row.state === "Update available" || row.state === "Needs attention") packageAction(row, row.state === "Update available" ? "update" : "recover");
-                    else openThing("skills", row.name);
+                    const command = row.state === "Update available" ? "update" : row.packageControl ? packageCommand(row.packageControl.lifecycleState, true) : undefined;
+                    if (command) packageAction(row, command); else openThing("skills", row.name);
                     return;
                   }
                   const deed = skillDeed(world, row, stage.skill, (t) => enableNamedFlow(world, t.name, stage.skill));

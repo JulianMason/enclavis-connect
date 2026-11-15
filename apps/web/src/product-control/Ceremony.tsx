@@ -52,7 +52,7 @@ const envelope = (actionId: string, operation: ProductControlEnvelope["operation
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
-const disposition = (result: unknown): ResultDisposition => {
+const disposition = (result: unknown, packageChange = false): ResultDisposition => {
   const value = record(result);
   if (value?.schema === "LifecycleAcceptedV1" && value.status === "failed") {
     const stopped = value.terminal === "stopped";
@@ -69,8 +69,13 @@ const disposition = (result: unknown): ResultDisposition => {
   if (status === "rolled_back") return { kind: "failure", message: rolledBack(typeof value.reason === "string" ? value.reason : undefined, record(value.canaryStop)) };
   const reason = typeof value.reason === "string" ? value.reason : status;
   const detail = typeof value.detail === "string" ? value.detail : undefined;
-  /* An apply failure that says its own cause and fix stands alone; the general words would give a second, wrong fix. */
-  return { kind: "failure", message: reason === "apply_failed" && detail ? detail : `${plain(reason)} ${detail ?? "Nothing changed."}` };
+  /* An apply failure that says its own cause and fix stands alone; the general words would give a second, wrong fix.
+     One that does not say may have changed part of it, so it never claims nothing changed: the page shows what Connect now holds. */
+  if (reason === "apply_failed") return { kind: "failure", message: detail ?? (packageChange
+    ? "Connect could not finish the change and did not say why. Part of it may have changed. Close this: the page now shows what each harness holds and the one step that makes it whole."
+    : "Connect could not finish the change and did not say why. Part of it may have changed: the page now shows what each harness holds. Try again. If it fails again, restart Connect first.") };
+  const said = plain(reason);
+  return { kind: "failure", message: `${said} ${detail ?? (/nothing changed|changed nothing/i.test(said) ? "" : "Nothing changed.")}`.trim() };
 };
 const plannedOf = (pending: Pending): Planned => {
   const value = record(pending.plan);
@@ -200,7 +205,7 @@ const PACKAGE_SAY: Record<"install" | "update" | "enable" | "disable" | "recover
   update: (label) => `Connect updates ${label} to its newest version.`,
   enable: (label) => `Your harnesses can use ${label} again.`,
   disable: (label) => `Your harnesses stop using ${label}. It stays installed, so you can turn it on again.`,
-  recover: (label) => `Connect puts ${label} back the way it was installed.`,
+  recover: (label) => `A change to ${label} stopped part way. Choose whether Connect finishes it or puts it back as it was.`,
   uninstall: (label) => `Connect removes ${label} from this Mac. Your harnesses can no longer use it.`,
 };
 
@@ -214,6 +219,11 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [waiting, setWaiting] = useState<SignInWaiting | null>(() => waitingOf(intent));
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /* A package change that failed leaves its plan behind: the package settled somewhere new, so the page offers the next step, not this sheet. */
+  const [spent, setSpent] = useState(false);
+  /* A package left part way asks which way to settle it; the daemon refuses a recovery that does not say. */
+  const [recovery, setRecovery] = useState<"complete_original_generation" | "rollback_original_generation">("complete_original_generation");
+  const recovering = intent.kind === "package_action" && intent.command === "recover";
   const { working, once, running } = useOnce();
   const [authorityId, setAuthorityId] = useState<AuthorityId>(authorityOf(intent));
   const [provider, setProvider] = useState(intent.kind === "add_model" ? intent.provider ?? "" : "");
@@ -304,8 +314,9 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const settle = async (result: unknown, cancelled = false): Promise<void> => {
     if (result === undefined) return;
     if (cancelled) { await close(); return; }
-    const outcome = disposition(result);
+    const outcome = disposition(result, intent.kind === "package_action");
     if (outcome.kind === "success") { await close(); return; }
+    if (outcome.kind === "failure" && intent.kind === "package_action") setSpent(true);
     if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);
     setContinuation(outcome.detail ?? null);
     setMessage(outcome.message ?? "Connect is waiting for another step.");
@@ -396,7 +407,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     finally { setBusy(false); }
   };
   const decide = async (pending: Pending, decision: Decision) => {
-    const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision });
+    const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision, ...(recovering && decision === "approve" ? { recoveryChoice: recovery } : {}) });
     setPending(null); setSecret("");
     await refresh();
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
@@ -440,7 +451,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     return go();
   };
   const leave = () => { if (!running()) void close(); };
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked) once(primary); };
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked && !spent) once(primary); };
   const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
@@ -512,16 +523,22 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           : intent.kind === "product_update" ? note(intent.unavailableReason, "Connect checks for a newer version.")
           : intent.kind === "finish_sign_in" ? null
           : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your harnesses can use it once it is on.`)
-          : note(intent.unavailableReason, PACKAGE_SAY[intent.command](intent.label))}
+          : <>
+            {note(intent.unavailableReason, PACKAGE_SAY[intent.command](intent.label))}
+            {recovering && !intent.unavailableReason && !spent ? select("cer-recovery", "What should Connect do?", recovery, (value) => setRecovery(value as typeof recovery), [
+              ["complete_original_generation", intent.desiredState === "disabled" ? "Finish turning it off" : intent.desiredState === "enabled" ? "Finish turning it on" : "Finish the change"],
+              ["rollback_original_generation", "Put it back as it was before the change"],
+            ]) : null}
+          </>}
         {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
           {select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]])}
           <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked || spent ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
-          <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked ? "Close" : "Cancel"}</button>
+          <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent ? "Close" : "Cancel"}</button>
         </div>
       </form>}
     </div>

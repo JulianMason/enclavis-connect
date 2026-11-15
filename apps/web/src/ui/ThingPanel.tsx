@@ -1,6 +1,7 @@
 import { Fragment } from "react";
 
 import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
+import { packageCommand } from "../product-control/package-truth";
 import { agentAttached, onThisMac, ownedByConnect } from "../data/agent-state";
 import { PLACES } from "../data/places";
 import { canTurn, keyName, keyNote, keyWord, TURNS } from "../data/ways-in";
@@ -215,6 +216,12 @@ export function ThingPanel({
      alone, so those words name the package and how many skills move. */
   const kin = section.key === "skills" && thing.packageControl ? packageKin(world, thing).length : 1;
   const pack = thing.packageControl?.label ?? thing.name;
+  /* What the daemon accepts from the lifecycle it settled in, never from the
+     last request: turning off what is settled on, and making whole what a
+     failed change left behind. */
+  const lifecycle = thing.packageControl?.lifecycleState;
+  const turnOff = lifecycle === undefined ? undefined : packageCommand(lifecycle, false);
+  const makeWhole = lifecycle === undefined ? undefined : thing.state === "Update available" ? "update" as const : packageCommand(lifecycle, true);
   const leave = !onConnectionIntent
     ? () => start(section.key === "agents"
       ? detachFlow(thing)
@@ -225,8 +232,8 @@ export function ThingPanel({
           : leaveFlow(world, section.key, thing))
     : section.key === "models" && thing.control
       ? () => onConnectionIntent("disconnect", thing)
-      : section.key === "skills" && thing.packageControl && onPackageAction
-        ? () => onPackageAction(thing, "disable")
+      : section.key === "skills" && turnOff && onPackageAction
+        ? () => onPackageAction(thing, turnOff)
         : null;
   /* An agent's page ends in a state and a button, and the two are worked out
      together so they cannot disagree: Not installed offers the install,
@@ -282,13 +289,14 @@ export function ThingPanel({
       {section.key === "connections" && whyOf(thing) ? (
         <p className="thing-why">{whyOf(thing)}</p>
       ) : null}
-      {deed ? (
+      {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
+        <p className="thing-why">{thing.packageControl.trouble}</p>
+      ) : null}
+      {deed && !(thing.packageControl && onPackageAction && !makeWhole) ? (
       <div className="thing-do">
           <button className="say-do" onClick={() => {
-            if (thing.packageControl && onPackageAction && section.key === "skills") {
-              const command = thing.state === "Update available" ? "update" : thing.state === "Needs attention" ? "recover" : thing.state === "Off" ? "enable" : "disable";
-              onPackageAction(thing, command);
-            } else start(deed.run());
+            if (thing.packageControl && onPackageAction && makeWhole) onPackageAction(thing, makeWhole);
+            else start(deed.run());
           }}>
             {ICONS["agents"]}<span>{deed.word}</span>
           </button>
@@ -306,7 +314,9 @@ export function ThingPanel({
         <div className="thing-do">
           {thing.agentControl.updateAvailable && thing.agentControl.attached ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
           {thing.agentControl.attached && thing.agentControl.toolsCapable && !thing.agentControl.toolsAttached && world.connections.marks.length > 0 ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Add tools</span></button> : null}
-          {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
+          {thing.agentControl.attached ? null : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
+          {/* A setup that is still pending or needs repair is still Connect's to take out. */}
+          {thing.agentControl.attached || thing.agentControl.attachmentId !== undefined ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : null}
           {thing.agentControl.updateAvailable && !thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "update")}>Update</button> : null}
           {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open in the Harness Orchestration Pane</button> : null}
         </div>
@@ -468,7 +478,7 @@ export function ThingPanel({
                 removal is a different sentence from a skill's, so it is not
                 served by the generic word. */}
             {section.key === "packages" ? (
-              <button className="quiet" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, thing.on === false ? "enable" : "disable") : start(packEnableFlow(world, thing))}>
+              <button className="quiet" disabled={!!(onPackageAction && lifecycle !== undefined && !packageCommand(lifecycle, thing.on === false))} onClick={() => { const command = lifecycle === undefined ? undefined : packageCommand(lifecycle, thing.on === false); if (onPackageAction && command) onPackageAction(thing, command); else if (!onPackageAction) start(packEnableFlow(world, thing)); }}>
                 {thing.on === false ? `Enable ${thing.name}` : `Disable ${thing.name}`}
               </button>
             ) : null}

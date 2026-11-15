@@ -115,7 +115,7 @@ export interface Thing {
     | { kind: "connection"; connectionId: string };
   /** Opaque Package identity retained so management actions use the Packages
    * owner rather than the prototype flow state. */
-  packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string };
+  packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string; trouble?: string };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
   agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; supported: boolean; workbenchEligible: boolean; paneRefusal?: { cause: string; fix: string } };

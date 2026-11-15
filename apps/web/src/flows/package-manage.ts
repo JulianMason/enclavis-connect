@@ -9,6 +9,7 @@ import { extEnd, extFits, packFacts, type PackFacts } from "../data/packages";
 import { settleSkills } from "../data/skill-state";
 import { agentAttached } from "../data/agent-state";
 import { listed } from "../data/say";
+import { packageFixWord } from "../product-control/package-truth";
 import type { Limit, Thing, World } from "../data/types";
 import { dropFrom, marksOf, reworld } from "../data/world";
 import { enableEnd } from "./enable-skill";
@@ -505,6 +506,8 @@ export const packTechFlow = (world: World, thing: Thing): Flow => {
 /** What this package most needs somebody to do, said in one word, so the row
  *  in the list and the button on the page cannot offer two different things. */
 export const packDeed = (thing: Thing): { word: string; kind: "update" | "recover" | "connect" } | null => {
+  /* A live package says what is wrong from Connect's receipts, and the word is the one thing that makes it whole. */
+  if (thing.packageControl?.trouble) return { word: packageFixWord(thing.packageControl.lifecycleState), kind: "recover" };
   if (thing.state === "Needs recovery") return { word: "Recover", kind: "recover" };
   if (factsOf(thing)?.next?.wants.length) return { word: "Read what changed", kind: "update" };
   if (thing.fields.some((x) => x[0] === "Waiting on")) return { word: "Finish it", kind: "connect" };

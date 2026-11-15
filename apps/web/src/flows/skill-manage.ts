@@ -3,6 +3,7 @@ import {
 } from "../data/skill-state";
 import { factsAt, skillBar, skillFacts } from "../data/skills";
 import { gapOf } from "../data/needs";
+import { packageFixWord } from "../product-control/package-truth";
 import { connectForFlow } from "./connect-for";
 import { useConnectionFlow } from "./use-connection";
 import type { Field, SkillMood, Thing, World } from "../data/types";
@@ -296,7 +297,8 @@ export const skillDeed = (
     case "Update available":
       return { word: "Update it", flow: () => updateSkillFlow(thing, mood) };
     case "Needs attention":
-      return { word: "Settle it", flow: () => repairSkillFlow(thing) };
+      /* A live package's trouble is made whole by the package command, so the word is the package's word. */
+      return { word: thing.packageControl?.trouble ? packageFixWord(thing.packageControl.lifecycleState) : "Settle it", flow: () => repairSkillFlow(thing) };
     case "Waiting on a connection": {
       /* The gap is read from the one resolver, which knows that a row called
          "Google Drive · jay@enclavis.ai" is a Google Drive, and that two of
