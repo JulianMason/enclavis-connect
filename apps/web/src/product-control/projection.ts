@@ -10,7 +10,7 @@ import { dayName } from "../data/say";
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
 import type { Self } from "../data/connect";
-import { copyLine, writtenLine } from "../data/skill-state";
+import { copyLine, usingLine } from "../data/skill-state";
 import type { Copy } from "../data/skill-state";
 import type { AccessControl, AccessTarget, Attend, Field, Limit, Stage, Thing, World } from "../data/types";
 
@@ -394,7 +394,7 @@ const packageSkillRows = (
       ...(item.license ? [["Licence", item.license] as Field] : []),
       ["Needs", (item.requiredConnections ?? []).map((requirement) => requirement.label).join(", ") || "Nothing else"],
       ["Files", entry.files.length === 1 ? "1 file" : `${entry.files.length} files`],
-      ["Harnesses using it", projections.length === 0 ? "No attached harness can use skills yet" : writtenLine(copies)],
+      ["Harnesses using it", projections.length === 0 ? "No attached harness can use skills yet" : usingLine(copies)],
       ...copies.map((copy) => [copy.agent, copyLine(copy)] as Field),
     ),
   };
