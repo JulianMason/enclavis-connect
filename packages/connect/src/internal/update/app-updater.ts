@@ -15,6 +15,8 @@ const bundleIdentifier = "com.enclavis.connect";
 const platform = "darwin-aarch64";
 const planLifetimeMs = 10 * 60_000;
 const backupsKept = 3;
+/** Servers other than the update list's own that an update may come from. None today: a release puts its download beside its list. */
+const downloadHosts: readonly string[] = [];
 
 export type AppUpdatePlanV1 =
   | { readonly schema: "ConnectUpdatePlanV1"; readonly status: "unavailable" | "current"; readonly reason: string; readonly installedVersion?: string }
@@ -125,6 +127,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         let artifactUrl: URL;
         try { artifactUrl = new URL(manifest.url); } catch { return refuse("The update list points to an address that is not valid."); }
         if (artifactUrl.protocol !== "https:" && (config.releaseMode || artifactUrl.protocol !== "http:")) refuse("The update must be downloaded over HTTPS.");
+        if (artifactUrl.host !== new URL(config.manifestUrl).host && !downloadHosts.includes(artifactUrl.host)) refuse(`The update list points to a download on ${artifactUrl.hostname}, a server Connect does not get updates from, so Connect did not download it. Check for updates again later. If this happens again, install the newest Connect from the Enclavis website.`);
         const dmg = join(work, "update.dmg");
         const digests = await download(manifest.url, dmg);
         if (digests.sha256 !== manifest.sha256) refuse("The downloaded update does not match the update list.");
