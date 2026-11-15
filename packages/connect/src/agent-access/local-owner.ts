@@ -160,7 +160,7 @@ export const createLocalAgentAccess = ({
   const { restore, recoverStaged, reconcileDetached } = createAttachmentRecovery({ database, adapters, grants, now, modelOrigin, acquisition, byId, installationFor, credentials });
 
   const packageProjectionOwner = createPackageProjectionOwner({ database, byId, initialDiscovery, newId });
-  const { packageProjectionTargets, preparePackageProjection, applyPackageProjection } = packageProjectionOwner;
+  const { packageProjectionTargets, packageTargetRefusal, preparePackageProjection, applyPackageProjection } = packageProjectionOwner;
 
   /**
    * Whether one canary proved what it was meant to prove.
@@ -201,6 +201,7 @@ export const createLocalAgentAccess = ({
   return {
     recover: async () => { await initialDiscovery; await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); },
     packageProjectionTargets,
+    packageTargetRefusal,
 
     attachmentLeaf: attachmentLeaf = async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
       const adapter = byId.get(agentId);

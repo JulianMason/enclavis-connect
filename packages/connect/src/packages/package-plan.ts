@@ -140,18 +140,21 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const installation = command.kind === "update" ? listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision) : undefined;
     const enabledProjection = command.kind === "install" ? command.desiredState === "enabled" : command.kind === "update" ? installation?.desiredState === "enabled" : command.kind === "enable" || command.kind === "retarget" || command.kind === "set_targets";
     let projectionTargets: readonly PackageProjectionTargetV1[] | undefined;
+    // A harness the owner chose that gets no copy is named, with why and what to do.
+    const refuseChoice = async (agentId: string | undefined): Promise<PackagePlanV1> => rejected(planId, "conflict", agentId === undefined ? undefined : await options.agentAccess.packageTargetRefusal?.(agentId).catch(() => undefined));
+    let unmetChoice: string | undefined;
     if (enabledProjection && projectableContributions.length > 0) {
       if (options.agentAccess.packageProjectionTargets === undefined) return rejected(planId, "conflict");
       try {
         const targetSets = await Promise.all(projectableContributions.map(async (contribution) => {
           const targets = await options.agentAccess.packageProjectionTargets!(frozenManifest, contribution.contributionId);
           const selected = keptTargets(targets, chosenAgents(command));
-          if (selected.length === 0) throw new Error("Package projection has no eligible target");
+          if (selected.length === 0) { unmetChoice = chosenAgents(command)?.[0]; throw new Error("Package projection has no eligible target"); }
           return selected.map((target): PackageProjectionTargetV1 => ({ contributionId: contribution.contributionId, ...target }));
         }));
         projectionTargets = canonicalProjectionTargets(targetSets.flat());
       } catch {
-        return rejected(planId, "conflict");
+        return await refuseChoice(unmetChoice);
       }
     }
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest, projectionTargets }) ?? "");
@@ -164,7 +167,8 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const overwrites: string[] = [];
     if (command.kind === "set_targets" && projectionTargets !== undefined && changingInstallation !== undefined) {
       const kept = projectionTargets;
-      if (!command.agentIds.every((agentId) => kept.some((target) => target.attachmentId === agentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === agentId)))) return rejected(planId, "conflict", "A harness you chose cannot take this Package now. Connect it, then try again.");
+      const unmet = command.agentIds.find((agentId) => !kept.some((target) => target.attachmentId === agentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === agentId)));
+      if (unmet !== undefined) return await refuseChoice(unmet);
       const before = new Set(inPlace.map(folderOf));
       if (before.size === writtenFolders.size && [...writtenFolders].every((folder) => before.has(folder))) {
         // The same harnesses again puts Connect's copy back over a copy someone edited.

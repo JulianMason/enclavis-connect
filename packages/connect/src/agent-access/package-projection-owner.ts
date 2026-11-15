@@ -121,6 +121,22 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
   });
 };
 
+/** Why a harness the owner chose gets no copy of a Package, in the owner's words and naming the harness. */
+const packageTargetRefusal = async (agentId: string): Promise<string> => {
+  await initialDiscovery;
+  const adapter = byId.get(agentId);
+  const candidate = nativeSkillsLeaves.find((entry) => entry.agentId === agentId);
+  if (adapter === undefined) return "Connect does not know one of the harnesses you chose. Choose again from the list.";
+  if (candidate === undefined) return `${adapter.displayName} does not read Skills, so Connect cannot add this Package to it. Choose another harness.`;
+  let installation: AgentInstallationV1 | undefined;
+  try { installation = await adapter.detect(); } catch { installation = undefined; }
+  if (installation === undefined || !installation.supported) return `Connect cannot find a version of ${adapter.displayName} it supports on this Mac. Install it again, then try again.`;
+  const live = findLiveAttachment(database, agentId);
+  if (live === undefined || live.lifecycleState !== "attached") return `${adapter.displayName} is not attached to Connect. Attach it, then try again.`;
+  if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) return `${adapter.displayName} changed since it was attached. Repair ${adapter.displayName}, then try again.`;
+  return `Connect knows no Skills folder that ${adapter.displayName} ${installation.binaryVersion} reads with its settings at ${shownPath(installation.configPath)}, so it cannot add this Package to it. Choose another harness.`;
+};
+
 /**
  * Package projection deliberately enters through the same AgentAccess
  * prepare/apply seam as a host transition. The adapter effect is selected
@@ -173,5 +189,5 @@ const applyPackageProjection = async (planId: string, authorization: import("../
 };
 
 
-  return { packageProjectionTargets, preparePackageProjection, applyPackageProjection };
+  return { packageProjectionTargets, packageTargetRefusal, preparePackageProjection, applyPackageProjection };
 };
