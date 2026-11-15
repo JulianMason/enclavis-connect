@@ -1,3 +1,4 @@
+import { FocusScope } from "@radix-ui/react-focus-scope";
 import { type ReactNode, useEffect, useRef } from "react";
 
 import { ICONS } from "./icons";
@@ -39,26 +40,27 @@ export function Sheet({ label, onBack, onClose, children }: SheetProps) {
     return () => document.removeEventListener("keydown", key, true);
   }, [onBack, onClose]);
 
-  /* The dialog takes the keyboard when it opens, so the first tab lands inside
-     it rather than back in the list it is covering. */
-  useEffect(() => { card.current?.focus(); }, []);
-
   return (
     <div
       className="sheet-scrim"
       onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
-      <div className={`sheet${onBack ? " stepped" : ""}`} role="dialog" aria-modal={true} aria-label={label} tabIndex={-1} ref={card}>
-        {onBack ? (
-          <button type="button" className="sheet-back" title="Back" aria-label="Back" onClick={onBack}>
-            {ICONS.back}
+      {/* The dialog takes the keyboard when it opens, so the first tab lands
+          inside it rather than in the list it covers, Tab goes round inside it,
+          and closing hands the keyboard back to whatever opened it. */}
+      <FocusScope asChild loop trapped onMountAutoFocus={(e) => { e.preventDefault(); card.current?.focus(); }}>
+        <div className={`sheet${onBack ? " stepped" : ""}`} role="dialog" aria-modal={true} aria-label={label} tabIndex={-1} ref={card}>
+          {onBack ? (
+            <button type="button" className="sheet-back" title="Back" aria-label="Back" onClick={onBack}>
+              {ICONS.back}
+            </button>
+          ) : null}
+          <button type="button" className="sheet-shut" title="Close" aria-label="Close" onClick={onClose}>
+            {ICONS.plus}
           </button>
-        ) : null}
-        <button type="button" className="sheet-shut" title="Close" aria-label="Close" onClick={onClose}>
-          {ICONS.plus}
-        </button>
-        {children}
-      </div>
+          {children}
+        </div>
+      </FocusScope>
     </div>
   );
 }
