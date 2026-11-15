@@ -25,18 +25,19 @@ export const canonicalProjectionTargets = (targets: readonly PackageProjectionTa
 /**
  * The notes a plan shows before approval, or, told as done, the ones its result shows. Each comes from what the plan holds:
  * a choice that leaves no copy, the harnesses that also see a Skill through a folder they read and do not get their own copy,
- * each copy moved, each edited copy written over and each copy a release lets go of.
+ * each copy moved, each edited copy written over and each copy left in place and no longer managed.
  */
 export const packageNotes = (plan: Pick<ReadyPackagePlanV1, "command" | "projectionTargets" | "moves" | "overwrittenTargets" | "releasedTargets">, done: boolean): readonly string[] => {
   const targets = plan.projectionTargets ?? [];
   const written = new Set(targets.flatMap((target) => [target.attachmentId, ...target.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId)]));
   const alsoSeen = new Set(targets.flatMap((target) => target.alsoSeenBy ?? []).filter((reader) => !written.has(reader.agentId)).map((reader) => reader.displayName));
+  const edited = plan.command.kind === "disable";
   return [
     ...plan.projectionTargets?.length === 0 ? [plan.command.kind === "set_targets" ? `Connect keeps no copy of this Package for any harness ${done ? "now" : "after this"}. It stays on. Choose its harnesses to give it a copy.` : `Connect manages no copy of this Package, so turning it on ${done ? "wrote" : "writes"} none. Choose its harnesses to give it a copy.`] : [],
     ...[...alsoSeen].map((name) => done ? `${name} also sees this Skill, because it reads the folder Connect wrote it to.` : `${name} will also see this Skill, because it reads the folder Connect writes it to.`),
     ...(plan.moves ?? []).map((move) => done ? `Connect took the copy out of ${move.from} and wrote it to ${move.to}, the folder that harness reads now.` : `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`),
     ...(plan.overwrittenTargets ?? []).map((target) => `Connect ${done ? "wrote" : "writes"} its own copy over the changes in ${target.folder}.`),
-    ...(plan.releasedTargets ?? []).map((target) => `Connect ${done ? "stopped" : "stops"} managing the copy in ${target.folder}. It stays as it is, with any change you made, and Connect will not update it or take it out.${target.readers.length > 1 ? " Every harness that reads that folder keeps seeing it." : ""}`),
+    ...(plan.releasedTargets ?? []).map((target) => `${edited ? `The copy in ${target.folder} was changed after Connect wrote it, so Connect ${done ? "left it in place and stopped" : "leaves it in place and stops"} managing it.` : `Connect ${done ? "stopped" : "stops"} managing the copy in ${target.folder}.`} It stays as it is, with any change you made, and Connect will not update it or take it out.${target.readers.length > 1 ? " Every harness that reads that folder keeps seeing it." : ""}`),
   ];
 };
 /** The harnesses a retarget or set_targets command keeps. Every other command keeps them all. */
@@ -208,9 +209,14 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         overwrittenTargets = edited.map(copyTarget);
       }
     }
-    const removedTargets = inPlace.filter((intent) => !writtenFolders.has(folderOf(intent)) && !moves.some((move) => move.attachmentId === intent.targetId && move.contributionId === intent.contributionId)).map(copyTarget);
-    const notes = packageNotes({ command, projectionTargets, moves, overwrittenTargets }, false);
-    const plan: ReadyPackagePlanV1 = { ...planBase, ...projectionTargets === undefined ? {} : { projectionTargets }, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves }, ...removedTargets.length === 0 ? {} : { removedTargets }, ...overwrittenTargets.length === 0 ? {} : { overwrittenTargets } };
+    // Turning a Package off leaves a copy the owner edited where it is, no longer managed, so the edit is never lost and the change still goes ahead.
+    // Removing the Package keeps Connect's records until each copy is gone, so it stops at an edited copy and the plan says so first.
+    const edited = command.kind === "disable" || command.kind === "uninstall" ? inPlace.filter((intent) => intent.inspectionState === "conflict") : [];
+    const leftInPlace = command.kind === "disable" ? edited : [];
+    const removedTargets = inPlace.filter((intent) => !leftInPlace.includes(intent) && !writtenFolders.has(folderOf(intent)) && !moves.some((move) => move.attachmentId === intent.targetId && move.contributionId === intent.contributionId)).map(copyTarget);
+    const releasedTargets = leftInPlace.map(copyTarget);
+    const notes = [...packageNotes({ command, projectionTargets, moves, overwrittenTargets, releasedTargets }, false), ...command.kind === "uninstall" ? edited.map((intent) => `The copy in ${copyTarget(intent).folder} was changed after Connect wrote it, so Connect cannot remove this Package while that copy is there. Let Connect stop managing that copy, or put Connect's copy back, then remove the Package.`) : []];
+    const plan: ReadyPackagePlanV1 = { ...planBase, ...projectionTargets === undefined ? {} : { projectionTargets }, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves }, ...removedTargets.length === 0 ? {} : { removedTargets }, ...overwrittenTargets.length === 0 ? {} : { overwrittenTargets }, ...releasedTargets.length === 0 ? {} : { releasedTargets } };
     // The plan opens only once its source bytes are held, so a plan closed while they are read cannot leave them behind.
     let snapshot: Parameters<PackageOwnerContext["pendingSnapshots"]["set"]>[1] | undefined;
     if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {

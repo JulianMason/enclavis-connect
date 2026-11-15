@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { OwnerConfirmationV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackageProjectionTargetV1, PackageResultV1 } from "../contracts/types.js";
+import type { PackageInstallationRowV1, PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
@@ -36,6 +37,32 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
 /** Applies a Package plan the owner confirmed: records the change, writes or removes each copy through AgentAccess, and settles or recovers it. */
 export const createPackageApply = (ctx: PackageOwnerContext) => {
   const { options, clock, pending, pendingSnapshots, closedPlans, closePlan, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, planStates, stateOf } = ctx;
+  /**
+   * Lets go of each copy and removes its records before the next, so a stop part way names what is let go and what Connect still
+   * manages. The mark comes out inside the transaction that removes the records, and goes back if they stay, so the folder and the
+   * records agree. Nothing comes back when every copy was let go.
+   */
+  const letGo = (planId: string, installation: PackageInstallationRowV1, released: readonly PackageProjectionIntentV1[], retry: string): PackageResultV1 | undefined => {
+    for (const [index, intent] of released.entries()) {
+      let putMarkBack: (() => void) | undefined;
+      try {
+        options.database.exec("BEGIN IMMEDIATE");
+        deletePackageProjectionTarget(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId });
+        // A copy let go is not written again when the Package is turned on.
+        const choice = findPackageTargetChoice(options.database, installation.installationId);
+        if (choice !== undefined) recordPackageTargetChoice(options.database, installation.installationId, choice.filter((agentId) => !heldAgents([intent]).includes(agentId)), clock());
+        putMarkBack = releaseManagedCopy(intent.canonicalTarget);
+        options.database.exec("COMMIT");
+      } catch {
+        try { options.database.exec("ROLLBACK"); } catch { /* nothing was open */ }
+        try { putMarkBack?.(); } catch { /* the next inspection reports the folder */ }
+        const detail = `Connect could not take its mark out of ${copyTarget(intent).folder}, so it still manages that copy. Check the folder is still there, then ${retry}.`;
+        if (index === 0) return applyFailed(planId, detail);
+        return { schema: "PackageResultV1", status: "partially_applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, released: released.slice(0, index).map(copyTarget), notReleased: released.slice(index).map(copyTarget), detail: `Connect let go of the copy in ${released.slice(0, index).map((entry) => copyTarget(entry).folder).join(" and ")}. ${detail}` };
+      }
+    }
+    return undefined;
+  };
   const applyOne = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
     if (plan === undefined) {
@@ -149,27 +176,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       if (installation === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       const released = copiesInPlace(installation.installationId).filter((intent) => heldFor(intent, releaseCommand.agentId));
       if (canonicalJson(released.map(copyTarget)) !== canonicalJson(plan.releasedTargets ?? [])) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
-      // Each copy is let go and its records removed before the next, so a stop part way names what is let go and what Connect still manages.
-      // The mark comes out inside the transaction that removes the records, and goes back if they stay, so the folder and the records agree.
-      for (const [index, intent] of released.entries()) {
-        let putMarkBack: (() => void) | undefined;
-        try {
-          options.database.exec("BEGIN IMMEDIATE");
-          deletePackageProjectionTarget(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId });
-          // A copy let go is not written again when the Package is turned on.
-          const choice = findPackageTargetChoice(options.database, installation.installationId);
-          if (choice !== undefined) recordPackageTargetChoice(options.database, installation.installationId, choice.filter((agentId) => !heldAgents([intent]).includes(agentId)), clock());
-          putMarkBack = releaseManagedCopy(intent.canonicalTarget);
-          options.database.exec("COMMIT");
-        } catch {
-          try { options.database.exec("ROLLBACK"); } catch { /* nothing was open */ }
-          try { putMarkBack?.(); } catch { /* the next inspection reports the folder */ }
-          const detail = `Connect could not take its mark out of ${copyTarget(intent).folder}, so it still manages that copy. Check the folder is still there, then let go of it again.`;
-          if (index === 0) return applyFailed(planId, detail);
-          return { schema: "PackageResultV1", status: "partially_applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, released: released.slice(0, index).map(copyTarget), notReleased: released.slice(index).map(copyTarget), detail: `Connect let go of the copy in ${released.slice(0, index).map((entry) => copyTarget(entry).folder).join(" and ")}. ${detail}` };
-        }
-      }
-      return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, notes: packageNotes(plan, true), released: released.map(copyTarget) };
+      return letGo(planId, installation, released, "let go of it again") ?? { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, notes: packageNotes(plan, true), released: released.map(copyTarget) };
     }
     const manifest = plan.manifest;
     const revision = manifest.revision;
@@ -183,6 +190,10 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     const existingTrust = existing === undefined ? undefined : findPackageInstallationTrust(options.database, existing.installationId);
     const existingRevision = existing === undefined ? undefined : findPackageRevision(options.database, existing.packageId, existing.revision);
     if ((lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall" || lifecycleCommand?.kind === "update") && existing !== undefined && hasReferencedExecutableConnection(options.database, existing)) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    // Turning a Package off lets go of each copy the owner edited, as the plan said, so the edit is never removed.
+    const leftInPlace = existing !== undefined && lifecycleCommand?.kind === "disable" ? copiesInPlace(existing.installationId).filter((intent) => intent.inspectionState === "conflict") : [];
+    if (canonicalJson(leftInPlace.map(copyTarget)) !== canonicalJson(plan.releasedTargets ?? [])) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    const released = leftInPlace.length === 0 ? {} : { released: leftInPlace.map(copyTarget) };
     const doneNotes = packageNotes(plan, true);
     const notes = doneNotes.length === 0 ? {} : { notes: doneNotes };
     const installationId = existing?.installationId ?? randomUUID();
@@ -201,7 +212,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         options.database.exec("COMMIT");
       }
       catch { options.database.exec("ROLLBACK"); return applyFailed(planId, `Connect could not take ${manifest.label} out of its records, so it is still listed. Restart Connect, then try again.`); }
-      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "uninstalled", ...notes };
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: "uninstalled", ...notes, ...released };
     }
     const snapshotFiles = pendingSnapshot ?? listPackageRevisionFiles(options.database, manifest.packageId, revision);
     const hasProjection = manifest.contributions.some((contribution) => contribution.kind === "skill" || contribution.kind === "engine_extension");
@@ -291,6 +302,12 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         options.database.exec("COMMIT");
       } catch (error) { options.database.exec("ROLLBACK"); throw error; }
     };
+    // The edited copies are let go once the change is recorded and before any other copy is taken out. If one stays, the row goes back.
+    const notLetGo = existing === undefined ? undefined : letGo(planId, existing, leftInPlace, `turn off ${manifest.label} again`);
+    if (notLetGo !== undefined) {
+      try { restorePredecessor(); } catch { /* start finds the staged row and settles it */ }
+      return notLetGo;
+    }
     // A disabled install is a durable immutable revision only. It must not
     // probe, remove or otherwise touch a native target until enablement.
     if ((plan.command.kind === "install" || plan.command.kind === "update") && desiredState === "disabled") {
@@ -382,7 +399,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           throw new PackageProjectionRefusal(`Connect could not save the result of this change to ${manifest.label}.`);
         }
         const copies = settledCopies(listPackageProjectionIntents(options.database, installationId).filter((intent) => intent.installationGeneration === generation), (intent) => intent.desiredState === "present");
-        return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...notes, ...copies };
+        return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...notes, ...copies, ...released };
       };
       // With no copy in place, turning the Package on or off or taking it out changes no folder, so only its state changes.
       if (preparedProjections.length === 0 && (lifecycleCommand?.kind === "enable" || lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall")) return await finish();
