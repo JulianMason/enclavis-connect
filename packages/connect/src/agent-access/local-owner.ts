@@ -65,7 +65,7 @@ import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpMarker, externa
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -537,7 +537,7 @@ export const createLocalAgentAccess = ({
           if (plan.command.kind === "detach") {
             if (live === undefined) return rejectedResult(planId, "generation_conflict");
             try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
-            catch { const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed; }
+            catch (error) { const failed = failedApply(planId, installation.displayName, error); refused.set(planId, failed); return failed; }
             rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
             releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
             attachmentCredentials.delete(live.agentId);
@@ -561,6 +561,8 @@ export const createLocalAgentAccess = ({
 
           const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
           if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
+          const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || (credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined));
+          if (keychainBlocked !== undefined) return keychainBlocked;
 
           // The durable record is written before the file is touched. From here
           // on, a daemon that dies has everything it needs to put the file back.
@@ -612,8 +614,8 @@ export const createLocalAgentAccess = ({
             try {
               await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
               if (row.verifierDigest !== undefined) attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret: attachmentSecret });
-            } catch {
-              return rejectedResult(planId, "apply_failed");
+            } catch (error) {
+              return failedApply(planId, installation.displayName, error);
             }
           }
 

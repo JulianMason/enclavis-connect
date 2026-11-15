@@ -106,5 +106,5 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
       });
     });
   };
-  return { agentId, displayName, pane: paneRefusedForEnvironmentPass(agentId), capabilities: { model: false, tools: true }, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments: (_installation, _source, supplied) => supplied, runCanary };
+  return { agentId, displayName, opensKeychain: true, pane: paneRefusedForEnvironmentPass(agentId), capabilities: { model: false, tools: true }, detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments: (_installation, _source, supplied) => supplied, runCanary };
 };

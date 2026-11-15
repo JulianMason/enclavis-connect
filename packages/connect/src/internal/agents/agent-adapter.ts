@@ -313,6 +313,8 @@ export interface AgentAdapter {
   readonly displayName: string;
   /** Opt-in native credential delivery contract for the attachment cutover. */
   readonly attachmentCredentialLeaf?: import("./attachment-credentials.js").AttachmentCredentialLeafV1;
+  /** Its binary may open the macOS keychain while Connect attaches or repairs it, so Connect first checks that no dialog can follow. */
+  readonly opensKeychain?: true;
   /** Omitted means the historical model-and-tools contract. */
   readonly capabilities?: AgentCapabilitiesV1;
   /** Whether this harness opens in the Harness Orchestration Pane, and how. */

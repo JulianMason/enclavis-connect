@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { requireUsableKeychain } from "../../credentials/keychain-state.js";
 import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
@@ -255,6 +256,8 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     helperFirstInPlace(bytes, current) ? "Clears any earlier Connect sign in that Codex kept." : undefined;
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
+    // The logout reads Codex's keychain item, so it never runs while that could raise a dialog.
+    if (helperFirstInPlace(bytes, expected)) await requireUsableKeychain();
     replaceOwnedFile(installation.configPath, bytes, expected);
     if (!helperFirstInPlace(bytes, expected)) return;
     const printed = await ask(installation.binaryPath, ["mcp", "logout", ownName], 10_000, { ...probeEnvironment(), CODEX_HOME: home });
@@ -397,5 +400,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, launchArguments, runCanary };
+  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, launchArguments, runCanary };
 };

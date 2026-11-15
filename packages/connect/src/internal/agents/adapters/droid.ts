@@ -240,5 +240,5 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     if (currentSettings !== expectedSettings || currentMcp !== expectedMcp) throw new Error("the Droid configuration changed underneath this write");
     try { replaceOwnedFile(settingsPath, wanted.settings, expectedSettings); replaceOwnedFile(mcpPath, wanted.mcp, expectedMcp); } catch (error) { try { replaceOwnedFile(settingsPath, expectedSettings, wanted.settings); } catch { /* leave the conflict for recovery */ } throw error; }
   };
-  return { agentId, displayName, pane: paneRefusedForEnvironmentPass(agentId), detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
+  return { agentId, displayName, opensKeychain: true, pane: paneRefusedForEnvironmentPass(agentId), detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, launchArguments, runCanary };
 };
