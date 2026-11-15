@@ -257,7 +257,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       fragment = adapter.compileManagedFragment(installation, kept.bytes, plannedSurface, live!.generation);
       if (fragment === undefined) return { reason: "unsupported_in_c0", detail: `Connect cannot rebuild its lines in ${installation.configPath} from the copy of your file it kept. Detach ${installation.displayName}, then attach it again.` };
     }
-    const clearsLogin = adapter.clearsEarlierLogin?.(source, fragment.bytes);
+    const clearsLogin = adapter.clearsEarlierLogin?.(fragment.bytes);
     const completedPlan = { ...shared, ...(backups === undefined ? {} : { backups }), bytes: fragment.bytes, changes: [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges, ...(clearsLogin === undefined ? [] : [clearsLogin])], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };

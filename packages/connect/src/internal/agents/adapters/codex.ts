@@ -244,22 +244,22 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   };
 
   const helperKey = `mcp_servers.${ownName}.http_headers_helper`;
-  // Codex sends a stored OAuth login ahead of the helper. Any login it holds
-  // for this server is one an earlier Connect made, so it goes once the
-  // helper is first in place, or the tools keep a pass that a repair has
-  // ended. A file that already held the helper had that login cleared then.
-  const helperFirstInPlace = (bytes: string | undefined, expected: string | undefined): bytes is string => bytes !== undefined && tomlValueAt(bytes, helperKey) !== undefined && (expected === undefined || tomlValueAt(expected, helperKey) === undefined);
+  // Codex sends a stored OAuth login ahead of the helper, and any login it
+  // holds for this server is one an earlier Connect made. Codex has no answer
+  // that means "no stored login" for certain (an expired one reads as not
+  // logged in), and a file that already holds the helper says nothing either,
+  // since the logout after it may have failed. So the logout runs, and the
+  // plan names it, whenever Connect writes the helper.
+  const writesHelper = (bytes: string | undefined): bytes is string => bytes !== undefined && tomlValueAt(bytes, helperKey) !== undefined;
 
-  // Codex reports a missing login and a store it could not read the same way,
-  // so the plan names the clearing whenever the apply runs the logout.
-  const clearsEarlierLogin = (current: string | undefined, bytes: string | undefined): string | undefined =>
-    helperFirstInPlace(bytes, current) ? "Clears any earlier Connect sign in that Codex kept." : undefined;
+  const clearsEarlierLogin = (bytes: string | undefined): string | undefined =>
+    writesHelper(bytes) ? "Clears any earlier Connect sign in that Codex kept." : undefined;
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     // The logout reads Codex's keychain item, so it never runs while that could raise a dialog.
-    if (helperFirstInPlace(bytes, expected)) await requireUsableKeychain();
+    if (writesHelper(bytes)) await requireUsableKeychain();
     replaceOwnedFile(installation.configPath, bytes, expected);
-    if (!helperFirstInPlace(bytes, expected)) return;
+    if (!writesHelper(bytes)) return;
     const printed = await ask(installation.binaryPath, ["mcp", "logout", ownName], 10_000, { ...probeEnvironment(), CODEX_HOME: home });
     const cleared = printed !== undefined && new RegExp(`^Removed OAuth credentials for '${ownName}'\\.$`, "m").test(printed);
     console.error(JSON.stringify({ event: "agent_earlier_login_checked", agentId, cleared }));
