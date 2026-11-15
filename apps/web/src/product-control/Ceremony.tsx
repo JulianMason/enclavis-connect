@@ -128,6 +128,8 @@ const accessCommand = (access: AccessControl, selected: Readonly<Record<string, 
   return { kind: "update" as const, toolkitId: access.toolkit.toolkitId, generation: access.toolkit.generation, slug: access.toolkit.slug, label: access.toolkit.label, defaultAction: access.toolkit.defaultAction, capabilities: access.toolkit.capabilities, rules: [...retained, ...generated] };
 };
 
+/* Turning off a Package that is already off only takes out the copies it left, so it is named for that, the same words as the deed that opens it. */
+const takesOut = (intent: ProductIntent): boolean => intent.kind === "package_action" && intent.command === "disable" && intent.desiredState === "disabled";
 const intentTitle = (intent: ProductIntent): string => {
   switch (intent.kind) {
     case "add_model": return intent.provider ? `Add ${intent.provider}` : "Add a model provider";
@@ -146,7 +148,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "product_update": return "Updates";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
-    case "package_action": return intent.command === "set_targets" || intent.command === "release_copy" ? targetsTitle(intent) : `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
+    case "package_action": return intent.command === "set_targets" || intent.command === "release_copy" ? targetsTitle(intent) : takesOut(intent) ? `Take ${intent.label} out` : `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
   }
 };
 
@@ -190,7 +192,7 @@ const workingLabel = (intent: ProductIntent): string => {
     case "workbench_update": return intent.operation === "install" ? "Installing…" : intent.operation === "repair" ? "Repairing…" : "Updating…";
     case "lifecycle": return { stop: "Stopping…", start: "Starting…", restart: "Restarting…" }[intent.action];
     case "package_install": return "Installing…";
-    case "package_action": return { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…", set_targets: "Changing…", release_copy: "Letting go…" }[intent.command];
+    case "package_action": return takesOut(intent) ? "Taking it out…" : { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…", set_targets: "Changing…", release_copy: "Letting go…" }[intent.command];
     default: return "Working…";
   }
 };
@@ -567,7 +569,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           : intent.kind === "finish_sign_in" ? null
           : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your harnesses can use it once it is on.`)
           : <>
-            {note(intent.unavailableReason, intent.command === "set_targets" || intent.command === "release_copy" ? targetsSay(intent) : PACKAGE_SAY[intent.command](intent.label))}
+            {note(intent.unavailableReason, intent.command === "set_targets" || intent.command === "release_copy" ? targetsSay(intent) : takesOut(intent) ? `Connect takes the copies of ${intent.label} out of your harnesses' folders. It stays installed and off.` : PACKAGE_SAY[intent.command](intent.label))}
             {readerLines}
             {recovering && !intent.unavailableReason && !spent ? select("cer-recovery", "What should Connect do?", recovery, (value) => setRecovery(value as typeof recovery), [
               ["complete_original_generation", intent.desiredState === "disabled" ? "Finish turning it off" : intent.desiredState === "enabled" ? "Finish turning it on" : "Finish the change"],
