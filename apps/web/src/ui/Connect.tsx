@@ -66,7 +66,7 @@ const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0 }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0, onWatch }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -101,6 +101,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   onDiagnosticsExport?: () => void;
   /** Changes each time the bar's Needs attention is pressed. */
   seek?: number;
+  /** Told whether a page that shows Skill copies, Skills or Packages, is open. */
+  onWatch?: (watching: boolean) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -138,6 +140,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     setOpen("connections");
   }, [open, detail]);
   const thing = detail && !loose ? findThing(world, section.key, detail) : null;
+  const watching = isOpen && !loose && (section.key === "skills" || (section.key === "connections" && tab === "packages"));
+  useEffect(() => { onWatch?.(watching); }, [watching, onWatch]);
   const trail = thing && !readOnly ? trailOf(section.key, thing, stage.usage) : undefined;
   useEffect(() => {
     setWorld(projectionWorld ?? worldFor(stage));

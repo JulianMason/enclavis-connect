@@ -4,6 +4,7 @@ import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
 import { keychainSaid } from "../product-control/keychain";
 import { refused } from "../product-control/plain";
+import { useProductChanges } from "../product-control/useProductChanges";
 import { Ceremony, ControlTransportFailure, createControlTransport, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
 import type { ControlStatusV1, EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import type { UsageQueryV1, UsageReportV1 } from "../../../../packages/connect/src/contracts/usage-types";
@@ -118,6 +119,9 @@ export function App() {
       setFailure(error instanceof ControlTransportFailure ? { code: error.code, message: error.message } : { code: "unknown", message: refused("unknown") });
     }
   }, [transport]);
+  /* The Skills and Packages pages read again when Connect says a Skill copy changed, not on the beat below. */
+  const [watching, setWatching] = useState(false);
+  const waiting = useProductChanges(transport, refresh, watching && !SCENARIOS) && watching;
   const accountAction = useCallback(async (actionId: "enclavis.sign_in" | "enclavis.cancel_sign_in" | "enclavis.sign_out") => {
     setAccountNote(null);
     try {
@@ -211,12 +215,12 @@ export function App() {
     const look = () => { if (document.visibilityState === "visible") void refresh(); };
     const shown = () => void refresh();
     let beat = 0;
-    const poll = window.setInterval(() => { beat += 1; if (document.visibilityState === "visible" || beat % 4 === 0) void refresh(); }, authorizing ? 3_000 : 5_000);
+    const poll = waiting ? undefined : window.setInterval(() => { beat += 1; if (document.visibilityState === "visible" || beat % 4 === 0) void refresh(); }, authorizing ? 3_000 : 5_000);
     window.addEventListener("focus", look);
     window.addEventListener("connect-shown", shown);
     document.addEventListener("visibilitychange", look);
-    return () => { window.clearInterval(poll); window.removeEventListener("focus", look); window.removeEventListener("connect-shown", shown); document.removeEventListener("visibilitychange", look); };
-  }, [refresh, authorizing]);
+    return () => { if (poll !== undefined) window.clearInterval(poll); window.removeEventListener("focus", look); window.removeEventListener("connect-shown", shown); document.removeEventListener("visibilitychange", look); };
+  }, [refresh, authorizing, waiting]);
   /* A plan sign in that the browser finished, with no sheet left to finish it,
      opens one that does. Once per sign in, so a refusal is not shown again and
      again; Needs attention still holds it. */
@@ -358,7 +362,7 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} onWatch={SCENARIOS ? undefined : setWatching} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
         {starting ? (
           <p className="lifting">
