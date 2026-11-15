@@ -206,8 +206,9 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
         } else if (plan.strategy === "homebrew") {
           if (await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
         } else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
+        /* A Repair after an update whose OpenCode setup failed can find the old server still running, so it hands off too. */
+        serverBefore = await serverState(plan.observedPath, plan.observedVersion, 1_000);
         if (plan.operation !== "repair") {
-          serverBefore = await serverState(plan.observedPath, plan.observedVersion, 1_000);
           if (plan.strategy === "direct_handoff") await execFileAsync(plan.observedPath, ["update", "--handoff"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
           else if (plan.command?.length === 3 && plan.command[1] === "upgrade" && plan.command[2] === "herdr") await execFileAsync(plan.command[0], [plan.command[1], plan.command[2]], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
           else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
