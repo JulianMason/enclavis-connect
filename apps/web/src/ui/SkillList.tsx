@@ -126,6 +126,9 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
     const kept = settled ? harnesses.filter((harness) => harness.kept?.length) : [];
     /* A detached harness is on the row only for the copy it kept, or to say it needs repair before it gets one. */
     const chips = harnesses.filter((harness) => harness.attached || harness.needsRepair || harness.copy !== "none");
+    /* Words that say a harness needs repair go once its repair settles. */
+    const mending = why?.repair?.kind === "agent_action" ? why.repair.agentId : undefined;
+    const said = why?.packageId === packageId && (mending === undefined || harnesses.some((harness) => harness.agentId === mending && harness.needsRepair)) ? why : null;
     /* Harnesses that read another harness's copy, from what Connect sees in place now. */
     const holders = harnesses.filter((harness) => harness.copy === "has").map((harness) => harness.name);
     const also = harnesses.flatMap((harness) => {
@@ -162,8 +165,8 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
             </div>
           </div>
         ))}
-        {why?.packageId === packageId ? <p className="reach-why" role="status">{why.text}</p> : null}
-        {why?.packageId === packageId && why.repair ? <div className="reach-acts"><button type="button" className="get" onClick={() => { const repair = why.repair!; setWhy(null); onHarness(repair); }}>Repair</button></div> : null}
+        {said ? <p className="reach-why" role="status">{said.text}</p> : null}
+        {said?.repair ? <div className="reach-acts"><button type="button" className="get" onClick={() => { const repair = said.repair!; setWhy(null); onHarness(repair); }}>Repair</button></div> : null}
       </div>
     );
   };
