@@ -16,7 +16,7 @@
 import { addressOnThisMachine } from "./local-address.js";
 
 const opens = "# >>> enclavis-connect: managed lines, do not edit >>>";
-const closes = "# <<< enclavis-connect: end of managed lines <<<";
+export const closes = "# <<< enclavis-connect: end of managed lines <<<";
 /** How the owner's own line is kept when Connect needs the same key. */
 const asideOpens = "# enclavis-connect set this line aside and puts it back on detach: ";
 

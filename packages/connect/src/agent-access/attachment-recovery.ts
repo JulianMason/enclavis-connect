@@ -41,6 +41,8 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
   const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<"restored" | "changed"> => {
     const current = await adapter.readSource(installation);
     if (sourceDigest(current) === row.restoreDigest) return "restored";
+    // An agent that has cleared its earlier sign in cannot use those lines again.
+    if (adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) return "changed";
     let bytesToRestore = row.restoreBytes;
     if (sourceDigest(current) !== row.managedDigest) {
       if (!adapter.holdsOwnFragment(current)) return "changed";

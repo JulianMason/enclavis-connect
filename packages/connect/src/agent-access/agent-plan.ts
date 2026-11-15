@@ -134,6 +134,13 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       if (live.restoreBytes === undefined) return { reason: "conflict" };
       if (!adapter.holdsConnect(source, modelOrigin())) repairBaseline = live.restoreBytes;
     }
+    // A row kept for repair has no earlier copy that can go back, so the
+    // owner's file is the one there now with Connect's lines taken out.
+    if (command.kind === "repair" && live !== undefined && adapter.restoreLeansOnClearedLogin?.(live.restoreBytes) === true) {
+      const removal = adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false, generation: live.generation });
+      if (removal === undefined) return { reason: "conflict", detail: `Look in ${installation.configPath}.` };
+      repairBaseline = removal.bytes;
+    }
     const adapterCapabilities = capabilities(adapter);
     if (command.kind === "attach_model" && !adapterCapabilities.model) return { reason: "unsupported_in_c0", detail: `${adapter.displayName} cannot take its models from Connect. Attach it for tools instead.` };
     if (command.kind === "attach" && !adapterCapabilities.model && !adapterCapabilities.tools) return { reason: "unsupported_in_c0", detail: `${adapter.displayName} cannot take models or tools from Connect yet, so there is nothing to attach. Pick another harness in Connect.` };

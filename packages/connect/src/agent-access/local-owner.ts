@@ -15,7 +15,7 @@ import type {
   OwnerConfirmationV1,
 } from "../contracts/types.js";
 import { defaultToolkitId } from "../contracts/types.js";
-import { agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
+import { AgentApplyError, agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
 import { grantLifetimeMs } from "../internal/agents/grants.js";
 import {
   findLiveAttachment,
@@ -64,7 +64,7 @@ import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpMarker, externa
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, changedWhileChecking, keepCopy, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -617,6 +617,7 @@ export const createLocalAgentAccess = ({
           let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
           const canaryDetail: { model?: string; tool?: string } = {};
+          let applyError: string | undefined;
           try {
             // The surface is the one the owner's plan was composed against. The
             // canaries must prove the model and the tool this file names, not
@@ -674,7 +675,8 @@ export const createLocalAgentAccess = ({
               tool = await proveToolCanary(proveCurrentTool, surface.toolCanaryRetrySafe === true);
             }
             else if (surface.toolKey !== undefined) tool = "skipped";
-          } catch {
+          } catch (error) {
+            if (error instanceof AgentApplyError) applyError = error.message;
             model = model === "pass" || model === "skipped" ? model : "fail";
             tool = tool === "skipped" ? "skipped" : "fail";
           }
@@ -725,7 +727,7 @@ export const createLocalAgentAccess = ({
             // sees the change, and a detach can still take the fragment out.
             keepBackup = true;
             recordAttachmentKeptCopies(database, row.attachmentId, kept, at.toISOString());
-            const failed = changedWhileChecking(planId, installation.configPath, adapter.displayName, kept);
+            const failed = adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, installation.configPath, adapter.displayName, kept);
             refused.set(planId, failed);
             return failed;
           }
@@ -742,8 +744,9 @@ export const createLocalAgentAccess = ({
           // Nothing was proved and the file is back, so nothing this attempt
           // issued may still be used.
           grants.revokeFor(plan.command.agentId);
-          if (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
-            const changed = rejectedResult(planId, "generation_conflict");
+          // A write that could not finish ran no check, so its own reason is the answer.
+          if (applyError !== undefined || (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped"))) {
+            const changed = applyError === undefined ? rejectedResult(planId, "generation_conflict") : rejectedResult(planId, "apply_failed", applyError);
             refused.set(planId, changed);
             return changed;
           }

@@ -399,6 +399,12 @@ export interface AgentAdapter {
    */
   acceptCanaryRewrite?(applied: string | undefined, after: string | undefined, restore: string | undefined): { readonly restore: string | undefined } | undefined;
   /**
+   * Whether these earlier bytes lean on a sign in that applying Connect's
+   * lines clears for good. Putting them back would leave the agent on a sign
+   * in that is gone, so a failed attempt keeps Connect's new lines instead.
+   */
+  restoreLeansOnClearedLogin?(restoreBytes: string | undefined): boolean;
+  /**
    * Agent-specific arguments Connect must add when it starts this agent.
    *
    * Most agents select Connect exclusively from their managed configuration.
@@ -417,3 +423,6 @@ export interface AgentAdapter {
   launchEnvironment?(request: AgentLaunchEnvironmentRequestV1): AgentLaunchEnvironmentV1 | undefined;
   runCanary(request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1>;
 }
+
+/** An apply that wrote its bytes but could not finish, with the reason in the owner's words. */
+export class AgentApplyError extends Error {}

@@ -3,7 +3,7 @@ import type { AgentResultV1 } from "../contracts/types.js";
 import { findAttachmentByPlan, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { externalMcpAgentId, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
-import { changedWhileChecking, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
+import { changedWhileChecking, keptForRepair, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
 
 interface AttachmentResultsOptions {
   readonly database: DatabaseSync;
@@ -41,7 +41,9 @@ export const createAttachmentResults = ({ database, modelOrigin, byId }: Attachm
       // are already recorded is a rollback that could not put the file back:
       // the record is deliberately still open, and saying it was rolled back
       // would claim the owner's file is something it is not.
-      return (row.modelCanary === "pending" || row.modelCanary === "skipped") && row.toolCanary === "pending" ? undefined : changedWhileChecking(planId, row.configPath, byId.get(row.agentId)?.displayName ?? "the agent", row.keptCopies ?? []);
+      if ((row.modelCanary === "pending" || row.modelCanary === "skipped") && row.toolCanary === "pending") return undefined;
+      const adapter = byId.get(row.agentId);
+      return adapter?.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, row.configPath, adapter?.displayName ?? "the agent", row.keptCopies ?? []);
     }
     if (row.lifecycleState === "attached") {
       return { schema: "AgentResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.generation, verification: { modelCanary: row.modelCanary === "skipped" ? "not_configured" : "pass", mcpToolCanary: row.toolCanary === "skipped" ? "not_configured" : "pass", attachmentMode: row.modelCanary === "skipped" ? "mcp_only" : row.toolCanary === "skipped" ? "model_only" : "model_and_tools" } };

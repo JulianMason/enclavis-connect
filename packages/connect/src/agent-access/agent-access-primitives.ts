@@ -196,9 +196,14 @@ const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_c
 const changedWhileChecking = (planId: string, configPath: string, displayName: string, kept: readonly string[]): AgentResultV1 =>
   rejectedResult(planId, "apply_failed", `${configPath} changed while Connect checked ${displayName}, so Connect left it as it is.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.join(" and ")}.`} Detach ${displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
 
+/** A failure after an agent cleared its earlier sign in. The new setup stays, since the old one can no longer sign in. */
+const keptForRepair = (planId: string, displayName: string): AgentResultV1 =>
+  rejectedResult(planId, "apply_failed", `${displayName} could not finish its check, and the earlier Connect sign in it kept may already be cleared. Connect kept the new setup, because the old one cannot sign in now. Repair ${displayName} to check it again.`);
+
 export {
   binaryIdentity,
   changedWhileChecking,
+  keptForRepair,
   canaryDiagnosticDetail,
   canonicalExecutablePath,
   confirmationSkewMs,

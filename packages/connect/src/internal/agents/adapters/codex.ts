@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
+import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
-import { holdsTomlFragment, stripTomlFragment, tomlFragmentClash, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { closes, holdsTomlFragment, stripTomlFragment, tomlFragmentClash, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -42,12 +42,14 @@ const wordsOf = (array: string | undefined): readonly string[] => { try { const 
  */
 const headersHelperLine = (command: string, args: readonly string[]): string | undefined => tomlString([command, ...args, "--format", "http-headers"].map(shellArg).join(" "));
 /**
- * The tool server lines an earlier Connect wrote, when Codex signed in to it
- * with OAuth. Codex keeps that login and sends it ahead of any helper, so a
- * file still holding these lines, or a login left from them, keeps the tools on
- * a pass that ends at the next repair.
+ * The tool server table an earlier Connect wrote, when Codex signed in to it
+ * with OAuth: the whole table, from its header to the end of Connect's block.
+ * Codex keeps that login and sends it ahead of any helper, so a file still
+ * holding it, or a login left from it, keeps the tools on a pass that ends at
+ * the next repair.
  */
-const earlierOAuthToolLines = /^url = ("http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/mcp")\noauth_resource = \1\n\n\[mcp_servers\.enclavis-connect\.oauth\]\nclient_id = "com\.enclavis\.connect\.codex"\ncallback_url = "http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/callback\/[A-Za-z0-9_-]{16,128}"\n/gm;
+const earlierOAuthToolTable = new RegExp(`^\\[mcp_servers\\.enclavis-connect\\]\\nurl = ("http://127\\.0\\.0\\.1:[1-9][0-9]{3,4}/mcp")\\noauth_resource = \\1\\n\\n\\[mcp_servers\\.enclavis-connect\\.oauth\\]\\nclient_id = "com\\.enclavis\\.connect\\.codex"\\ncallback_url = "http://127\\.0\\.0\\.1:[1-9][0-9]{3,4}/callback/[A-Za-z0-9_-]{16,128}"\\n(?=${closes}$)`, "gm");
+const holdsEarlierOAuthToolTable = (source: string | undefined): boolean => source !== undefined && [...source.matchAll(earlierOAuthToolTable)].length > 0;
 /**
  * Codex otherwise gives an existing ChatGPT session transport priority over a
  * configured custom provider. These process-local overrides make its own
@@ -240,14 +242,19 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     };
   };
 
+  const helperKey = `mcp_servers.${ownName}.http_headers_helper`;
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     replaceOwnedFile(installation.configPath, bytes, expected);
     // Codex sends a stored OAuth login ahead of the helper. Any login it holds
     // for this server is one an earlier Connect made, so it goes once the
-    // helper is in place, or the tools keep a pass that a repair has ended.
-    if (bytes === undefined || tomlValueAt(bytes, `mcp_servers.${ownName}.http_headers_helper`) === undefined) return;
+    // helper is first in place, or the tools keep a pass that a repair has
+    // ended. A file that already held the helper had that login cleared then.
+    if (bytes === undefined || tomlValueAt(bytes, helperKey) === undefined || (expected !== undefined && tomlValueAt(expected, helperKey) !== undefined)) return;
     const printed = await ask(installation.binaryPath, ["mcp", "logout", ownName], 10_000, { ...probeEnvironment(), CODEX_HOME: home });
-    console.error(JSON.stringify({ event: "agent_earlier_login_checked", agentId, cleared: printed !== undefined && /^Removed OAuth credentials/m.test(printed) }));
+    const cleared = printed !== undefined && new RegExp(`^Removed OAuth credentials for '${ownName}'\\.$`, "m").test(printed);
+    console.error(JSON.stringify({ event: "agent_earlier_login_checked", agentId, cleared }));
+    if (cleared || (printed !== undefined && new RegExp(`^No OAuth credentials stored for '${ownName}'\\.$`, "m").test(printed))) return;
+    throw new AgentApplyError(`Codex did not say whether it cleared the earlier Connect sign in it kept, so Connect did not finish. Run codex mcp logout ${ownName} in a terminal to see why, then try again.`);
   };
 
   /**
@@ -260,9 +267,9 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const args = wordsOf(tomlValueAt(source, `model_providers.${ownName}.auth.args`));
     const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
     const headersHelper = headersHelperLine(helperCommand, args);
-    const found = [...source.matchAll(earlierOAuthToolLines)];
+    const found = [...source.matchAll(earlierOAuthToolTable)];
     if (args[4] !== String(generation) || headersHelper === undefined || found.length !== 1 || found[0]?.[1] !== toolUrl) return undefined;
-    return source.replace(earlierOAuthToolLines, () => `url = ${toolUrl}\nhttp_headers_helper = ${headersHelper}\n`);
+    return source.replace(earlierOAuthToolTable, () => `[mcp_servers.${ownName}]\nurl = ${toolUrl}\nhttp_headers_helper = ${headersHelper}\n`);
   };
 
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
@@ -383,5 +390,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, launchArguments, runCanary };
+  return { agentId, displayName, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, launchArguments, runCanary };
 };
