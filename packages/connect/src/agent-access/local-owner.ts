@@ -294,6 +294,8 @@ export const createLocalAgentAccess = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
+      // Attach, repair and detach of one harness share one subject on purpose: they change the same attachment, the window shows one sheet at a time,
+      // and an older plan would answer generation_conflict once the newer one applies.
       const subject = [command.kind === "update" ? "agents.update" : "agents.attach", command.agentId];
       if (command.kind === "acquire" || command.kind === "update") {
         const acquiring = await acquisitions.prepare(command, planId, at);
