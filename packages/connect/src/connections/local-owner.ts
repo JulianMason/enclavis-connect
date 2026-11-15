@@ -586,7 +586,6 @@ export const createLocalConnections = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
-      supersede(session, [command.kind, "connectionId" in command ? command.connectionId : null], planId);
       if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "add_agentcard" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody
@@ -621,6 +620,8 @@ export const createLocalConnections = ({
         expectedRevision: authorityRevision(state),
         change: outcome.change,
       });
+      const proposed = outcome.command;
+      supersede(session, "connectionId" in proposed ? [proposed.kind, proposed.connectionId] : proposed.kind === "add_model" ? [proposed.kind, proposed.provider, proposed.endpoint] : proposed.kind === "add_tool_source" ? [proposed.kind, proposed.protocol, proposed.source] : proposed.kind === "add_agentcard" ? [proposed.kind] : command.kind === "configure_model_route" && command.routeId !== undefined ? [proposed.kind, command.routeId] : undefined, planId);
       return {
         schema: "ConnectionPlanV1",
         planId,

@@ -118,7 +118,6 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       const installed = await bundleIdentity(config.installPath);
       if (installed?.identifier !== bundleIdentifier || !isVersion(installed.version)) return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: "Connect could not read the installed app's version." };
       const planId = randomUUID();
-      supersede(session, [], planId);
       const work = join(root, planId);
       mkdirSync(work, { recursive: true, mode: 0o700 });
       preparing.add(planId);
@@ -145,6 +144,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         const base = { planId, expiresAt: new Date(Date.now() + planLifetimeMs).toISOString(), fromVersion: installed.version, toVersion: manifest.version, artifactSha256: manifest.sha256, releaseMode: config.releaseMode, checks };
         const plan = { schema: "ConnectUpdatePlanV1" as const, status: "ready" as const, ...base, planDigest: createHash("sha256").update(JSON.stringify({ ...base, installPath: config.installPath })).digest("hex") };
         plans.set(planId, { plan, config, work, staged });
+        supersede(session, [], planId);
         return plan;
       } catch (error) {
         rmSync(work, { recursive: true, force: true });
@@ -154,6 +154,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     apply: async (confirmation) => {
       sweep();
       const held = plans.get(confirmation.planId);
+      if (held === undefined && supersede.withdrew(confirmation.planId)) return result("failed", "This change waited too long. Start it again.");
       if (held === undefined || held.plan.planDigest !== confirmation.planDigest) return result("failed", "This update plan has expired or changed. Check for updates again.");
       if (confirmation.decision === "deny") { discard(confirmation.planId); return result("failed", "You declined the update. Nothing changed."); }
       if (busy) return result("failed", "An update is already being applied.");

@@ -301,7 +301,7 @@ export const createLocalAgentAccess = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
-      supersede(session, [command.kind === "update" ? "agents.update" : "agents.attach", command.agentId], planId);
+      const subject = [command.kind === "update" ? "agents.update" : "agents.attach", command.agentId];
       if (command.kind === "acquire" || command.kind === "update") {
         const expiresAt = new Date(at.getTime() + planTimeToLiveMs).toISOString();
         const vendorRecord = findAgentAcquisition(command.agentId);
@@ -312,6 +312,7 @@ export const createLocalAgentAccess = ({
           const acquisition = { agentId: vendorRecord.agentId, displayName: vendorRecord.displayName, officialUrl: vendorRecord.officialUrl, distribution: "vendor" as const, vendorJourneyUrl: vendorRecord.vendorJourneyUrl, journey: vendorRecord.journey, detection: vendorRecord.detection, normalAttachmentRequired: true as const };
           const planDigest = digest(JSON.stringify({ planId, command, expiresAt, generation, acquisition }));
           vendorAcquisitions.set(planId, { record: vendorRecord, planDigest, expiresAtMs: Date.parse(expiresAt), generation, kind: command.kind });
+          supersede(session, subject, planId);
           return {
             schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt,
             expectedGeneration: existing?.generation ?? 0, nextGeneration: generation,
@@ -324,6 +325,7 @@ export const createLocalAgentAccess = ({
         if ("reason" in acquisitionPlan) return rejectedPlan(planId, acquisitionPlan.reason, acquisitionPlan.detail);
         const planDigest = acquisition.pending(planId)?.planDigest;
         if (planDigest === undefined) return rejectedPlan(planId, "conflict");
+        supersede(session, subject, planId);
         return {
           schema: "AgentPlanV1",
           planId,
@@ -363,6 +365,7 @@ export const createLocalAgentAccess = ({
         changeSummary,
       }));
       pending.set(planId, { ...outcome, planId, planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: at.getTime(), expiresAtMs });
+      supersede(session, subject, planId);
       const readyPlan: ReadyAgentPlanV1 = {
         schema: "AgentPlanV1",
         planId,

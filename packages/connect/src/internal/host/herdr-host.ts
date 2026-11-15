@@ -161,18 +161,19 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       const operation = inspection.operation === "update" && inspection.version === manifest.version ? "repair" as const : inspection.operation;
       if (operation === "repair" && repairLeaf === undefined) return { schema: "WorkbenchUpdatePlanV1", status: "unavailable", reason: "herdr_already_current" };
       const planId = randomUUID(); const expiresAt = new Date(Date.now() + 30_000).toISOString();
-      supersede(session, [], planId);
       const integration = repairLeaf === undefined || integrated === undefined ? undefined : { agentId: integrated[0], attachmentGeneration: repairLeaf.attachmentGeneration, configPathDigest: createHash("sha256").update(repairLeaf.configPath).digest("hex") };
       const strategy = operation === "repair" ? "integration_repair" as const : inspection.strategy;
       const planBase = { operation, planId, expiresAt, targetPath: inspection.path, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy, provenance: HERDR_PROVENANCE, ...(integration === undefined ? {} : { integration }), ...(inspection.operation === "update" ? { observedPath: inspection.path, observedVersion: inspection.version, observedDigest: inspection.digest, ...(inspection.command === undefined ? {} : { command: inspection.command }) } : {}) } as const;
       const planDigest = createHash("sha256").update(JSON.stringify(planBase)).digest("hex");
       const plan = { schema: "WorkbenchUpdatePlanV1" as const, status: "ready" as const, ...planBase, planDigest };
       updates.set(planId, { ...plan, targetProtocol: manifest.protocol, ...(repairLeaf === undefined ? {} : { integrationLeaf: repairLeaf }) });
+      supersede(session, [], planId);
       return plan;
     },
     applyUpdate: async (planId, confirmation) => {
       try {
         const plan = updates.get(planId); updates.delete(planId);
+        if (plan === undefined && supersede.withdrew(planId)) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "plan_expired" };
         if (plan === undefined || plan.planDigest !== confirmation.planDigest || plan.planId !== confirmation.planId || Date.parse(plan.expiresAt) <= Date.now()) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_or_expired_update_plan" };
         if (confirmation.decision === "deny") return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "owner_denied" };
         const manifest = await stableManifest();
