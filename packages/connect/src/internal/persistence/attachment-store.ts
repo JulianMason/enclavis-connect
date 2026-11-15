@@ -44,6 +44,8 @@ export interface AttachmentRow {
   readonly predecessorAttachmentId?: string;
   readonly credentialModelKey?: string;
   readonly credentialToolKey?: "invoke";
+  /** The copies of the owner's files this attempt kept, recorded when its rollback could not put the file back. */
+  readonly keptCopies?: readonly string[];
 }
 
 interface RawRow {
@@ -70,6 +72,7 @@ interface RawRow {
   readonly predecessor_attachment_id?: string | null;
   readonly credential_model_key?: string | null;
   readonly credential_tool_key?: "invoke" | null;
+  readonly kept_copies?: string | null;
 }
 
 const toRow = (raw: RawRow): AttachmentRow => ({
@@ -96,9 +99,10 @@ const toRow = (raw: RawRow): AttachmentRow => ({
   predecessorAttachmentId: raw.predecessor_attachment_id ?? undefined,
   credentialModelKey: raw.credential_model_key ?? undefined,
   credentialToolKey: raw.credential_tool_key ?? undefined,
+  keptCopies: raw.kept_copies == null ? undefined : JSON.parse(raw.kept_copies) as string[],
 });
 
-const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key";
+const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key, kept_copies";
 
 /** Every attachment that still holds an agent's configuration, staged or settled. */
 export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
@@ -202,6 +206,11 @@ export const replaceVendorPendingAttachment = (db: DatabaseSync, row: Attachment
  */
 export const recordAttachmentCanaries = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string): void => {
   db.prepare("UPDATE attachments SET model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(canaries.model, canaries.tool, at, attachmentId);
+};
+
+/** Records where the owner's files from before are kept, so the open record can say so across a restart. */
+export const recordAttachmentKeptCopies = (db: DatabaseSync, attachmentId: string, copies: readonly string[], at: string): void => {
+  db.prepare("UPDATE attachments SET kept_copies = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(copies.length === 0 ? null : JSON.stringify(copies), at, attachmentId);
 };
 
 /**

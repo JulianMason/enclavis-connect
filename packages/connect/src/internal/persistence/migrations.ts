@@ -551,6 +551,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 65, statements: [providerLimitReadingsTable] },
   // The workspaces the owner opened in the Harness Orchestration Pane, newest 30.
   { version: 66, statements: [workspacesTable] },
+  // The copies an attach kept of the owner's files, so a refused rollback still says where they are after a restart.
+  { version: 67, statements: ["ALTER TABLE attachments ADD COLUMN kept_copies TEXT CHECK (kept_copies IS NULL OR (json_valid(kept_copies) AND json_type(kept_copies) = 'array'))"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

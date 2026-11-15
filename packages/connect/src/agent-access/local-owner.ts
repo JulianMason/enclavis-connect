@@ -24,6 +24,7 @@ import {
   liveAttachments,
   nextAttachmentGeneration,
   recordAttachmentCanaries,
+  recordAttachmentKeptCopies,
   replaceVendorPendingAttachment,
   releaseAttachment,
   reinstateSupersededAttachment,
@@ -63,7 +64,7 @@ import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpMarker, externa
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, keepCopy, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, keepCopy, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -188,7 +189,7 @@ export const createLocalAgentAccess = ({
 
   const summaries = createAgentSummaries({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, cachedAttachmentCredential, capabilities });
 
-  const { externalPendingResult, settledResult } = createAttachmentResults({ database, modelOrigin });
+  const { externalPendingResult, settledResult } = createAttachmentResults({ database, modelOrigin, byId });
 
   const planned = createAgentPlanner({ database, modelOrigin, credentials, toolkits, byId, installationFor, capabilities, surfaceNow });
 
@@ -723,7 +724,8 @@ export const createLocalAgentAccess = ({
             // Connect's to overwrite, so the record stays open: the owner still
             // sees the change, and a detach can still take the fragment out.
             keepBackup = true;
-            const failed = rejectedResult(planId, "apply_failed", `${installation.configPath} changed while Connect checked ${adapter.displayName}, so Connect left it as it is.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.join(" and ")}.`} Detach ${adapter.displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
+            recordAttachmentKeptCopies(database, row.attachmentId, kept, at.toISOString());
+            const failed = changedWhileChecking(planId, installation.configPath, adapter.displayName, kept);
             refused.set(planId, failed);
             return failed;
           }

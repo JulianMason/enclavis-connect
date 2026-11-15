@@ -192,9 +192,13 @@ const rejectedResult = (planId: string, reason: ResultRejectReasonV1, detail?: s
 const rollbackReason = (model: CanaryOutcomeV1, tool: CanaryOutcomeV1): "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed" =>
   (model === "pass" || model === "skipped") && tool === "fail" ? "mcp_canary_failed" : model === "fail" && tool === "fail" ? "both_canaries_failed" : "model_canary_failed";
 
+/** A rollback that could not put the owner's file back, told the same way live and after a restart. */
+const changedWhileChecking = (planId: string, configPath: string, displayName: string, kept: readonly string[]): AgentResultV1 =>
+  rejectedResult(planId, "apply_failed", `${configPath} changed while Connect checked ${displayName}, so Connect left it as it is.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.join(" and ")}.`} Detach ${displayName} to end this attempt. Connect shows what it takes out before it changes anything.`);
 
 export {
   binaryIdentity,
+  changedWhileChecking,
   canaryDiagnosticDetail,
   canonicalExecutablePath,
   confirmationSkewMs,
