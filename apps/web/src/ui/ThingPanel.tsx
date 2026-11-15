@@ -34,6 +34,7 @@ import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { SkillCopies } from "./SkillCopies";
+import { StartInTerminal } from "./StartInTerminal";
 import { Trail } from "./Trail";
 
 /** What the provider granted, under the line that counts it.
@@ -322,7 +323,9 @@ export function ThingPanel({
         </div>
       ) : null}
       {section.key === "agents" && thing.agentControl?.attached && thing.agentControl.paneRefusal ? (
-        <p className="thing-pane-note">Not in the Harness Orchestration Pane. {thing.agentControl.paneRefusal.cause} {thing.agentControl.paneRefusal.fix}</p>
+        thing.agentControl.paneRefusal.startsInTerminal
+          ? <StartInTerminal agentId={thing.agentControl.agentId} name={thing.name} cause={thing.agentControl.paneRefusal.cause} />
+          : <p className="thing-pane-note">Not in the Harness Orchestration Pane. {thing.agentControl.paneRefusal.cause} {thing.agentControl.paneRefusal.fix}</p>
       ) : null}
       {section.key === "models" && onSwitch ? <ModelSwitchRow thing={thing} onSwitch={onSwitch} /> : null}
       <div className="scroll">

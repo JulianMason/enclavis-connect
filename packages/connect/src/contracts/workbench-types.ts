@@ -39,7 +39,13 @@ export interface WorkbenchPaneRefusalV1 {
   readonly reason: string;
   readonly cause: string;
   readonly fix: string;
+  /** Set when Connect can start this harness in its own Terminal window through agents.start_in_terminal. */
+  readonly startsInTerminal?: true;
 }
+/** What agents.start_in_terminal did. `terminalPid` is the Terminal showing the harness, so the window can bring it forward. */
+export type AgentTerminalStartV1 =
+  | { readonly schema: "AgentTerminalStartV1"; readonly status: "opened"; readonly terminalPid?: number }
+  | { readonly schema: "AgentTerminalStartV1"; readonly status: "refused"; readonly reason: string; readonly cause: string; readonly fix: string };
 export type WorkbenchSnapshotV1 = WorkbenchUnavailableSnapshotV1 | WorkbenchUncheckedSnapshotV1 | WorkbenchReadySnapshotV1;
 export type WorkbenchUpdatePlanV1 = {
   readonly schema: "WorkbenchUpdatePlanV1";
