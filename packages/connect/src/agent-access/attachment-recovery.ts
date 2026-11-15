@@ -43,17 +43,19 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
    */
   const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<{ readonly source: string | undefined } | "changed"> => {
     // An agent that has cleared its earlier sign in cannot use those lines again,
-    // even when somebody has put them back exactly, so the attempt stays for repair.
-    if (adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) return "changed";
+    // even when somebody has put them back exactly, so nothing here writes or
+    // accepts them and the attempt stays for repair.
+    const leansOnClearedLogin = adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true;
     const current = await adapter.readSource(installation);
-    if (sourceDigest(current) === row.restoreDigest) return { source: current };
+    if (sourceDigest(current) === row.restoreDigest) return leansOnClearedLogin ? "changed" : { source: current };
+    // A file with neither Connect's marks nor settings shaped like Connect's
+    // holds nothing of this attempt. It is the owner's as it stands, so it
+    // counts as put back and keeps its bytes. One whose marks are gone but
+    // whose settings stay is still not Connect's to edit.
+    if (sourceDigest(current) !== row.managedDigest && !adapter.holdsOwnFragment(current)) return adapter.holdsOwnBody(current) ? "changed" : { source: current };
+    if (leansOnClearedLogin) return "changed";
     let bytesToRestore = row.restoreBytes;
     if (sourceDigest(current) !== row.managedDigest) {
-      // A file with neither Connect's marks nor settings shaped like Connect's
-      // holds nothing of this attempt. It is the owner's as it stands, so it
-      // counts as put back and keeps its bytes. One whose marks are gone but
-      // whose settings stay is still not Connect's to edit.
-      if (!adapter.holdsOwnFragment(current)) return adapter.holdsOwnBody(current) ? "changed" : { source: current };
       // Whether the owner had this file before Connect wrote in it is recorded
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so this tells it, exactly as a detach does.

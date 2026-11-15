@@ -57,7 +57,7 @@ export const createAttachmentResults = ({ database, modelOrigin, byId }: Attachm
     // A record left open because the file changed underneath Connect was
     // released once that file no longer held this attempt's lines. The answer
     // keeps its status and says that, rather than asking for a detach.
-    if (row.leftChangedAt !== undefined && byId.get(row.agentId)?.restoreLeansOnClearedLogin?.(row.restoreBytes) !== true) return changedThenRestored(planId, row.configPath, byId.get(row.agentId)?.displayName ?? "the agent", row.keptCopies ?? [], row.applyFailure);
+    if (row.leftChangedAt !== undefined) return changedThenRestored(planId, row.configPath, byId.get(row.agentId)?.displayName ?? "the agent", row.keptCopies ?? [], row.applyFailure, byId.get(row.agentId)?.restoreLeansOnClearedLogin?.(row.restoreBytes) === true);
     // An attempt that ended before any test ran answers with why it ended, as
     // its live answer did, whatever its canary columns say.
     if (row.applyFailure !== undefined) return applyFailureResult(planId, isExternalMcpAttachment(row) ? externalMcpDisplayName : byId.get(row.agentId)?.displayName ?? "the agent", row.applyFailure);

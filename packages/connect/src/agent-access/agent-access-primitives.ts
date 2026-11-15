@@ -203,12 +203,14 @@ const changedWhileChecking = (planId: string, configPath: string, displayName: s
 /**
  * The same attempt once its file reads back without this attempt's lines,
  * because the owner put it back or recovery could take them out later. The
- * first answer said the file was left changed and asked for a detach; both
- * stopped being true then, so the record says what is true now.
+ * first answer said the file was left changed, or kept for repair, and asked
+ * for a detach or a repair; that stopped being true then, so the record says
+ * what is true now.
  */
-const changedThenRestored = (planId: string, configPath: string, displayName: string, kept: readonly string[], failure?: AttachmentApplyFailure): AgentResultV1 => {
+const changedThenRestored = (planId: string, configPath: string, displayName: string, kept: readonly string[], failure?: AttachmentApplyFailure, keptForRepair = false): AgentResultV1 => {
   const cause = failure === undefined ? undefined : applyFailureDetail(displayName, failure);
-  return rejectedResult(planId, "apply_failed", `${shownPath(configPath)} changed while Connect checked ${displayName}, so Connect left it then. It no longer holds this attempt's lines, so the attempt has ended and there is nothing to detach.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.map(shownPath).join(" and ")}.`}${cause === undefined ? "" : ` What stopped the attempt: ${cause}`}`);
+  const first = keptForRepair ? `${displayName} could not finish its check, so Connect kept the new setup in ${shownPath(configPath)} then.` : `${shownPath(configPath)} changed while Connect checked ${displayName}, so Connect left it then.`;
+  return rejectedResult(planId, "apply_failed", `${first} It no longer holds this attempt's lines, so the attempt has ended and there is nothing to detach.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.map(shownPath).join(" and ")}.`}${cause === undefined ? "" : ` What stopped the attempt: ${cause}`}`);
 };
 
 /** A failure after an agent cleared its earlier sign in. The new setup stays, since the old one can no longer sign in. */
