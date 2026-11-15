@@ -503,7 +503,13 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
     // Claude Code's mcp commands can read its keychain item, so they never run while that could raise a dialog.
     if (JSON.stringify(wanted.tools ?? null) !== JSON.stringify(before.tools ?? null)) await requireUsableKeychain();
     replaceOwnedFile(installation.configPath, wanted.settings, before.settings);
-    await applyToolEntry(installation, wanted.tools, before.tools);
+    try { await applyToolEntry(installation, wanted.tools, before.tools); }
+    catch (error) {
+      // The settings go back to the exact bytes they held, so a refused tool command leaves both files as they were.
+      // A settings file changed since is the owner's, and stays.
+      try { replaceOwnedFile(installation.configPath, before.settings, wanted.settings); } catch { /* left for the record to show */ }
+      throw error;
+    }
   };
 
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {
