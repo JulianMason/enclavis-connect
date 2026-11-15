@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
-import { checkKeychain } from "../../credentials/keychain-state.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
 import { closes, holdsTomlFragment, stripTomlFragment, tomlFragmentClash, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
@@ -243,7 +242,6 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     };
   };
 
-  const toolUrlKey = `mcp_servers.${ownName}.url`;
   const helperKey = `mcp_servers.${ownName}.http_headers_helper`;
   // Codex sends a stored OAuth login ahead of the helper. Any login it holds
   // for this server is one an earlier Connect made, so it goes once the
@@ -251,20 +249,10 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   // ended. A file that already held the helper had that login cleared then.
   const helperFirstInPlace = (bytes: string | undefined, expected: string | undefined): bytes is string => bytes !== undefined && tomlValueAt(bytes, helperKey) !== undefined && (expected === undefined || tomlValueAt(expected, helperKey) === undefined);
 
-  /**
-   * Codex says whether it holds a login for the tool server these bytes name.
-   * It reads only its credential store for that, and runs neither the helper
-   * nor a request. It is not asked while the keychain could raise a dialog.
-   */
-  const holdsStoredLogin = async (installation: AgentInstallationV1, bytes: string): Promise<boolean> => {
-    if (await checkKeychain() !== "ready") return false;
-    const printed = await ask(installation.binaryPath, ["mcp", "-c", `${toolUrlKey}=${tomlValueAt(bytes, toolUrlKey)}`, "-c", `${helperKey}=${tomlValueAt(bytes, helperKey)}`, "list", "--json"], 10_000, { ...probeEnvironment(), CODEX_HOME: home }, 65_536);
-    // Each entry ends with its status, so the first status after the name is this server's.
-    return printed !== undefined && new RegExp(`"name": "${ownName}",[\\s\\S]*?"auth_status": "([a-z_]+)"`).exec(printed)?.[1] === "o_auth";
-  };
-
-  const clearsEarlierLogin = async (installation: AgentInstallationV1, current: string | undefined, bytes: string | undefined): Promise<string | undefined> =>
-    helperFirstInPlace(bytes, current) && (holdsEarlierOAuthToolTable(current) || await holdsStoredLogin(installation, bytes)) ? "Clears the earlier Connect sign in that Codex kept." : undefined;
+  // Codex reports a missing login and a store it could not read the same way,
+  // so the plan names the clearing whenever the apply runs the logout.
+  const clearsEarlierLogin = (current: string | undefined, bytes: string | undefined): string | undefined =>
+    helperFirstInPlace(bytes, current) ? "Clears any earlier Connect sign in that Codex kept." : undefined;
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     replaceOwnedFile(installation.configPath, bytes, expected);
