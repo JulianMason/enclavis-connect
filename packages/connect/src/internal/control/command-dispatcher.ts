@@ -82,7 +82,7 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * dispatcher so their capability surface cannot drift.
  */
 export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database }: DispatcherParts) => {
-  const execute = async (path: string, raw: string, source: CommandSource, internal = false, session?: string): Promise<CommandResponse | undefined> => {
+  const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply"].includes(path)) return undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
@@ -91,7 +91,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/workbench/update/apply") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdateApply(herdr, raw);
     if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw, session);
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
-    if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw);
+    if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw, session);
     if (path === "/agents/prepare") return handleAgentPrepare(agents, raw, session);
     if (path === "/agents/apply") { const result = await handleAgentApply(agents, raw, source); await registrationsChanged?.(); return result; }
     if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw, session);

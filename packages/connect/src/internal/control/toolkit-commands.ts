@@ -89,7 +89,7 @@ const parsed = (raw: string): ToolkitControlValue | undefined => {
   try { return JSON.parse(raw); } catch { return undefined; }
 };
 
-export const handleToolkitPrepare = async (toolkits: Toolkits, raw: string, session?: string): Promise<CommandResponse> => {
+export const handleToolkitPrepare = async (toolkits: Toolkits, raw: string, session: string | undefined): Promise<CommandResponse> => {
   const command = parseToolkitCommand(parsed(raw));
   return command === undefined ? invalid("invalid_toolkit_command") : json(200, await toolkits.prepare(command, session));
 };

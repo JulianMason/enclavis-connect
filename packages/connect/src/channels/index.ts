@@ -44,7 +44,7 @@ export type ChannelResultV1 =
 export interface ChannelDelivery {
   snapshot(): Promise<ChannelDeliverySnapshotV1>;
   /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
-  prepare(command: ChannelBindingCommandV1, session?: string): Promise<ChannelPlanV1>;
+  prepare(command: ChannelBindingCommandV1, session: string | undefined): Promise<ChannelPlanV1>;
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<ChannelResultV1>;
   /** Hosted ingress supplies the raw bytes and signature; ChannelDelivery verifies before parsing. */
   receive(deliveryId: string, event: unknown, verifiedWebhook?: Uint8Array, webhookSignature?: string): Promise<ChannelDeliveryReceiptV1 | undefined>;

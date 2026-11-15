@@ -183,11 +183,12 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
         const candidate = found.get(itemId);
         if (candidate === undefined || shown(candidate, imported).status !== "new") { result.skipped.push(candidate?.item.label ?? "an item that is no longer there"); continue; }
         const { item } = candidate;
+        // An import applies each plan the moment it prepares it, so no sheet stays open to be replaced: these plans take no session.
         try {
           if (item.kind === "server") {
             const source = item.transport === "stdio" ? stdioSource({ command: item.command!, args: item.args ?? [], sha256: await fileSha256(item.command!) }) : item.url!;
             const secret = item.transport === "stdio" ? (Object.keys(candidate.env).length === 0 ? undefined : JSON.stringify(candidate.env)) : candidate.bearer;
-            const plan = await connections.prepare({ kind: "add_tool_source", authorityId: "local", protocol: "mcp", source, label: item.label, credential: secret === undefined ? { kind: "none" } : { kind: "api_key", value: secret } });
+            const plan = await connections.prepare({ kind: "add_tool_source", authorityId: "local", protocol: "mcp", source, label: item.label, credential: secret === undefined ? { kind: "none" } : { kind: "api_key", value: secret } }, undefined);
             if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
             const applied = await connections.apply(plan.planId, confirm(plan));
             if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: "reason" in applied ? String(applied.reason) : applied.status });
@@ -195,7 +196,7 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
           }
           if (packages === undefined) { result.failed.push({ label: item.label, reason: "packages_unavailable" }); continue; }
           const locator = `file://${candidate.root!}`;
-          const plan = await packages.prepare({ kind: "install", source: item.kind === "skill" ? { kind: "local_directory", rootPath: candidate.root!, locator } : { kind: "claude_plugin_directory", rootPath: candidate.root!, locator }, label: item.label, license: "unknown", desiredState: "enabled" });
+          const plan = await packages.prepare({ kind: "install", source: item.kind === "skill" ? { kind: "local_directory", rootPath: candidate.root!, locator } : { kind: "claude_plugin_directory", rootPath: candidate.root!, locator }, label: item.label, license: "unknown", desiredState: "enabled" }, undefined);
           if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
           const applied = await packages.apply(plan.planId, confirm(plan));
           if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: applied.reason });

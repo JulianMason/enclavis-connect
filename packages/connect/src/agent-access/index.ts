@@ -19,7 +19,7 @@ export interface AgentAccess {
   snapshot(query: AgentQueryV1): Promise<AgentSnapshotV1>;
   /** `session` names the owner session asking. Its newer plan for the same action on the same
    *  harness withdraws its older open one, so a replaced or closed sheet cannot be confirmed later. */
-  prepare(command: AgentCommandV1, session?: string): Promise<AgentPlanV1>;
+  prepare(command: AgentCommandV1, session: string | undefined): Promise<AgentPlanV1>;
   /** Internal in-process overload. The branded variant cannot cross a decoder or serializer. */
   prepare(command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1>;
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<AgentResultV1>;

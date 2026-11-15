@@ -32,7 +32,7 @@ export interface Packages {
   snapshot(): Promise<PackageSnapshotV1>;
   searchSources(query: PackageSourceSearchV1): Promise<PackageSourceSearchResultV1>;
   /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
-  prepare(command: PackageCommandV1, session?: string): Promise<PackagePlanV1>;
+  prepare(command: PackageCommandV1, session: string | undefined): Promise<PackagePlanV1>;
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1>;
   /** HostComposition-only lookup; UI receives only the reference projection. */
   resolveRecipe?(reference: PackageRecipeIdentityV1): PackageConnectionRecipeContributionV1 | undefined;

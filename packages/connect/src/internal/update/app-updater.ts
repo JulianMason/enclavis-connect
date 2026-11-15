@@ -26,7 +26,7 @@ export type AppUpdatePlanV1 =
 export type AppUpdateResultV1 = { readonly schema: "ConnectUpdateResultV1"; readonly status: "applied" | "rolled_back" | "failed"; readonly message: string; readonly reason?: AppUpdateReasonV1; readonly version?: string; readonly backup?: { readonly app: string; readonly database: string } };
 export interface AppUpdater {
   /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
-  prepare(session?: string): Promise<AppUpdatePlanV1>;
+  prepare(session: string | undefined): Promise<AppUpdatePlanV1>;
   apply(confirmation: { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }): Promise<AppUpdateResultV1>;
 }
 

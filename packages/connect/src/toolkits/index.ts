@@ -4,6 +4,6 @@ import type { OwnerConfirmationV1, ToolkitCommandV1, ToolkitPlanV1, ToolkitQuery
 export interface Toolkits {
   snapshot(query: ToolkitQueryV1): Promise<ToolkitSnapshotV1>;
   /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
-  prepare(command: ToolkitCommandV1, session?: string): Promise<ToolkitPlanV1>;
+  prepare(command: ToolkitCommandV1, session: string | undefined): Promise<ToolkitPlanV1>;
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<ToolkitResultV1>;
 }

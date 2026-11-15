@@ -51,7 +51,7 @@ export const parsePackageCommand = (input: unknown): PackageCommandV1 | undefine
   return undefined;
 };
 
-export const handlePackagePrepare = async (packages: Packages, raw: string, session?: string): Promise<CommandResponse> => {
+export const handlePackagePrepare = async (packages: Packages, raw: string, session: string | undefined): Promise<CommandResponse> => {
   const command = parsePackageCommand(parsed(raw));
   if (command === undefined) return invalid("invalid_package_command");
   return json(200, await packages.prepare(command, session));

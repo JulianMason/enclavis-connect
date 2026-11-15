@@ -291,7 +291,7 @@ export const createLocalAgentAccess = ({
 
     // SAFETY: implementation overloads are runtime-dispatched by the private
     // package brand before host commands enter this function.
-    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1, session?: string): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
+    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1, session: string | undefined): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
       if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
       const holdNewest = supersede.claim();
       await serialize(recoverStaged);

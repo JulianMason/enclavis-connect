@@ -10,6 +10,6 @@ import type {
 export interface Connections {
   snapshot(query: ConnectionQueryV1): Promise<ConnectionSnapshotV1>;
   /** `session` names the owner session asking. Its newer plan for the same change withdraws its older open one. */
-  prepare(command: ConnectionCommandV1, session?: string): Promise<ConnectionPlanV1>;
+  prepare(command: ConnectionCommandV1, session: string | undefined): Promise<ConnectionPlanV1>;
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<ConnectionResultV1>;
 }

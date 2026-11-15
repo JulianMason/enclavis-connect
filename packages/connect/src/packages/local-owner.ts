@@ -130,7 +130,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     if (contribution === undefined) return undefined;
     return contribution;
   };
-  const prepare = async (command: PackageCommandV1, session?: string): Promise<PackagePlanV1> => {
+  const prepare = async (command: PackageCommandV1, session: string | undefined): Promise<PackagePlanV1> => {
     const holdNewest = supersede.claim();
     const planId = randomUUID();
     let manifest: PackageManifestV1;

@@ -28,7 +28,7 @@ export type PreparedPane = { readonly binaryPath: string; readonly harness: Pane
 export interface HerdrHost {
   snapshot(): Promise<WorkbenchSnapshotV1>;
   /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
-  prepareUpdate(session?: string): Promise<HerdrUpdatePlan>;
+  prepareUpdate(session: string | undefined): Promise<HerdrUpdatePlan>;
   applyUpdate(planId: string, confirmation: { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }): Promise<HerdrUpdateResult>;
   issueFolderHandle(folderPath: string): Promise<HerdrFolderHandleResult>;
   openAgentPane(input: { readonly folderHandle: string; readonly agentKind: string }): Promise<HerdrOpenOutcome>;

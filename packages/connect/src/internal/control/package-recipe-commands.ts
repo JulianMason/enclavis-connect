@@ -24,10 +24,10 @@ export const parsePackageRecipeReference = (raw: string): { readonly reference: 
   return { reference: { packageId: typed.packageId, revision: typed.revision, contributionId: typed.contributionId }, credential };
 };
 
-export const handlePackageRecipePrepare = async (packages: Packages, connections: Connections, raw: string): Promise<CommandResponse> => {
+export const handlePackageRecipePrepare = async (packages: Packages, connections: Connections, raw: string, session: string | undefined): Promise<CommandResponse> => {
   const parsed = parsePackageRecipeReference(raw);
   if (parsed === undefined) return rejected("invalid_command");
   const recipe = packages.resolveRecipe === undefined ? undefined : packages.resolveRecipe(parsed.reference);
   if (recipe === undefined) return rejected("conflict");
-  return json(200, await connections.prepare({ kind: "add_tool_source", protocol: recipe.protocol, source: recipe.source, label: recipe.label, credential: parsed.credential }));
+  return json(200, await connections.prepare({ kind: "add_tool_source", protocol: recipe.protocol, source: recipe.source, label: recipe.label, credential: parsed.credential }, session));
 };

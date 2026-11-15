@@ -11,9 +11,9 @@ describe("installed Package recipe Connection bridge", () => {
     const prepare = vi.fn(async () => plan);
     const packages: Packages = { snapshot: async () => ({ schema: "PackageSnapshotV1", packages: [] }), prepare: async () => ({ schema: "PackagePlanV1", planId: "p", status: "rejected", reason: "invalid_command" }), apply: async () => ({ schema: "PackageResultV1", status: "rejected", planId: "p", reason: "owner_denied" }), resolveRecipe: (reference) => reference.packageId === "claude.example" && reference.revision === 1 && reference.contributionId === recipe.contributionId ? recipe : undefined };
     const connections = { prepare, snapshot: async () => ({ schema: "ConnectionSnapshotV1", authorityId: "local" as const, status: "empty" as const, models: [], toolSources: [], generation: 0 }), apply: async () => ({ schema: "ConnectionResultV1", status: "rejected" as const, planId: "p", reason: "owner_denied" as const }) } satisfies Connections;
-    const result = await handlePackageRecipePrepare(packages, connections, JSON.stringify({ packageId: "claude.example", revision: 1, contributionId: recipe.contributionId, credential: { kind: "api_key", value: "secret" } }));
+    const result = await handlePackageRecipePrepare(packages, connections, JSON.stringify({ packageId: "claude.example", revision: 1, contributionId: recipe.contributionId, credential: { kind: "api_key", value: "secret" } }), "local-control");
     expect(result.status).toBe(200);
-    expect(prepare).toHaveBeenCalledWith({ kind: "add_tool_source", protocol: "mcp", source: recipe.source, label: recipe.label, credential: { kind: "api_key", value: "secret" } });
+    expect(prepare).toHaveBeenCalledWith({ kind: "add_tool_source", protocol: "mcp", source: recipe.source, label: recipe.label, credential: { kind: "api_key", value: "secret" } }, "local-control");
   });
 
   it("rejects stale references and source/protocol substitution before Connections", async () => {

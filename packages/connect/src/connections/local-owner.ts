@@ -581,7 +581,7 @@ export const createLocalConnections = ({
       return snapshotOf(database, currentState(), pendingAuthorizations);
     },
 
-    prepare: async (command: ConnectionCommandV1, session?: string): Promise<ConnectionPlanV1> => {
+    prepare: async (command: ConnectionCommandV1, session: string | undefined): Promise<ConnectionPlanV1> => {
       const holdNewest = supersede.claim();
       await ensureRecovered();
       const at = now();

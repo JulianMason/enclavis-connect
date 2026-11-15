@@ -138,7 +138,7 @@ const parsed = (raw: string): unknown => {
   try { return JSON.parse(raw); } catch { return undefined; }
 };
 
-export const handleConnectionPrepare = async (connections: Connections, raw: string, session?: string): Promise<CommandResponse> => {
+export const handleConnectionPrepare = async (connections: Connections, raw: string, session: string | undefined): Promise<CommandResponse> => {
   const command = parseConnectionCommand(parsed(raw));
   if (command === undefined) return invalid("invalid_connection_command");
   return json(200, await connections.prepare(command, session));
