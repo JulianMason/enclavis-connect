@@ -4,6 +4,7 @@ import { FIRST, stageOf } from "../data/stages";
 import type { Health, Stage } from "../data/types";
 import { keychainSaid } from "../product-control/keychain";
 import { refused } from "../product-control/plain";
+import { settledRepairs } from "../product-control/repair-said";
 import { useProductChanges } from "../product-control/useProductChanges";
 import { Ceremony, ControlTransportFailure, createControlTransport, projectControlStatus, type ProductIntent, type ProductControlProjection } from "../product-control";
 import type { ControlStatusV1, EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
@@ -111,6 +112,7 @@ export function App() {
       const daemon = next.product.daemon;
       staleSince.current = daemon.status === "degraded" && daemon.reason === "stale_projection" ? staleSince.current ?? Date.now() : null;
       setStatus(next);
+      settledRepairs(next.product.agentAccess.agents);
       setProjection(projectControlStatus(next, staleSince.current === null ? 0 : Date.now() - staleSince.current, rowAt.current));
       setFailure(null);
     } catch (error) {

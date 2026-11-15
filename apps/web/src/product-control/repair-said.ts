@@ -21,5 +21,14 @@ export const heardRepair = (agentId: string, detail: string | undefined): void =
   keep(detail === undefined ? rest : { ...rest, [agentId]: detail });
 };
 
+/** Forgets the words of each harness Connect no longer says needs repair, such
+ *  as one whose attempt ended when the owner took its lines out, so they never
+ *  come back beside a later, different Repair. */
+export const settledRepairs = (agents: readonly { readonly agentId: string; readonly needsRepair?: boolean; readonly detecting?: boolean }[]): void => {
+  const said = all();
+  const kept = Object.fromEntries(Object.entries(said).filter(([agentId]) => agents.some((agent) => agent.agentId === agentId && (agent.needsRepair === true || agent.detecting === true))));
+  if (Object.keys(kept).length !== Object.keys(said).length) keep(kept);
+};
+
 /** What Connect last said about this harness's unfinished Repair, if anything. */
 export const repairSaid = (agentId: string): string | undefined => all()[agentId];
