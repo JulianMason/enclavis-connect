@@ -23,6 +23,14 @@ export const askStreamUsage = (request: WireObject): { readonly request: WireObj
   return { request: { ...request, stream_options: { ...options, include_usage: true } }, added: true };
 };
 
+/**
+ * Some OpenAI compatible services answer 400 or 422 for a field they do not
+ * know. Such an answer names the field, and only such an answer lets Connect
+ * send the call again without it.
+ */
+export const refusesStreamUsage = (status: number | undefined, body: string | Buffer | undefined): boolean =>
+  (status === 400 || status === 422) && body !== undefined && /stream_options|include_usage/i.test(body.toString("utf8"));
+
 /** The event as the harness would have had it without the usage Connect asked for: the usage only chunk goes, and other chunks lose the field. */
 const withoutUsage = (event: IncrementalModelEventV1): IncrementalModelEventV1 | undefined => {
   if (event.kind !== "data" || !Object.hasOwn(event.payload, "usage")) return event;
