@@ -32,6 +32,7 @@ import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-aut
 import { EnclavisSigningOutError } from "../adapters/enclavis/account-session.js";
 import { parseRoomWakeChange } from "../adapters/enclavis/room-wake-project.js";
 import type { AppUpdater } from "../update/app-updater.js";
+import { startInTerminal } from "../agents/terminal-start.js";
 
 type CommandSource = "desktop-window" | "desktop-browser";
 type DispatcherParts = {
@@ -87,7 +88,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply"].includes(path)) return undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
-    if (path === "/workbench/open" && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
+    if ((path === "/workbench/open" || path === "/agents/start-in-terminal") && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
     if (path === "/workbench/update/prepare") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdatePrepare(herdr, session);
     if (path === "/workbench/update/apply") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdateApply(herdr, raw);
     if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw, session);
@@ -127,6 +128,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     }
     if (path === "/enclavis/cancel-sign-in") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); enclavis.cancelSignIn(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
+    if (path === "/agents/start-in-terminal") { const { agentId } = JSON.parse(raw) as { agentId: string }; const attached = (await agents.snapshot({})).agents.some((agent) => agent.agentId === agentId && agent.attached); return { status: 200, body: JSON.stringify(await startInTerminal(agentId, attached)) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
     if (path === "/changes") return database === undefined ? unavailable("projection_unavailable") : { status: 200, body: JSON.stringify(await awaitProjectionChange(database, JSON.parse(raw) as ProductChangeAfterV1 | null ?? undefined)) };

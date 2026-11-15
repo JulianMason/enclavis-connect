@@ -312,3 +312,22 @@ export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record
   void current.then((settled) => { if (settled.pending === undefined && launches.get(server) === current) launches.delete(server); });
   return current.then((settled) => settled.window);
 };
+
+/**
+ * Opens a new Terminal window running one executable file, the way the pane
+ * window opens. Names the Terminal it started when exactly one new one shows
+ * in the process table within two seconds.
+ */
+export const openTerminalRunning = async (executable: string): Promise<{ readonly opened: boolean; readonly terminalPid?: number }> => {
+  const before = await processTable().then(terminalPids, () => undefined);
+  try { await execFileAsync("/usr/bin/open", ["-n", "-b", "com.apple.Terminal", executable, "--args", "-ApplePersistenceIgnoreState", "YES"], { cwd: homedir(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" }); }
+  catch { return { opened: false }; }
+  if (before === undefined) return { opened: true };
+  for (const deadline = Date.now() + 2_000; Date.now() < deadline;) {
+    const started = await processTable().then((table) => [...terminalPids(table)].filter((pid) => !before.has(pid)), () => []);
+    if (started.length === 1) return { opened: true, terminalPid: started[0] };
+    if (started.length > 1) return { opened: true };
+    await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
+  }
+  return { opened: true };
+};

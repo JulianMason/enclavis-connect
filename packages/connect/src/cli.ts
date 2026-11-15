@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
 import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
-import { holdGrant, requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
-import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "./internal/agents/agent-adapter.js";
+import { requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
+import { AGENT_METADATA } from "./internal/agents/agent-adapter.js";
+import { runAgentCommand } from "./internal/cli/run-command.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "./contracts/types.js";
 import { runLogCommand } from "./internal/cli/log-command.js";
 import { runDoctorCommand } from "./internal/cli/doctor-command.js";
@@ -37,52 +37,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   if (!agentId || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format)) { console.error("credential-helper requires agent, generation, and valid format"); process.exitCode = 2; }
   else { try { const value = await requestAttachmentCredential(agentId, generation, socketPath); process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value); } catch { process.exitCode = 1; } }
 } else if (command === "run") {
-  // Starts an attached agent. An agent that reads a credential from a named
-  // environment variable and has no way to ask for one gets the pass in its
-  // environment; an agent with Connect's credential helper never sees it there.
-  // The pass is never written to a file and lasts exactly as long as this
-  // command runs. Close this, and the pass is gone.
-  const agentId = process.argv[3] === undefined ? undefined : agentIdNamed(process.argv[3]);
-  const displayName = agentId === undefined ? undefined : agentDisplayName(agentId);
-  if (displayName === undefined || agentId === undefined) {
-    console.error(`Usage: enclavis-connect run <harness> [arguments]\nHarnesses Connect can start: ${AGENT_METADATA.map(([, name]) => name).join(", ")}`);
-    process.exitCode = 2;
-  } else {
-      try {
-        const supplied = process.argv.slice(4);
-        const held = await holdGrant(agentId, supplied);
-        // A pass this command issued and did not hand over is a pass nobody is
-        // using, so it goes back at once rather than sitting live until it runs
-        // out. Only a started agent keeps it, and only until that agent ends.
-        let handedOver = false;
-        try {
-          // A pass is only for an agent this daemon is attached to. An agent
-          // pointed at some other address would send the pass straight there, so
-          // what this agent will actually read is checked first, and the pass is
-          // given back rather than handed over.
-          const launch = held.launch;
-          if (launch === undefined) { console.error(`${displayName} is not attached to Connect. Attach it in Connect first.`); process.exitCode = 1; }
-          else {
-                if (!held.isCurrent()) throw new Error("connectd session grant ended before the harness could start");
-                try {
-                  const env = launchEnvironmentFor(launch, held.token, { ENCLAVIS_CONNECT_MODEL_ORIGIN: held.model_origin, ...(held.pi_extension_path === undefined ? {} : { ENCLAVIS_CONNECT_PI_EXTENSION: held.pi_extension_path }) }, ["ENCLAVIS_CONNECT_PI_EXTENSION"]);
-                  const child = spawn(launch.argv[0], launch.argv.slice(1), { stdio: "inherit", cwd: launch.cwd, env });
-                  handedOver = true;
-                  child.on("error", () => { held.release(); console.error(`Connect could not start ${displayName}.`); process.exitCode = 1; });
-                  child.on("close", (code) => { held.release(); process.exitCode = code ?? 1; });
-                } catch {
-                  console.error(`${displayName} launch profile could not be prepared.`);
-                  process.exitCode = 1;
-                }
-          }
-        } finally {
-          if (!handedOver) held.release();
-        }
-      } catch (error) {
-        console.error(error instanceof Error ? error.message : "connectd session grant failed");
-        process.exitCode = 1;
-      }
-  }
+  await runAgentCommand(process.argv.slice(3));
 } else if (command === "open") {
   try {
     const receipt = parseBrowserOpenReceiptOutput(await invokePackagedLifecycle(["open"]));

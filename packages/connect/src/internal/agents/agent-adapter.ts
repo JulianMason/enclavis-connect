@@ -301,7 +301,7 @@ export type AgentPaneV1 =
     readonly integration?: "opencode";
     readonly resume?: { readonly sessionSource: string; readonly argument: string };
   }
-  | { readonly opens: false; readonly reason: string; readonly cause: string; readonly fix: string };
+  | { readonly opens: false; readonly reason: string; readonly cause: string; readonly fix: string; readonly startsInTerminal?: true };
 
 /** A harness that reads its pass from its environment stays out of the pane: the
  *  pass would live in the pane server's environment after the harness ends. */
@@ -311,7 +311,8 @@ export const paneRefusedForEnvironmentPass = (agentId: string): AgentPaneV1 => {
     opens: false,
     reason: "pass_in_environment",
     cause: `${name} gets its Connect pass when it starts, and the pane could not take that pass back when ${name} closes.`,
-    fix: `The app cannot start ${name} yet. To use it with Connect, open Terminal and type enclavis-connect run "${name}".`,
+    fix: `Select Start in Terminal, or open Terminal and type enclavis-connect run "${name}".`,
+    startsInTerminal: true,
   };
 };
 
