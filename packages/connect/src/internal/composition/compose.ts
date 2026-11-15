@@ -259,7 +259,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       ...agentAccess,
       apply: (async (planId: string, confirmation: OwnerConfirmationV1) => {
         const result = await agentAccess.apply(planId, confirmation);
-        if (result.status === "applied" || result.status === "updated") await herdr.settleOpenCode().catch(() => undefined);
+        if (result.status === "applied" || result.status === "updated") await herdr.settleOpenCode(true).catch(() => undefined);
         return result;
       }) as AgentAccess["apply"],
     };

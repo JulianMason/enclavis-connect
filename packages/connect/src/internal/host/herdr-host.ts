@@ -39,8 +39,9 @@ export interface HerdrHost {
   takeFolder(folderHandle: string): Promise<string | HerdrRefusal>;
   /** Clears a harness to open in a pane in this folder, with the pane server it opens in. */
   preparePane(agentKind: string, folder: string): Promise<PreparedPane | HerdrRefusal>;
-  /** Puts Herdr's OpenCode files in place for the OpenCode attachment that is live now, once per attachment generation. */
-  settleOpenCode(): Promise<void>;
+  /** Puts Herdr's OpenCode files in place for the OpenCode attachment that is live now, once per attachment generation.
+   *  `again` is a change the owner confirmed, such as a Repair that keeps the generation, so it tries once more. */
+  settleOpenCode(again?: boolean): Promise<void>;
 }
 
 const agentLaunchEnvironment = async (harness: PaneHarness, leaf: HerdrAttachmentLeaf): Promise<Readonly<Record<string, string>> | undefined> => {
@@ -112,11 +113,13 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
   /* Herdr's OpenCode files are part of an OpenCode attachment, as its attach plan says. They go in when the
      attach settles, and whenever Connect sees a live attachment whose files are not current: one made from the
      command line with no app open, one from before a restart, one from before an update. Each attachment
-     generation gets one try on its own, so a failed install is reported and left for Repair, never repeated. */
+     generation gets one try on its own, so a failed install is reported and left for Repair, never repeated.
+     A Repair keeps the generation, so a change the owner confirms forgets that try and makes another. */
   const installs = new Map<number, OpenCodeIntegrationInstall>();
   const attempts = new Map<number, Promise<void>>();
-  const settleAttachment = async (binaryPath: string, leaf: HerdrAttachmentLeaf): Promise<void> => {
+  const settleAttachment = async (binaryPath: string, leaf: HerdrAttachmentLeaf, again = false): Promise<void> => {
     const generation = leaf.attachmentGeneration;
+    if (again && !attempts.has(generation)) installs.delete(generation);
     if (installs.has(generation)) return;
     const running = attempts.get(generation);
     if (running !== undefined) return running;
@@ -180,11 +183,12 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     return { binaryPath: inspection.path, harness, leaf, environment, readiness };
   };
   return {
-    settleOpenCode: async () => {
+    settleOpenCode: async (again = false) => {
       const inspection = await inspectBinary();
       if ("reason" in inspection) return;
       const leaf = await integrationLeaf().catch(() => undefined);
-      if (leaf !== undefined) await settleAttachment(inspection.path, leaf);
+      if (leaf !== undefined) await settleAttachment(inspection.path, leaf, again);
+      snapshotCache = undefined;
     },
     snapshot: async () => {
       if (snapshotCache !== undefined && Date.now() - snapshotCache.at < UPDATE_INSPECTION_TTL_MS) return snapshotCache.value;
