@@ -1,8 +1,8 @@
 import { load } from "js-yaml";
 import { loopbackHost } from "../agents/adapters/local-address.js";
-import { mayCarryCredential, OutboundTransportError, sendOutbound } from "../upstream/http-request.js";
-import { literalAddressIsPublic } from "../upstream/public-address.js";
+import { mayCarryCredential, sendOutbound } from "../upstream/http-request.js";
 import type { ProtocolAdapter } from "./registry.js";
+import { addressRefusal, onward, type Route, serverRefused, serverRoute } from "./server-route.js";
 
 const methods = new Set<string>(["get", "put", "post", "delete", "patch", "head", "options"]);
 type OpenApiMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | "OPTIONS";
@@ -189,36 +189,6 @@ const read = (source: string, document: Record<string, unknown>): readonly Opera
   return keys.size === operations.length && operations.length > 0 ? operations : undefined;
 };
 
-/**
- * How Connect may go on to an address a server named, from a call the owner
- * started at `start`: why it may not, or how the next call must connect.
- *
- * The same host is the owner's own choice and goes as it is, except from https
- * down to plain http. Any other host must be https, and the call connects only
- * to an address that is public when it connects. That holds wherever the call
- * started, so an API on the owner's own network cannot send a call on to
- * another machine there either. The start is never looked up again.
- */
-const onward = (start: URL, to: URL): { readonly refusal: string } | { readonly requireCheckedAddress?: true } => {
-  if (to.host === start.host) return start.protocol === "https:" && to.protocol !== "https:" ? { refusal: "it drops https" } : {};
-  if (to.protocol !== "https:") return { refusal: "it is not an https address" };
-  return { requireCheckedAddress: true };
-};
-const notPublic = "it points at an address that is not public. Connect sends a call on to another host only when that host is public, even when the API runs on your own network";
-const notChecked = (refusal: "address_not_public" | "proxy_cannot_check"): string => refusal === "address_not_public" ? notPublic : "Connect cannot check this address through your proxy";
-
-/**
- * The spec names each operation's server, so the first call to it is a hop
- * from the spec's own address. Two loopback hosts are both the owner's machine.
- */
-const serverRoute = (source: string, server: string): ReturnType<typeof onward> => {
-  const start = new URL(source);
-  const to = new URL(server);
-  if (loopbackHost(start.hostname) && loopbackHost(to.hostname)) return {};
-  const route = onward(start, to);
-  return "requireCheckedAddress" in route && literalAddressIsPublic(to.hostname) === false ? { refusal: notPublic } : route;
-};
-const serverRefused = (server: string, because: string): string => `This API description names ${new URL(server).host} as its server, and Connect will not call it because ${because}. Ask the API's owner for its https address, or add the description from the same host as the server.`;
 
 /**
  * A spec that names a public server over plain http is asked once over https on
@@ -274,7 +244,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
     let sourceOrigin: string;
     let serverOrigin: string;
     let audienceOrigin: string | undefined;
-    let first: ReturnType<typeof onward>;
+    let first: Route;
     try {
       sourceOrigin = new URL(source).origin;
       serverOrigin = new URL(operation.server).origin;
@@ -319,7 +289,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
       let address = target;
       let answer: Awaited<ReturnType<typeof sendOutbound>>;
       try { answer = await sendOutbound({ url: address.toString(), method: operation.method, headers, body, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...first }); }
-      catch (error) { if (error instanceof OutboundTransportError && error.refusal !== undefined) return { outcome: "refused", message: serverRefused(operation.server, notChecked(error.refusal)) }; throw error; }
+      catch (error) { const refused = addressRefusal(error); if (refused !== undefined) return { outcome: "refused", message: serverRefused(operation.server, refused) }; throw error; }
       for (let hop = 0; (operation.method === "GET" || operation.method === "HEAD") && answer.status >= 300 && answer.status <= 399 && answer.headers.location !== undefined; hop += 1) {
         let next: URL;
         try { next = new URL(answer.headers.location, address); } catch { return { outcome: "refused", message: "The OpenAPI server sent this call on to an address that is not a URL. Ask the API's owner for its current address." }; }
@@ -328,7 +298,7 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
         if ("refusal" in route) return unfollowed(route.refusal);
         address = next;
         try { answer = await sendOutbound({ url: address.toString(), method: operation.method, headers: address.host === target.host ? headers : withoutCredential, timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: 1024 * 1024, ...route }); }
-        catch (error) { if (error instanceof OutboundTransportError && error.refusal !== undefined) return unfollowed(notChecked(error.refusal)); throw error; }
+        catch (error) { const refused = addressRefusal(error); if (refused !== undefined) return unfollowed(refused); throw error; }
       }
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.` };
       const result = parse(answer.body);
