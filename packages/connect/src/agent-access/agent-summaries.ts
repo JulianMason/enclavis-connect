@@ -1,6 +1,6 @@
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { AgentQueryV1, AgentRepairNeedV1, AgentSkillProjectionV1, AgentSummaryV1 } from "../contracts/types.js";
+import type { AgentKeptSkillCopyV1, AgentQueryV1, AgentRepairNeedV1, AgentSkillProjectionV1, AgentSummaryV1 } from "../contracts/types.js";
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
 import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
@@ -31,6 +31,7 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
   const summaries = async (query: AgentQueryV1): Promise<AgentSummaryProjectionV1> => {
     const live = new Map(liveAttachments(database).map((row) => [row.agentId, row]));
     const skillProjections = new Map<string, AgentSkillProjectionV1[]>();
+    const keptSkillCopies = new Map<string, AgentKeptSkillCopyV1[]>();
     // Installed harnesses that read other harnesses' Skill folders, the same rule a plan uses.
     const readers = adapters.flatMap((adapter) => {
       const discovery = discoveries.get(adapter.agentId);
@@ -47,7 +48,15 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
         const alsoSeenBy = readers.filter((reader) => reader.roots.includes(root) && !intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === reader.agentId)).map(({ agentId, displayName }) => Object.freeze({ agentId, displayName }));
         for (const consumer of intent.consumerAttachmentGenerations) {
           const attachment = live.get(consumer.attachmentId);
-          if (attachment?.lifecycleState !== "attached" || attachment.generation !== consumer.generation) continue;
+          if (attachment?.lifecycleState !== "attached" || attachment.generation !== consumer.generation) {
+            // A copy the owner edited stays in place when its harness is detached, and Connect still manages it until the owner lets go of it.
+            if (intent.inspectionState === "conflict" && intent.desiredState === "present") {
+              const kept = keptSkillCopies.get(consumer.attachmentId) ?? [];
+              kept.push({ packageId: intent.packageId, packageRevision: intent.packageRevision, contributionId: intent.contributionId, folder: shownPath(canonicalTargetPath(intent.canonicalTarget)), reason: "edited" });
+              keptSkillCopies.set(consumer.attachmentId, kept);
+            }
+            continue;
+          }
           const managedCopyState: AgentSkillProjectionV1["managedCopyState"] = intent.inspectionState === "conflict"
             ? "edited"
             : receipt === undefined || receipt.status === "staged"
@@ -164,6 +173,8 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools" };
       const projectedSkills = skillProjections.get(adapter.agentId);
       if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
+      const kept = keptSkillCopies.get(adapter.agentId);
+      if (kept !== undefined) summary = { ...summary, keptSkillCopies: Object.freeze(kept) };
       const skillLeaf = installation === undefined ? undefined : nativeSkillsLeaves.find((candidate) => candidate.agentId === adapter.agentId)?.leaf(installation, nativeProjectionHome(adapter.agentId, installation.configPath));
       if (skillLeaf !== undefined) summary = { ...summary, skillRoot: shownPath(skillLeaf.discoveryRoot) };
       if (installation !== undefined) summary = { ...summary, readsSkills: skillLeaf !== undefined };

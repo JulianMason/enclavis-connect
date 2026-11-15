@@ -65,6 +65,8 @@ export interface AgentSummaryV1 {
   /** AgentAccess-owned native Skill projections. Package bytes and manifest
    *  truth remain with Packages; these rows contain only target receipts. */
   readonly skillProjections?: readonly AgentSkillProjectionV1[];
+  /** Skill copies the owner edited that a detach left in place. Connect still manages each one for this harness, though the harness is not attached at the generation it was written for. A release_copy for this harness lets go of them. */
+  readonly keptSkillCopies?: readonly AgentKeptSkillCopyV1[];
   /** The folder Connect writes this harness's Skills in, with the home part shown as "~". Present for a supported harness Connect can write Skills for. */
   readonly skillRoot?: string;
   /** True when Connect can write Skills for the installed version of this harness. Absent while Connect does not know the version yet. */
@@ -74,6 +76,7 @@ export interface AgentSummaryV1 {
   readonly lastGeneration: number;
 }
 export interface AgentRepairNeedV1 { readonly reason: "stale_tool_login"; readonly cause: string; readonly fix: string }
+export interface AgentKeptSkillCopyV1 { readonly packageId: string; readonly packageRevision: number; readonly contributionId: string; /** Shown with ~ for the home folder. */ readonly folder: string; readonly reason: "edited" }
 export type AgentSkillProjectionStateV1 = "pending" | "present" | "withdrawn" | "edited" | "failed" | "recovery_required";
 export interface AgentSkillProjectionV1 {
   readonly packageId: string;
