@@ -612,6 +612,22 @@ export const createLocalAgentAccess = ({
             return rejectedResult(planId, code === "SQLITE_CONSTRAINT" ? "generation_conflict" : "apply_failed");
           }
 
+          // Ends an attempt whose file is as Connect found it: the row and its secret go,
+          // and nothing this attempt issued may still be used.
+          const releaseStaged = async (canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }): Promise<void> => {
+            rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
+            releaseAttachment(database, row.attachmentId, canaries, at.toISOString());
+            await forgetAttachmentSecrets(credentials, row);
+            // A tools upgrade keeps the preceding managed configuration, so its
+            // proven predecessor can become live again. A failed repair does so
+            // only when its restored bytes still carry that projection; owner
+            // drift has no Connect fragment and must remain detached.
+            const restoredSource = await adapter.readSource(installation);
+            if (plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin())) reinstateSupersededAttachment(database, row, at.toISOString());
+            await rehydrateAttachmentCredentials();
+            grants.revokeFor(plan.command.agentId);
+          };
+
           // Keep the staged row as the recovery record before touching Keychain.
           // A failed write therefore cannot leave a credential without an owner.
           if (credentials !== undefined && attachmentSecret !== undefined) {
@@ -619,6 +635,8 @@ export const createLocalAgentAccess = ({
               await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
               if (row.verifierDigest !== undefined) attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret: attachmentSecret });
             } catch (error) {
+              // No file was touched yet, so the attempt ends like any unproved one.
+              await releaseStaged({ model: row.modelCanary, tool: row.toolCanary });
               return failedApply(planId, installation.displayName, error);
             }
           }
@@ -740,19 +758,7 @@ export const createLocalAgentAccess = ({
             refused.set(planId, failed);
             return failed;
           }
-          rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
-          releaseAttachment(database, row.attachmentId, { model, tool }, at.toISOString());
-          await forgetAttachmentSecrets(credentials, row);
-          // A tools upgrade keeps the preceding managed configuration, so its
-          // proven predecessor can become live again. A failed repair does so
-          // only when its restored bytes still carry that projection; owner
-          // drift has no Connect fragment and must remain detached.
-          const restoredSource = await adapter.readSource(installation);
-          if (plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin())) reinstateSupersededAttachment(database, row, at.toISOString());
-          await rehydrateAttachmentCredentials();
-          // Nothing was proved and the file is back, so nothing this attempt
-          // issued may still be used.
-          grants.revokeFor(plan.command.agentId);
+          await releaseStaged({ model, tool });
           // A write that could not finish ran no check, so its own reason is the answer.
           if (applyError !== undefined || (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped"))) {
             const changed = applyError === undefined ? rejectedResult(planId, "generation_conflict") : rejectedResult(planId, "apply_failed", applyError);
