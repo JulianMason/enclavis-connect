@@ -41,10 +41,11 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
    * caller decides what follows without reading the file again.
    */
   const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<{ readonly source: string | undefined } | "changed"> => {
+    // An agent that has cleared its earlier sign in cannot use those lines again,
+    // even when somebody has put them back exactly, so the attempt stays for repair.
+    if (adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) return "changed";
     const current = await adapter.readSource(installation);
     if (sourceDigest(current) === row.restoreDigest) return { source: current };
-    // An agent that has cleared its earlier sign in cannot use those lines again.
-    if (adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) return "changed";
     let bytesToRestore = row.restoreBytes;
     if (sourceDigest(current) !== row.managedDigest) {
       if (!adapter.holdsOwnFragment(current)) return "changed";
