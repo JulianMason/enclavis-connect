@@ -19,6 +19,7 @@ import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
 import type { DatabaseSync } from "node:sqlite";
+import { awaitProjectionChange, type ProductChangeAfterV1 } from "../persistence/projection-changes.js";
 import { switchModels, type ModelSwitchV1 } from "../persistence/model-switch-store.js";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
@@ -128,6 +129,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/enclavis/sign-out") { if (enclavis === undefined) return unavailable("enclavis_unavailable"); await enclavis.signOut(); return { status: 200, body: JSON.stringify(enclavis.accountSnapshot()) }; }
     if (path === "/workbench/open") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchOpen(herdr, raw);
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
+    if (path === "/changes") return database === undefined ? unavailable("projection_unavailable") : { status: 200, body: JSON.stringify(await awaitProjectionChange(database, JSON.parse(raw) as ProductChangeAfterV1 | null ?? undefined)) };
     if (path === "/status") return status === undefined ? unavailable("projection_unavailable") : status().then((value) => ({ status: 200, body: JSON.stringify(value) }));
     if (path === "/usage/query") {
       if (usage === undefined) return unavailable("usage_unavailable");
