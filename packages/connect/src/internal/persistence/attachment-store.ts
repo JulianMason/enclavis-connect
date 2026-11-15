@@ -49,6 +49,8 @@ export interface AttachmentRow {
   readonly keptCopies?: readonly string[];
   /** What stopped a failed attach test before the model was called, recorded with its canaries. */
   readonly canaryStop?: Readonly<{ readonly model?: CanaryStopV1; readonly tool?: CanaryStopV1 }>;
+  /** What each failed attach test said, recorded with its canaries so a replay answers as the live result did. */
+  readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }>;
 }
 
 interface RawRow {
@@ -77,6 +79,7 @@ interface RawRow {
   readonly credential_tool_key?: "invoke" | null;
   readonly kept_copies?: string | null;
   readonly canary_stop?: string | null;
+  readonly canary_detail?: string | null;
 }
 
 // A row with no attachment pass stores zeros in its NOT NULL digest columns. They read back as no pass, so
@@ -110,9 +113,10 @@ const toRow = (raw: RawRow): AttachmentRow => ({
   credentialToolKey: raw.credential_tool_key ?? undefined,
   keptCopies: raw.kept_copies == null ? undefined : JSON.parse(raw.kept_copies) as string[],
   canaryStop: raw.canary_stop == null ? undefined : JSON.parse(raw.canary_stop) as AttachmentRow["canaryStop"],
+  canaryDetail: raw.canary_detail == null ? undefined : JSON.parse(raw.canary_detail) as AttachmentRow["canaryDetail"],
 });
 
-const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key, kept_copies, canary_stop";
+const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key, kept_copies, canary_stop, canary_detail";
 
 /** Every attachment that still holds an agent's configuration, staged or settled. */
 export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
@@ -214,8 +218,12 @@ export const replaceVendorPendingAttachment = (db: DatabaseSync, row: Attachment
  * The row stays staging, which is the truth: Connect's fragment may still be in
  * a file it does not own, and this row is the only record of how to remove it.
  */
-export const recordAttachmentCanaries = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, stop: AttachmentRow["canaryStop"] = {}): void => {
-  db.prepare("UPDATE attachments SET model_canary = ?, tool_canary = ?, canary_stop = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(canaries.model, canaries.tool, Object.keys(stop).length === 0 ? null : JSON.stringify(stop), at, attachmentId);
+// The adapters keep each detail to a short reason and 4096 characters of output.
+// The clip only bounds the column, so a reply never fails to record its canaries.
+const canaryDetailLimit = 16_384;
+export const recordAttachmentCanaries = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, { stop = {}, detail = {} }: { readonly stop?: AttachmentRow["canaryStop"]; readonly detail?: AttachmentRow["canaryDetail"] } = {}): void => {
+  const clipped = Object.fromEntries(Object.entries(detail).map(([kind, text]) => [kind, text.slice(0, canaryDetailLimit)]));
+  db.prepare("UPDATE attachments SET model_canary = ?, tool_canary = ?, canary_stop = ?, canary_detail = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(canaries.model, canaries.tool, Object.keys(stop).length === 0 ? null : JSON.stringify(stop), Object.keys(clipped).length === 0 ? null : JSON.stringify(clipped), at, attachmentId);
 };
 
 /** Records where the owner's files from before are kept, so the open record can say so across a restart. */
