@@ -69,6 +69,7 @@ const SAID: Record<string, string> = {
   mcp_canary_failed: "In a test, the harness did not reach its tools through Connect, so Connect undid the change. Check that the tool answers in Connections, then attach again.",
   packages_unavailable: "Packages are not ready in Connect yet, so this was not imported. Restart Connect, then import it again.",
   import_failed: "Connect could not import it. Try again. If it fails again, restart Connect first.",
+  unsupported_host: "Only the Connect app can do that, not a browser. Open the Connect app on this Mac and do it there.",
   local_user_required: "Connect only lets the person using this Mac do this. Open Connect on this Mac, then try again.",
   catalogue_unavailable: "The list Connect reads from is not answering, so Connect cannot show it now. Try again in a moment.",
   not_found: "Connect could not find that. It may have been removed. Refresh, then try again.",
