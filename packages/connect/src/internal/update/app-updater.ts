@@ -10,6 +10,7 @@ import { sendOutbound } from "../upstream/http-request.js";
 import { appUpdateConfig, updateTransportAllowed, type AppUpdateConfigV1, type AppUpdateReasonV1 } from "./update-config.js";
 import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
 import { createPlanSupersede } from "../plan-supersede.js";
+import { createPlanTombstones } from "../plan-tombstones.js";
 
 const run = promisify(execFile);
 const bundleIdentifier = "com.enclavis.connect";
@@ -93,7 +94,9 @@ const healthProblem = async (path: string, version: string, previousPath: string
 };
 
 export const createAppUpdater = ({ database, dataDirectory }: { readonly database: DatabaseSync; readonly dataDirectory: string }): AppUpdater => {
-  const plans = new Map<string, { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly config: AppUpdateConfigV1; readonly work: string; readonly staged: string }>();
+  type HeldPlan = { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly config: AppUpdateConfigV1; readonly work: string; readonly staged: string };
+  const plans = new Map<string, HeldPlan>();
+  const answered = createPlanTombstones<{ readonly planDigest: string; readonly result: AppUpdateResultV1 }>();
   const root = join(dataDirectory, "updates");
   const preparing = new Set<string>();
   let busy = false;
@@ -109,6 +112,32 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     const held = readdirSync(root).map((name) => join(root, name)).filter((dir) => existsSync(join(dir, app)) && existsSync(join(dir, "connect.sqlite")));
     held.sort((a, b) => statSync(join(b, "connect.sqlite")).mtimeMs - statSync(join(a, "connect.sqlite")).mtimeMs);
     for (const dir of held.slice(backupsKept)) rmSync(dir, { recursive: true, force: true });
+  };
+  /** Swaps the held update in. The plan ends here, whatever the answer. */
+  const install = async (planId: string, held: HeldPlan): Promise<AppUpdateResultV1> => {
+    busy = true;
+    const { plan, config, work, staged } = held;
+    plans.delete(planId);
+    const previous = join(work, `previous-${basename(config.installPath)}`);
+    const backup = join(work, "connect.sqlite");
+    try {
+      if ((await bundleIdentity(config.installPath))?.version !== plan.fromVersion) return result("failed", "The installed app changed since the update was checked. Nothing was replaced.");
+      if (!copyDatabaseInto(database, backup)) return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced.");
+      renameSync(config.installPath, previous);
+      try { renameSync(staged, config.installPath); } catch { renameSync(previous, config.installPath); return result("failed", "Connect could not put the new version in place. The previous version is still installed."); }
+      const problem = await healthProblem(config.installPath, plan.toVersion, previous);
+      if (problem === undefined) {
+        try { pruneBackups(basename(previous)); } catch { /* an old backup left behind does no harm */ }
+        return result("applied", `Connect ${plan.toVersion} is installed. Restart Connect to use it.`, { version: plan.toVersion, backup: { app: previous, database: backup } });
+      }
+      renameSync(config.installPath, join(work, "refused.app"));
+      renameSync(previous, config.installPath);
+      const restored = (await bundleIdentity(config.installPath))?.version;
+      return result("rolled_back", `${problem} Connect put version ${restored ?? plan.fromVersion} back. Your data was not changed.`, { version: restored ?? plan.fromVersion });
+    } catch {
+      if (!existsSync(config.installPath) && existsSync(previous)) renameSync(previous, config.installPath);
+      return result("failed", "Connect could not finish the update. The previous version is still installed.");
+    } finally { busy = false; }
   };
   return {
     prepare: async (session) => {
@@ -156,34 +185,18 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     },
     apply: async (confirmation) => {
       sweep();
+      const ended = answered.get(confirmation.planId);
+      if (ended !== undefined && ended.planDigest === confirmation.planDigest) return ended.result;
       const held = plans.get(confirmation.planId);
       if (held === undefined && supersede.withdrew(confirmation.planId)) return result("failed", "A newer update check replaced this one. Nothing changed.", { reason: "plan_withdrawn" });
       if (held === undefined || held.plan.planDigest !== confirmation.planDigest) return result("failed", "This update plan has expired or changed. Check for updates again.");
-      if (confirmation.decision === "deny") { discard(confirmation.planId); return result("failed", "You declined the update. Nothing changed.", { reason: "owner_denied" }); }
-      if (busy) return result("failed", "An update is already being applied.");
-      busy = true;
-      const { plan, config, work, staged } = held;
-      plans.delete(confirmation.planId);
-      const previous = join(work, `previous-${basename(config.installPath)}`);
-      const backup = join(work, "connect.sqlite");
-      try {
-        if ((await bundleIdentity(config.installPath))?.version !== plan.fromVersion) return result("failed", "The installed app changed since the update was checked. Nothing was replaced.");
-        if (!copyDatabaseInto(database, backup)) return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced.");
-        renameSync(config.installPath, previous);
-        try { renameSync(staged, config.installPath); } catch { renameSync(previous, config.installPath); return result("failed", "Connect could not put the new version in place. The previous version is still installed."); }
-        const problem = await healthProblem(config.installPath, plan.toVersion, previous);
-        if (problem === undefined) {
-          try { pruneBackups(basename(previous)); } catch { /* an old backup left behind does no harm */ }
-          return result("applied", `Connect ${plan.toVersion} is installed. Restart Connect to use it.`, { version: plan.toVersion, backup: { app: previous, database: backup } });
-        }
-        renameSync(config.installPath, join(work, "refused.app"));
-        renameSync(previous, config.installPath);
-        const restored = (await bundleIdentity(config.installPath))?.version;
-        return result("rolled_back", `${problem} Connect put version ${restored ?? plan.fromVersion} back. Your data was not changed.`, { version: restored ?? plan.fromVersion });
-      } catch {
-        if (!existsSync(config.installPath) && existsSync(previous)) renameSync(previous, config.installPath);
-        return result("failed", "Connect could not finish the update. The previous version is still installed.");
-      } finally { busy = false; }
+      // A confirmed plan ends with its first answer, so the same confirmation sent again is told it again.
+      if (confirmation.decision === "deny" || busy) discard(confirmation.planId);
+      const answer = confirmation.decision === "deny" ? result("failed", "You declined the update. Nothing changed.", { reason: "owner_denied" })
+        : busy ? result("failed", "Another update was being applied, so this one did not start. Check for updates again.")
+        : await install(confirmation.planId, held);
+      answered.set(confirmation.planId, { planDigest: confirmation.planDigest, result: answer });
+      return answer;
     },
   };
 };
