@@ -161,9 +161,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const land = (p: Place) => { setOpen(p.open); setDetail(p.detail); setSpot(p.spot); };
   const here = (): Place => ({ open, detail, spot });
   const shut = () => { setMenu(false); setFlow(null); };
+  /* What opened a page from Home, so coming back Home hands the keyboard back to it. */
+  const homeOpener = useRef<HTMLElement | null>(null);
   const go = (place: Place) => {
     shut();
     if (place.open === open && place.detail === detail && place.spot === spot) return;
+    if (open === null && place.open !== null) homeOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setPast((p) => [...p.slice(-39), here()]);
     setFuture([]);
     land(place);
@@ -405,6 +408,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     const at = document.activeElement;
     if (at === null || at === document.body || at.closest("[inert]")) sectionTop.current?.focus();
   }, [open, detail]);
+  useEffect(() => {
+    if (open !== null) return;
+    const at = document.activeElement;
+    if (at === null || at === document.body || at.closest("[inert]")) homeOpener.current?.focus();
+    homeOpener.current = null;
+  }, [open]);
   const stepBack = () => { if (flow) outFlow(); else back(); };
   const stepOn = () => { if (!flow) ahead(); };
   const canBack = !!flow || past.length > 0;
