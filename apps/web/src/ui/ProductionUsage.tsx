@@ -193,7 +193,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, 
       {WINDOWS.map(([item, label]) => <button key={item} type="button" role="tab" aria-selected={key === item} className={`tab${key === item ? " on" : ""}`} onClick={() => setKey(item)}>{label}</button>)}
       <button type="button" role="tab" aria-selected={key === "custom"} className={`tab${key === "custom" ? " on" : ""}`} onClick={() => setKey("custom")}>Custom</button>
     </div>
-    {key === "custom" ? <div className="hunt"><input type="date" aria-label="From" value={from} onChange={(event) => setFrom(event.target.value)} /><input type="date" aria-label="To" value={to} onChange={(event) => setTo(event.target.value)} /><button className="add quiet" type="button" disabled={!onQuery} onClick={loadCustom}>Show these days</button></div> : null}
+    {key === "custom" ? <div className="hunt days"><input type="date" aria-label="From" value={from} onChange={(event) => setFrom(event.target.value)} /><span className="days-to">to</span><input type="date" aria-label="To" value={to} onChange={(event) => setTo(event.target.value)} /><button className="add" type="button" disabled={!onQuery} onClick={loadCustom}>Show these days</button></div> : null}
     {rangeError ? <WarnNote role="status">{rangeError}</WarnNote> : null}
     {asked.error ? <WarnNote role="status">{asked.error}</WarnNote> : null}
     {exportState ? <p className="a-note" role="status">{exportState}</p> : null}
