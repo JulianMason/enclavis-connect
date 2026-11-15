@@ -7,7 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { copyDatabaseInto } from "../persistence/database-access.js";
 import { sendOutbound } from "../upstream/http-request.js";
-import { appUpdateConfig, type AppUpdateConfigV1 } from "./update-config.js";
+import { appUpdateConfig, updateTransportAllowed, type AppUpdateConfigV1 } from "./update-config.js";
 import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
 import { createPlanSupersede } from "../plan-supersede.js";
 
@@ -129,7 +129,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         if (compareVersions(manifest.version, installed.version) <= 0) { rmSync(work, { recursive: true, force: true }); return { schema: "ConnectUpdatePlanV1", status: "current", reason: "Connect is up to date.", installedVersion: installed.version }; }
         let artifactUrl: URL;
         try { artifactUrl = new URL(manifest.url); } catch { return refuse("The update list points to an address that is not valid."); }
-        if (artifactUrl.protocol !== "https:" && (config.releaseMode || artifactUrl.protocol !== "http:")) refuse("The update must be downloaded over HTTPS.");
+        if (!updateTransportAllowed(artifactUrl, config.releaseMode)) refuse("The update must be downloaded over HTTPS.");
         if (artifactUrl.host !== new URL(config.manifestUrl).host && !downloadHosts.includes(artifactUrl.host)) refuse(`The update list points to a download on ${artifactUrl.hostname}, a server Connect does not get updates from, so Connect did not download it. Check for updates again later. If this happens again, install the newest Connect from the Enclavis website.`);
         const dmg = join(work, "update.dmg");
         const digests = await download(manifest.url, dmg);
