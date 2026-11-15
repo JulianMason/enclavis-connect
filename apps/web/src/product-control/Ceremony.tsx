@@ -251,8 +251,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [busy, setBusy] = useState(false);
   /* A package change that failed leaves its plan behind: the package settled somewhere new, so the page offers the next step, not this sheet. */
   const [spent, setSpent] = useState(false);
-  /* A plan that ran out or went stale is made again, so the one button says that. */
-  const [replan, setReplan] = useState(false);
+  /* A plan that ran out or went stale is made again, so the one button says that. It keeps the reason, since a detach Connect left as it was is named for the detach. */
+  const [replan, setReplan] = useState<string | false>(false);
   /* A package left part way asks which way to settle it; the daemon refuses a recovery that does not say. */
   const [recovery, setRecovery] = useState<"complete_original_generation" | "rollback_original_generation">("complete_original_generation");
   const recovering = intent.kind === "package_action" && intent.command === "recover";
@@ -374,7 +374,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     }
     if (outcome.kind === "success") { await close(); return; }
     const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && ["plan_expired", "generation_conflict", "invalid_confirmation"].includes(String(record(result)?.reason));
-    setReplan(again);
+    setReplan(again ? String(record(result)?.reason) : false);
     if (outcome.kind === "failure" && intent.kind === "package_action" && !again) setSpent(true);
     if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);
     setContinuation(outcome.detail ?? null);
@@ -622,7 +622,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan ? intent.kind === "agent_action" && intent.command === "detach" ? `Detach ${intent.label} again` : "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" && intent.command === "detach" ? `Detach ${intent.label} again` : replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
           <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent ? "Close" : "Cancel"}</button>
         </div>
