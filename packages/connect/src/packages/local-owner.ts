@@ -19,7 +19,7 @@ import { resolvePackageSourceCandidate, searchPackageSourceCandidates } from "./
 import { normalizePublishedIntegrationSource, PublishedIntegrationSourceChangedError, searchPublishedIntegrationSources } from "./published-integration-source.js";
 import { sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import type { AgentAccess } from "../agent-access/index.js";
-import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
+import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt, type PackageInstallationRowV1, type PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
 import type { PackageExecutionHostV1 } from "../internal/host/package-execution-host-v1.js";
 
 const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
@@ -243,6 +243,19 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     supersede(session, [manifest.packageId], planId);
     return plan;
   };
+  /**
+   * Every target of the change is back where it started, so the installation goes back too:
+   * an update to the revision it started from, any other change to the state it had before.
+   */
+  const settleRolledBackGeneration = (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]): "enabled" | "disabled" => {
+    const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
+    const retargetingGeneration = installation.currentRevision === installation.revision && intents.length > 1;
+    const removingGeneration = intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
+    const lifecycleState = removingGeneration || updatingGeneration || retargetingGeneration ? "enabled" : "disabled";
+    if (updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
+    else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
+    return lifecycleState;
+  };
   const apply = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
     if (plan === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
@@ -296,14 +309,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           else settle(settled, settled.status);
           updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
         }
-        const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
-        const retargetingGeneration = installation.currentRevision === installation.revision && intents.length > 1;
-        const allAbsent = intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
-        const uninstallingGeneration = installation.desiredState === "enabled" && allAbsent;
-        const disablingGeneration = installation.desiredState === "disabled" && allAbsent;
-        const lifecycleState = choice === "rollback_original_generation" ? (uninstallingGeneration || disablingGeneration || updatingGeneration || retargetingGeneration ? "enabled" : "disabled") : installation.desiredState;
-        if (choice === "rollback_original_generation" && updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
-        else if (choice === "complete_original_generation" && uninstallingGeneration) {
+        const uninstallingGeneration = installation.desiredState === "enabled" && intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
+        const lifecycleState = choice === "rollback_original_generation" ? settleRolledBackGeneration(installation, intents) : installation.desiredState;
+        if (choice === "complete_original_generation" && uninstallingGeneration) {
           setPackageInstallationState(options.database, installation.installationId, "disabled", installation.revision, clock());
           try {
             options.database.exec("BEGIN IMMEDIATE");
@@ -313,7 +321,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
             try { options.database.exec("ROLLBACK"); } catch { /* preserve durable recovery state */ }
             throw error;
           }
-        } else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
+        } else if (choice === "complete_original_generation") setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState };
       } catch {
@@ -683,10 +691,13 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       if (intents.length === 0 || !inspectedAll) continue;
       // Every target rolled back. A row already settled shows that; an update
-      // still in flight goes back to the revision it started from.
+      // still in flight goes back to the revision it started from, and a row
+      // waiting for recovery goes back the way the owner's rollback would.
       if (settledAll && rolledBackCount === intents.length) {
         if (installation.lifecycleState === "updating" && installation.currentRevision !== undefined) {
           try { settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", clock(), installation.generation, installation.desiredState); } catch { /* preserve the durable updating row for a later recovery attempt */ }
+        } else if (installation.lifecycleState === "recovery_required") {
+          try { settleRolledBackGeneration(installation, intents); } catch { /* keep the row waiting for the owner's recovery */ }
         }
         continue;
       }
