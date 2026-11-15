@@ -355,8 +355,9 @@ export const createLocalAgentAccess = ({
       // committed or when the file could not be put back; every other end removes them.
       const kept: string[] = [];
       let keepBackup = false;
+      const heldAtArrival = pending.get(planId);
       try {
-        return await change(async () => {
+        const result = await change(async () => {
           // Anything an earlier change left unfinished is undone before this one
           // reads the world, so no plan is judged against a half changed state.
           await recoverStaged();
@@ -592,6 +593,10 @@ export const createLocalAgentAccess = ({
           // The released record is the answer, so a replay says what this reply says.
           return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
         });
+        // A confirmed plan ends with its first answer. One no record holds yet is kept, so the same confirmation is told it again.
+        const confirmed = heldAtArrival !== undefined && !pending.has(planId) && validateOwnerConfirmation(confirmation) && confirmation.planId === planId && confirmation.planDigest === heldAtArrival.planDigest;
+        if (confirmed && settledResult(planId, heldAtArrival.planDigest) === undefined && refused.get(planId) === undefined && answered.get(planId) === undefined) answered.set(planId, result);
+        return result;
       } finally {
         if (!keepBackup) for (const copy of kept) rmSync(copy, { force: true });
         // The hold ends with the wait, so a plan whose confirmation never came
