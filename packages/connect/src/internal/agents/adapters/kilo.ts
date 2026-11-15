@@ -109,7 +109,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     const held = parse(source); if (!held) return undefined;
     const providers = held.provider ?? {}; const mcp = held.mcp ?? {};
     if (ownedProviderModel(providers[ownName]) === undefined || (mcp[ownName] !== undefined && !ownedMcpServer(mcp[ownName]))) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Kilo settings exactly as they were before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Takes out Connect's models and tools from Kilo.", "Puts back your Kilo settings exactly as they were before Connect attached it."] };
     const nextProviders = { ...providers }; delete nextProviders[ownName];
     const nextMcp = { ...mcp }; delete nextMcp[ownName];
     const next: KiloConfig = { ...held, provider: nextProviders };

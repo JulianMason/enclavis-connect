@@ -59,6 +59,9 @@
 .lines { list-style: none; margin: 0 0 22px; padding: 0; }
 .lines li { padding: 11px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--ink2); }
 .lines li:last-child { border-bottom: 0; }
+/* A list under its own label, such as "What changes:", starts right below it. */
+.ask + .lines { margin-top: -8px; }
+.ask + .lines li:first-child { padding-top: 0; }
 /* The folded half of a note: the licence, the version, the digest. It is set
    back from the list above it, because it is an answer to a question the
    reader asked rather than part of what they were told. */

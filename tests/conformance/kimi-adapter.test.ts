@@ -32,7 +32,7 @@ describe("Kimi Code adapter", () => {
     expect(adapter.compileManagedFragment(installation(), collision, surface)).toBeUndefined();
     const fragment = adapter.compileManagedFragment(installation(), undefined, surface);
     expect(fragment).toBeDefined();
-    expect(adapter.removeManagedFragment(installation(), fragment?.bytes, { fileExistedBefore: false, restoreBytes: undefined, sourceMatchesManaged: true })).toEqual({ bytes: undefined, redactedChanges: ["Puts back your Kimi Code tool settings exactly as they were before Connect attached it."] });
+    expect(adapter.removeManagedFragment(installation(), fragment?.bytes, { fileExistedBefore: false, restoreBytes: undefined, sourceMatchesManaged: true })).toEqual({ bytes: undefined, redactedChanges: ["Takes out Connect's model and tools from Kimi Code.", "Puts back your Kimi Code tool settings exactly as they were before Connect attached it."] });
     expect(adapter.launchArguments?.(installation(), fragment?.bytes, [])).toEqual([]);
     expect(adapter.launchArguments?.(installation(), fragment?.bytes, ["--model", "owner-model"])).toBeUndefined();
   });

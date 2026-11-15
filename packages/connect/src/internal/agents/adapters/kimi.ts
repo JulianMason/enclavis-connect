@@ -111,7 +111,7 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
     const held = parse(source); if (!held || modelFrom(held) === undefined) return undefined;
     const servers = held.mcpServers; const server = servers?.[ownName];
     if (server !== undefined && !isOwnedMcpServer(server)) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your Kimi Code tool settings exactly as they were before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's model and tools from Kimi Code.", "Puts back your Kimi Code tool settings exactly as they were before Connect attached it."] };
     const next = { ...held }; delete next[modelMetadata];
     if (server !== undefined && servers !== undefined) { const nextServers = { ...servers }; delete nextServers[ownName]; next.mcpServers = nextServers; }
     const bytes = pretty(next, source);

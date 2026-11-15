@@ -194,7 +194,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     if (models === undefined || servers === undefined) return undefined;
     const owned = models.filter((entry) => ownedModel(entry) !== undefined); const server = servers[ownServer];
     if (owned.length === 0 || (server !== undefined && !ownedMcp(server))) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Droid settings exactly as they were before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Takes out Connect's models and tools from Droid.", "Puts back your Droid settings exactly as they were before Connect attached it."] };
     const nextModels = models.filter((entry) => !owned.includes(entry)); const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
     const nextMcp: DroidMcp = { ...mcp }; if (server !== undefined) { const nextServers = { ...servers }; delete nextServers[ownServer]; nextMcp.mcpServers = nextServers; }
     const next = sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: server === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) });

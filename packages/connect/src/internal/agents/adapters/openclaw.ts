@@ -93,7 +93,7 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
     const mcp = map(held.mcp); const servers = mcp === undefined ? undefined : map(mcp.servers);
     const provider = providers?.[ownName]; const server = servers?.[ownName];
     if (ownedProviderModel(provider) === undefined || (server !== undefined && !ownedMcpConfig(server))) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your OpenClaw settings exactly as they were before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's models and tools from OpenClaw.", "Puts back your OpenClaw settings exactly as they were before Connect attached it."] };
     const nextProviders = { ...providers }; delete nextProviders[ownName];
     const nextServers = { ...servers }; delete nextServers[ownName];
     const next: JsonObject = { ...held, models: { ...models, providers: nextProviders } };
