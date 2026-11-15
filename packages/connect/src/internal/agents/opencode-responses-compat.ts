@@ -246,7 +246,7 @@ export interface ModelConversionFailure {
 }
 
 /** Convert the interoperable Anthropic Messages subset Claude Code sends into Chat Completions. */
-export const messagesToChat = (asked: WireObject): WireObject => {
+export const messagesToChat = (asked: WireObject, keepTopK = false): WireObject => {
   const messages: WireValue[] = [];
   const system = asked.system;
   const systemText = responseContent(system);
@@ -295,6 +295,16 @@ export const messagesToChat = (asked: WireObject): WireObject => {
   if (isWireObject(choice) && choice.type === "any") converted.tool_choice = "required";
   else if (isWireObject(choice) && choice.type === "auto") converted.tool_choice = "auto";
   else if (isWireObject(choice) && choice.type === "tool" && isWireText(choice.name)) converted.tool_choice = { type: "function", function: { name: choice.name } };
+  else if (isWireObject(choice) && choice.type === "none") converted.tool_choice = "none";
+  if (isWireObject(choice) && choice.disable_parallel_tool_use === true) converted.parallel_tool_calls = false;
+  const format = isWireObject(asked.output_config) ? asked.output_config.format : undefined;
+  if (isWireObject(format) && format.type === "json_schema" && isWireObject(format.schema)) converted.response_format = { type: "json_schema", json_schema: { name: "answer", schema: format.schema } };
+  if (isWireNumber(asked.temperature)) converted.temperature = asked.temperature;
+  if (isWireNumber(asked.top_p)) converted.top_p = asked.top_p;
+  if (isWireArray(asked.stop_sequences) && asked.stop_sequences.length > 0 && asked.stop_sequences.every(isWireText)) converted.stop = asked.stop_sequences;
+  // Only Gemini takes top_k; an OpenAI compatible Chat target may refuse a field it does not know.
+  // Thinking and effort tune how the model works, not what the answer is, so they stay out.
+  if (keepTopK && isWireNumber(asked.top_k)) converted.top_k = asked.top_k;
   return converted;
 };
 

@@ -503,7 +503,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               let oneCall = false;
               if (native) {
                 try {
-                  const chat: WireObject = path === "/v1/messages" ? messagesToChat(outboundAsked) : path === "/v1/chat/completions" ? outboundAsked : responsesToChat(outboundAsked);
+                  const chat: WireObject = path === "/v1/messages" ? messagesToChat(outboundAsked, nativeGemini) : path === "/v1/chat/completions" ? outboundAsked : responsesToChat(outboundAsked);
                   nativeRequest = nativeMessages ? chatToAnthropic(chat) : chatToGemini(chat, usageKey);
                   oneCall = chat.parallel_tool_calls === false;
                 } catch (error) {
