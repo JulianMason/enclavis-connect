@@ -197,12 +197,19 @@ const requestId = (id: unknown, clientRequestId: string | undefined, work: unkno
     ? ["mcp-envelope", id, work]
     : ["explicit-client-request", clientRequestId])).digest("hex");
 
+/* A harness that fills in every field it is shown sends "" for each one it meant to leave out. So an empty
+   string in a field the tool does not require means the field is absent. Artifact content is the exception:
+   empty content is a real, empty artifact, and artifactBytes decides which of the two bodies was meant. */
+const withoutEmptyOptionals = (tool: string, arguments_: Record<string, unknown>): Record<string, unknown> => {
+  const schema = catalogueTools.find((entry) => entry.name === tool)?.inputSchema;
+  const required: readonly string[] = schema !== undefined && "required" in schema ? schema.required : [];
+  return Object.fromEntries(Object.entries(arguments_).filter(([key, value]) => value !== "" || required.includes(key) || key === "content" || key === "contentBase64"));
+};
+
 /** Text is convenient for an agent; canonical base64 carries binary without another endpoint. */
 const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined => {
-  // OpenCode serializes an omitted optional string as "". Treat that as
-  // omitted when text is present, while retaining empty binary artifacts.
   if (typeof arguments_.content === "string" && (arguments_.contentBase64 === undefined || arguments_.contentBase64 === "")) return Buffer.from(arguments_.content, "utf8");
-  if (arguments_.content !== undefined || typeof arguments_.contentBase64 !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(arguments_.contentBase64)) return undefined;
+  if ((arguments_.content !== undefined && arguments_.content !== "") || typeof arguments_.contentBase64 !== "string" || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(arguments_.contentBase64)) return undefined;
   const bytes = Buffer.from(arguments_.contentBase64, "base64");
   return bytes.toString("base64") === arguments_.contentBase64 ? bytes : undefined;
 };
@@ -241,9 +248,10 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
 
   if (method === "tools/call") {
     const asked = typeof params.name === "string" ? params.name : undefined;
-    const arguments_ = params.arguments === undefined ? {} : asRecord(params.arguments);
+    const given = params.arguments === undefined ? {} : asRecord(params.arguments);
     if (asked === undefined) return error(id, -32602, "Name the Connect tool to call.");
-    if (arguments_ === undefined) return error(id, -32602, "The arguments must be an object.");
+    if (given === undefined) return error(id, -32602, "The arguments must be an object.");
+    const arguments_ = withoutEmptyOptionals(asked, given);
     if (asked.startsWith("artifact_")) {
       const artifactId = typeof arguments_.artifactId === "string" ? arguments_.artifactId : undefined;
       const bytes = artifactBytes(arguments_);
@@ -263,9 +271,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const sourceLabel = typeof arguments_.sourceLabel === "string" ? arguments_.sourceLabel.trim() : arguments_.sourceLabel;
       const cursor = arguments_.cursor;
       if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (sourceLabel !== undefined && typeof sourceLabel !== "string") || (cursor !== undefined && typeof cursor !== "string")) return error(id, -32602, "search arguments are invalid.");
-      // OpenCode serializes an omitted optional cursor as an empty string;
-      // cursors themselves are authenticated, non-empty continuation tokens.
-      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(sourceLabel ? { sourceLabel } : {}), ...(typeof cursor === "string" && cursor.length > 0 ? { cursor } : {}) }));
+      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(sourceLabel ? { sourceLabel } : {}), ...(typeof cursor === "string" ? { cursor } : {}) }));
     }
     if (asked === "result" || asked === "resume") {
       const invocationId = arguments_.invocationId;
@@ -311,10 +317,10 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     if (address === undefined || catalogueRevision === undefined) return error(id, -32602, "Name an authority-qualified address and its catalogue revision.");
     if (asked === "describe") return content(id, await catalogue.describe(address, catalogueRevision, attachmentId));
     if (asked !== "invoke") return error(id, -32602, `No Connect tool is named ${asked}.`);
-    const given = arguments_.input === undefined ? {} : asRecord(arguments_.input);
+    const toolInput = arguments_.input === undefined ? {} : asRecord(arguments_.input);
     const clientRequestId = arguments_.clientRequestId;
-    if (given === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
-    const input = elicit === undefined ? given : await completeInputByElicitation(elicit, await catalogue.describe(address, catalogueRevision, attachmentId), given);
+    if (toolInput === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
+    const input = elicit === undefined ? toolInput : await completeInputByElicitation(elicit, await catalogue.describe(address, catalogueRevision, attachmentId), toolInput);
     if (input === undefined) return toolTrouble(id, "The missing input was not given, so nothing ran.");
     const outcome = await decideByElicitation(catalogue, elicit, await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input }), attachmentId, address, catalogueRevision, input }, budgetMs));
     onInvocationOutcome?.(outcome);

@@ -179,13 +179,19 @@ const storedInlineOutput = (database: DatabaseSync, outcome: InvocationOutcomeV1
   return canonicalJson(value) === canonical ? { status: "valid", value } : { status: "invalid" };
 };
 
-const matches = (item: ResourceSummaryV1, text: string): boolean =>
-  item.label.toLowerCase().includes(text)
-  || item.description.toLowerCase().includes(text)
-  || item.sourceLabel?.toLowerCase().includes(text) === true
-  || item.address.operationKey.toLowerCase().includes(text);
+/* A harness asks in a sentence ("get an XKCD comic by comic number"), not in the words a tool happens to use.
+   Each word of three letters or more that an item holds counts once; the whole text found as it was typed
+   counts above every word. An item matches when it holds any of them, and the best match comes first. */
+const relevance = (item: ResourceSummaryV1, text: string): number => {
+  const held = [item.label, item.description, item.sourceLabel ?? "", item.address.operationKey].join("\n").toLowerCase();
+  const words = [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2))];
+  return (held.includes(text) ? words.length + 1 : 0) + words.filter((word) => held.includes(word)).length;
+};
 
-const ordered = (items: readonly ResourceSummaryV1[]): readonly ResourceSummaryV1[] => [...items].sort((left, right) => addressText(left.address).localeCompare(addressText(right.address)));
+const ordered = (items: readonly ResourceSummaryV1[], text: string): readonly ResourceSummaryV1[] => {
+  const scored = items.map((item) => ({ item, score: text.length === 0 ? 1 : relevance(item, text) })).filter(({ score }) => score > 0);
+  return scored.sort((left, right) => right.score - left.score || addressText(left.item.address).localeCompare(addressText(right.item.address))).map(({ item }) => item);
+};
 const compactSearchSummary = (item: ResourceSummaryV1): ResourceSummaryV1 =>
   item.description.length <= 320 ? item : { ...item, description: `${item.description.slice(0, 317)}...` };
 
@@ -246,8 +252,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const offset = supplied?.offset ?? 0;
       const items = ordered(allItems(resourceKind, availableTools)
         .filter((item) => sourceLabel === undefined || item.sourceLabel === sourceLabel)
-        .filter((item) => text.length === 0 || matches(item, text))
-        .filter((item) => visibleToAttachment(query.attachmentId, item.address, policies, capabilities)));
+        .filter((item) => visibleToAttachment(query.attachmentId, item.address, policies, capabilities)), text);
       if (items.length === 0) return sourceUnavailable
         ? { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: revision, degradation: "stale_projection" }
         : { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };

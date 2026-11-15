@@ -75,7 +75,8 @@ const conductorResourceAddressValidator = conductorInputAjv.compile({
 });
 export const decodeConductorSearchQuery = (record: Readonly<Record<string, unknown>> | undefined): SearchQueryV1 | undefined => {
   if (record === undefined) return undefined;
-  const canonical = { ...record };
+  /* As at the MCP search tool, a program's empty filter means no filter. */
+  const canonical = Object.fromEntries(Object.entries(record).filter(([, value]) => value !== ""));
   if (!conductorSearchQueryValidator(canonical)) return undefined;
   const query: MutableSearchQueryV1 = {};
   if (canonical.text !== undefined) query.text = String(canonical.text);
