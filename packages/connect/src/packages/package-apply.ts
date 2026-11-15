@@ -142,11 +142,17 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       const released = copiesInPlace(installation.installationId).filter((intent) => heldFor(intent, releaseCommand.agentId));
       if (canonicalJson(released.map(copyTarget)) !== canonicalJson(plan.releasedTargets ?? [])) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       // Each copy is let go and its records removed before the next, so a stop part way names what is let go and what Connect still manages.
+      // The mark comes out inside the transaction that removes the records, and goes back if they stay, so the folder and the records agree.
       for (const [index, intent] of released.entries()) {
+        let putMarkBack: (() => void) | undefined;
         try {
-          releaseManagedCopy(intent.canonicalTarget);
+          options.database.exec("BEGIN IMMEDIATE");
           deletePackageProjectionTarget(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId });
+          putMarkBack = releaseManagedCopy(intent.canonicalTarget);
+          options.database.exec("COMMIT");
         } catch {
+          try { options.database.exec("ROLLBACK"); } catch { /* nothing was open */ }
+          try { putMarkBack?.(); } catch { /* the next inspection reports the folder */ }
           const detail = `Connect could not take its mark out of ${copyTarget(intent).folder}, so it still manages that copy. Check the folder is still there, then let go of it again.`;
           if (index === 0) return applyFailed(planId, detail);
           return { schema: "PackageResultV1", status: "partially_applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, released: released.slice(0, index).map(copyTarget), notReleased: released.slice(index).map(copyTarget), detail: `Connect let go of the copy in ${released.slice(0, index).map((entry) => copyTarget(entry).folder).join(" and ")}. ${detail}` };

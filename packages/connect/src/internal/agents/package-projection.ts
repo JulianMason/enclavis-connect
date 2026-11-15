@@ -275,12 +275,18 @@ const markedElsewhere = (root: string, marker: ProjectionIntentV1 | undefined): 
   return existsSync(named) && realpathSync(named) === realpathSync(root) ? undefined : named;
 };
 
-/** Connect stops managing a copy: its mark comes out and every other file stays as the owner left it. A folder that is gone, or holds no mark of this copy, is not touched. */
-export const releaseManagedCopy = (target: CanonicalProjectionTargetV1): void => {
+/** Connect stops managing a copy: its mark comes out and every other file stays as the owner left it. A folder that is gone, or holds no mark of this copy, is not touched. Answers how to undo it. */
+export const releaseManagedCopy = (target: CanonicalProjectionTargetV1): (() => void) => {
   const root = canonicalTargetPath(target);
-  if (!existsSync(root)) return;
+  if (!existsSync(root)) return () => undefined;
   verifyCanonicalProjectionTarget(root, target);
-  if (markerIntent(root)?.canonicalTarget.canonicalTargetId === target.canonicalTargetId) rmSync(ownershipMarkerPath(root));
+  if (markerIntent(root)?.canonicalTarget.canonicalTargetId !== target.canonicalTargetId) return () => undefined;
+  const marker = ownershipMarkerPath(root);
+  const bytes = readFileSync(marker);
+  const mode = statSync(marker).mode & 0o777;
+  rmSync(marker);
+  // Puts the exact mark back, for a caller that could not record the release. A mark written since is left alone.
+  return () => { if (!existsSync(marker)) writeFileSync(marker, bytes, { mode, flag: "wx" }); };
 };
 
 /** Internal constructor used by Packages only; it never crosses a public decoder. */
