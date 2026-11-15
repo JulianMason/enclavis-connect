@@ -13,7 +13,7 @@ import { type HerdrOpenOutcome, openInPane, type PaneHarness } from "./herdr-pan
 import { digest, inspectBinary, type Inspection, inspectUpdateCandidate, installHerdrRelease, managedHerdrPath, stableManifest, UPDATE_INSPECTION_TTL_MS } from "./herdr-release.js";
 import { ensureServer, openHerdrClient, SERVER_START_TIMEOUT_MS, type ServerReadiness, type ServerState, serverState } from "./herdr-server.js";
 import { createPlanSupersede } from "../plan-supersede.js";
-import { createPlanTombstones } from "../plan-tombstones.js";
+import { createPlanLifecycle } from "../plan-lifecycle.js";
 
 const FOLDER_HANDLE_TTL_MS = 10 * 60 * 1000;
 const HERDR_PROVENANCE: HerdrProvenanceV1 = { source: "herdr", expectedRevision: "065ef9d6a531c49fb8bee7e818ef837065b21ee9", update: "direct_handoff" };
@@ -138,13 +138,18 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       : { agentId, reason: "herdr_integration_unavailable", cause: `OpenCode needs the current Harness Orchestration Pane setup in ${shownPath(dirname(leaf.configPath))}.`, fix: "Open Needs you and choose Repair." };
   };
   const handles = new Map<string, FolderHandle>();
-  const updates = new Map<string, Extract<HerdrUpdatePlan, { readonly status: "ready" }> & { readonly targetProtocol: number; readonly integrationLeaf?: HerdrAttachmentLeaf }>();
-  /* A plan that expired or was withdrawn leaves memory; only its answer stays, bounded, so a late confirmation is told it ran out. */
-  const closedUpdates = createPlanTombstones<true>();
-  const closeUpdate = (planId: string): void => { if (updates.delete(planId)) closedUpdates.set(planId, true); };
-  const dropExpiredUpdates = (): void => { const now = Date.now(); for (const [planId, update] of updates) if (Date.parse(update.expiresAt) <= now) closeUpdate(planId); };
+  type HeldUpdate = Extract<HerdrUpdatePlan, { readonly status: "ready" }> & { readonly targetProtocol: number; readonly integrationLeaf?: HerdrAttachmentLeaf };
+  const updateFailed: HerdrUpdateResult = { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_update_failed", detail: "Try again. If it fails again, check for a Connect update." };
+  const expiredUpdate: HerdrUpdateResult = { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_or_expired_update_plan" };
+  /* A plan that expired or was withdrawn leaves memory; only its answer stays, bounded, so a late confirmation is told it ran out.
+     A confirmed plan keeps its last answer the same way, and while its change runs it is still held, so a newer plan cannot withdraw it. */
+  const plans = createPlanLifecycle<HeldUpdate, HerdrUpdateResult>({ failed: () => updateFailed });
+  const closeUpdate = (planId: string): void => plans.close(planId, { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "plan_expired" });
+  const dropExpiredUpdates = (): void => { const now = Date.now(); for (const [planId, update] of plans.plans()) if (Date.parse(update.expiresAt) <= now) closeUpdate(planId); };
   setInterval(dropExpiredUpdates, UPDATE_PLAN_TTL_MS).unref();
-  const supersede = createPlanSupersede((planId) => updates.has(planId), closeUpdate);
+  const supersede = createPlanSupersede(plans.isOpen, closeUpdate);
+  /* The one Herdr change running now. Two at once would replace the same binary or write the same OpenCode files together. */
+  let applying: { readonly planId: string; readonly planDigest: string; readonly answer: Promise<HerdrUpdateResult> } | undefined;
   let snapshotCache: { readonly at: number; readonly value: WorkbenchSnapshotV1 } | undefined;
   let serverStartAttempt: Promise<ServerReadiness> | undefined;
   const ensureInstanceServer = (binaryPath: string, expectedVersion: string, environment: Readonly<Record<string, string>>): Promise<ServerReadiness> => {
@@ -181,6 +186,71 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       if (!await hasCurrentOpenCodeIntegration(leaf)) { const { reason, cause, fix } = staleRefusal(agentKind, leaf); return { status: "unsupported", reason, cause, fix }; }
     }
     return { binaryPath: inspection.path, harness, leaf, environment, readiness };
+  };
+  /** Runs one confirmed Herdr change. Only `applyUpdate` calls it, one change at a time. */
+  const runUpdate = async (plan: HeldUpdate): Promise<HerdrUpdateResult> => {
+    try {
+      const manifest = await stableManifest();
+      if (manifest === undefined) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_manifest_unavailable" };
+      let settledPath: string;
+      let serverBefore: ServerState = "absent";
+      if (plan.operation === "install") {
+        await installHerdrRelease(plan, manifest);
+        settledPath = plan.targetPath;
+      } else if (plan.observedPath === undefined || plan.observedVersion === undefined || plan.observedDigest === undefined) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_plan" };
+      else {
+        settledPath = plan.observedPath;
+        if (plan.strategy === "direct_handoff" || plan.strategy === "integration_repair") {
+          const managed = await managedHerdrPath();
+          if (plan.observedPath !== managed || await realpath(plan.observedPath) !== managed || !(await stat(plan.observedPath)).isFile() || await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
+        } else if (plan.strategy === "homebrew") {
+          if (await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
+        } else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
+        if (plan.operation !== "repair") {
+          serverBefore = await serverState(plan.observedPath, plan.observedVersion, 1_000);
+          if (plan.strategy === "direct_handoff") await execFileAsync(plan.observedPath, ["update", "--handoff"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
+          else if (plan.command?.length === 3 && plan.command[1] === "upgrade" && plan.command[2] === "herdr") await execFileAsync(plan.command[0], [plan.command[1], plan.command[2]], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
+          else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
+        }
+      }
+      const settledDigest = await digest(settledPath);
+      const { stdout: settledVersionOutput } = await execFileAsync(settledPath, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" });
+      const settledVersion = /herdr\s+(\d+\.\d+\.\d+)/i.exec(settledVersionOutput)?.[1];
+      if (settledVersion !== plan.targetVersion || settledDigest !== plan.targetDigest) return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_update_not_yet_settled" };
+      if (plan.integration !== undefined) {
+        const plannedLeaf = plan.integrationLeaf;
+        const currentLeaf = await integrationLeaf();
+        if (plannedLeaf === undefined || currentLeaf === undefined || !sameAttachmentLeaf(plannedLeaf, currentLeaf) || currentLeaf.attachmentGeneration !== plan.integration.attachmentGeneration || createHash("sha256").update(currentLeaf.configPath).digest("hex") !== plan.integration.configPathDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "opencode_attachment_changed" };
+        const install = await installCurrentOpenCodeIntegration(settledPath, currentLeaf);
+        installs.set(currentLeaf.attachmentGeneration, install);
+        if (install.status === "failed") return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: install.reason, detail: `${unsettled(install)} ${unsettledFix(install)}` };
+        const settledLeaf = await integrationLeaf();
+        if (settledLeaf === undefined || !sameAttachmentLeaf(currentLeaf, settledLeaf)) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "opencode_attachment_changed", detail: `${wroteSaid(install.written)} Repair again.` };
+      }
+      if (serverBefore !== "absent") {
+        let runtimeState = await serverState(settledPath, plan.targetVersion, 1_000);
+        if (runtimeState !== "running") {
+          try { await runHerdrApi("server.live_handoff", { expected_protocol: plan.targetProtocol, expected_version: plan.targetVersion, import_exe: settledPath }); } catch { /* Poll the postcondition because handoff can close the old socket before replying. */ }
+          const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
+          while (Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+            runtimeState = await serverState(settledPath, plan.targetVersion, 500);
+            if (runtimeState === "running") break;
+          }
+        }
+        if (runtimeState !== "running" && launchEnvironment() === "isolated") {
+          const leaf = await integrationLeaf();
+          const environment = leaf === undefined || integrated === undefined ? undefined : await agentLaunchEnvironment(integrated[1], leaf);
+          if (environment !== undefined) {
+            const recovery = await ensureServer(settledPath, plan.targetVersion, environment);
+            if (recovery === "already_running" || recovery === "started") runtimeState = "running";
+          }
+        }
+        if (runtimeState !== "running") return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_server_handoff_not_settled" };
+      }
+      return { schema: "WorkbenchUpdateResultV1", status: "settled", version: settledVersion, digest: plan.targetDigest };
+    } catch { return updateFailed; }
+    finally { snapshotCache = undefined; }
   };
   return {
     settleOpenCode: async (again = false) => {
@@ -225,87 +295,34 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       const repairLeaf = attachmentLeaf !== undefined && !await hasCurrentOpenCodeIntegration(attachmentLeaf) ? attachmentLeaf : undefined;
       const operation = inspection.operation === "update" && inspection.version === manifest.version ? "repair" as const : inspection.operation;
       if (operation === "repair" && repairLeaf === undefined) return { schema: "WorkbenchUpdatePlanV1", status: "unavailable", reason: "herdr_already_current" };
+      /* A plan made while a change runs could undo it, so none is made until that change ends. */
+      if (applying !== undefined) return { schema: "WorkbenchUpdatePlanV1", status: "unavailable", reason: "herdr_update_in_progress" };
       const planId = randomUUID(); const expiresAt = new Date(Date.now() + UPDATE_PLAN_TTL_MS).toISOString();
       const integration = repairLeaf === undefined || integrated === undefined ? undefined : { agentId: integrated[0], attachmentGeneration: repairLeaf.attachmentGeneration, configPathDigest: createHash("sha256").update(repairLeaf.configPath).digest("hex") };
       const strategy = operation === "repair" ? "integration_repair" as const : inspection.strategy;
       const planBase = { operation, planId, expiresAt, ...(repairLeaf === undefined ? {} : { changeSummary: { redactedChanges: integrationChanges(repairLeaf) } }), targetPath: inspection.path, targetVersion: manifest.version, targetDigest: target.sha256, targetUrl: target.url, strategy, provenance: HERDR_PROVENANCE, ...(integration === undefined ? {} : { integration }), ...(inspection.operation === "update" ? { observedPath: inspection.path, observedVersion: inspection.version, observedDigest: inspection.digest, ...(inspection.command === undefined ? {} : { command: inspection.command }) } : {}) } as const;
       const planDigest = createHash("sha256").update(JSON.stringify(planBase)).digest("hex");
       const plan = { schema: "WorkbenchUpdatePlanV1" as const, status: "ready" as const, ...planBase, planDigest };
-      updates.set(planId, { ...plan, targetProtocol: manifest.protocol, ...(repairLeaf === undefined ? {} : { integrationLeaf: repairLeaf }) });
+      plans.open(planId, { ...plan, targetProtocol: manifest.protocol, ...(repairLeaf === undefined ? {} : { integrationLeaf: repairLeaf }) });
       holdNewest(session, [], planId);
       return plan;
     },
     applyUpdate: async (planId, confirmation) => {
-      try {
-        dropExpiredUpdates();
-        const plan = updates.get(planId);
-        if (plan === undefined && closedUpdates.get(planId) === true) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "plan_expired" };
-        if (plan === undefined || Date.parse(plan.expiresAt) <= Date.now()) { closeUpdate(planId); return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_or_expired_update_plan" }; }
-        /* A confirmation made for another plan, from another window, leaves this one open for the window that made it. */
-        if (plan.planDigest !== confirmation.planDigest || plan.planId !== confirmation.planId) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_confirmation" };
-        updates.delete(planId);
-        if (confirmation.decision === "deny") return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "owner_denied" };
-        const manifest = await stableManifest();
-        if (manifest === undefined) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_manifest_unavailable" };
-        let settledPath: string;
-        let serverBefore: ServerState = "absent";
-        if (plan.operation === "install") {
-          await installHerdrRelease(plan, manifest);
-          settledPath = plan.targetPath;
-        } else if (plan.observedPath === undefined || plan.observedVersion === undefined || plan.observedDigest === undefined) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_plan" };
-        else {
-          settledPath = plan.observedPath;
-          if (plan.strategy === "direct_handoff" || plan.strategy === "integration_repair") {
-            const managed = await managedHerdrPath();
-            if (plan.observedPath !== managed || await realpath(plan.observedPath) !== managed || !(await stat(plan.observedPath)).isFile() || await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
-          } else if (plan.strategy === "homebrew") {
-            if (await digest(plan.observedPath) !== plan.observedDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_observed_bytes_changed" };
-          } else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
-          if (plan.operation !== "repair") {
-            serverBefore = await serverState(plan.observedPath, plan.observedVersion, 1_000);
-            if (plan.strategy === "direct_handoff") await execFileAsync(plan.observedPath, ["update", "--handoff"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
-            else if (plan.command?.length === 3 && plan.command[1] === "upgrade" && plan.command[2] === "herdr") await execFileAsync(plan.command[0], [plan.command[1], plan.command[2]], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" });
-            else return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_update_strategy" };
-          }
-        }
-        const settledDigest = await digest(settledPath);
-        const { stdout: settledVersionOutput } = await execFileAsync(settledPath, ["--version"], { cwd: homedir(), env: commandEnvironment(), timeout: COMMAND_TIMEOUT_MS, encoding: "utf8" });
-        const settledVersion = /herdr\s+(\d+\.\d+\.\d+)/i.exec(settledVersionOutput)?.[1];
-        if (settledVersion !== plan.targetVersion || settledDigest !== plan.targetDigest) return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_update_not_yet_settled" };
-        if (plan.integration !== undefined) {
-          const plannedLeaf = plan.integrationLeaf;
-          const currentLeaf = await integrationLeaf();
-          if (plannedLeaf === undefined || currentLeaf === undefined || !sameAttachmentLeaf(plannedLeaf, currentLeaf) || currentLeaf.attachmentGeneration !== plan.integration.attachmentGeneration || createHash("sha256").update(currentLeaf.configPath).digest("hex") !== plan.integration.configPathDigest) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "opencode_attachment_changed" };
-          const install = await installCurrentOpenCodeIntegration(settledPath, currentLeaf);
-          installs.set(currentLeaf.attachmentGeneration, install);
-          if (install.status === "failed") return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: install.reason, detail: `${unsettled(install)} ${unsettledFix(install)}` };
-          const settledLeaf = await integrationLeaf();
-          if (settledLeaf === undefined || !sameAttachmentLeaf(currentLeaf, settledLeaf)) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "opencode_attachment_changed", detail: `${wroteSaid(install.written)} Repair again.` };
-        }
-        if (serverBefore !== "absent") {
-          let runtimeState = await serverState(settledPath, plan.targetVersion, 1_000);
-          if (runtimeState !== "running") {
-            try { await runHerdrApi("server.live_handoff", { expected_protocol: plan.targetProtocol, expected_version: plan.targetVersion, import_exe: settledPath }); } catch { /* Poll the postcondition because handoff can close the old socket before replying. */ }
-            const deadline = Date.now() + SERVER_START_TIMEOUT_MS;
-            while (Date.now() < deadline) {
-              await new Promise((resolve) => setTimeout(resolve, 100));
-              runtimeState = await serverState(settledPath, plan.targetVersion, 500);
-              if (runtimeState === "running") break;
-            }
-          }
-          if (runtimeState !== "running" && launchEnvironment() === "isolated") {
-            const leaf = await integrationLeaf();
-            const environment = leaf === undefined || integrated === undefined ? undefined : await agentLaunchEnvironment(integrated[1], leaf);
-            if (environment !== undefined) {
-              const recovery = await ensureServer(settledPath, plan.targetVersion, environment);
-              if (recovery === "already_running" || recovery === "started") runtimeState = "running";
-            }
-          }
-          if (runtimeState !== "running") return { schema: "WorkbenchUpdateResultV1", status: "pending", reason: "herdr_server_handoff_not_settled" };
-        }
-        return { schema: "WorkbenchUpdateResultV1", status: "settled", version: settledVersion, digest: plan.targetDigest };
-      } catch { return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_update_failed", detail: "Try again. If it fails again, check for a Connect update." }; }
-      finally { snapshotCache = undefined; }
+      dropExpiredUpdates();
+      const already = await plans.answered(planId, confirmation);
+      if (already !== undefined) return already;
+      /* The same confirmation sent while its change runs is told how that change ends, and the change runs once. */
+      if (applying?.planId === planId && applying.planDigest === confirmation.planDigest) return await applying.answer;
+      const plan = plans.plan(planId);
+      if (plan === undefined || Date.parse(plan.expiresAt) <= Date.now()) { closeUpdate(planId); return expiredUpdate; }
+      /* A confirmation made for another plan, from another window, leaves this one open for the window that made it. */
+      if (plan.planDigest !== confirmation.planDigest || plan.planId !== confirmation.planId) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "invalid_confirmation" };
+      if (confirmation.decision === "deny") return await plans.take(planId, () => true, () => ({ schema: "WorkbenchUpdateResultV1", status: "failed", reason: "owner_denied" })) ?? expiredUpdate;
+      /* One change runs at a time. A plan confirmed while another runs stays open, so it can be confirmed once that one ends. */
+      if (applying !== undefined) return { schema: "WorkbenchUpdateResultV1", status: "failed", reason: "herdr_update_in_progress", detail: "Another Harness Orchestration Pane change is running. Try again when it finishes." };
+      const answer = plans.take(planId, () => true, runUpdate).then((settled) => settled ?? expiredUpdate);
+      applying = { planId, planDigest: plan.planDigest, answer };
+      try { return await answer; } finally { applying = undefined; }
     },
     issueFolderHandle: async (folderPath) => {
       purgeExpiredHandles();
