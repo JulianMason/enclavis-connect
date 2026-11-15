@@ -79,6 +79,8 @@ const disposition = (result: unknown, packageChange = false): ResultDisposition 
     : "Connect could not finish the change and did not say why. Part of it may have changed: the page now shows what each harness holds. Try again. If it fails again, restart Connect first.") };
   /* A plan that ran out, or one made before another change, changed nothing and is made again from what is there now. Its own detail says what changed. */
   if (reason === "plan_expired" || reason === "generation_conflict") return { kind: "failure", message: detail ?? (packageChange && reason === "generation_conflict" ? "This Package changed since you planned, so nothing changed. Plan again." : plain(reason)) };
+  /* A refusal that names its own cause and fix says what happened and what to do; the code's general words would not. */
+  if (typeof value.cause === "string" && typeof value.fix === "string") return { kind: "failure", message: `${value.cause} ${value.fix}` };
   const said = plain(reason);
   return { kind: "failure", message: `${said} ${detail ?? (/nothing changed|changed nothing/i.test(said) ? "" : "Nothing changed.")}`.trim() };
 };
