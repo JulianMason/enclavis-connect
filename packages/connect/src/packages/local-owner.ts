@@ -176,8 +176,12 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       if (command.kind === "disable" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
       if (command.kind === "retarget" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
-      // A retarget moves the Package off another target. When only the new target holds it, there is nothing to move.
-      if (command.kind === "retarget" && !projectionInPlace(installation.installationId).some((receipt) => receipt.attachmentId !== command.targetAttachmentId)) return rejected(planId, "conflict");
+      // A retarget moves the Package off another target. When the new target already reads every copy, there is nothing to move.
+      if (command.kind === "retarget") {
+        const intents = listPackageProjectionIntents(options.database, installation.installationId);
+        const readByTarget = (receipt: PackageProjectionReceiptV1) => receipt.attachmentId === command.targetAttachmentId || intents.some((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === command.targetAttachmentId));
+        if (projectionInPlace(installation.installationId).every(readByTarget)) return rejected(planId, "conflict");
+      }
       manifest = revision.manifest;
     }
     const revision = command.kind === "install" || command.kind === "update" ? nextPackageRevision(options.database, manifest.packageId) : manifest.revision;
@@ -517,7 +521,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           const priorIntent = priorReceipt === undefined ? undefined : intentForReceipt(priorReceipt);
           if (plan.command.kind === "update" && priorReceipt !== undefined && priorIntent === undefined) throw new Error("Package update has no durable target intent");
           if (priorReceipt !== undefined) coveredPriorPairs.add(`${priorReceipt.attachmentId}\u0000${priorReceipt.contributionId}`);
-          const requested = retargetAttachmentId === undefined ? undefined : target.consumerAttachmentGenerations.find((consumer) => consumer.attachmentId === retargetAttachmentId);
+          // A folder that several agents read is kept under the agent that already holds it, so the retarget does not take it out again.
+          const holder = retargetAttachmentId === undefined ? undefined : priorReceipts.find((receipt) => receipt.contributionId === target.contributionId && intentForReceipt(receipt)?.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === retargetAttachmentId));
+          const requested = retargetAttachmentId === undefined ? undefined : target.consumerAttachmentGenerations.find((consumer) => consumer.attachmentId === holder?.attachmentId) ?? target.consumerAttachmentGenerations.find((consumer) => consumer.attachmentId === retargetAttachmentId);
           const projection = await prepareProjection({ kind: "install_package_fragment", attachmentId: requested?.attachmentId ?? target.attachmentId, attachmentGeneration: requested?.generation ?? target.attachmentGeneration, contributionId: target.contributionId, desiredState: "enabled", canonicalProjectionTarget: priorIntent?.canonicalTarget, consumerAttachmentGenerations: target.consumerAttachmentGenerations });
           preparedProjections.push(projection);
         }
