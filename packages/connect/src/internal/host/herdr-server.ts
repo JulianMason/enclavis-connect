@@ -2,9 +2,9 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
-import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { realpath } from "node:fs/promises";
 import { connectClientConfig } from "./herdr-client-config.js";
+import { sizeWindow, type WindowSize } from "./herdr-window-bound.js";
 import { COMMAND_TIMEOUT_MS, commandEnvironment, configuredIsolatedHerdrPath, execFileAsync, herdrSocketPath, isRecord, launchEnvironment, runHerdrApi, text } from "./herdr-command.js";
 
 const MINIMUM_ENDPOINT_GENERATION = 1;
@@ -176,19 +176,6 @@ const lookupFailed = (client: PaneClient): void => {
   if (client.status === "failed") console.error(JSON.stringify({ event: "pane_window_lookup_failed", step: client.step, code: client.code }));
 };
 
-/** The size, in character cells, a new pane window opens at. */
-export type WindowSize = { readonly columns: number; readonly rows: number };
-
-/* Asks Terminal to size the window Connect just opened, by the xterm window
-   size request written to that window's own terminal. Terminal asks nothing
-   and the panes follow the new size. */
-const sizeWindow = async (tty: string, size: WindowSize): Promise<void> => {
-  try {
-    const handle = await open(`/dev/${tty}`, constants.O_WRONLY | constants.O_NOCTTY);
-    try { await handle.write(`\u001b[8;${size.rows};${size.columns}t`); } finally { await handle.close(); }
-  } catch { /* The window stays at Terminal's own size. */ }
-};
-
 const windowSize = async (tty: string): Promise<WindowSize | undefined> => {
   try {
     const { stdout } = await execFileAsync("/bin/stty", ["-f", `/dev/${tty}`, "size"], { timeout: LOOKUP_TIMEOUT_MS, maxBuffer: 1024, encoding: "utf8" });
@@ -209,7 +196,7 @@ export const growOpenWindow = async (binaryPath: string, size: WindowSize): Prom
   if (client.status !== "open" || client.tty === undefined || client.terminalPid === undefined) return false;
   const current = await windowSize(client.tty);
   if (current === undefined || (current.rows >= size.rows && current.columns >= size.columns)) return false;
-  await sizeWindow(client.tty, { rows: Math.max(current.rows, size.rows), columns: Math.max(current.columns, size.columns) });
+  await sizeWindow(client.tty, client.terminalPid, { rows: Math.max(current.rows, size.rows), columns: Math.max(current.columns, size.columns) });
   for (const deadline = Date.now() + 2_000; Date.now() < deadline;) {
     await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
     const now = await windowSize(client.tty);
@@ -244,7 +231,7 @@ const launch = async (binaryPath: string, additional: Readonly<Record<string, st
   for (const deadline = Date.now() + CLIENT_WAIT_MS; Date.now() < deadline;) {
     await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
     last = await openHerdrClient(binaryPath);
-    if (last.status === "open" && size !== undefined && last.tty !== undefined && last.terminalPid !== undefined) await sizeWindow(last.tty, size);
+    if (last.status === "open" && size !== undefined && last.tty !== undefined && last.terminalPid !== undefined) await sizeWindow(last.tty, last.terminalPid, size);
     if (last.status === "open") return { window: { status: "shown", ...(last.terminalPid === undefined ? {} : { terminalPid: last.terminalPid }) } };
   }
   lookupFailed(last);
@@ -265,7 +252,7 @@ const sizeWhenConnected = async (binaryPath: string, terminals: readonly number[
     await new Promise((resolve) => setTimeout(resolve, LATE_POLL_MS));
     const client = await openHerdrClient(binaryPath);
     if (client.status === "open") {
-      if (client.tty !== undefined && client.terminalPid !== undefined && terminals.includes(client.terminalPid)) await sizeWindow(client.tty, size);
+      if (client.tty !== undefined && client.terminalPid !== undefined && terminals.includes(client.terminalPid)) await sizeWindow(client.tty, client.terminalPid, size);
       return;
     }
     const running = await processTable().then((table) => [...table.values()].some((row) => terminals.includes(row.parent)), () => true);

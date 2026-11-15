@@ -121,14 +121,21 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
       }
       needed.push(slot);
     }
+    /* Only the tab Connect laid the workspace out in counts: the tab of a pane
+       it recorded, else the tab of the last pane. Panes in the owner's other
+       tabs of this workspace neither size the window nor take new panes. */
+    const tabOf = (pane: JsonRecord | undefined): string | undefined => pane !== undefined && text(pane.tab_id) ? pane.tab_id : undefined;
+    const home = tabOf(existing.find((pane) => prior.panes.some((recorded) => recorded.paneId === paneId(pane)))) ?? tabOf(existing.at(-1));
+    const inTab = (panes: readonly JsonRecord[]): readonly JsonRecord[] => home === undefined ? panes : panes.filter((pane) => tabOf(pane) === home);
+    const tab = inTab(existing);
     /* The window grows to fit the tab before any pane is added, so the
        harnesses already running there are not left too narrow to use. */
-    fit = windowFor(existing.length + needed.length);
+    fit = windowFor(tab.length + needed.length);
     if (needed.length + replaced.length > 0) grown = await growOpenWindow(binaryPath, fit);
     /* New panes in a tab that already has some go on after its last pane:
        beside it while the row has room, under it after that. */
-    let anchor = existing.map(paneId).filter(text).at(-1);
-    let present = existing.length;
+    let anchor = tab.map(paneId).filter(text).at(-1);
+    let present = tab.length;
     for (const slot of needed) {
       if (anchor === undefined) { outcomes.set(slot.ordinal, failed(slot, PANE_FAILED)); continue; }
       try {
@@ -141,6 +148,18 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
         targets.set(slot.ordinal, await split(herdr, old, "right", 0.5, folder, slot));
         await herdr(["pane", "close", old]).catch(() => undefined);
       } catch { outcomes.set(slot.ordinal, failed(slot, remaining() <= 0 ? OUT_OF_TIME : PANE_FAILED)); }
+    }
+    /* The tab is counted again once its panes are in, and the window grows
+       further when the tab holds more than the count before showed, still
+       before any harness starts in a new pane. */
+    if (targets.size > 0) {
+      try {
+        const after = windowFor(inTab(recordsFrom(await herdr(["pane", "list", "--workspace", herdrWorkspace]), "panes")).length);
+        if (after.columns > fit.columns || after.rows > fit.rows) {
+          fit = { columns: Math.max(fit.columns, after.columns), rows: Math.max(fit.rows, after.rows) };
+          grown = await growOpenWindow(binaryPath, fit) || grown;
+        }
+      } catch { /* The window keeps the size the first count gave. */ }
     }
   } else {
     needed.push(...slots);
