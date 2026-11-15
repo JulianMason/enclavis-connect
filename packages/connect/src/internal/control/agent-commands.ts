@@ -58,11 +58,11 @@ export const handleAgentPrepare = async (agents: AgentAccess, raw: string, sessi
  * approval names the exact change the owner was shown; if the plan behind that
  * identifier is not the plan on screen, AgentAccess refuses it.
  */
-export const handleAgentApply = async (agents: AgentAccess, raw: string, confirmationContext: string, settle?: (planId: string, result: AgentResultV1, confirmationContext: string) => Promise<AgentResultV1>, confirm?: (planId: string, planDigest: string, decision: "approve" | "deny") => Promise<string | AgentResultV1>): Promise<CommandResponse> => {
+export const handleAgentApply = async (agents: AgentAccess, raw: string, confirmationContext: string, settle?: (planId: string, result: AgentResultV1, confirmationContext: string) => Promise<AgentResultV1>, confirm?: (planId: string, planDigest: string, decision: "approve" | "deny", confirmationContext: string) => Promise<string | AgentResultV1>): Promise<CommandResponse> => {
   const value = parsed(raw);
   if (!record(value) || !text(value.planId) || !text(value.planDigest) || (value.decision !== "approve" && value.decision !== "deny")) return invalid("invalid_owner_confirmation");
   // A plan the control layer added to is confirmed under its own digest first, and only then under the attach plan's.
-  const planDigest = confirm === undefined ? value.planDigest : await confirm(value.planId, value.planDigest, value.decision);
+  const planDigest = confirm === undefined ? value.planDigest : await confirm(value.planId, value.planDigest, value.decision, confirmationContext);
   if (typeof planDigest !== "string") return json(200, planDigest);
   const confirmation = createOwnerConfirmation({
     planId: value.planId,

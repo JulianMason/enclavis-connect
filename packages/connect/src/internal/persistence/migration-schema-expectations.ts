@@ -495,6 +495,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v71Expectation,
   { ...v71Expectation, version: 72, tables: [...v71Expectation.tables, { name: "connection_checks", columns: ["connection_id", "checked_at"] }] },
   { ...v71Expectation, version: 73, tables: [...v71Expectation.tables, { name: "connection_checks", columns: ["connection_id", "checked_at"] }, { name: "package_target_choices", columns: ["installation_id", "agent_ids_json", "updated_at"] }] },
+  { ...v71Expectation, version: 74, tables: [...v71Expectation.tables, { name: "connection_checks", columns: ["connection_id", "checked_at"] }, { name: "package_target_choices", columns: ["installation_id", "agent_ids_json", "updated_at"] }, { name: "attach_skill_follow_ups", columns: ["plan_id", "agent_id", "skills_json", "confirmation_context", "created_at"] }] },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

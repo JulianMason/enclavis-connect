@@ -72,6 +72,7 @@ import { liveAttachments } from "../persistence/attachment-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
 import { projectInvocationUsage } from "../projection/usage-projection.js";
 import { queryUsage } from "../projection/usage-query.js";
+import { recoverAttachSkills } from "../control/attach-skills.js";
 import { projectToolCallLog } from "../projection/tool-call-log.js";
 
 export interface ProductionHost {
@@ -314,6 +315,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     if (interrupted > 0) console.error(`Connect stopped while ${interrupted === 1 ? "one call was" : `${interrupted} calls were`} running. Check whether ${interrupted === 1 ? "it" : "they"} finished before running ${interrupted === 1 ? "it" : "them"} again.`);
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     await packages.reconcile?.();
+    // An attach approved before the stop still owes its harness the Skills it named.
+    await recoverAttachSkills(ownerAgentAccess, packages, database.database).catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
     await createdPackageHost.rehydrate();
     await registrationsChanged().catch(() => undefined);
     const imports = createAgentImports({ adapters, connections, packages });
