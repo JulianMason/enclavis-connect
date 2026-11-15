@@ -20,6 +20,7 @@ import { plain, planRefusal, rolledBack } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
+import { awaitAnswer, unanswered } from "./lost-approval";
 import { heardRepair } from "./repair-said";
 import { restartWords } from "./running-harness";
 import { heldBack, losingReaders, partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
@@ -266,11 +267,9 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [done, setDone] = useState<{ readonly say: string; readonly lines: readonly string[]; readonly next?: { readonly label: string; readonly intent: ProductIntent }; readonly partial?: true } | null>(null);
   const confirmed = useRef<Planned | null>(null);
   const shown = useRef<Pending | null>(null);
-  /* A harness approval that got no answer, because Connect stopped while it ran. Connect keeps the first answer to a plan, so Try again sends the same approval and reads that answer. */
-  const unanswered = useRef<Pending | null>(null);
 
   useEffect(() => {
-    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false); unanswered.current = null;
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false);
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -298,6 +297,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     return await deny() || await deny();
   };
   /* A change that writes into the owner's own files shows its lines before they choose it. */
+  const lostApproval = () => intent.kind === "agent_action" ? unanswered(intent.agentId, intent.command) : undefined;
   const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair") || (intent.kind === "package_action" && intent.command === "uninstall") || readersChange(intent);
   /* A plan Connect refused to make has nothing to approve, so the button makes it again. */
   const refused = previewed && planned === null && message !== null;
@@ -315,6 +315,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   useEffect(() => {
     setPlanned(null);
     if (!previewed || intent.unavailableReason) return;
+    if (lostApproval() !== undefined) { setMessage("Connect stopped before it answered this change. Try again to see what it did."); return; }
     let open = true;
     void show(() => open);
     return () => {
@@ -328,6 +329,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     setSecret("");
     const plan = shown.current;
     shown.current = null;
+    if (intent.kind === "agent_action") awaitAnswer(intent.agentId, intent.command, undefined);
     if (plan !== null && !await turnDown(plan)) {
       setPlanned(null);
       setMessage("Connect could not cancel the change it planned. Nothing was written, and the plan runs out by itself within five minutes.");
@@ -440,8 +442,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     setGoing(true); setReplan(false);
     try {
       if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
-      const lost = unanswered.current;
-      if (lost !== null) { unanswered.current = null; confirmed.current = null; await decide(lost, "approve"); return; }
+      const lost = lostApproval();
+      if (lost !== undefined) { confirmed.current = null; await decide(lost, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
       const held = planned;
@@ -468,7 +470,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   const decide = async (pending: Pending, decision: Decision) => {
     const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision, ...(recovering && decision === "approve" ? { recoveryChoice: recovery } : {}) });
-    if (result === undefined && decision === "approve" && intent.kind === "agent_action") unanswered.current = pending;
+    if (decision === "approve" && intent.kind === "agent_action") awaitAnswer(intent.agentId, intent.command, result === undefined ? pending : undefined);
     setPending(null); setSecret("");
     await refresh();
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
