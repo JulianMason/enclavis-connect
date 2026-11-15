@@ -136,9 +136,10 @@
 .ws-what { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ws-what h4 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ws-what .ws-where, .ws-what .ws-gone { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink3); }
-.ws-what .ws-gone, .ws-pane.failed .ws-state, .ws-pane.skipped .ws-state { color: var(--warn); }
+.ws-what .ws-gone, .ws-pane.failed .ws-state, .ws-pane.skipped .ws-state, .ws-pane.waiting .ws-state { color: var(--warn); }
 .ws-why { font-size: 11.5px; color: var(--ink3); white-space: normal; }
 .ws-state { font-size: 11.5px; color: var(--ink3); }
+.ws-pane.starting .ws-state { display: inline-flex; align-items: center; gap: 7px; }
 .ws-acts { display: flex; justify-content: flex-end; gap: 6px; }
 .ws-rename { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ws-rename input {

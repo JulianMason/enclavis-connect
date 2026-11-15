@@ -17,13 +17,13 @@ const UNKNOWN = "A harness Connect no longer finds";
 type WorkspaceIntent = Extract<ProductIntent, { kind: "workspace" }>;
 type Result = { readonly result: WorkspaceOpenResultV1; readonly title: string; readonly workspaceId?: string; readonly back: "new" | "all"; readonly inTerminal: boolean };
 /* "terminal": every pane is open but macOS kept Terminal from coming forward. */
-type View = { readonly kind: "new" } | { readonly kind: "all" } | { readonly kind: "opening" | "terminal"; readonly title: string } | ({ readonly kind: "result" } & Result);
+type View = { readonly kind: "new" } | { readonly kind: "all" } | { readonly kind: "terminal"; readonly title: string } | { readonly kind: "opening"; readonly title: string; readonly starting: readonly WorkspaceHarnessV1[] } | ({ readonly kind: "result" } & Result);
 
 /** A name is one short line of plain text, the same rule the daemon keeps. */
 const nameOk = (value: string): boolean => { const name = value.replace(/\s+/g, " ").trim(); return name.length >= 1 && name.length <= 120 && !/\p{Cc}/u.test(name); };
 const said = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 const settled = (pane: WorkspacePaneOutcomeV1): boolean => pane.status === "started" || pane.status === "running";
-const STATUS: Record<WorkspacePaneOutcomeV1["status"], string> = { started: "Started", running: "Already open", failed: "Did not start", skipped: "Skipped" };
+const STATUS: Record<WorkspacePaneOutcomeV1["status"], string> = { started: "Started", running: "Already open", waiting: "Needs you", failed: "Did not start", skipped: "Skipped" };
 
 /** The marks of a workspace's harnesses, with how many panes each runs in when more than one. */
 export function WorkspaceMarks({ harnesses, thingOf }: { harnesses: readonly WorkspaceHarnessV1[]; thingOf: (agentId: string) => Thing | undefined }) {
@@ -42,7 +42,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   const thingOf = (agentId: string) => harnessOf(agentId)?.thing;
   const eligible = intent.harnesses.filter((harness) => harness.attached && harness.refusal === undefined);
   const refused = intent.harnesses.filter((harness) => harness.attached && harness.refusal !== undefined);
-  const [view, setView] = useState<View>(intent.view === "resume" ? { kind: "opening", title: "" } : { kind: intent.view });
+  const [view, setView] = useState<View>(intent.view === "resume" ? { kind: "opening", title: "", starting: [] } : { kind: intent.view });
   const [list, setList] = useState<WorkspaceListV1 | undefined>(undefined);
   const [message, setMessage] = useState<string | null>(null);
   const { working: busy, once } = useOnce();
@@ -54,8 +54,8 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
 
   const act = async <T,>(actionId: string, operation: "query" | "commit", input: Record<string, unknown>): Promise<T> =>
     transport.action<T>({ schema: "connect.control.v1", actionId, operation, input });
-  const open = async (input: Record<string, unknown>, title: string, back: "new" | "all") => {
-    setMessage(null); setView({ kind: "opening", title });
+  const open = async (input: Record<string, unknown>, title: string, back: "new" | "all", starting: readonly WorkspaceHarnessV1[]) => {
+    setMessage(null); setView({ kind: "opening", title, starting });
     try {
       const result = await act<WorkspaceOpenResultV1>("workspaces.open", "commit", input);
       /* The folder handle is spent whatever the answer, so it is chosen again. */
@@ -68,7 +68,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
       setView({ kind: "result", result, title: result.status === "opened" ? result.workspace.name : title, back, inTerminal: shown === false, ...(workspaceId ? { workspaceId } : {}) });
     } catch (error) { setMessage(said(error)); setView({ kind: back }); }
   };
-  const resume = (workspace: WorkspaceV1) => once(() => open({ workspaceId: workspace.workspaceId }, workspace.name, "all"));
+  const resume = (workspace: WorkspaceV1) => once(() => open({ workspaceId: workspace.workspaceId }, workspace.name, "all", workspace.harnesses));
 
   useEffect(() => {
     let gone = false;
@@ -114,12 +114,23 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   return <div className="panel ws" aria-label={title}>
     <div className="body-top"><h3>{title}</h3></div>
     {message ? <WarnNote>{message}</WarnNote> : null}
-    {view.kind === "opening" ? <section className="scroll"><p className="ask"><span>Opening the harnesses side by side in one window.</span></p></section>
+    {view.kind === "opening" ? <section className="scroll" aria-busy="true">
+        <p className="ask">Starting each harness in its own pane, side by side in one window. Each can take up to half a minute.</p>
+        {view.starting.length ? <ul className="rows ws-panes">{view.starting.map((harness) => {
+          const known = harnessOf(harness.agentId);
+          return <li key={harness.agentId} className="ws-pane starting">
+            <span className="ava">{known ? markIn(known.thing) : ICONS.agents}</span>
+            <span className="ws-what"><h4>{known?.label ?? UNKNOWN}{harness.count > 1 ? ` ×${harness.count}` : ""}</h4></span>
+            <span className="ws-state"><span className="spin" aria-hidden="true" />Starting</span>
+            <span />
+          </li>;
+        })}</ul> : null}
+      </section>
 
       : view.kind === "terminal" ? <section className="scroll"><p className="ask">The workspace is open in Terminal, behind this window. Click Terminal in the Dock to see it.</p>{acts(close)}</section>
 
       : view.kind === "result" ? <section className="scroll">
-        {view.result.status === "refused" ? <WarnNote>{view.result.message}</WarnNote> : <p className="ask">The harnesses that started are open{view.inTerminal ? " in Terminal" : ""}. The rest are listed with what to do.</p>}
+        {view.result.status === "refused" ? <WarnNote>{view.result.message}</WarnNote> : <p className="ask">{view.result.panes.some(settled) ? `The harnesses that started are open${view.inTerminal ? " in Terminal" : ""}. The rest are listed with what to do.` : `None of the harnesses is ready yet. Each is listed with what to do.`}</p>}
         <ul className="rows ws-panes">{paneRows(view.result.panes, (agentId) => harnessOf(agentId)?.label ?? UNKNOWN).map(({ pane, label }) => {
           const harness = harnessOf(pane.agentId);
           return <li key={pane.ordinal} className={`ws-pane ${pane.status}`}>
@@ -131,7 +142,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
         })}</ul>
         {acts(
           view.workspaceId && view.result.panes.some((pane) => pane.status === "failed" && pane.next === "retry")
-            ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => once(() => open({ workspaceId: view.workspaceId, ordinals: view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry").map((pane) => pane.ordinal) }, view.title, view.back))}>Retry the ones that failed</button>
+            ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => { const retried = view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry"); once(() => open({ workspaceId: view.workspaceId, ordinals: retried.map((pane) => pane.ordinal) }, view.title, view.back, harnessCounts(retried))); }}>Retry the ones that failed</button>
             : null,
           view.result.status === "refused" && view.workspaceId && list?.workspaces.some((workspace) => workspace.workspaceId === view.workspaceId && workspace.folderState === "missing")
             ? <button key="remove" className="pill" type="button" disabled={busy} onClick={() => { const workspaceId = view.workspaceId!; once(() => remove(workspaceId)); setView({ kind: "all" }); }}>Remove from the list</button>
@@ -164,7 +175,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
         {acts(<button key="new" className="cta" type="button" disabled={busy} onClick={() => { setMessage(null); setView({ kind: "new" }); }}>New workspace</button>, close)}
       </section>
 
-      : <form className="scroll" onSubmit={(event) => { event.preventDefault(); if (folder && total >= 1) once(() => open({ folderHandle: folder.folderHandle, ...(name.trim() ? { name: name.trim() } : {}), harnesses: Object.entries(counts).map(([agentId, count]) => ({ agentId, count })) }, name.trim() || folder.name, "new")); }}>
+      : <form className="scroll" onSubmit={(event) => { event.preventDefault(); if (folder && total >= 1) { const harnesses = Object.entries(counts).map(([agentId, count]) => ({ agentId, count })); once(() => open({ folderHandle: folder.folderHandle, ...(name.trim() ? { name: name.trim() } : {}), harnesses }, name.trim() || folder.name, "new", harnesses)); } }}>
         <div className="field"><label htmlFor="ws-folder">Folder</label>
           <span className="ws-folder"><span id="ws-folder" className={folder ? "ws-where" : "ws-none"}>{folder ? folder.folder : "No folder chosen"}</span><button className="pill" type="button" disabled={busy} onClick={() => once(choose)}>{folder ? "Change" : "Choose"}</button></span>
         </div>
@@ -194,6 +205,13 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
       </form>}
   </div>;
 }
+
+/** How many of the given panes each harness has, in the order they appear. */
+const harnessCounts = (panes: readonly WorkspacePaneOutcomeV1[]): WorkspaceHarnessV1[] => {
+  const counts = new Map<string, number>();
+  for (const pane of panes) counts.set(pane.agentId, (counts.get(pane.agentId) ?? 0) + 1);
+  return [...counts].map(([agentId, count]) => ({ agentId, count }));
+};
 
 /** Each pane named by its harness, numbered when the harness runs in more than one. */
 const paneRows = (panes: readonly WorkspacePaneOutcomeV1[], labelOf: (agentId: string) => string) => {

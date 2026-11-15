@@ -421,24 +421,31 @@ fn connect_lifecycle(app: AppHandle, action: String) -> Result<(), String> {
     invoke_sidecar(&app, args)
 }
 
-#[tauri::command]
+/// Runs one piece of window work on the macOS main thread and waits for it,
+/// from a command that runs off that thread.
+fn on_main_thread<T: Send + 'static>(app: &AppHandle, work: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    let (answer, answered) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || { let _ = answer.send(work()); }).map_err(|_| "Connect could not reach its window.".to_string())?;
+    answered.recv().map_err(|_| "Connect could not reach its window.".to_string())
+}
+
 // Private Desktop host continuation for the single workbench.open Product
 // Control action. It converts a native folder selection into an opaque handle;
 // raw paths never enter the UI or browser control envelope.
-fn connect_workbench_open(command: serde_json::Value) -> Result<serde_json::Value, String> {
+fn connect_workbench_open(app: &AppHandle, command: serde_json::Value) -> Result<serde_json::Value, String> {
     let agent_kind = command.get("agentKind").and_then(serde_json::Value::as_str).ok_or_else(|| "invalid Connect Workbench harness".to_string())?;
     #[cfg(target_os = "macos")]
-    let folder = {
+    let folder = on_main_thread(app, || -> Result<String, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| "Workbench folder picker requires the macOS main thread".to_string())?;
         let panel = NSOpenPanel::openPanel(marker);
         panel.setCanChooseFiles(false); panel.setCanChooseDirectories(true); panel.setAllowsMultipleSelection(false);
         if panel.runModal() != 1 { return Err("workbench_folder_selection_cancelled".to_string()); }
         let urls = panel.URLs();
         let url = urls.firstObject().ok_or_else(|| "workbench_folder_selection_empty".to_string())?;
-        url.path().ok_or_else(|| "workbench_folder_selection_invalid".to_string())?.to_string()
-    };
+        Ok(url.path().ok_or_else(|| "workbench_folder_selection_invalid".to_string())?.to_string())
+    })??;
     #[cfg(not(target_os = "macos"))]
-    let folder = return Err("unsupported_host".to_string());
+    let folder = { let _ = app; return Err("unsupported_host".to_string()) };
     let folder_body = serde_json::json!({ "folderPath": folder }).to_string();
     let issued = control_request_within(&control_post_request("/v1/control/workbench/folder", &folder_body)?, COMMAND_TIMEOUT)?;
     let handle = issued.get("folderHandle").and_then(serde_json::Value::as_str).ok_or_else(|| "workbench_folder_handle_missing".to_string())?;
@@ -480,8 +487,15 @@ fn connect_usage_export(name: String, body: String, media_type: String) -> Resul
 /// minute for its turn rather than starting one it cannot finish in time.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(420);
 
+/// A control call can wait minutes (a workspace open waits for each harness to
+/// start), so it runs off the main thread: the window keeps drawing and the
+/// status reads beside it keep answering while it waits.
 #[tauri::command]
-fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Value, String> {
+async fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Value, String> {
+    tauri::async_runtime::spawn_blocking(move || control(app, envelope)).await.map_err(|_| "Connect stopped before it answered.".to_string())?
+}
+
+fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Value, String> {
     let object = envelope.as_object().ok_or_else(|| "invalid Product Control envelope".to_string())?;
     if object.get("schema").and_then(serde_json::Value::as_str) != Some("connect.control.v1") {
         return Err("invalid Product Control envelope".to_string());
@@ -490,7 +504,7 @@ fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_
         if let Some(input) = envelope.get("input").and_then(serde_json::Value::as_object) {
             if let Some(agent_kind) = input.get("agentKind").and_then(serde_json::Value::as_str) {
                 if !agent_kind.is_empty() && agent_kind.len() <= 256 && input.keys().all(|key| key == "agentKind") {
-                    return connect_workbench_open(serde_json::json!({ "agentKind": agent_kind }));
+                    return connect_workbench_open(&app, serde_json::json!({ "agentKind": agent_kind }));
                 }
             }
         }
