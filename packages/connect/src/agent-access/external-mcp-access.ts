@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentResultV1 } from "../contracts/types.js";
 import type { Toolkits } from "../toolkits/index.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { attachmentCredentialBindingDigest, attachmentCredentialLocator, credentialVerifierDigest, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { attachmentCredentialBindingDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import { findLiveAttachment, insertStagedAttachment, lastAttachmentGeneration, liveAttachments, releaseLiveAttachment, releaseStagedAttachment, settleStagedAttachment, supersedeAttachment, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { applyFailureOf, digest, keychainRefusal, rejectedResult, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
@@ -105,8 +105,10 @@ export const createExternalMcpAccess = ({ database, credentials, toolkits, now, 
     try { await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), secret); }
     catch (error) {
       console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
-      // No pass was issued, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
+      // No pass reached the app, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
       const reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true, applyFailureOf(error));
+      // A store can keep the pass and still report a failure, so the released row's pass goes too.
+      await forgetAttachmentSecrets(credentials, row);
       if (live !== undefined && !reinstated) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
       return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
     }
