@@ -1,8 +1,8 @@
 import type { ToolCallLogEntryV1 } from "./tool-call-types.js";
 
-/** Who a figure comes from. "derived" is a total Connect added up from figures
- *  the providers reported per call; each call keeps its own provenance. */
-export type UsageFactProvenanceV1 = "provider_reported" | "derived" | "measured" | "estimate" | "unavailable";
+/** Who a figure comes from. "derived_sum" is a total Connect added up from
+ *  figures the providers reported per call; each call keeps its own provenance. */
+export type UsageFactProvenanceV1 = "provider_reported" | "derived_sum" | "measured" | "estimate" | "unavailable";
 /** One figure and who it comes from. A sum also says how many calls carried
  *  the figure, so a total that only some calls reported never reads as whole. */
 export interface UsageAmountV1 { readonly value?: number; readonly provenance: UsageFactProvenanceV1; readonly reportedCalls?: number }

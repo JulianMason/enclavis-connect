@@ -46,7 +46,7 @@ const csv = (report: UsageReportV1): string => {
   const rows = calls.length === 0 ? [[report.from, report.to]] : calls.map((call) => [report.from, report.to, call.kind, call.occurredAt, call.attempt, call.agent, call.model, call.tool, call.connection, call.connectionGeneration, call.lifecycle, call.terminalClass, call.inputTokens, call.cachedInputTokens, call.outputTokens, call.reasoningTokens, call.totalTokens, call.costUsd, call.latencyMs, call.timeToFirstTokenMs]);
   return [header.join(","), ...rows.map((row) => row.map(quote).join(","))].join("\n");
 };
-const SOURCE: Record<UsageAmountV1["provenance"], string> = { provider_reported: "Reported by the provider", measured: "Measured by Connect", estimate: "Estimated by Connect", unavailable: "Not reported" };
+const SOURCE: Record<UsageAmountV1["provenance"], string> = { provider_reported: "Reported by the provider", derived_sum: "Sum of figures the provider reported", measured: "Measured by Connect", estimate: "Estimated by Connect", unavailable: "Not reported" };
 const STATE: Record<UsageCallV1["lifecycle"], { word: string; tone: string }> = { in_flight: { word: "Running", tone: " idle" }, succeeded: { word: "Done", tone: "" }, failed: { word: "Failed", tone: " warn" }, effect_unknown: { word: "Result unknown", tone: " warn" } };
 const WINDOWS = [["today", "Today"], ["days7", "7 days"], ["days30", "30 days"]] as const;
 /** Each way to read the calls, in the order the tabs show them. */
@@ -61,7 +61,7 @@ const FOLDED: Record<UsageDimensionV1, string> = { harness: "harnesses", model: 
 const ICON: Record<UsageDimensionV1, string> = { harness: "agents", model: "models", provider: "models", connection: "connections", skill: "skills", tool: "connections" };
 const exportLimit = 10_000;
 /** How many calls carried a figure, said when only some of them did. */
-const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent it" : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];
+const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent it" : amount.provenance === "derived_sum" && amount.reportedCalls !== undefined ? `Sum of ${count(amount.reportedCalls, "figure")} the provider reported${amount.reportedCalls < calls ? `, from ${count(calls, "call")}` : ""}` : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];
 const cost = (amount: UsageAmountV1): string => amount.value === undefined ? "Not reported" : money(amount.value);
 const priced = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent a price" : reportedBy(amount, calls);
 const tokens = (value: number | undefined): string => value === undefined ? "Tokens not reported" : count(value, "token");
