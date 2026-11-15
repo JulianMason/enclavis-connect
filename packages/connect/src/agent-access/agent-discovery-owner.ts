@@ -110,9 +110,13 @@ const cachedAttachmentCredential = async (agentId: string, generation: number): 
  *
  * Only the exact bytes this row recorded qualify, so every route, tool and
  * binding in them is still the row's. The adapter changes the helper path and
- * nothing else; any other drift is left for the owner to repair. What landed
- * must read back as exactly those bytes, and the row moves only if it is still
- * the one read here.
+ * nothing else; any other drift is left for the owner to repair.
+ *
+ * The row moves to the new bytes before the file does, and only if it is still
+ * the one read here. Writing the new bytes can clear a sign in the old ones
+ * lean on, so the old bytes are never written back. Unless the new bytes land
+ * and read back exactly, the row returns to the old digest: a file that still
+ * holds the old bytes agrees with it again, and any other file needs Repair.
  */
 const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   const adapter = byId.get(row.agentId);
@@ -124,18 +128,16 @@ const reconcileAttachment = async (row: AttachmentRow): Promise<boolean> => {
   if (sourceDigest(source) !== row.managedDigest) return false;
   const migrated = adapter.migrateLegacyHelper(source, row.generation);
   if (migrated === undefined || !adapter.holdsConnect(migrated, modelOrigin(), row.generation)) return false;
-  await adapter.applyManagedFragment(installation, migrated, source);
-  // Claude Code leaves these bytes as written; any difference is not ours to record.
-  let after: string | undefined;
+  const staged = { ...row, managedDigest: sourceDigest(migrated) };
   let recorded = false;
   try {
-    after = await adapter.readSource(installation);
-    recorded = after === migrated && rewriteAttachedManaged(database, row, sourceDigest(after), attachmentCredentialEffectDigest(leaf, after), new Date().toISOString());
-  } catch { /* put back below */ }
-  // A row that did not move gets the exact bytes it records back, so the file and the row still agree. A file somebody else changed is left alone.
-  if (!recorded && (after === undefined || after === migrated)) {
-    const putBack = adapter.restoreManagedFragment !== undefined ? adapter.restoreManagedFragment(installation, source, migrated) : adapter.applyManagedFragment(installation, source, migrated);
-    await putBack.catch(() => undefined);
+    if (rewriteAttachedManaged(database, row, staged.managedDigest, attachmentCredentialEffectDigest(leaf, migrated), new Date().toISOString())) {
+      await adapter.applyManagedFragment(installation, migrated, source);
+      recorded = await adapter.readSource(installation) === migrated;
+    }
+  } catch { /* the row returns below */ }
+  if (!recorded) {
+    try { rewriteAttachedManaged(database, staged, row.managedDigest, row.managedEffectDigest, new Date().toISOString()); } catch { /* the row and the file disagree, so the agent needs Repair */ }
   }
   console.error(JSON.stringify({ event: recorded ? "attachment_reconciled" : "attachment_reconcile_conflict", agentId: row.agentId, generation: row.generation }));
   return recorded;
