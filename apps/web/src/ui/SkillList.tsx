@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 
+import { listed } from "../data/say";
 import { goesTo, packageKin } from "../data/skill-state";
 import { skillFacts, SKILLS } from "../data/skills";
 import type { PackageHarness, Thing, World } from "../data/types";
@@ -103,8 +104,9 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
   };
 
   /* Who gets it, one press per harness. A pressed harness has its own copy; a
-     half pressed one has a copy a stopped change left unsettled. */
-  const harnessesOf = (lead: Thing): PackageHarness[] => onHarness ? (lead.packageControl?.harnesses ?? []).filter((harness) => harness.readsSkills || harness.copy !== "none") : [];
+     half pressed one has a copy a stopped change left unsettled. A harness
+     that cannot take a Skill stays in its place and says why when pressed. */
+  const harnessesOf = (lead: Thing): readonly PackageHarness[] => onHarness ? lead.packageControl?.harnesses ?? [] : [];
   const agentFace = (name: string) => listOf(world, "agents").find((agent) => agent.name === name) ?? { icon: "agents" };
   const reach = (lead: Thing, title: string) => {
     const harnesses = harnessesOf(lead);
@@ -116,17 +118,24 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
       setWhy(null);
       onHarness(change.intent);
     };
+    /* Harnesses that read another harness's copy, from what Connect sees in place now. */
+    const holders = harnesses.filter((harness) => harness.copy === "has").map((harness) => harness.name);
+    const also = harnesses.flatMap((harness) => {
+      const readers = harness.copy === "has" ? (harness.alsoSeenBy ?? []).filter((reader) => !holders.includes(reader)) : [];
+      return readers.length ? [`${listed(readers)} also ${readers.length === 1 ? "sees" : "see"} it, through the copy in ${harness.skillRoot ?? `${harness.name}'s Skills folder`}.`] : [];
+    });
     return (
       <div className="reach">
         <div className="reach-chips" role="group" aria-label={`Harnesses that get ${title}`}>
           {harnesses.map((harness) => (
-            <button key={harness.agentId} type="button" className={`reach-chip${harness.skillRoot ? " rooted" : ""}`} aria-label={harness.skillRoot ? `${harness.name}, Skills folder ${harness.skillRoot}` : undefined} aria-pressed={harness.copy === "has" ? true : harness.copy === "unsettled" ? "mixed" : false} onClick={() => press(harness)}>
+            <button key={harness.agentId} type="button" className={`reach-chip${harness.skillRoot ? " rooted" : ""}`} aria-label={harness.skillRoot ? `${harness.name}, Skills folder ${harness.skillRoot}` : undefined} aria-pressed={harness.copy === "has" ? true : harness.copy === "unsettled" ? "mixed" : false} aria-disabled={harness.copy === "none" && harness.readsSkills !== true ? true : undefined} onClick={() => press(harness)}>
               <Face item={agentFace(harness.name)} />
               {/* The folder the harness reads Skills from, so the owner sees where a copy lands before pressing. */}
               {harness.skillRoot ? <span className="reach-who">{harness.name}<span className="reach-root">{harness.skillRoot}</span></span> : harness.name}
             </button>
           ))}
         </div>
+        {also.map((line) => <p key={line} className="reach-why">{line}</p>)}
         {why?.packageId === packageId ? <p className="reach-why" role="status">{why.text}</p> : null}
       </div>
     );

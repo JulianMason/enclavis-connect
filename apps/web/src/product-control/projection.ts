@@ -354,13 +354,13 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
 type PackageItem = ControlStatusV1["product"]["packages"]["packages"][number];
 type AgentItem = ControlStatusV1["product"]["agentAccess"]["agents"][number];
 /** Every harness that holds a copy from this package or is attached, with what its receipts say it holds.
- *  A harness reads Skills when Connect names its Skill folder, or has already written a copy for it. */
+ *  Whether a harness reads Skills is Connect's word for its installed version, absent while Connect does not know it. */
 const harnessesOf = (item: PackageItem, agents: readonly AgentItem[]): PackageHarness[] => agents.flatMap((agent) => {
   const mine = (agent.skillProjections ?? []).filter((projection) => projection.packageId === item.packageId);
   const copy = mine.some((projection) => projection.managedCopyState === "present" || projection.managedCopyState === "edited") ? "has" as const
     : mine.some((projection) => projection.managedCopyState === "pending" || projection.managedCopyState === "failed") ? "unsettled" as const : "none" as const;
-  const readsSkills = agent.skillRoot !== undefined || (agent.skillProjections ?? []).length > 0;
-  return copy !== "none" || agent.attached ? [{ agentId: agent.agentId, name: agent.displayName, generation: agent.generation, copy, readsSkills, ...(agent.skillRoot === undefined ? {} : { skillRoot: agent.skillRoot }) }] : [];
+  const also = [...new Set(mine.flatMap((projection) => (projection.alsoSeenBy ?? []).map((reader) => reader.displayName)))];
+  return copy !== "none" || agent.attached ? [{ agentId: agent.agentId, name: agent.displayName, generation: agent.generation, copy, ...(mine.some((projection) => projection.managedCopyState === "edited") ? { edited: true as const } : {}), ...(agent.readsSkills === undefined ? {} : { readsSkills: agent.readsSkills }), ...(agent.skillRoot === undefined ? {} : { skillRoot: agent.skillRoot }), ...(also.length ? { alsoSeenBy: also } : {}) }] : [];
 });
 const packageControlOf = (item: PackageItem, agents: readonly AgentItem[], trouble: string | undefined): NonNullable<Thing["packageControl"]> => ({ packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label, ...(trouble === undefined ? {} : { trouble }), harnesses: harnessesOf(item, agents) });
 /** The harnesses whose folder holds a copy from this package now, by receipt. */

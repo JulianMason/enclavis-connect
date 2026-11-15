@@ -18,7 +18,7 @@ import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
-import { keepTitle, seesAfter, seesBefore } from "./skill-readers";
+import { seesAfter, seesBefore, targetsTitle } from "./skill-readers";
 
 type AuthorityId = "local" | "enclavis";
 type Decision = "approve" | "deny";
@@ -47,7 +47,8 @@ export type ProductIntent =
   | { readonly kind: "product_update"; readonly unavailableReason?: string }
   | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
   | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
-  | { readonly kind: "package_action"; readonly command: "install" | "update" | "enable" | "disable" | "recover" | "uninstall" | "retarget"; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string; /** Who holds it now, so the plan can say who will see it. */ readonly harnesses?: readonly PackageHarness[]; /** The harness the owner pressed: the one that keeps it on a retarget. */ readonly target?: string };
+  | { readonly kind: "package_action"; readonly command: PackageCommand; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string; /** Who holds it now, so the plan can say who will see it. */ readonly harnesses?: readonly PackageHarness[]; /** The harness the owner pressed. */ readonly target?: string; /** Every harness that keeps a copy after set_targets. */ readonly agentIds?: readonly string[] };
+type PackageCommand = "install" | "update" | "enable" | "disable" | "recover" | "uninstall" | "set_targets";
 
 const envelope = (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId, operation, input });
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -140,7 +141,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "product_update": return "Updates";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
-    case "package_action": return intent.command === "retarget" ? keepTitle(intent) : `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
+    case "package_action": return intent.command === "set_targets" ? targetsTitle(intent) : `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
   }
 };
 
@@ -184,7 +185,7 @@ const workingLabel = (intent: ProductIntent): string => {
     case "workbench_update": return intent.operation === "install" ? "Installing…" : intent.operation === "repair" ? "Repairing…" : "Updating…";
     case "lifecycle": return { stop: "Stopping…", start: "Starting…", restart: "Restarting…" }[intent.action];
     case "package_install": return "Installing…";
-    case "package_action": return { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…", retarget: "Taking it out…" }[intent.command];
+    case "package_action": return { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…", set_targets: "Changing…" }[intent.command];
     default: return "Working…";
   }
 };
@@ -201,17 +202,17 @@ const raisedAccess = (access: AccessControl, selected: Readonly<Record<string, b
   return [limit === "read" ? `${who} can read ${what}.` : limit === "ask" ? `${who} can make changes in ${what} after you approve each one.` : `${who} can make changes in ${what} without asking.`];
 }))];
 
-const PACKAGE_SAY: Record<"install" | "update" | "enable" | "disable" | "recover" | "uninstall" | "retarget", (label: string) => string> = {
+const PACKAGE_SAY: Record<PackageCommand, (label: string) => string> = {
   install: (label) => `Connect installs ${label} on this Mac. Your harnesses can use it once it is on.`,
   update: (label) => `Connect updates ${label} to its newest version.`,
   enable: (label) => `Your harnesses can use ${label} again.`,
   disable: (label) => `Your harnesses stop using ${label}. It stays installed, so you can turn it on again.`,
   recover: (label) => `A change to ${label} stopped part way. Choose whether Connect finishes it or puts it back as it was.`,
   uninstall: (label) => `Connect removes ${label} from this Mac. Your harnesses can no longer use it.`,
-  retarget: (label) => `One harness keeps ${label}. Connect takes it out of the others.`,
+  set_targets: (label) => `Connect changes which harnesses have their own copy of ${label}.`,
 };
-/* Turning a Skill on or off, or keeping it in one harness, changes who sees it, so the sheet shows who before the owner confirms. */
-const readersChange = (intent: ProductIntent): intent is Extract<ProductIntent, { kind: "package_action" }> => intent.kind === "package_action" && (intent.command === "enable" || intent.command === "disable" || intent.command === "retarget");
+/* Turning a Skill on or off, or choosing which harnesses have it, changes who sees it, so the sheet shows who and where before the owner confirms. */
+const readersChange = (intent: ProductIntent): intent is Extract<ProductIntent, { kind: "package_action" }> => intent.kind === "package_action" && (intent.command === "enable" || intent.command === "disable" || intent.command === "set_targets");
 
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
@@ -245,8 +246,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [planned, setPlanned] = useState<Planned | null>(null);
   /* The harness opened, but macOS kept its Terminal from coming forward. */
   const [inTerminal, setInTerminal] = useState(false);
-  /* Who sees a Skill now that the change landed; the sheet stays to say it. */
-  const [done, setDone] = useState<string[] | null>(null);
+  /* What a Skill change wrote, took out or let go of; the sheet stays to say it. */
+  const [done, setDone] = useState<{ readonly say: string; readonly lines: readonly string[] } | null>(null);
   const confirmed = useRef<Planned | null>(null);
   const shown = useRef<Pending | null>(null);
 
@@ -326,7 +327,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     const outcome = disposition(result, intent.kind === "package_action");
     const held = confirmed.current;
     confirmed.current = null;
-    if (outcome.kind === "success" && held !== null && readersChange(intent)) { setDone(seesAfter(intent, held.plan, result)); return; }
+    if (outcome.kind === "success" && held !== null && readersChange(intent)) { const lines = seesAfter(intent, held.plan, result); setDone({ say: lines.length ? "Done. Who sees it now:" : "Done.", lines }); return; }
     if (outcome.kind === "success") { await close(); return; }
     if (outcome.kind === "failure" && intent.kind === "package_action") setSpent(true);
     if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);
@@ -358,10 +359,9 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         if (parsed === undefined) return null;
         Object.assign(input, { source: parsed, label: intent.label, license: intent.license, ...(intent.command === "install" ? { desiredState: intent.desiredState ?? "enabled" } : {}) });
       }
-      if (intent.command === "retarget") {
-        const keeper = intent.harnesses?.find((harness) => harness.agentId === intent.target);
-        if (keeper === undefined) return null;
-        Object.assign(input, { targetAttachmentId: keeper.agentId, targetAttachmentGeneration: keeper.generation });
+      if (intent.command === "set_targets") {
+        if (!intent.agentIds?.length) return null;
+        input.agentIds = intent.agentIds;
       }
       return { actionId: "packages.install", label: intent.label, input };
     }
@@ -488,8 +488,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       {message ? warn(message) : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
       {done ? <section className="scroll">
-        {say(done.length ? "Done. Who sees it now:" : "Done.")}
-        {done.length ? <ul className="lines">{done.map((line) => <li key={line}>{line}</li>)}</ul> : null}
+        {say(done.say)}
+        {done.lines.length ? <ul className="lines">{done.lines.map((line) => <li key={line}>{line}</li>)}</ul> : null}
         <div className="note-acts"><button className="pill" type="button" onClick={leave}>Close</button></div>
       </section> : inTerminal ? <section className="scroll">
         {say("The harness is open in Terminal, behind this window. Click Terminal in the Dock to see it.")}
