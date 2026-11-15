@@ -26,6 +26,8 @@ const toolArguments = (value: WireValue | undefined): WireObject | undefined => 
 
 /** Gemini's rule for a function name. */
 const geminiName = /^[A-Za-z_][A-Za-z0-9_.:-]{0,63}$/;
+/** A function name Gemini takes, checked wherever one is forwarded: a tool, a past call or the tool asked for. */
+const geminiFunctionName = (name: string): string => geminiName.test(name) ? name : refuse(`the tool name ${name.slice(0, 80)}, as Gemini takes only names up to 64 letters, digits, underscores, dots, colons or hyphens`);
 
 // Gemini signs its own reasoning onto the function calls it makes and asks for the signature back
 // with the call. Chat has no field for it, so Connect keeps it by call id.
@@ -41,7 +43,7 @@ const toolConfig = (choice: WireValue | undefined): WireObject | undefined => {
   if (choice === undefined || choice === "auto") return undefined;
   if (choice === "none") return { functionCallingConfig: { mode: "NONE" } };
   if (choice === "required") return { functionCallingConfig: { mode: "ANY" } };
-  if (isWireObject(choice) && choice.type === "function" && isWireObject(choice.function) && isWireText(choice.function.name)) return { functionCallingConfig: { mode: "ANY", allowedFunctionNames: [choice.function.name] } };
+  if (isWireObject(choice) && choice.type === "function" && isWireObject(choice.function) && isWireText(choice.function.name)) return { functionCallingConfig: { mode: "ANY", allowedFunctionNames: [geminiFunctionName(choice.function.name)] } };
   return refuse("the tool choice the harness asked for");
 };
 
@@ -78,7 +80,7 @@ export const chatToGemini = (asked: WireObject): WireObject => {
       const args = toolArguments(call.function.arguments) ?? refuse(`the arguments of the tool call ${call.function.name.slice(0, 64)}, which are not a JSON object`);
       callNames.set(call.id, call.function.name);
       const signature = signatures.get(call.id);
-      append("model", { functionCall: { name: call.function.name, args }, ...(signature === undefined ? {} : { thoughtSignature: signature }) });
+      append("model", { functionCall: { name: geminiFunctionName(call.function.name), args }, ...(signature === undefined ? {} : { thoughtSignature: signature }) });
     }
   }
   if (contents.length === 0) refuse("a request with no user or model message");
@@ -89,8 +91,7 @@ export const chatToGemini = (asked: WireObject): WireObject => {
     const declarations: WireObject[] = [];
     for (const tool of asked.tools) {
       if (!isWireObject(tool) || tool.type !== "function" || !isWireObject(tool.function) || !isWireText(tool.function.name)) refuse(`a tool of the kind ${isWireObject(tool) && isWireText(tool.type) ? tool.type.slice(0, 40) : "unknown"}`);
-      if (!geminiName.test(tool.function.name)) refuse(`the tool name ${tool.function.name.slice(0, 80)}, as Gemini takes only names up to 64 letters, digits, underscores, dots, colons or hyphens`);
-      declarations.push({ name: tool.function.name, ...(isWireText(tool.function.description) ? { description: tool.function.description } : {}), parametersJsonSchema: isWireObject(tool.function.parameters) ? tool.function.parameters : { type: "object", properties: {} } });
+      declarations.push({ name: geminiFunctionName(tool.function.name), ...(isWireText(tool.function.description) ? { description: tool.function.description } : {}), parametersJsonSchema: isWireObject(tool.function.parameters) ? tool.function.parameters : { type: "object", properties: {} } });
     }
     if (declarations.length > 0) request.tools = [{ functionDeclarations: declarations }];
   }
