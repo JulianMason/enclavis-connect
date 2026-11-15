@@ -146,6 +146,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         const base = { planId, expiresAt: new Date(Date.now() + planLifetimeMs).toISOString(), fromVersion: installed.version, toVersion: manifest.version, artifactSha256: manifest.sha256, releaseMode: config.releaseMode, checks };
         const plan = { schema: "ConnectUpdatePlanV1" as const, status: "ready" as const, ...base, planDigest: createHash("sha256").update(JSON.stringify({ ...base, installPath: config.installPath })).digest("hex") };
         plans.set(planId, { plan, config, work, staged });
+        setTimeout(() => discard(planId), planLifetimeMs).unref();
         holdNewest(session, [], planId);
         return plan;
       } catch (error) {

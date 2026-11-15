@@ -201,8 +201,8 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const removedTargets = inPlace.filter((intent) => !writtenFolders.has(folderOf(intent)) && !moves.some((move) => move.attachmentId === intent.targetId && move.contributionId === intent.contributionId)).map(copyTarget);
     const notes = [...projectionTargets?.length === 0 ? [command.kind === "set_targets" ? "Connect keeps no copy of this Package for any harness after this. It stays on. Choose its harnesses to give it a copy." : "Connect manages no copy of this Package, so turning it on writes none. Choose its harnesses to give it a copy."] : [], ...skillAlsoSeenNotes(projectionTargets ?? []),...moves.map((move) => `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`), ...overwrites];
     const plan: ReadyPackagePlanV1 = { ...planBase, ...projectionTargets === undefined ? {} : { projectionTargets }, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves }, ...removedTargets.length === 0 ? {} : { removedTargets } };
-    pending.set(planId, plan);
-    planStates.set(planId, madeAgainst);
+    // The plan opens only once its source bytes are held, so a plan closed while they are read cannot leave them behind.
+    let snapshot: Parameters<PackageOwnerContext["pendingSnapshots"]["set"]>[1] | undefined;
     if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {
       try {
         const contributions = manifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
@@ -234,13 +234,14 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
             return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable };
           })];
         });
-        pendingSnapshots.set(planId, [...projectedSnapshots, ...executableSnapshots]);
+        snapshot = [...projectedSnapshots, ...executableSnapshots];
       } catch {
-        pending.delete(planId);
-        planStates.delete(planId);
         return rejected(planId, "source_changed");
       }
     }
+    pending.set(planId, plan);
+    planStates.set(planId, madeAgainst);
+    if (snapshot !== undefined) pendingSnapshots.set(planId, snapshot);
     holdNewest(session, [manifest.packageId], planId);
     return plan;
   };
