@@ -32,6 +32,9 @@ export const chosenAgents = (command: PackageCommandV1): readonly string[] | und
 export const keptTargets = <Target extends { readonly attachmentId: string; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string }[] }>(targets: readonly Target[], chosen: readonly string[] | undefined): readonly Target[] =>
   chosen === undefined ? targets : targets.filter((target) => chosen.includes(target.attachmentId) || target.consumerAttachmentGenerations.some((consumer) => chosen.includes(consumer.attachmentId)));
 export const copyTarget = (intent: PackageProjectionIntentV1): PackageCopyTargetV1 => ({ contributionId: intent.contributionId, attachmentId: intent.targetId, folder: shownPath(canonicalTargetPath(intent.canonicalTarget)), readers: [...new Set(intent.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId))].sort() });
+/** What one settled generation wrote and took out, from its durable records. */
+export const settledCopies = (intents: readonly PackageProjectionIntentV1[], written: (intent: PackageProjectionIntentV1) => boolean): { readonly written?: readonly PackageCopyTargetV1[]; readonly removed?: readonly PackageCopyTargetV1[] } =>
+  intents.length === 0 ? {} : { written: intents.filter(written).map(copyTarget), removed: intents.filter((intent) => !written(intent)).map(copyTarget) };
 interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string; readonly admittedExternal?: AdmittedExternalPackageV1 }
 export const resolveSource = async (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): Promise<ResolvedPackageSourceV1> => {
   if (source.kind === "generated_descriptor") return { manifest: normalizePackageSourceCandidate(resolvePackageSourceCandidate(source.capabilityId)) };

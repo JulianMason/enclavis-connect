@@ -7,7 +7,7 @@ import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisa
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import { PackageProjectionRefusal, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
-import { canonicalProjectionTargets, chosenAgents, digest, keptTargets, resolveSource } from "./package-plan.js";
+import { canonicalProjectionTargets, chosenAgents, digest, keptTargets, resolveSource, settledCopies } from "./package-plan.js";
 import type { PackageOwnerContext } from "./local-owner.js";
 
 /** A failed apply always says what stopped it and what to do next. */
@@ -114,7 +114,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           }
         } else if (choice === "complete_original_generation") setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
-        return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState };
+        return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState, ...settledCopies(intents, (intent) => choice === "rollback_original_generation" ? intent.preimageState === "present" : intent.desiredState === "present") };
       } catch (error) {
         try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock()); } catch { /* preserve durable recovery state */ }
         return applyFailed(planId, error instanceof PackageProjectionRefusal ? `${error.message} It still waits for your choice.` : "Connect could not finish recovering this Skill, so it still waits for your choice. Restart Connect, then open the Skill and recover it again.");
@@ -426,7 +426,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         await compensateFinalStateFailure();
         return applyFailed(planId, `Connect could not save the result of this change to ${manifest.label}. Restart Connect, then try again.`);
       }
-      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...plan.notes === undefined ? {} : { notes: plan.notes } };
+      const copies = settledCopies(listPackageProjectionIntents(options.database, installationId).filter((intent) => intent.installationGeneration === generation), (intent) => intent.desiredState === "present");
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...plan.notes === undefined ? {} : { notes: plan.notes }, ...copies };
     } catch (error) {
       const cause = error instanceof PackageProjectionRefusal ? error.message : `Connect could not finish this change to ${manifest.label}. Restart Connect, then try again.`;
       const failed = (detail = cause): PackageResultV1 => applyFailed(planId, detail);
