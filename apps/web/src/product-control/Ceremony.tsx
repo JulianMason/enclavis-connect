@@ -13,6 +13,7 @@ import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
 import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
+import { UninstallHeld } from "./UninstallHeld";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
 import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
@@ -50,7 +51,7 @@ export type ProductIntent =
   | { readonly kind: "product_update"; readonly unavailableReason?: string }
   | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
   | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
-  | { readonly kind: "package_action"; readonly command: PackageCommand; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string; /** Who holds it now, so the plan can say who will see it. */ readonly harnesses?: readonly PackageHarness[]; /** The harness the owner pressed. */ readonly target?: string; /** Every harness that keeps a copy after set_targets. */ readonly agentIds?: readonly string[] };
+  | { readonly kind: "package_action"; readonly command: PackageCommand; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string; /** Who holds it now, so the plan can say who will see it. */ readonly harnesses?: readonly PackageHarness[]; /** The harness the owner pressed. */ readonly target?: string; /** Every harness that keeps a copy after set_targets. */ readonly agentIds?: readonly string[]; /** Settling an edited copy so the Package can be removed, so the sheet offers the removal once it is done. */ readonly thenRemove?: true };
 type PackageCommand = "install" | "update" | "enable" | "disable" | "recover" | "uninstall" | "set_targets" | "release_copy";
 
 const envelope = (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId, operation, input });
@@ -292,7 +293,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     return await deny() || await deny();
   };
   /* A change that writes into the owner's own files shows its lines before they choose it. */
-  const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair") || readersChange(intent);
+  const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair") || (intent.kind === "package_action" && intent.command === "uninstall") || readersChange(intent);
   /* A plan Connect refused to make has nothing to approve, so the button makes it again. */
   const refused = previewed && planned === null && message !== null;
   const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
@@ -509,6 +510,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
   const note = (reason: string | undefined, text: string) => reason ? warn(reason) : say(text);
+  /* An edited copy settled on the way to removing its Package leads back to the removal. */
+  const removeNext = intent.kind === "package_action" && intent.thenRemove && onSwitch ? (({ target: _target, agentIds: _targets, thenRemove: _then, ...rest }) => ({ ...rest, command: "uninstall" as const }))(intent) : undefined;
   const select = (id: string, text: string, value: string, set: (value: string) => void, options: readonly (readonly [string, string])[]) =>
     <Box id={id} label={text}><Select value={value} onValueChange={set}><SelectTrigger id={id}><SelectValue /></SelectTrigger><SelectContent>{options.map(([key, word]) => <SelectItem key={key} value={key}>{word}</SelectItem>)}</SelectContent></Select></Box>;
 
@@ -524,7 +527,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       {done ? <section className="scroll">
         {say(done.say)}
         {done.lines.length ? <ul className="lines">{done.lines.map((line) => <li key={line}>{line}</li>)}</ul> : null}
-        <div className="note-acts"><button className="pill" type="button" onClick={leave}>Close</button></div>
+        <div className="note-acts">{removeNext ? <button className="cta" type="button" onClick={() => onSwitch?.(removeNext)}>{`Remove ${removeNext.label}`}</button> : null}<button className="pill" type="button" onClick={leave}>Close</button></div>
       </section> : inTerminal ? <section className="scroll">
         {say("The harness is open in Terminal, behind this window. Click Terminal in the Dock to see it.")}
         <div className="note-acts"><button className="pill" type="button" onClick={leave}>Close</button></div>
@@ -585,6 +588,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           : <>
             {note(intent.unavailableReason, intent.command === "set_targets" || intent.command === "release_copy" ? targetsSay(intent) : takesOut(intent) ? `Connect takes the copies of ${intent.label} out of your harnesses' folders. It stays installed and off.` : PACKAGE_SAY[intent.command](intent.label))}
             {readerLines}
+            {intent.command === "uninstall" && planned ? <UninstallHeld intent={intent} plan={planned.plan} onSwitch={onSwitch} /> : null}
             {recovering && !intent.unavailableReason && !spent ? select("cer-recovery", "What should Connect do?", recovery, (value) => setRecovery(value as typeof recovery), [
               ["complete_original_generation", intent.desiredState === "disabled" ? "Finish turning it off" : intent.desiredState === "enabled" ? "Finish turning it on" : "Finish the change"],
               ["rollback_original_generation", "Put it back as it was before the change"],

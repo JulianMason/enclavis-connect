@@ -91,6 +91,23 @@ export const settleEdit = (thing: Thing, harness: PackageHarness, keep: boolean)
   return { intent: { ...base, command: "set_targets", agentIds: [...new Set([...all.filter((other) => other.copy !== "none").map((other) => other.agentId), harness.agentId])] } };
 };
 
+/** The lines Connect wrote into a plan or a result. */
+export const planNotes = (plan: unknown): string[] => strings(record(plan).notes);
+
+/** Instead of removing a Package an edited copy holds back: keep the edit, so Connect lets go of that copy, or have Connect write its own copy over it, then remove the Package. Replace needs the harness attached and the Package on. */
+export const settleInstead = (intent: PackageIntent, harness: PackageHarness, keep: boolean): PackageIntent | undefined => {
+  const { agentIds: _targets, ...base } = intent;
+  if (keep) return { ...base, command: "release_copy", target: harness.agentId, thenRemove: true };
+  if (!harness.attached || intent.desiredState !== "enabled") return undefined;
+  return { ...base, command: "set_targets", target: harness.agentId, agentIds: [...new Set([...holderIds(intent), harness.agentId])], thenRemove: true };
+};
+
+/** The harnesses whose edited copy Connect named in the plan's own notes, so the choices sit with the copies that stop a removal. */
+export const heldBack = (intent: PackageIntent, plan: unknown): PackageHarness[] => {
+  const notes = planNotes(plan).join(" ");
+  return (intent.harnesses ?? []).filter((harness) => [...(harness.edited && harness.copy === "has" && harness.skillRoot ? [harness.skillRoot] : []), ...(harness.kept ?? [])].some((folder) => notes.includes(folder)));
+};
+
 /** What an edited copy a detach left on disk is now: on a detached harness it waits there, and on a harness attached again it is the older copy that harness reads. */
 export const keptSay = (harness: PackageHarness, label?: string): string => {
   const of = label === undefined ? "" : ` of ${label}`;
@@ -140,7 +157,11 @@ export const seesBefore = (intent: PackageIntent, plan: unknown): string[] => {
     const kept = perHarness(copiesOf(value.releasedTargets), name, (who, folders) => `Connect stops managing ${who}'s copy in ${folders}. It stays as it is, with your changes.`);
     return notes.length ? notes : kept.length ? kept : [`Connect stops managing ${name(intent.target)}'s copy. It stays as it is, with your changes.`];
   }
-  if (intent.command === "disable") return removed.length ? removed : ["No harness has it now, so nothing is taken out."];
+  if (intent.command === "disable") {
+    /* An edited copy is let go of, not taken out; Connect's own note says so, folder by folder. */
+    const released = notes.length ? notes : perHarness(copiesOf(value.releasedTargets), name, (who, folders) => `Connect leaves ${who}'s copy in ${folders} in place and stops managing it, because you changed it.`);
+    return removed.length || released.length ? [...removed, ...released] : ["No harness has it now, so nothing is taken out."];
+  }
   const getters = gettersOf(plan, name);
   /* A Package with no copy left to manage says so in Connect's own note, and the harness toggles on the page give it one. */
   if (!getters.length && !removed.length) return notes.length ? notes : ["No attached harness reads Skills yet, so none gets it. Attach one, then turn it on again."];
@@ -166,7 +187,8 @@ export const seesAfter = (intent: PackageIntent, plan: unknown, result: unknown)
   const released = perHarness(copiesOf(value.released), name, (who, folders) => `Connect let go of ${who}'s copy in ${folders}. It stays as it is.`);
   /* Letting go writes nothing a harness reads anew, and Connect's own line only says again what the plan said. */
   if (intent.command === "release_copy" && released.length) return released;
-  if (written.length || removed.length || released.length) return [...written, ...removed, ...released, ...sharedLines(notes, plan, writtenTo.map((copy) => name(copy.agentId)))];
+  /* Connect's own notes already tell what it let go of, as done, so the copies it let go of are said once. */
+  if (written.length || removed.length || released.length) return [...written, ...removed, ...(notes.length ? [] : released), ...sharedLines(notes, plan, writtenTo.map((copy) => name(copy.agentId)))];
   if (intent.command === "disable") return ["No harness has it now."];
   const getters = gettersOf(plan, name);
   const shared = sharedLines(notes, plan, getters);
