@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { requireUsableKeychain } from "../../credentials/keychain-state.js";
 import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
 import { closes, holdsTomlFragment, stripTomlFragment, tomlFragmentClash, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
@@ -209,17 +209,18 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       // Connect's own changes, in the owner's language. No value of theirs is
       // repeated back here, because this text is shown and stored.
       redactedChanges: [
-        "Sends Codex to Connect for models. Every model you have on in Connect is in Codex's model list.",
-        "Adds a model provider called enclavis-connect, pointing at Connect on this machine.",
-        ...(toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : [
-          "Adds a tool server called enclavis-connect, pointing at Connect on this machine. Codex gets its pass from Connect, so there is no sign in step.",
-          "Lets Codex run Connect's tools without asking you first: default_tools_approval_mode = \"approve\". Connect still asks you for any call that needs it.",
+        "Codex gets its models from Connect. Every model you have on in Connect shows in Codex's model list.",
+        "Adds a model provider named enclavis-connect.",
+        ...(toolUrl === undefined ? ["Adds no tools. You can add them later."] : [
+          "Adds Connect's tools as a tool server named enclavis-connect. There is no sign in step.",
+          "Codex runs Connect's tools without asking first. Connect still asks you before any call that needs your yes.",
         ]),
         namesPick
-          ? "Your own model is not one Connect serves, and Codex must name one, so Codex starts on Connect's default model. Your model line is set aside as a comment and put back when you detach."
+          ? "Connect does not serve your own model, so Codex starts on Connect's default model. Your model line becomes a comment until you detach."
           : ownerLine === undefined ? "Names no model. Codex starts on the first model in Connect's list until you pick another." : "Keeps your own model line, because Connect serves that model.",
-        ...(tomlValueAt(base, "model_provider") === undefined ? [] : ["Sets your own model provider line aside as a comment, and puts it back when you detach."]),
-        "Holds no key. Codex reads its active credential through Connect's native auth command.",
+        ...(tomlValueAt(base, "model_provider") === undefined ? [] : ["Your model provider line becomes a comment until you detach."]),
+        "No key or password is written to the file. Codex asks Connect for a pass when it needs one.",
+        whereAndUndo(displayName, installation.configPath),
       ],
     };
   };

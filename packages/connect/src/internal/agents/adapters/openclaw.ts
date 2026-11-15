@@ -5,7 +5,7 @@ import JSON5 from "json5";
 import { paneRefusedForEnvironmentPass, connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 
 const agentId = "openclaw";
 const displayName = "OpenClaw";
@@ -85,7 +85,7 @@ export const createOpenClawAdapter = (options: OpenClawAdapterOptions = {}): Age
       models: { ...models, mode: models.mode ?? "merge", providers: { ...providers, [ownName]: { baseUrl: `${surface.modelOrigin}/v1`, apiKey: apiKeyValue, api: "openai-completions", models: connectModelKeys(surface).map((key) => ({ id: key, name: key })) } } },
     };
     if (surface.toolUrl !== undefined) next.mcp = { ...mcp, servers: { ...servers, [ownName]: { transport: "streamable-http", url: surface.toolUrl, headers: { Authorization: bearer } } } };
-    return { bytes: pretty(next, source), redactedChanges: ["Adds OpenClaw's Enclavis Connect OpenAI-compatible model provider with every model you have on in Connect. Pick one with /model or --model.", "Leaves your own model setting as it is.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one authenticated local streamable HTTP MCP server called enclavis-connect."]), "Holds no upstream key; OpenClaw resolves a short-lived Connect pass from the launch environment."] };
+    return { bytes: pretty(next, source), redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /model.", "Your own model setting stays as it is.", ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]), "No key or password is written to the file. OpenClaw gets a short lived pass when Connect starts it.", whereAndUndo(displayName, installation.configPath)] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held) return undefined;

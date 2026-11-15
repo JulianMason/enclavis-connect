@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { paneRefusedForEnvironmentPass, connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 
 const agentId = "kimi-code";
 const displayName = "Kimi Code";
@@ -97,7 +97,7 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
     return { agentId, displayName, binaryPath, binaryVersion: version.join("."), configPath, supported: atLeast(version, provedFrom) && !atLeast(version, provedBelow), provedRange: provedWindow(provedFrom, provedBelow) };
   };
   const readSource = async (installation: AgentInstallationV1): Promise<string | undefined> => readOwnedFile(installation.configPath);
-  const compileManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
+  const compileManagedFragment = (installation: AgentInstallationV1, source: string | undefined, surface: ConnectSurfaceV1): ManagedFragmentV1 | undefined => {
     const held = parse(source); if (!held) return undefined;
     const servers = held.mcpServers ?? {};
     const existing = servers?.[ownName];
@@ -105,7 +105,7 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
     const nextServer = surface.toolUrl === undefined ? undefined : { url: surface.toolUrl, bearerTokenEnvVar: bearerEnvName };
     const next = { ...held, [modelMetadata]: surface.modelKey };
     if (nextServer !== undefined) next.mcpServers = { ...servers, [ownName]: nextServer };
-    return { bytes: pretty(next, source), redactedChanges: ["Selects the connected model through Kimi's launch-only KIMI_MODEL_* environment contract.", ...(nextServer === undefined ? ["Leaves Kimi MCP tools unconfigured until you explicitly add them."] : ["Adds one authenticated HTTP MCP server called enclavis-connect to Kimi's documented mcp.json."]), "Holds no upstream key in config.toml or mcp.json; the launcher supplies a short-lived Connect pass." ] };
+    return { bytes: pretty(next, source), redactedChanges: ["Kimi Code uses your Connect model when Connect starts it. Its own model settings stay as they are.", ...(nextServer === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]), "No key or password is written to any file. Kimi Code gets a short lived pass when Connect starts it.", whereAndUndo(displayName, installation.configPath)] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held || modelFrom(held) === undefined) return undefined;

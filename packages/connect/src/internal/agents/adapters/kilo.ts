@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { paneRefusedForEnvironmentPass, connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 
 const agentId = "kilo-code";
 const displayName = "Kilo Code";
@@ -103,7 +103,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     const provider = { name: "Enclavis Connect", options: { apiKey, baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(connectModelKeys(surface).map((key) => [key, { name: key, tool_call: true }])) };
     const next: KiloConfig = { ...held, $schema: isString(held.$schema) ? held.$schema : schema, provider: { ...providers, [ownName]: provider } };
     if (surface.toolUrl !== undefined) next.mcp = { ...mcp, [ownName]: { type: "remote", url: surface.toolUrl, enabled: true, oauth: false, headers: { Authorization: bearer } } };
-    return { bytes: pretty(next, source), redactedChanges: ["Adds Kilo's Enclavis Connect OpenAI-compatible model provider with every model you have on in Connect. Pick one with /models or --model. A model you turn on later shows once you repair this attachment.", "Leaves your own model line as it is.", ...(surface.toolUrl === undefined ? ["Leaves Kilo MCP tools unconfigured until you explicitly add them."] : ["Adds one remote MCP server called enclavis-connect on this machine."]), "Holds no upstream key; Kilo receives the short-lived Connect pass through KILO_CONFIG_CONTENT and the child environment."] };
+    return { bytes: pretty(next, source), redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models. A model you turn on later shows after you repair this attachment.", "Your own model line stays as it is.", ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]), "No key or password is written to the file. Kilo Code gets a short lived pass when Connect starts it.", whereAndUndo(displayName, installation.configPath)] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held) return undefined;

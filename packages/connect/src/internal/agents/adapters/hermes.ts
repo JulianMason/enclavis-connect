@@ -5,7 +5,7 @@ import { dump, load } from "js-yaml";
 import { paneRefusedForEnvironmentPass, connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 
 const agentId = "hermes";
 const displayName = "Hermes";
@@ -94,7 +94,7 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
       providers: { ...providers, [ownName]: { name: "Enclavis Connect", base_url: `${surface.modelOrigin}/v1`, key_env: connectTokenEnvName, api_mode: "chat_completions", model: surface.modelKey, ...(connectModelKeys(surface).length > 1 ? { models: connectModelKeys(surface) } : {}) } },
       ...(surface.toolUrl === undefined ? {} : { mcp_servers: { ...servers, [ownName]: { url: surface.toolUrl, headers: { Authorization: bearer } } } }),
     };
-    return { bytes: pretty(next, source), redactedChanges: ["Adds Hermes's Enclavis Connect model provider with every model you have on in Connect. Pick one with /model or --model.", "Leaves your own model setting as it is.", ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one remote MCP server called enclavis-connect on this machine."]), "Holds no upstream key; Hermes reads the short-lived Connect pass only when launched through Connect."] };
+    return { bytes: pretty(next, source), redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /model.", "Your own model setting stays as it is.", ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]), "No key or password is written to the file. Hermes gets a short lived pass only when Connect starts it.", whereAndUndo(displayName, installation.configPath)] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (!held) return undefined;

@@ -9,7 +9,7 @@ import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type Agent
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
 
 const agentId = "opencode";
@@ -264,7 +264,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(modelKeysOf(surface).map((key) => [key, { name: key }])) } } };
     if (Object.keys(nextMcp).length === 0) { if (mcpIsOwned) delete next.mcp; }
     else next.mcp = nextMcp;
-    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models or --model. Each time OpenCode starts it reads which models are on in Connect, so a model you switch on or off later follows.", ...(held.model === undefined ? [] : ["Leaves your own model line as it is."]), ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's stale model provider fragment."] : []), ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them.", ...(mcpIsOwned ? ["Removes Connect's managed MCP fragment for this model-only attachment."] : [])] : ["Adds one remote MCP server called enclavis-connect on this machine.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's stale MCP fragment."] : [])]), "Installs one local OpenCode plugin that retrieves the current Connect credential only in memory."] };
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models. OpenCode checks Connect each time it starts, so models you turn on or off later follow.", ...(held.model === undefined ? [] : ["Your own model line stays as it is."]), ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's older model provider lines."] : []), ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later.", ...(mcpIsOwned ? ["Takes out Connect's older tool server, because this attachment uses models only."] : [])] : ["Adds Connect's tools as a tool server named enclavis-connect.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's older tool server lines."] : [])]), "Adds a small plugin that gets OpenCode's pass from Connect. The pass is never saved to a file.", whereAndUndo(displayName, installation.configPath, pluginPathFor(installation))] };
   };
   const settingsClash = (installation: AgentInstallationV1, source: string | undefined): SettingsClashV1 | undefined => {
     const prior = sourceFrom(source);

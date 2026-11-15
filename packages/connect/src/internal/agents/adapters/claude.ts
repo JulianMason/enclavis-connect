@@ -7,7 +7,7 @@ import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type Agent
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
 import { controlSocketPath } from "../../control/control-client.js";
 import { connectDataRuntimeRoot } from "../../lifecycle/data-directory.js";
@@ -355,16 +355,17 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       // Connect's own changes, in the owner's language. No value of theirs is
       // repeated back here, because this text is shown and stored.
       redactedChanges: [
-        ...(proxyRoute ? ["Replaces the existing local CLIProxyAPI Claude route; detaching restores it exactly."] : []),
-        "Sends Claude Code to Connect for models. Any model you have on in Connect can be picked by name with /model or --model.",
+        ...(proxyRoute ? ["Replaces your CLIProxyAPI route for Claude on this Mac. Detaching puts it back exactly."] : []),
+        "Claude Code gets its models from Connect. Pick any model you have on in Connect with /model.",
         servesOwnerModel
           ? "Keeps your own model, because Connect serves that model."
-          : `${held.model === undefined ? "Claude Code must name a model" : "Your own model is not one Connect serves, and Claude Code must name one"}, so it starts on Connect's default model through a model name Claude Code knows, with its standard 200k context window.${held.model === undefined ? "" : " Your own model line is not changed."}`,
-        ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds a tool server called enclavis-connect, pointing at Connect on this machine."]),
-        ...(allowsTools ? [`Lets Claude Code run Connect's tools without asking you first: permissions allow ${toolRule}. Connect still asks you before any call that needs your yes.`] : []),
-        "Sets the command Claude Code runs to fetch a pass for this attachment.",
-        "Holds no key. Nothing Connect writes into either file is a credential.",
-        "Leaves every other setting of yours as it is, and writes the file back as plain JSON.",
+          : `${held.model === undefined ? "Claude Code needs a model" : "Connect does not serve your own model"}, so Claude Code starts on Connect's default model with a 200k context window.${held.model === undefined ? "" : " Your own model line stays as it is."}`,
+        ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]),
+        ...(allowsTools ? ["Claude Code runs Connect's tools without asking first. Connect still asks you before any call that needs your yes."] : []),
+        "Claude Code gets a short lived pass from Connect each time it needs one.",
+        "No key or password is written to any file.",
+        "Your other settings stay as they are. Connect saves the file as plain JSON.",
+        whereAndUndo(displayName, installation.configPath, ...(surface.toolUrl === undefined ? [] : [toolsPathIn(installation)])),
       ],
     };
   };
