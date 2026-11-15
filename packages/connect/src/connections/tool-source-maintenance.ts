@@ -35,6 +35,24 @@ export type ToolCheckParts = { readonly database: DatabaseSync; readonly credent
 
 export type ConnectionCheckOutcome = ConnectionCheckOutcomeV1;
 
+const checksRunning = new WeakMap<DatabaseSync, Map<string, Promise<unknown>>>();
+
+/** Whether a check of this connection runs now. An upkeep pass skips such a connection. */
+export const checkRunning = (database: DatabaseSync, connectionId: string): boolean => checksRunning.get(database)?.has(connectionId) === true;
+
+/**
+ * Runs one connection's check once the check already running for it ends, so
+ * two checks of one connection never overlap and an older answer never lands last.
+ */
+export const checkAlone = <T>(database: DatabaseSync, connectionId: string, check: () => Promise<T>): Promise<T> => {
+  let running = checksRunning.get(database);
+  if (running === undefined) checksRunning.set(database, running = new Map());
+  const mine = (running.get(connectionId) ?? Promise.resolve()).then(() => undefined, () => undefined).then(check);
+  running.set(connectionId, mine);
+  void mine.then(() => undefined, () => undefined).then(() => { if (running.get(connectionId) === mine) running.delete(connectionId); });
+  return mine;
+};
+
 /** Asks one accepted tool source what it serves now and records when Connect asked. */
 export const checkToolSource = async ({ database, credentials, protocols, artifacts, now = () => new Date() }: ToolCheckParts, source: ToolConnectionRow): Promise<ConnectionCheckOutcome> => {
     const startedAt = Date.now();
@@ -79,8 +97,8 @@ export const createToolSourceMaintenance = (parts: ToolCheckParts): ToolSourceMa
       running = true;
       try {
         for (const source of listToolConnections(parts.database)) {
-          if (!source.enabled || (source.lifecycleState !== "connected" && source.lifecycleState !== "verification_required")) continue;
-          await checkToolSource(parts, source);
+          if (!source.enabled || (source.lifecycleState !== "connected" && source.lifecycleState !== "verification_required") || checkRunning(parts.database, source.connectionId)) continue;
+          await checkAlone(parts.database, source.connectionId, () => checkToolSource(parts, source));
         }
       } finally { running = false; }
     },

@@ -6,7 +6,7 @@ import { isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { connectionChecks, listCatalogueModelsForConnection, listModelConnections, publishRefreshedModelCatalogue, recordConnectionCheck, type ModelConnectionRow } from "../internal/persistence/model-connection-store.js";
 import type { UpstreamProbe } from "../internal/upstream/model-probe.js";
-import { checkToolSource, startToolSourceMaintenance, type ConnectionCheckOutcome, type ToolCheckParts } from "./tool-source-maintenance.js";
+import { checkAlone, checkRunning, checkToolSource, startToolSourceMaintenance, type ConnectionCheckOutcome, type ToolCheckParts } from "./tool-source-maintenance.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import type { ConnectionRecheckV1 } from "../contracts/types.js";
@@ -42,8 +42,11 @@ export const checkModelConnection = async ({ database, credentials, oauth, probe
   return checked("answered");
 };
 
-/** Checks one connection now because the owner asked. A connection that is off or not yet accepted is not asked. */
-export const recheckConnection = async (parts: ModelCheckParts & ToolCheckParts, connectionId: string): Promise<ConnectionRecheckV1 | undefined> => {
+/**
+ * Checks one connection now because the owner asked. A connection that is off or not yet accepted is not asked.
+ * A check already running for it ends first, so the answer is a fresh one.
+ */
+export const recheckConnection = (parts: ModelCheckParts & ToolCheckParts, connectionId: string): Promise<ConnectionRecheckV1 | undefined> => checkAlone(parts.database, connectionId, async () => {
   const model = listModelConnections(parts.database).find((row) => row.connectionId === connectionId);
   const tool = model === undefined ? listToolConnections(parts.database).find((row) => row.connectionId === connectionId) : undefined;
   if (model === undefined && tool === undefined) return undefined;
@@ -60,7 +63,7 @@ export const recheckConnection = async (parts: ModelCheckParts & ToolCheckParts,
   const lastChecked = connectionChecks(parts.database).get(connectionId);
   const notChecked = outcome === "not_checked" ? await whyNotChecked((model ?? tool)!.label, on) : {};
   return { schema: "ConnectionRecheckV1", connectionId, outcome, ...(lastChecked === undefined ? {} : { lastChecked }), ...notChecked };
-};
+});
 
 const whyNotChecked = async (label: string, on: boolean): Promise<Pick<ConnectionRecheckV1, "reason" | "cause" | "fix">> => {
   if (!on) return { reason: "connection_off", cause: `${label} is off or not set up yet, so Connect did not ask it.`, fix: `Turn ${label} on in Connections. Then check again.` };
@@ -79,8 +82,8 @@ const startModelCatalogueMaintenance = (parts: ModelCheckParts, intervalMs: numb
     running = true;
     try {
       for (const row of listModelConnections(parts.database)) {
-        if (!row.enabled || row.lifecycleState !== "connected") continue;
-        try { await checkModelConnection(parts, row); } catch { /* this connection keeps its last complete list until the next pass */ }
+        if (!row.enabled || row.lifecycleState !== "connected" || checkRunning(parts.database, row.connectionId)) continue;
+        try { await checkAlone(parts.database, row.connectionId, () => checkModelConnection(parts, row)); } catch { /* this connection keeps its last complete list until the next pass */ }
       }
     } finally { running = false; }
   };
