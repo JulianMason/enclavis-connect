@@ -509,7 +509,9 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       };
       // Nothing was staged, so no copy changed: the row says again what it said before.
       if (!staged) {
-        try { restorePredecessor(); } catch { /* the staged row stays for startup reconciliation */ }
+        // The tool host may already serve what the change asked for, so it reads the restored row again.
+        // A row that stays staged is settled at start; a restored one is what the host loads at start.
+        try { restorePredecessor(); await syncExecutionHost(); } catch { /* the staged row stays for startup reconciliation */ }
         if (existing !== undefined) await reinspect(existing);
         return failed();
       }
