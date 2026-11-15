@@ -11,6 +11,7 @@ import { COMMAND_TIMEOUT_MS, execFileAsync, expectedCanonicalPath, hasExpectedCa
 const HERDR_OPENCODE_INTEGRATION_V13 = [
   { path: "plugins/herdr-agent-state.js", sha256: "f70a7d2193f4a9409838b078acee5a35f72f0925af08f63c142ec9cbf0ba5fcd", marker: "// HERDR_INTEGRATION_ID=opencode\n// HERDR_INTEGRATION_VERSION=13\n" },
   { path: "herdr-tui-session.js", sha256: "50659d47db3cf4e7de3028e56f2666a656efaaddc24711b72f5b6baa9f99c5d3", marker: "// HERDR_INTEGRATION_ID=opencode-tui\n// HERDR_INTEGRATION_VERSION=13\n" },
+  { path: "herdr-opencode/tui.js", sha256: "a70a9d9de68d24e92e68ceb658e535b59ac55eddbef711888e02c2773c0f9cce", marker: "// HERDR_INTEGRATION_ID=opencode-tui-v2\n// HERDR_INTEGRATION_VERSION=13\n" },
 ] as const;
 
 /** Every file `herdr integration install opencode` writes in the profile, as the owner names them. */
