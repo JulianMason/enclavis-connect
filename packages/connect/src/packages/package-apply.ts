@@ -135,9 +135,16 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       if (installation === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       const released = copiesInPlace(installation.installationId).filter((intent) => heldFor(intent, releaseCommand.agentId));
       if (canonicalJson(released.map(copyTarget)) !== canonicalJson(plan.releasedTargets ?? [])) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
-      for (const intent of released) {
-        try { releaseManagedCopy(intent.canonicalTarget); } catch { return applyFailed(planId, `Connect could not take its mark out of ${copyTarget(intent).folder}, so it still manages that copy. Check the folder is still there, then try again.`); }
-        deletePackageProjectionTarget(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId });
+      // Each copy is let go and its records removed before the next, so a stop part way names what is let go and what Connect still manages.
+      for (const [index, intent] of released.entries()) {
+        try {
+          releaseManagedCopy(intent.canonicalTarget);
+          deletePackageProjectionTarget(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId });
+        } catch {
+          const detail = `Connect could not take its mark out of ${copyTarget(intent).folder}, so it still manages that copy. Check the folder is still there, then let go of it again.`;
+          if (index === 0) return applyFailed(planId, detail);
+          return { schema: "PackageResultV1", status: "partially_applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, released: released.slice(0, index).map(copyTarget), notReleased: released.slice(index).map(copyTarget), detail: `Connect let go of the copy in ${released.slice(0, index).map((entry) => copyTarget(entry).folder).join(" and ")}. ${detail}` };
+        }
       }
       return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, ...plan.notes === undefined ? {} : { notes: plan.notes }, released: released.map(copyTarget) };
     }

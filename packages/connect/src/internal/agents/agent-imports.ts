@@ -199,7 +199,7 @@ export const createAgentImports = ({ adapters, connections, packages }: { readon
           const plan = await packages.prepare({ kind: "install", source: item.kind === "skill" ? { kind: "local_directory", rootPath: candidate.root!, locator } : { kind: "claude_plugin_directory", rootPath: candidate.root!, locator }, label: item.label, license: "unknown", desiredState: "enabled" }, undefined);
           if (plan.status !== "ready") { result.failed.push({ label: item.label, reason: plan.reason }); continue; }
           const applied = await packages.apply(plan.planId, confirm(plan));
-          if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: applied.reason });
+          if (applied.status === "applied") result.imported.push(item.label); else result.failed.push({ label: item.label, reason: applied.status === "rejected" ? applied.reason : "apply_failed" });
         } catch (error) {
           result.failed.push({ label: item.label, reason: error instanceof Error ? error.message : "import_failed" });
         }

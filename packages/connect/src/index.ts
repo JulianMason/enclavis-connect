@@ -81,6 +81,7 @@ export type {
   PackageResultV1,
   AppliedPackageResultV1,
   RejectedPackageResultV1,
+  PartialPackageResultV1,
   ToolkitSelectorV1,
   ToolkitPolicyActionV1,
   ToolkitCapabilityV1,
