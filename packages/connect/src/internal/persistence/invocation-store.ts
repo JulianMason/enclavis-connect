@@ -396,6 +396,12 @@ export const pauseConductorInvocationForApproval = (db: DatabaseSync, invocation
   return made === undefined ? { status: "invalid" } : { status: "pending", continuation: made };
 };
 
+/** The answer a denied or cancelled approval keeps, so a decision sent again is told the call was refused, not that nothing waits. */
+export const refusedInvocationApproval = (db: DatabaseSync, invocationId: string, continuationId: string): InvocationOutcomeV1 | undefined => {
+  const existing = row(db, invocationId);
+  return existing?.lifecycle_state === "failed" && existing.approval_decision === "deny" && existing.continuation_id === continuationId && existing.continuation_kind === "approval" ? replay(existing) : undefined;
+};
+
 /** A denial is terminal. Approval only reopens work that has never dispatched. */
 export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly invocationId: string; readonly continuationId: string; readonly decision: OwnerDecisionV1 }, at: string): ApprovalState => {
   const existing = row(db, input.invocationId);
