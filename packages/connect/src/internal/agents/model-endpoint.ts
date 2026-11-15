@@ -513,8 +513,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               // provider named that field in a refusal before any byte went out.
               const withoutStreamUsage = (status: number | undefined, body: string | Buffer | undefined): UpstreamCallV1 | undefined =>
                 chatUsage?.added === true && refusesStreamUsage(status, body) ? { ...call, body: JSON.stringify(chatUpstream) } : undefined;
-              const rememberRefusal = (status: number | undefined): void => {
-                if (status === undefined || status < 200 || status > 299) return;
+              // Recorded only once the retry without it completed, so a cut retry leaves usage on.
+              let usageRetried = false;
+              const rememberRefusal = (): void => {
+                if (!usageRetried) return;
                 refusingStreamUsage.add(usageKey);
                 console.error(JSON.stringify({ event: "model_stream_usage_refused", provider: targetConnection.provider }));
               };
@@ -562,7 +564,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               if (compatibility) {
                 let answer = await forward(call, token, principal, stop, undefined, true, assertDispatchable);
                 const retry = withoutStreamUsage(answer.status, answer.body);
-                if (retry !== undefined) { answer = await forward(retry, token, principal, stop, undefined, true, assertDispatchable); rememberRefusal(answer.status); }
+                if (retry !== undefined) { answer = await forward(retry, token, principal, stop, undefined, true, assertDispatchable); usageRetried = true; }
                 const answerProviderRequestId = providerRequestId(answer.headers);
                 const answerUsage = usageFromBody(answer.body);
                 const answerRetryAfterMs = retryAfterMs(answer.headers);
@@ -582,7 +584,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                   response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
                   output.emit(bytes, () => response.write(bytes));
                   output.finishStream("text/event-stream");
-                  witness?.saw(token, "model", model);
+                  witness?.saw(token, "model", model); rememberRefusal();
                   return { outcome: "completed", completion: "stream", providerRequestId: answerProviderRequestId, usage: answerUsage };
                 }
                 const value = codexChatCompatibility ? responsesToChatCompletion(answer.body, asked) : codexMessagesCompatibility ? chatToMessage(chatBody, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
@@ -590,7 +592,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 const canonical = canonicalJson(value);
                 if (canonical === undefined) return { outcome: "effect_unknown", reason: "process_crash", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
                 output.completeJson(canonical);
-                witness?.saw(token, "model", model);
+                witness?.saw(token, "model", model); rememberRefusal();
                 return { outcome: "completed", completion: "json", providerRequestId: answerProviderRequestId, usage: answerUsage };
               }
               if (asked.stream === true) {
@@ -598,9 +600,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                   let rewrite = rewriter();
                   let relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable, chatUsage?.added === true);
                   const retry = relayed.outputStarted ? undefined : withoutStreamUsage(relayed.status, relayed.body);
-                  if (retry !== undefined) { rewrite = rewriter(); relayed = await relayModelAnswer(forward, response, retry, token, principal, stop, rewrite, false, output, assertDispatchable); rememberRefusal(relayed.status); }
+                  if (retry !== undefined) { rewrite = rewriter(); relayed = await relayModelAnswer(forward, response, retry, token, principal, stop, rewrite, false, output, assertDispatchable); usageRetried = true; }
                   if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
-                  if (relayed.completed && relayed.outputStarted && (rewrite === undefined || rewrite.succeeded())) { witness?.saw(token, "model", model); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
+                  if (relayed.completed && relayed.outputStarted && (rewrite === undefined || rewrite.succeeded())) { witness?.saw(token, "model", model); rememberRefusal(); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
                   return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: relayed.outputStarted, providerRequestId: relayed.providerRequestId, usage: relayed.usage };
                 }
                 const answer = await forward(call, token, principal, stop, undefined, false, assertDispatchable);
