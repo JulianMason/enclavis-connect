@@ -104,9 +104,10 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, refuse }:
     const acquisitionPending = acquisition.pending(planId);
     if (acquisitionPending === undefined) return undefined;
     if (!Number.isFinite(acquisitionPending.expiresAtMs) || acquisitionPending.expiresAtMs <= at.getTime()) { acquisition.cancel(planId); return closeExpired(planId); }
-    if (confirmation.planDigest !== acquisitionPending.planDigest) { acquisition.cancel(planId); return rejectedResult(planId, "invalid_confirmation"); }
+    // A confirmation that does not match leaves the plan open, so the window that made it can still confirm it.
+    if (confirmation.planDigest !== acquisitionPending.planDigest) return rejectedResult(planId, "invalid_confirmation");
     const confirmedAtMs = Date.parse(confirmation.confirmedAt);
-    if (!Number.isFinite(confirmedAtMs) || confirmedAtMs > acquisitionPending.expiresAtMs + confirmationSkewMs) { acquisition.cancel(planId); return rejectedResult(planId, "invalid_confirmation"); }
+    if (!Number.isFinite(confirmedAtMs) || confirmedAtMs > acquisitionPending.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
     if (confirmation.decision === "deny") { acquisition.cancel(planId); const denied = rejectedResult(planId, "owner_denied"); refuse(planId, denied); return denied; }
     return await acquisition.apply(planId, confirmation.planDigest);
   };

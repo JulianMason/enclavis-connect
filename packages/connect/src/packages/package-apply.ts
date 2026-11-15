@@ -74,14 +74,16 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       if (confirmation.decision === "approve" && closed.packageId !== undefined && await stateOf(closed.packageId) !== closed.madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired", ...supersede.withdrew(planId) ? { detail: "A newer plan for this Package replaced this one, so nothing changed. Plan again." } : {} };
     }
+    const expired = Date.parse(plan.expiresAt) <= Date.parse(clock());
+    const matches = validateOwnerConfirmation(confirmation) && confirmation.planId === plan.planId && confirmation.planDigest === plan.planDigest;
+    // A confirmation of some other plan leaves this one open, so the window that made it can still confirm it.
+    if (!matches && !expired) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     const pendingSnapshot = pendingSnapshots.get(planId);
     const madeAgainst = planStates.get(planId);
-    planStates.delete(planId);
     // An expired plan closes with its tombstone, so a retry of the same confirmation is told it expired.
-    const expired = Date.parse(plan.expiresAt) <= Date.parse(clock());
     if (expired) closePlan(planId);
-    else { pending.delete(planId); pendingSnapshots.delete(planId); }
-    if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== plan.planId || confirmation.planDigest !== plan.planDigest) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
+    else { pending.delete(planId); pendingSnapshots.delete(planId); planStates.delete(planId); }
+    if (!matches) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
     // A plan describes the installation and the copies it saw. Another change since, from any session, or an edit to a copy, makes it stale.
     if (plan.command.kind !== "install" && await stateOf(plan.command.packageId) !== madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
