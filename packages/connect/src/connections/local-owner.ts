@@ -66,7 +66,7 @@ import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./co
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
-import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
+import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, nextModelRouteGeneration, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
 
 /** Private hand-off from PackageExecutionHost to Connections. */
 export interface ExecutableIntegrationConnectionLifecycleV1 { readonly retire: (binding: ExecutableIntegrationPackageBindingV1) => void }
@@ -560,8 +560,17 @@ export const createLocalConnections = ({
     verifyDatabaseIdentity();
     const revision = nextAuthorityRevision(database);
     const route: ModelRouteGenerationRow = { schema: "ModelRouteV1", routeId: change.routeId, generation: change.generation, revision, label: change.label, modelId: change.modelId, targets: change.targets, policy: change.policy, lifecycleState: "active", planId: plan.planId, planDigest: plan.planDigest };
-    insertModelRouteGeneration(database, route, at.toISOString());
     pending.delete(plan.planId);
+    // A plan from another session may have given this model a route after this plan was made, so the rule is checked again with the write.
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      if (nextModelRouteGeneration(database, change.routeId, change.modelId) !== change.generation) { database.exec("ROLLBACK"); return rejectedResult(plan.planId, "generation_conflict"); }
+      insertModelRouteGeneration(database, route, at.toISOString());
+      database.exec("COMMIT");
+    } catch (error) {
+      try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
+      throw error;
+    }
     const applied = { ...state, revision };
     return { schema: "ConnectionResultV1", status: "applied", planId: plan.planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
   };

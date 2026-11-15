@@ -3,7 +3,7 @@ import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicy
 import { normalizeOAuthAudience, oauthAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
 import { listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
-import { findLatestModelRoute, listCurrentModelRoutes, validateModelRouteDefinition } from "../internal/persistence/model-route-store.js";
+import { nextModelRouteGeneration, validateModelRouteDefinition } from "../internal/persistence/model-route-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { AuthorityState, ConnectionDraft, DisconnectDraft } from "./connection-writes.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
@@ -94,11 +94,11 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const label = command.label.trim();
     const modelId = command.modelId.trim();
     if (routeId === undefined || routeId.length === 0 || routeId.length > 128 || label.length === 0 || label.length > maximumLabelLength || !validateModelRouteDefinition(modelId, command.targets, command.policy) || command.targets.some((target) => !connectedTarget(target, state, database))) return { reason: "invalid_command" };
-    const prior = findLatestModelRoute(database, routeId);
-    if (prior?.lifecycleState === "tombstoned" || prior !== undefined && prior.modelId !== modelId || listCurrentModelRoutes(database).some((route) => route.routeId !== routeId && route.modelId === modelId)) return { reason: "conflict" };
+    const generation = nextModelRouteGeneration(database, routeId, modelId);
+    if (generation === undefined) return { reason: "conflict" };
     const targets = immutableTargets(command.targets);
     const policy = immutablePolicy(command.policy);
-    return { change: { kind: "model_route", routeId, generation: prior === undefined ? 1 : prior.generation + 1, label, modelId, targets, policy }, command: Object.freeze({ kind: "configure_model_route", routeId, label, modelId, targets, policy }), changes: [`configure model route ${label}`, `${command.policy.strategy} scheduling across ${command.targets.length} target${command.targets.length === 1 ? "" : "s"}`, ...(command.policy.failover === undefined ? [] : [`move to the next target when the upstream answers ${command.policy.failover.statuses.join(", ")}${command.policy.failover.cooldownSeconds === undefined ? "" : ` and rest that target ${command.policy.failover.cooldownSeconds} seconds`}`])] };
+    return { change: { kind: "model_route", routeId, generation, label, modelId, targets, policy }, command: Object.freeze({ kind: "configure_model_route", routeId, label, modelId, targets, policy }), changes: [`configure model route ${label}`, `${command.policy.strategy} scheduling across ${command.targets.length} target${command.targets.length === 1 ? "" : "s"}`, ...(command.policy.failover === undefined ? [] : [`move to the next target when the upstream answers ${command.policy.failover.statuses.join(", ")}${command.policy.failover.cooldownSeconds === undefined ? "" : ` and rest that target ${command.policy.failover.cooldownSeconds} seconds`}`])] };
   }
   if (command.kind === "disconnect") {
     const model = state.models.find((row) => row.connectionId === command.connectionId);

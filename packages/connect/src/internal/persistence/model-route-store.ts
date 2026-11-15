@@ -108,6 +108,12 @@ export const findModelRouteGeneration = (db: DatabaseSync, routeId: string, gene
 export const findCurrentModelRoute = (db: DatabaseSync, routeId: string): ModelRouteGenerationRow | undefined => { const route = find(db, "route_id = ? ORDER BY generation DESC LIMIT 1", routeId); return route?.lifecycleState === "active" ? route : undefined; };
 export const findLatestModelRoute = (db: DatabaseSync, routeId: string): ModelRouteGenerationRow | undefined => find(db, "route_id = ? ORDER BY generation DESC LIMIT 1", routeId);
 export const findModelRouteByPlan = (db: DatabaseSync, planId: string): ModelRouteGenerationRow | undefined => find(db, "plan_id = ?", planId);
+/** The generation a route for this model may write next, or undefined when the route was removed, names another model, or another route already serves the model. */
+export const nextModelRouteGeneration = (db: DatabaseSync, routeId: string, modelId: string): number | undefined => {
+  const prior = findLatestModelRoute(db, routeId);
+  if (prior?.lifecycleState === "tombstoned" || prior !== undefined && prior.modelId !== modelId || listCurrentModelRoutes(db).some((route) => route.routeId !== routeId && route.modelId === modelId)) return undefined;
+  return (prior?.generation ?? 0) + 1;
+};
 export const insertModelRouteGeneration = (db: DatabaseSync, row: Omit<ModelRouteGenerationRow, "lifecycleState"> & { readonly lifecycleState?: "active" | "tombstoned" }, at: string): void => {
   if (!Number.isSafeInteger(row.generation) || row.generation < 1 || !Number.isSafeInteger(row.revision) || row.revision < 1 || row.lifecycleState === "active" && !validateModelRouteDefinition(row.modelId, row.targets, row.policy)) throw new Error("connectd refused an invalid model route");
   db.prepare(`INSERT INTO model_route_generations (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.routeId, row.generation, row.revision, row.label, row.modelId, JSON.stringify(row.targets), JSON.stringify(row.policy), row.lifecycleState ?? "active", row.planId, row.planDigest, at);
