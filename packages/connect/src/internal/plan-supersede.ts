@@ -11,27 +11,28 @@ import { createPlanTombstones } from "./plan-tombstones.js";
  *
  * Newer means asked later, not finished later. A prepare takes its place with `claim` as it
  * starts and holds its plan through the function `claim` returns. A slow older ask that finishes
- * after a newer one withdraws its own plan. The latest place held stays per session and subject
- * after its plan closes, so a late older plan cannot take over either. Both that place and the
- * mark of a withdrawn plan are kept only a while, so many sessions and plans cannot grow memory.
+ * after a newer one withdraws its own plan. An open plan keeps its place beside it for as long as
+ * it is open. Once it closes, the place stays per session and subject, so a late older plan cannot
+ * take over either. Both that closed place and the mark of a withdrawn plan are kept only a while,
+ * so many sessions and plans cannot grow memory.
  */
 export const createPlanSupersede = (open: (planId: string) => boolean, withdraw: (planId: string) => void) => {
   let asked = 0;
-  const held = new Map<string, string>();
+  const held = new Map<string, { readonly planId: string; readonly ask: number }>();
   const latestAsk = createPlanTombstones<number>(30 * 60_000, 4096);
   const withdrawn = createPlanTombstones<true>();
   const settle = (planId: string): void => { withdrawn.set(planId, true); withdraw(planId); };
   const claim = () => {
     const ask = ++asked;
     return (session: string | undefined, subject: readonly unknown[], planId: string): void => {
-      for (const [key, plan] of held) if (!open(plan)) held.delete(key);
+      for (const [key, place] of held) if (!open(place.planId)) { held.delete(key); latestAsk.set(key, place.ask); }
       if (session === undefined || !open(planId)) return;
       const key = JSON.stringify([session, ...subject]);
-      if ((latestAsk.get(key) ?? 0) > ask) return settle(planId);
       const older = held.get(key);
-      latestAsk.set(key, ask);
-      held.set(key, planId);
-      if (older !== undefined && older !== planId) settle(older);
+      if ((older?.ask ?? latestAsk.get(key) ?? 0) > ask) return settle(planId);
+      latestAsk.delete(key);
+      held.set(key, { planId, ask });
+      if (older !== undefined && older.planId !== planId) settle(older.planId);
     };
   };
   return { claim, withdrew: (planId: string): boolean => withdrawn.get(planId) === true };
