@@ -105,6 +105,21 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
   const dropExpired = (): void => { const atMs = Date.parse(clock()); for (const [planId, plan] of pending) if (Date.parse(plan.expiresAt) <= atMs) closePlan(planId); };
   setInterval(dropExpired, 30_000).unref();
   const supersede = createPlanSupersede((planId) => { const plan = pending.get(planId); return plan !== undefined && Date.parse(plan.expiresAt) > Date.parse(clock()); }, closePlan);
+  const inspectionFor = (installation: PackageInstallationRowV1, intent: PackageProjectionIntentV1, receipt: PackageProjectionReceiptV1, projectionRevision: NonNullable<ReturnType<typeof findPackageRevision>>) => sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity });
+  const inspectIntent = (...input: Parameters<typeof inspectionFor>) => options.agentAccess.prepare(inspectionFor(...input));
+  /** After a refused change, record what each current copy holds, so a copy the owner edited shows as edited at once. */
+  const reinspect = async (installation: PackageInstallationRowV1): Promise<void> => {
+    const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
+    for (const intent of listPackageProjectionIntents(options.database, installation.installationId).filter((row) => row.installationGeneration === installation.generation)) {
+      const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+      const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
+      if (receipt === undefined || projectionRevision === undefined) continue;
+      try {
+        const inspected = await inspectIntent(installation, intent, receipt, projectionRevision);
+        if (inspected.status === "ready" && inspected.inspection !== undefined) updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, inspected.inspection.state, clock());
+      } catch { /* the next start inspects it again */ }
+    }
+  };
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
     schema: "PackageSnapshotV1",
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
@@ -178,7 +193,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           if (receipt === undefined) return rejected(planId, "conflict");
           const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
           if (projectionRevision === undefined) return rejected(planId, "conflict");
-          const inspection = await options.agentAccess.prepare(sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity }));
+          const inspection = await inspectIntent(installation, intent, receipt, projectionRevision);
           if (inspection.status !== "ready" || inspection.inspection === undefined || inspection.inspection.state === "conflict") return rejected(planId, "conflict", leftoverDetail(inspection.status === "ready" ? inspection.inspection?.leftoverPaths : undefined));
         }
         manifest = revision.manifest;
@@ -316,8 +331,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
           if (receipt === undefined) throw new Error("missing recovery receipt");
           const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
           if (projectionRevision === undefined) throw new Error("missing recovery revision");
-          const inspectionCommand = sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity });
-          const inspected = await options.agentAccess.prepare(inspectionCommand);
+          const inspected = await inspectIntent(installation, intent, receipt, projectionRevision);
           if (inspected.status !== "ready" || inspected.inspection === undefined || inspected.inspection.state === "conflict") throw new Error("recovery target conflict");
           if (choice === "complete_original_generation" && inspected.inspection.state === "settled_exact") {
             settle(receipt, intent.desiredState === "present" ? "applied" : "removed");
@@ -685,6 +699,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       // Nothing was staged, so no copy changed: the row says again what it said before.
       if (!staged) {
         try { restorePredecessor(); } catch { /* the staged row stays for startup reconciliation */ }
+        if (existing !== undefined) await reinspect(existing);
         return failed();
       }
       const needsRecovery = (): PackageResultV1 => {
@@ -736,7 +751,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         if (receipt === undefined) { inspectedAll = false; settledAll = false; continue; }
         const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
         if (projectionRevision === undefined) { inspectedAll = false; settledAll = false; continue; }
-        const inspectionCommand = sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity });
+        const inspectionCommand = inspectionFor(installation, intent, receipt, projectionRevision);
         let inspectionPlan: Awaited<ReturnType<typeof options.agentAccess.prepare>>;
         try { inspectionPlan = await options.agentAccess.prepare(inspectionCommand); } catch { inspectedAll = false; settledAll = false; continue; }
         if (inspectionPlan.status !== "ready" || inspectionPlan.inspection === undefined) { inspectedAll = false; settledAll = false; continue; }
