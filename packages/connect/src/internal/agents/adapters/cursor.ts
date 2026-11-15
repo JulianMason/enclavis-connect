@@ -76,11 +76,11 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
     const held = parse(source); if (held === undefined) return undefined;
     const servers = held.mcpServers ?? {}; const server = servers[ownName];
     if (!owned(server)) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Cursor CLI MCP configuration from before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Cursor CLI tool settings exactly as they were before Connect attached it."] };
     const nextServers = { ...servers }; delete nextServers[ownName];
     const next: CursorConfig = { ...held, mcpServers: nextServers };
     const bytes = pretty(next, source);
-    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Cursor CLI's Enclavis Connect MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's tools from Cursor CLI.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && owned(held.mcpServers?.[ownName]); };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);

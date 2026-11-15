@@ -111,11 +111,11 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
     const held = parse(source); if (!held || modelFrom(held) === undefined) return undefined;
     const servers = held.mcpServers; const server = servers?.[ownName];
     if (server !== undefined && !isOwnedMcpServer(server)) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact Kimi Code MCP configuration from before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your Kimi Code tool settings exactly as they were before Connect attached it."] };
     const next = { ...held }; delete next[modelMetadata];
     if (server !== undefined && servers !== undefined) { const nextServers = { ...servers }; delete nextServers[ownName]; next.mcpServers = nextServers; }
     const bytes = pretty(next, source);
-    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Kimi Code's Connect model marker and MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's model and tools from Kimi Code.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => {
     const held = parse(source); if (!held || modelFrom(held) === undefined) return false;

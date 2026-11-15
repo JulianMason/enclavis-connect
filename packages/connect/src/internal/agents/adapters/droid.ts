@@ -194,11 +194,11 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     if (models === undefined || servers === undefined) return undefined;
     const owned = models.filter((entry) => ownedModel(entry) !== undefined); const server = servers[ownServer];
     if (owned.length === 0 || (server !== undefined && !ownedMcp(server))) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Droid user configuration from before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Droid settings exactly as they were before Connect attached it."] };
     const nextModels = models.filter((entry) => !owned.includes(entry)); const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
     const nextMcp: DroidMcp = { ...mcp }; if (server !== undefined) { const nextServers = { ...servers }; delete nextServers[ownServer]; nextMcp.mcpServers = nextServers; }
     const next = sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: server === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) });
-    return { bytes: next.trim().length === 0 && !removal.fileExistedBefore ? undefined : next, redactedChanges: ["Takes out Droid's Connect custom model and user MCP server."] };
+    return { bytes: next.trim().length === 0 && !removal.fileExistedBefore ? undefined : next, redactedChanges: ["Takes out Connect's models and tools from Droid.", "Your own settings stay as they are."] };
   };
   const current = (source: string | undefined): { settings: DroidSettings; mcp: DroidMcp } | undefined => { const held = parseSource(source); const settings = parse(held.settings); const mcp = parse(held.mcp); return isRecord(settings) && isRecord(mcp) ? { settings, mcp } : undefined; };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = current(source); if (held === undefined) return false; const models = asModels(held.settings.customModels); const servers = isRecord(held.mcp.mcpServers) ? held.mcp.mcpServers : {}; return models?.some((entry) => ownedModel(entry) !== undefined) === true || ownedMcp(servers[ownServer]); };

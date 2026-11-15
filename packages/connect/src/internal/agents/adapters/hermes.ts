@@ -104,12 +104,12 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     const provider = providers[ownName];
     const server = servers[ownName];
     if (ownedProviderShape(provider) === undefined || (server !== undefined && !ownedMcpShape(server))) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact Hermes configuration from before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your Hermes settings exactly as they were before Connect attached it."] };
     const nextProviders = { ...providers }; delete nextProviders[ownName];
     const nextServers = { ...servers }; delete nextServers[ownName];
     const next = { ...held, providers: nextProviders, ...(server === undefined ? {} : { mcp_servers: nextServers }) };
     const bytes = pretty(next, source);
-    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's Hermes model provider and MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's models and tools from Hermes.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => {
     const held = parse(source); if (!held) return false;

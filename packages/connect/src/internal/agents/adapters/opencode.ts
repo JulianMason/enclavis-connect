@@ -286,7 +286,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const modelKeys = ownedProviderShape(held.provider[ownName]);
     const ownsMcp = record(held.mcp) && held.mcp[ownName] !== undefined && ownedMcpShape(held.mcp[ownName]);
     if (modelKeys === undefined || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact OpenCode configuration from before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your OpenCode settings exactly as they were before Connect attached it."] };
     // A `model` naming Connect's provider is either one an older Connect set
     // in place of the owner's, or one the owner picked since. Restoring an old
     // choice would discard an edit, and deleting it would lose a choice, so the
@@ -297,7 +297,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const next: Record<string, unknown> = { ...held, provider: providers };
     if (Object.keys(providers).length === 0) delete next.provider;
     if (ownsMcp && record(held.mcp)) { const { [ownName]: _server, ...servers } = held.mcp; if (Object.keys(servers).length === 0) delete next.mcp; else next.mcp = servers; }
-    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin: undefined }), redactedChanges: ["Takes out the enclavis-connect provider and tool server, and the Connect plugin.", "Leaves every other setting of yours as it is."] };
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin: undefined }), redactedChanges: ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass.", "Your own settings stay as they are."] };
   };
   const leftovers = (installation: AgentInstallationV1, source: string | undefined): ConnectLeftoversV1 | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config);

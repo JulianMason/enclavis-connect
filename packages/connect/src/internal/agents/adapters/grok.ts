@@ -148,7 +148,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     const retainedMarketplace = marketplaceBlock(stripped);
     const addedByGrok = retainedMarketplace === undefined ? marketplaceBlock(source) : undefined;
     const bytes = addedByGrok === undefined ? stripped : `${stripped}${stripped.length === 0 || stripped.endsWith("\n") ? "" : "\n"}${addedByGrok}`;
-    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Grok Build's enclavis-connect model and MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's models and tools from Grok Build.", "Your own settings stay as they are."] };
   };
 
   const holdsOwnFragment = (source: string | undefined): boolean => holdsTomlFragment(source);

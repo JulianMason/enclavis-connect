@@ -109,7 +109,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     const held = parse(source); if (!held) return undefined;
     const providers = held.provider ?? {}; const mcp = held.mcp ?? {};
     if (ownedProviderModel(providers[ownName]) === undefined || (mcp[ownName] !== undefined && !ownedMcpServer(mcp[ownName]))) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Kilo configuration from before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Kilo settings exactly as they were before Connect attached it."] };
     const nextProviders = { ...providers }; delete nextProviders[ownName];
     const nextMcp = { ...mcp }; delete nextMcp[ownName];
     const next: KiloConfig = { ...held, provider: nextProviders };
@@ -117,7 +117,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     // An older Connect set this line to its own provider, which is now gone.
     if (held.model?.startsWith(`${ownName}/`) === true) delete next.model;
     const bytes = pretty(next, source);
-    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Kilo's Connect model provider and MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's models and tools from Kilo.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && ownedProviderModel(held.provider?.[ownName]) !== undefined; };
   const holdsOwnBody = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && (ownedProviderModel(held.provider?.[ownName]) !== undefined || ownedMcpServer(held.mcp?.[ownName])); };

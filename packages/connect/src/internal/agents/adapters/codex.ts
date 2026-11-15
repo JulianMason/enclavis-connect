@@ -240,7 +240,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       // already had stays, even when it is empty: an empty file of their own
       // and no file at all are not the same thing to put back.
       bytes: bytes.trim().length === 0 && !options.fileExistedBefore ? undefined : bytes,
-      redactedChanges: ["Takes out the enclavis-connect provider and tool server.", "Puts back your own model lines exactly as they were."],
+      redactedChanges: ["Takes out Connect's models and tools from Codex.", "Puts back your own model lines exactly as they were."],
     };
   };
 
