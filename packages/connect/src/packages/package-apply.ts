@@ -5,9 +5,9 @@ import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { OwnerConfirmationV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackageProjectionTargetV1, PackageResultV1 } from "../contracts/types.js";
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
-import { PackageProjectionRefusal, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
-import { listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
-import { canonicalProjectionTargets, chosenAgents, digest, keptTargets, resolveSource, settledCopies } from "./package-plan.js";
+import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
+import { deletePackageProjectionTarget, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
+import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldFor, keptTargets, resolveSource, settledCopies } from "./package-plan.js";
 import type { PackageOwnerContext } from "./local-owner.js";
 
 /** A failed apply always says what stopped it and what to do next. */
@@ -35,7 +35,7 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
 
 /** Applies a Package plan the owner confirmed: records the change, writes or removes each copy through AgentAccess, and settles or recovers it. */
 export const createPackageApply = (ctx: PackageOwnerContext) => {
-  const { options, clock, pending, pendingSnapshots, closedPlans, inspectIntent, reinspect, projectionInPlace, settleRolledBackGeneration } = ctx;
+  const { options, clock, pending, pendingSnapshots, closedPlans, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration } = ctx;
   return async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
     if (plan === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: closedPlans.get(planId) === true && validateOwnerConfirmation(confirmation) && confirmation.planId === planId ? "plan_expired" : "invalid_confirmation" };
@@ -129,6 +129,18 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "source_changed" };
       }
     }
+    if (plan.command.kind === "release_copy") {
+      const releaseCommand = plan.command;
+      const installation = listPackageInstallations(options.database).find((row) => row.packageId === releaseCommand.packageId && row.revision === releaseCommand.revision && (row.lifecycleState === "enabled" || row.lifecycleState === "disabled"));
+      if (installation === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      const released = copiesInPlace(installation.installationId).filter((intent) => heldFor(intent, releaseCommand.agentId));
+      if (canonicalJson(released.map(copyTarget)) !== canonicalJson(plan.releasedTargets ?? [])) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      for (const intent of released) {
+        try { releaseManagedCopy(intent.canonicalTarget); } catch { return applyFailed(planId, `Connect could not take its mark out of ${copyTarget(intent).folder}, so it still manages that copy. Check the folder is still there, then try again.`); }
+        deletePackageProjectionTarget(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId });
+      }
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: installation.revision, installationId: installation.installationId, lifecycleState: installation.lifecycleState, ...plan.notes === undefined ? {} : { notes: plan.notes }, released: released.map(copyTarget) };
+    }
     const manifest = plan.manifest;
     const revision = manifest.revision;
     const lifecycleCommand = plan.command.kind === "install" ? undefined : plan.command;
@@ -143,7 +155,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     if ((lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall" || lifecycleCommand?.kind === "update") && existing !== undefined && hasReferencedExecutableConnection(options.database, existing)) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     const installationId = existing?.installationId ?? randomUUID();
     const generation = nextPackageInstallationGeneration(options.database, manifest.packageId);
-    if (lifecycleCommand?.kind === "uninstall" && existing?.lifecycleState === "disabled") {
+    // A disabled Package with copies still in place takes them out the way an enabled one does.
+    if (lifecycleCommand?.kind === "uninstall" && existing?.lifecycleState === "disabled" && projectionInPlace(installationId).length === 0) {
       const receipts = listPackageProjectionReceipts(options.database, installationId);
       const intents = listPackageProjectionIntents(options.database, installationId);
       if (receipts.some((receipt) => receipt.status !== "removed") || intents.some((intent) => intent.desiredState !== "absent")) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
@@ -420,11 +433,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         options.database.exec("COMMIT");
       } catch {
         options.database.exec("ROLLBACK");
-        // If durable publication fails after the host cutover, restore the
-        // predecessor ledger/trust first, then make the host converge back to
-        // that exact registration before reporting rejection.
-        await compensateFinalStateFailure();
-        return applyFailed(planId, `Connect could not save the result of this change to ${manifest.label}. Restart Connect, then try again.`);
+        // Copies changed already, so the row cannot go back to what it said before: the owner recovers it.
+        throw new PackageProjectionRefusal(`Connect could not save the result of this change to ${manifest.label}.`);
       }
       const copies = settledCopies(listPackageProjectionIntents(options.database, installationId).filter((intent) => intent.installationGeneration === generation), (intent) => intent.desiredState === "present");
       return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...plan.notes === undefined ? {} : { notes: plan.notes }, ...copies };

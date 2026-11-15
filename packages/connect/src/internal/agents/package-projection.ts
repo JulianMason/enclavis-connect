@@ -269,6 +269,14 @@ const markerIntent = (root: string): ProjectionIntentV1 | undefined => {
   } catch { return undefined; }
 };
 
+/** Connect stops managing a copy: its mark comes out and every other file stays as the owner left it. A folder that is gone, or holds no mark of this copy, is not touched. */
+export const releaseManagedCopy = (target: CanonicalProjectionTargetV1): void => {
+  const root = canonicalTargetPath(target);
+  if (!existsSync(root)) return;
+  verifyCanonicalProjectionTarget(root, target);
+  if (markerIntent(root)?.canonicalTarget.canonicalTargetId === target.canonicalTargetId) rmSync(ownershipMarkerPath(root));
+};
+
 /** Internal constructor used by Packages only; it never crosses a public decoder. */
 export const sealPackageProjectionCommand = (input: Omit<SealedPackageProjectionCommandV1, typeof projectionBrand>): SealedPackageProjectionCommandV1 =>
   // SAFETY: this constructor is the only writer of the private brand; callers

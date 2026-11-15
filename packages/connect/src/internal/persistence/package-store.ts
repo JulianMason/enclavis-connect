@@ -601,6 +601,12 @@ export const updatePackageProjectionIntentInspection = (db: DatabaseSync, key: P
   if (changes !== 1) throw new Error("Package projection intent was not found");
   projectionChanged(db);
 };
+/** Connect stops managing one copy: its intent and receipt go, and the folder is the owner's. */
+export const deletePackageProjectionTarget = (db: DatabaseSync, key: { readonly installationId: string; readonly targetId: string; readonly contributionId: string; readonly canonicalTargetId: string }): void => {
+  db.prepare("DELETE FROM package_projection_intents WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND canonical_target_id = ?").run(key.installationId, key.targetId, key.contributionId, key.canonicalTargetId);
+  db.prepare("DELETE FROM package_projection_receipts WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND canonical_target_id = ?").run(key.installationId, key.targetId, key.contributionId, key.canonicalTargetId);
+  projectionChanged(db);
+};
 export const listPackageProjectionIntents = (db: DatabaseSync, installationId: string): readonly PackageProjectionIntentV1[] => {
   // SAFETY: SQLite returns only named columns from the STRICT intent table.
   const rows = db.prepare("SELECT installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, ownership_marker, desired_state, expected_digest, inspection_state, canonical_target_json, effect_identity, preimage_digest, preimage_state, desired_digest, rollback_reference, rollback_artifact_json, consumer_generations_json FROM package_projection_intents WHERE installation_id = ? ORDER BY target_id, contribution_id, canonical_target_id").all(installationId) as Array<Record<string, SQLOutputValue>>;

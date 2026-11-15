@@ -27,6 +27,8 @@ export interface PackageOwnerContext {
   readonly inspectIntent: (installation: PackageInstallationRowV1, intent: PackageProjectionIntentV1, receipt: PackageProjectionReceiptV1, projectionRevision: NonNullable<ReturnType<typeof findPackageRevision>>) => ReturnType<AgentAccess["prepare"]>;
   readonly reinspect: (installation: PackageInstallationRowV1) => Promise<void>;
   readonly projectionInPlace: (installationId: string) => readonly PackageProjectionReceiptV1[];
+  /** The record of each copy Connect has in place now. */
+  readonly copiesInPlace: (installationId: string) => readonly PackageProjectionIntentV1[];
   readonly settleRolledBackGeneration: (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]) => "enabled" | "disabled";
 }
 const now = (): string => new Date().toISOString();
@@ -81,6 +83,10 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     const intents = listPackageProjectionIntents(options.database, installationId);
     return listPackageProjectionReceipts(options.database, installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId)?.preimageState === "present"));
   };
+  const copiesInPlace = (installationId: string): readonly PackageProjectionIntentV1[] => {
+    const intents = listPackageProjectionIntents(options.database, installationId);
+    return projectionInPlace(installationId).flatMap((receipt) => intents.filter((candidate) => candidate.targetId === receipt.attachmentId && candidate.contributionId === receipt.contributionId && candidate.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId).slice(0, 1));
+  };
   /**
    * Every target of the change is back where it started, so the installation goes back too:
    * an update to the revision it started from, any other change to the state it had before.
@@ -94,7 +100,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;
   };
-  const ctx: PackageOwnerContext = { options, clock, pending, pendingSnapshots, closedPlans, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, settleRolledBackGeneration };
+  const ctx: PackageOwnerContext = { options, clock, pending, pendingSnapshots, closedPlans, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration };
   const prepare = createPackagePrepare(ctx);
   const apply = createPackageApply(ctx);
   const snapshot = async (): Promise<PackageSnapshotV1> => ({

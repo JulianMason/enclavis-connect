@@ -210,7 +210,9 @@ export type PackageCommandV1 =
   | { readonly kind: "enable"; readonly packageId: string; readonly revision: number }
   | { readonly kind: "disable"; readonly packageId: string; readonly revision: number }
   | { readonly kind: "uninstall"; readonly packageId: string; readonly revision: number }
-  | { readonly kind: "recover"; readonly packageId: string; readonly revision: number };
+  | { readonly kind: "recover"; readonly packageId: string; readonly revision: number }
+  /** Connect stops managing the copy this harness reads and leaves it as it is, an edit included. To put Connect's copy back over an edit instead, send set_targets with the harnesses that have it now. */
+  | { readonly kind: "release_copy"; readonly packageId: string; readonly revision: number; readonly agentId: string };
 export type PackageRecoveryChoiceV1 = "complete_original_generation" | "rollback_original_generation";
 export interface ReadyPackagePlanV1 {
   readonly schema: "PackagePlanV1";
@@ -229,12 +231,14 @@ export interface ReadyPackagePlanV1 {
   readonly moves?: readonly PackageCopyMoveV1[];
   /** Copies this change takes out and writes nowhere else: every copy for a disable or uninstall, and the harnesses a retarget or set_targets leaves out. */
   readonly removedTargets?: readonly PackageCopyTargetV1[];
+  /** Copies a release_copy leaves in place and stops managing. */
+  readonly releasedTargets?: readonly PackageCopyTargetV1[];
 }
 /** A copy of a Skill in one folder: the harness Connect keeps it for, the folder shown with ~, and the harnesses Connect wrote it for. A harness that only shares the folder is named in alsoSeenBy and the plan notes. */
 export interface PackageCopyTargetV1 { readonly contributionId: string; readonly attachmentId: string; readonly folder: string; readonly readers: readonly string[] }
 export interface PackageCopyMoveV1 { readonly contributionId: string; readonly attachmentId: string; readonly from: string; readonly to: string }
 export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict"; /** What was found and how to fix it, in words the owner can act on. */ readonly detail?: string }
 export type PackagePlanV1 = ReadyPackagePlanV1 | RejectedPackagePlanV1;
-export interface AppliedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "applied"; readonly planId: string; readonly packageId: string; readonly revision: number; readonly installationId: string; readonly lifecycleState: PackageSummaryV1["lifecycleState"]; /** The plan's notes, true of what was written. */ readonly notes?: readonly string[]; /** The copies this change wrote, as Connect recorded them. Absent when the change wrote no Skill copy. */ readonly written?: readonly PackageCopyTargetV1[]; /** The copies this change took out, as Connect recorded them. */ readonly removed?: readonly PackageCopyTargetV1[] }
+export interface AppliedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "applied"; readonly planId: string; readonly packageId: string; readonly revision: number; readonly installationId: string; readonly lifecycleState: PackageSummaryV1["lifecycleState"]; /** The plan's notes, true of what was written. */ readonly notes?: readonly string[]; /** The copies this change wrote, as Connect recorded them. Absent when the change wrote no Skill copy. */ readonly written?: readonly PackageCopyTargetV1[]; /** The copies this change took out, as Connect recorded them. */ readonly removed?: readonly PackageCopyTargetV1[]; /** The copies a release_copy left in place, no longer managed. */ readonly released?: readonly PackageCopyTargetV1[] }
 export interface RejectedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "invalid_confirmation" | "owner_denied" | "plan_expired" | "source_changed" | "generation_conflict" | "apply_failed"; /** What stopped it and what to do, in words the owner can act on. */ readonly detail?: string }
 export type PackageResultV1 = AppliedPackageResultV1 | RejectedPackageResultV1;

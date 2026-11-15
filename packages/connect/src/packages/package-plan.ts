@@ -31,6 +31,8 @@ const skillAlsoSeenNotes = (targets: readonly PackageProjectionTargetV1[]): read
 export const chosenAgents = (command: PackageCommandV1): readonly string[] | undefined => command.kind === "retarget" ? [command.targetAttachmentId] : command.kind === "set_targets" ? command.agentIds : undefined;
 export const keptTargets = <Target extends { readonly attachmentId: string; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string }[] }>(targets: readonly Target[], chosen: readonly string[] | undefined): readonly Target[] =>
   chosen === undefined ? targets : targets.filter((target) => chosen.includes(target.attachmentId) || target.consumerAttachmentGenerations.some((consumer) => chosen.includes(consumer.attachmentId)));
+/** Whether a copy is one this harness reads: Connect wrote it for that harness or for a folder it shares. */
+export const heldFor = (intent: PackageProjectionIntentV1, agentId: string): boolean => intent.targetId === agentId || intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === agentId);
 export const copyTarget = (intent: PackageProjectionIntentV1): PackageCopyTargetV1 => ({ contributionId: intent.contributionId, attachmentId: intent.targetId, folder: shownPath(canonicalTargetPath(intent.canonicalTarget)), readers: [...new Set(intent.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId))].sort() });
 /** What one settled generation wrote and took out, from its durable records. */
 export const settledCopies = (intents: readonly PackageProjectionIntentV1[], written: (intent: PackageProjectionIntentV1) => boolean): { readonly written?: readonly PackageCopyTargetV1[]; readonly removed?: readonly PackageCopyTargetV1[] } =>
@@ -55,12 +57,7 @@ export const resolveSource = async (source: PackageSourceInputV1, metadata: { re
 
 /** Plans a Package change. Nothing on disk or in the records changes until the owner confirms it. */
 export const createPackagePrepare = (ctx: PackageOwnerContext) => {
-  const { options, clock, pending, pendingSnapshots, dropExpired, supersede, inspectIntent, projectionInPlace } = ctx;
-  /** The record of each copy Connect has in place now. */
-  const copiesInPlace = (installationId: string): readonly PackageProjectionIntentV1[] => {
-    const intents = listPackageProjectionIntents(options.database, installationId);
-    return projectionInPlace(installationId).flatMap((receipt) => intents.filter((candidate) => candidate.targetId === receipt.attachmentId && candidate.contributionId === receipt.contributionId && candidate.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId).slice(0, 1));
-  };
+  const { options, clock, pending, pendingSnapshots, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace } = ctx;
   /** Copies in place in a folder this change does not write, for a harness it writes elsewhere: each leaves its old folder once the new copy lands. */
   const copyMoves = (inPlace: readonly PackageProjectionIntentV1[], targets: readonly PackageProjectionTargetV1[]): readonly PackageCopyMoveV1[] => inPlace.flatMap((intent) => {
     const from = shownPath(canonicalTargetPath(intent.canonicalTarget));
@@ -111,8 +108,19 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         holdNewest(session, [manifest.packageId], planId);
         return recoveryPlan;
       }
+      if (command.kind === "release_copy") {
+        if (installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled") return rejected(planId, "conflict");
+        const releasedTargets = copiesInPlace(installation.installationId).filter((intent) => heldFor(intent, command.agentId)).map(copyTarget);
+        if (releasedTargets.length === 0) return rejected(planId, "conflict", "Connect keeps no copy of this Package for that harness, so there is nothing to let go.");
+        const notes = releasedTargets.map((target) => `Connect stops managing the copy in ${target.folder}. It stays as it is, with any change you made, and Connect will not update it or take it out.${target.readers.length > 1 ? " Every harness that reads that folder keeps seeing it." : ""}`);
+        const releasePlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: revision.manifest, planDigest: digest(canonicalJson({ command, manifest: revision.manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), notes, releasedTargets };
+        pending.set(planId, releasePlan);
+        holdNewest(session, [command.packageId], planId);
+        return releasePlan;
+      }
       if (command.kind === "enable" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
-      if (command.kind === "disable" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
+      // A disabled Package can still have copies, so turning it off again takes them out.
+      if (command.kind === "disable" && installation.lifecycleState !== "enabled" && (installation.lifecycleState !== "disabled" || copiesInPlace(installation.installationId).length === 0)) return rejected(planId, "conflict");
       if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
       if ((command.kind === "retarget" || command.kind === "set_targets") && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       // A retarget moves the Package off another target. When the new target already reads every copy, there is nothing to move.
@@ -152,14 +160,21 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const moves = projectionTargets === undefined ? [] : copyMoves(inPlace, projectionTargets);
     const writtenFolders = new Set((projectionTargets ?? []).map((target) => `${target.contributionId}\u0000${target.folder ?? ""}`));
     const folderOf = (intent: PackageProjectionIntentV1): string => `${intent.contributionId}\u0000${shownPath(canonicalTargetPath(intent.canonicalTarget))}`;
-    if (command.kind === "set_targets" && projectionTargets !== undefined) {
+    const overwrites: string[] = [];
+    if (command.kind === "set_targets" && projectionTargets !== undefined && changingInstallation !== undefined) {
       const kept = projectionTargets;
       if (!command.agentIds.every((agentId) => kept.some((target) => target.attachmentId === agentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === agentId)))) return rejected(planId, "conflict", "A harness you chose cannot take this Package now. Connect it, then try again.");
       const before = new Set(inPlace.map(folderOf));
-      if (before.size === writtenFolders.size && [...writtenFolders].every((folder) => before.has(folder))) return rejected(planId, "conflict", "Those harnesses have this Package already, in the folders they read. Nothing changes.");
+      if (before.size === writtenFolders.size && [...writtenFolders].every((folder) => before.has(folder))) {
+        // The same harnesses again puts Connect's copy back over a copy someone edited.
+        await reinspect(changingInstallation);
+        const edited = copiesInPlace(changingInstallation.installationId).filter((intent) => intent.inspectionState === "conflict");
+        if (edited.length === 0) return rejected(planId, "conflict", "Those harnesses have this Package already, in the folders they read. Nothing changes.");
+        overwrites.push(...edited.map((intent) => `Connect writes its own copy over the changes in ${copyTarget(intent).folder}.`));
+      }
     }
     const removedTargets = inPlace.filter((intent) => !writtenFolders.has(folderOf(intent)) && !moves.some((move) => move.attachmentId === intent.targetId && move.contributionId === intent.contributionId)).map(copyTarget);
-    const notes = [...skillAlsoSeenNotes(projectionTargets ?? []), ...moves.map((move) => `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`)];
+    const notes = [...skillAlsoSeenNotes(projectionTargets ?? []), ...moves.map((move) => `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`), ...overwrites];
     const plan: ReadyPackagePlanV1 = { ...planBase, ...projectionTargets === undefined ? {} : { projectionTargets }, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves }, ...removedTargets.length === 0 ? {} : { removedTargets } };
     pending.set(planId, plan);
     if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {
