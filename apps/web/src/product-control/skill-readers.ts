@@ -131,7 +131,8 @@ export const seesBefore = (intent: PackageIntent, plan: unknown): string[] => {
   }
   if (intent.command === "disable") return removed.length ? removed : ["No harness has it now, so nothing is taken out."];
   const getters = gettersOf(plan, name);
-  if (!getters.length && !removed.length) return ["No attached harness reads Skills yet, so none gets it. Attach one, then turn it on again."];
+  /* A Package with no copy left to manage says so in Connect's own note, and the harness toggles on the page give it one. */
+  if (!getters.length && !removed.length) return notes.length ? notes : ["No attached harness reads Skills yet, so none gets it. Attach one, then turn it on again."];
   const had = new Set(holderIds(intent));
   const targets = Array.isArray(value.projectionTargets) ? value.projectionTargets : [];
   const kept = perHarness(copiesOf(targets), name, (who, folders, agentId) => `${who} ${had.has(agentId) ? "keeps" : "gets"} it in ${folders}.`);
