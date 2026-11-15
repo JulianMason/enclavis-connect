@@ -120,8 +120,10 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
       <div className="reach">
         <div className="reach-chips" role="group" aria-label={`Harnesses that get ${title}`}>
           {harnesses.map((harness) => (
-            <button key={harness.agentId} type="button" className="reach-chip" aria-pressed={harness.copy === "has" ? true : harness.copy === "unsettled" ? "mixed" : false} onClick={() => press(harness)}>
-              <Face item={agentFace(harness.name)} />{harness.name}
+            <button key={harness.agentId} type="button" className={`reach-chip${harness.skillRoot ? " rooted" : ""}`} aria-label={harness.skillRoot ? `${harness.name}, Skills folder ${harness.skillRoot}` : undefined} aria-pressed={harness.copy === "has" ? true : harness.copy === "unsettled" ? "mixed" : false} onClick={() => press(harness)}>
+              <Face item={agentFace(harness.name)} />
+              {/* The folder the harness reads Skills from, so the owner sees where a copy lands before pressing. */}
+              {harness.skillRoot ? <span className="reach-who">{harness.name}<span className="reach-root">{harness.skillRoot}</span></span> : harness.name}
             </button>
           ))}
         </div>

@@ -267,6 +267,11 @@ button.row-face {
 .reach-chip[aria-pressed="true"] { color: var(--ink); border-color: color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .reach-chip[aria-pressed="mixed"] { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); border-style: dashed; }
 .rows .reach-chip[aria-pressed="true"] .ava.solo, .rows .reach-chip[aria-pressed="mixed"] .ava.solo { filter: none; opacity: 1; }
+/* A chip that knows its harness's Skill folder carries it under the name, in
+   the path face, so the two lines read as one target. */
+.reach-chip.rooted { border-radius: 10px; padding: 4px 11px 4px 6px; gap: 8px; text-align: left; }
+.reach-who { display: flex; flex-direction: column; gap: 1px; line-height: 1.25; }
+.reach-root { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; letter-spacing: 0; color: var(--ink3); }
 .reach-why { margin: 6px 0 0; max-width: 60ch; font-size: 12px; line-height: 1.4; color: var(--ink2); }
 
 /* A package with several skills is one card: its one switch, and the skills
