@@ -126,8 +126,11 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
       tally.tool = tally.tool === "skipped" ? "skipped" : "fail";
     }
     const { model, tool } = tally;
-    if (wrote && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
+    const passed = wrote && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped");
+    let held = false;
+    if (passed) {
       const { after, rewrite, holds } = await fileAfterCanaries(adapter, installation, plan.bytes, written.managedDigest, restore.restoreBytes, live.generation, modelOrigin());
+      held = holds;
       if (holds) {
         const applied: AgentResultV1 = { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: live.generation, verification: appliedVerification(model, tool), runningHarness: "kept_working" };
         database.exec("BEGIN IMMEDIATE");
@@ -149,6 +152,9 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     const loginCleared = touched && adapter.restoreLeansOnClearedLogin?.(source) === true;
     const failed = (): AgentResultV1 => {
       if (!wrote) return rejectedResult(planId, "apply_failed", `Connect could not write ${name}'s settings, so it left them as they were. Try again.`);
+      // Both checks passed, so no check failed: the file or its record stopped the repair.
+      if (passed) return held ? rejectedResult(planId, "apply_failed", `Connect could not record the new setup for ${name}, so it put the settings back as they were. Try again.`)
+        : rejectedResult(planId, "generation_conflict", `${shownPath(installation.configPath)} no longer held Connect's lines after the checks passed, so ${name}'s settings stay as they were before this repair. Repair ${name} again.`);
       const outcome = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
       return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(outcome, tally.tool), restoredStateDigest: sourceDigest(source), ...(Object.keys(tally.detail).length === 0 ? {} : { canaryDetail: tally.detail }), ...(Object.keys(tally.stop).length === 0 ? {} : { canaryStop: tally.stop }) };
     };
