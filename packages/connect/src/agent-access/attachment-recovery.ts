@@ -113,7 +113,9 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         // released like a failed attach and a proven earlier generation returns.
         if (isExternalMcpAttachment(row)) {
           if (credentials !== undefined && !await credentials.present(attachmentCredentialLocator(row.attachmentId, row.generation))) {
-            releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, now().toISOString(), true);
+            // An earlier generation that does not come back loses its pass, as a failed attach removes it.
+            const earlier = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, now().toISOString(), true) ? undefined : detachedAttachments(database, row.agentId).find((candidate) => candidate.attachmentId === row.predecessorAttachmentId);
+            if (earlier !== undefined) await credentials.remove(attachmentCredentialLocator(earlier.attachmentId, earlier.generation)).catch(() => undefined);
           }
           continue;
         }

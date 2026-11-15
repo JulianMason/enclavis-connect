@@ -109,11 +109,17 @@ export const createExternalMcpAccess = ({ database, credentials, toolkits, now, 
     catch (error) {
       console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
       // No pass reached the app, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
-      const reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true, applyFailureOf(error));
-      // A store can keep the pass and still report a failure, so the released row's pass goes too.
-      await forgetAttachmentSecrets(credentials, row);
-      if (live !== undefined && !reinstated) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
-      return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
+      let reinstated: boolean | undefined;
+      try { reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true, applyFailureOf(error)); }
+      catch { console.error(JSON.stringify({ event: "external_mcp_release_deferred", generation: row.generation })); }
+      finally {
+        // A store can keep the pass and still report a failure, so the staged row's pass goes too.
+        await forgetAttachmentSecrets(credentials, row);
+      }
+      // A row still staged has no pass now, so the next recovery pass releases it and settles the earlier generation's pass.
+      if (live !== undefined && reinstated === false) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
+      // A row the release could not end still reads as waiting, but it holds no pass, so the owner hears the failure.
+      return (reinstated === undefined ? undefined : settledResult(planId, plan.planDigest)) ?? rejectedResult(planId, "apply_failed");
     }
     if (live !== undefined) {
       handshakeStages.delete(live.attachmentId);
