@@ -77,10 +77,46 @@ export const harnessChange = (thing: Thing, harness: PackageHarness, on: boolean
   return { intent: keepers.length ? { ...base, command: "set_targets", agentIds: keepers } : { ...base, command: "disable" } };
 };
 
+/** The owner's answer to a copy they changed after Connect wrote it: keep the edit, and Connect lets go of that copy, or have Connect write its own copy back over it. */
+export const settleEdit = (thing: Thing, harness: PackageHarness, keep: boolean): { readonly intent: PackageIntent } | { readonly why: string } => {
+  const control = thing.packageControl;
+  if (control === undefined) return { why: "Connect does not manage this Skill, so it cannot settle the copy." };
+  if (packageBusy(control.lifecycleState)) return { why: "A change to it is still running. Wait for it to finish, then try again." };
+  const all = control.harnesses ?? [];
+  const base = { kind: "package_action", packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source, desiredState: control.desiredState, harnesses: all, target: harness.agentId } as const;
+  if (keep) return { intent: { ...base, command: "release_copy" } };
+  if (control.lifecycleState !== "enabled") return { why: control.trouble ?? `Connect writes its copy back only while ${base.label} is on. Turn it on first.` };
+  return { intent: { ...base, command: "set_targets", agentIds: all.filter((other) => other.copy !== "none").map((other) => other.agentId) } };
+};
+
+/** A copy the owner edited, being written over: the harness had it and keeps it, and its copy is the edited one. */
+const replacing = (intent: PackageIntent): boolean => intent.command === "set_targets" && intent.target !== undefined && intent.agentIds?.includes(intent.target) === true && intent.harnesses?.some((harness) => harness.agentId === intent.target && harness.edited === true && harness.copy === "has") === true;
+
 /** The title of a change to who has a copy, said for the harness the owner pressed. */
 export const targetsTitle = (intent: PackageIntent): string => {
   const name = namer(intent, undefined)(intent.target);
+  if (intent.command === "release_copy") return `Keep your edit to ${intent.label} in ${name}`;
+  if (replacing(intent)) return `Replace your edit to ${intent.label} in ${name}`;
   return intent.target !== undefined && intent.agentIds?.includes(intent.target) ? `Give ${intent.label} to ${name}` : `Take ${intent.label} from ${name}`;
+};
+
+/** The first line of a change to who has a copy. */
+export const targetsSay = (intent: PackageIntent): string => {
+  const name = namer(intent, undefined)(intent.target);
+  if (intent.command === "release_copy") return `Connect stops managing ${name}'s copy of ${intent.label}, so your edit stays. Connect will not update it or take it out.`;
+  if (replacing(intent)) return `Connect writes its own copy of ${intent.label} back over your edit in ${name}'s folder.`;
+  return `Connect changes which harnesses have their own copy of ${intent.label}.`;
+};
+
+/** Letting go of copies that stopped part way: what Connect said, what it let go of and what it still manages. */
+export const partlyReleased = (result: unknown): { readonly say: string; readonly lines: readonly string[] } | null => {
+  const value = record(result);
+  if (value.status !== "partially_applied") return null;
+  const folders = (list: unknown): string[] => Array.isArray(list) ? list.flatMap((entry) => typeof entry === "string" ? [entry] : typeof record(entry).folder === "string" ? [record(entry).folder as string] : []) : [];
+  return {
+    say: typeof value.detail === "string" ? value.detail : "Connect let go of some copies but not all of them.",
+    lines: [...folders(value.released).map((folder) => `Connect let go of ${folder}. It stays as it is.`), ...folders(value.notReleased).map((folder) => `Connect still manages ${folder}. Select Keep my edit again to let go of it.`)],
+  };
 };
 
 /** Who will see the Skill, and in which folders, if the owner confirms this plan. */
@@ -89,6 +125,10 @@ export const seesBefore = (intent: PackageIntent, plan: unknown): string[] => {
   const value = record(plan);
   const notes = strings(value.notes);
   const removed = perHarness(copiesOf(value.removedTargets), name, losing);
+  if (intent.command === "release_copy") {
+    const kept = perHarness(copiesOf(value.releasedTargets), name, (who, folders) => `Connect stops managing ${who}'s copy in ${folders}. It stays as it is, with your changes.`);
+    return notes.length ? notes : kept.length ? kept : [`Connect stops managing ${name(intent.target)}'s copy. It stays as it is, with your changes.`];
+  }
   if (intent.command === "disable") return removed.length ? removed : ["No harness has it now, so nothing is taken out."];
   const getters = gettersOf(plan, name);
   if (!getters.length && !removed.length) return ["No attached harness reads Skills yet, so none gets it. Attach one, then turn it on again."];
@@ -112,6 +152,8 @@ export const seesAfter = (intent: PackageIntent, plan: unknown, result: unknown)
   const written = perHarness(writtenTo, name, (who, folders) => `${who} has it in ${folders}.`);
   const removed = perHarness(copiesOf(value.removed), name, (who, folders) => `Connect took ${who}'s copy out of ${folders}.`);
   const released = perHarness(copiesOf(value.released), name, (who, folders) => `Connect let go of ${who}'s copy in ${folders}. It stays as it is.`);
+  /* Letting go writes nothing a harness reads anew, and Connect's own line only says again what the plan said. */
+  if (intent.command === "release_copy" && released.length) return released;
   if (written.length || removed.length || released.length) return [...written, ...removed, ...released, ...sharedLines(notes, plan, writtenTo.map((copy) => name(copy.agentId)))];
   if (intent.command === "disable") return ["No harness has it now."];
   const getters = gettersOf(plan, name);

@@ -61,7 +61,7 @@ import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
-import { packageCommand } from "../product-control/package-truth";
+import { packageCommand, packageMend } from "../product-control/package-truth";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
   { key: "packages", label: "Packages" },
@@ -642,7 +642,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   onPack={(name) => openThing("packages", name)}
                   onDeed={(row) => {
                     if (readOnly && row.packageControl) {
-                      const command = row.state === "Update available" ? "update" : packageCommand(row.packageControl.lifecycleState, true);
+                      const command = row.state === "Update available" ? "update" : packageMend(row.packageControl.lifecycleState, row.packageControl.trouble);
                       if (command) packageAction(row, command); else openThing("packages", row.name);
                       return;
                     }
@@ -683,7 +683,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 }}
                 onDeed={(row) => {
                   if (readOnly) {
-                    const command = row.state === "Update available" ? "update" : row.packageControl ? packageCommand(row.packageControl.lifecycleState, true) : undefined;
+                    const command = row.state === "Update available" ? "update" : row.packageControl ? packageMend(row.packageControl.lifecycleState, row.packageControl.trouble) : undefined;
                     if (command) packageAction(row, command); else openThing("skills", row.name);
                     return;
                   }

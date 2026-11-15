@@ -276,6 +276,8 @@ button.row-face {
 .reach-who { display: flex; flex-direction: column; gap: 1px; line-height: 1.25; }
 .reach-root { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 10.5px; letter-spacing: 0; color: var(--ink3); }
 .reach-why { margin: 6px 0 0; max-width: 60ch; font-size: 12px; line-height: 1.4; color: var(--ink2); }
+/* An edited copy's two answers sit under the line that asks, in the row's own quiet button. */
+.reach-acts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 
 /* A package with several skills is one card: its one switch, and the skills
    it turns listed under it, each opening its own page. */

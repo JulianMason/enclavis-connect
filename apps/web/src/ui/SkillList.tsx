@@ -7,7 +7,7 @@ import type { PackageHarness, Thing, World } from "../data/types";
 import { listOf } from "../data/world";
 import { skillDeedWord } from "../flows/skill-manage";
 import type { ProductIntent } from "../product-control/Ceremony";
-import { harnessChange } from "../product-control/skill-readers";
+import { harnessChange, settleEdit } from "../product-control/skill-readers";
 import { Face } from "./Cluster";
 import { Switch } from "./Switch";
 
@@ -112,12 +112,16 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
     const harnesses = harnessesOf(lead);
     const packageId = lead.packageControl?.packageId;
     if (!harnesses.length || packageId === undefined || onHarness === undefined) return null;
-    const press = (harness: PackageHarness) => {
-      const change = harnessChange(lead, harness, harness.copy === "none");
+    const ask = (change: ReturnType<typeof harnessChange>) => {
       if ("why" in change) { setWhy({ packageId, text: change.why }); return; }
       setWhy(null);
       onHarness(change.intent);
     };
+    const press = (harness: PackageHarness) => ask(harnessChange(lead, harness, harness.copy === "none"));
+    /* A copy the owner changed after Connect wrote it waits for one of two answers, asked right where it shows,
+       once the Skill is on or off; while a stopped change waits for Recover, Connect takes neither. */
+    const settled = lead.packageControl?.lifecycleState === "enabled" || lead.packageControl?.lifecycleState === "disabled";
+    const edited = settled ? harnesses.filter((harness) => harness.edited && harness.copy === "has") : [];
     /* Harnesses that read another harness's copy, from what Connect sees in place now. */
     const holders = harnesses.filter((harness) => harness.copy === "has").map((harness) => harness.name);
     const also = harnesses.flatMap((harness) => {
@@ -136,6 +140,15 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
           ))}
         </div>
         {also.map((line) => <p key={line} className="reach-why">{line}</p>)}
+        {edited.map((harness) => (
+          <div key={harness.agentId} className="reach-settle" role="group" aria-label={`${harness.name}'s edited copy`}>
+            <p className="reach-why">{harness.name}'s copy{harness.skillRoot ? ` in ${harness.skillRoot}` : ""} was changed after Connect wrote it.</p>
+            <div className="reach-acts">
+              <button type="button" className="get" onClick={() => ask(settleEdit(lead, harness, true))}>Keep my edit</button>
+              <button type="button" className="get" onClick={() => ask(settleEdit(lead, harness, false))}>Replace it</button>
+            </div>
+          </div>
+        ))}
         {why?.packageId === packageId ? <p className="reach-why" role="status">{why.text}</p> : null}
       </div>
     );

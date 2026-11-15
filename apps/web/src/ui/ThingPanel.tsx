@@ -1,7 +1,7 @@
 import { Fragment } from "react";
 
 import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
-import { packageCommand } from "../product-control/package-truth";
+import { packageCommand, packageMend } from "../product-control/package-truth";
 import { agentAttached, onThisMac, ownedByConnect } from "../data/agent-state";
 import { PLACES } from "../data/places";
 import { canTurn, keyName, keyNote, keyWord, TURNS } from "../data/ways-in";
@@ -221,8 +221,8 @@ export function ThingPanel({
      last request: turning off what is settled on, and making whole what a
      failed change left behind. */
   const lifecycle = thing.packageControl?.lifecycleState;
-  const turnOff = lifecycle === undefined ? undefined : packageCommand(lifecycle, false);
-  const makeWhole = lifecycle === undefined ? undefined : thing.state === "Update available" ? "update" as const : packageCommand(lifecycle, true);
+  const turnOff = lifecycle === undefined || !thing.on ? undefined : packageCommand(lifecycle, false);
+  const makeWhole = lifecycle === undefined ? undefined : thing.state === "Update available" ? "update" as const : packageMend(lifecycle, thing.packageControl?.trouble);
   const leave = !onConnectionIntent
     ? () => start(section.key === "agents"
       ? detachFlow(thing)

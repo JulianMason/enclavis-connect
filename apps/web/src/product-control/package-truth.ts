@@ -26,17 +26,22 @@ export const packageTrouble = (lifecycle: Lifecycle, desired: "enabled" | "disab
   if (lifecycle === "failed") return desired === "disabled"
     ? `Turning it off did not finish. ${holders.length ? `${who} still ${has} its copy.` : maybe ? maybe.trim() : "No harness has it."} Turn it on to make it whole, then turn it off again.`
     : `Turning it on did not finish. ${holders.length ? `Only ${who} ${has} its copy.` : "No harness has it yet."} Turn it on to try again.`;
-  if (lifecycle === "disabled" && holders.length > 0) return `It is off, but ${who} still ${has} its copy. Turn it on, then off again, to take the copy out.`;
+  if (lifecycle === "disabled" && holders.length > 0) return `It is off, but ${who} still ${has} its copy. Select Take it out to remove ${holders.length === 1 ? "the copy" : "every copy"}.`;
   return undefined;
 };
 
 /** The word on the one button that makes a troubled package whole, the same on every page. */
-export const packageFixWord = (lifecycle: Lifecycle): string => lifecycle === "recovery_required" ? "Recover" : "Turn it on";
+export const packageFixWord = (lifecycle: Lifecycle): string => lifecycle === "recovery_required" ? "Recover" : lifecycle === "disabled" ? "Take it out" : "Turn it on";
 
 /** The one command the daemon accepts from this lifecycle for what the owner asked. */
 export const packageCommand = (lifecycle: Lifecycle, wantOn: boolean): "enable" | "disable" | "recover" | undefined => {
   if (lifecycle === "recovery_required") return "recover";
   if (packageBusy(lifecycle)) return undefined;
   if (wantOn) return lifecycle === "disabled" || lifecycle === "failed" ? "enable" : undefined;
-  return lifecycle === "enabled" ? "disable" : undefined;
+  /* Off with copies left behind: turning it off again takes them out. */
+  return lifecycle === "enabled" || lifecycle === "disabled" ? "disable" : undefined;
 };
+
+/** The command behind the fix word: a package left off with copies is made whole by taking them out, every other trouble by the way back on. */
+export const packageMend = (lifecycle: Lifecycle, trouble: string | undefined): "enable" | "disable" | "recover" | undefined =>
+  lifecycle === "disabled" && trouble !== undefined ? "disable" : packageCommand(lifecycle, true);

@@ -298,6 +298,8 @@ export const skillDeed = (
       return { word: "Update it", flow: () => updateSkillFlow(thing, mood) };
     case "Needs attention":
       /* A live package's trouble is made whole by the package command, so the word is the package's word. */
+      /* An edited copy is answered on the row, where its two choices sit, so the row offers no second word for it. */
+      if (thing.packageControl && !thing.packageControl.trouble && thing.packageControl.harnesses?.some((harness) => harness.edited)) return null;
       return { word: thing.packageControl?.trouble ? packageFixWord(thing.packageControl.lifecycleState) : "Settle it", flow: () => repairSkillFlow(thing) };
     case "Waiting on a connection": {
       /* The gap is read from the one resolver, which knows that a row called

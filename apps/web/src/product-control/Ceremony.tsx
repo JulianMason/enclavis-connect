@@ -18,7 +18,7 @@ import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
-import { seesAfter, seesBefore, targetsTitle } from "./skill-readers";
+import { partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
 
 type AuthorityId = "local" | "enclavis";
 type Decision = "approve" | "deny";
@@ -48,7 +48,7 @@ export type ProductIntent =
   | { readonly kind: "lifecycle"; readonly action: "stop" | "start" | "restart"; readonly unavailableReason?: string }
   | { readonly kind: "package_install"; readonly label: string; readonly license: string; readonly source: PackageSourceInputV1; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string }
   | { readonly kind: "package_action"; readonly command: PackageCommand; readonly packageId: string; readonly revision: number; readonly label: string; readonly license?: string; readonly source?: { readonly kind: string; readonly locator: string }; readonly desiredState?: "enabled" | "disabled"; readonly unavailableReason?: string; /** Who holds it now, so the plan can say who will see it. */ readonly harnesses?: readonly PackageHarness[]; /** The harness the owner pressed. */ readonly target?: string; /** Every harness that keeps a copy after set_targets. */ readonly agentIds?: readonly string[] };
-type PackageCommand = "install" | "update" | "enable" | "disable" | "recover" | "uninstall" | "set_targets";
+type PackageCommand = "install" | "update" | "enable" | "disable" | "recover" | "uninstall" | "set_targets" | "release_copy";
 
 const envelope = (actionId: string, operation: ProductControlEnvelope["operation"], input: Record<string, unknown>): ProductControlEnvelope => ({ schema: "connect.control.v1", actionId, operation, input });
 const record = (value: unknown): Record<string, unknown> | undefined => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
@@ -141,7 +141,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "product_update": return "Updates";
     case "lifecycle": return `${intent.action.charAt(0).toUpperCase()}${intent.action.slice(1)} Connect`;
     case "package_install": return `Install ${intent.label}`;
-    case "package_action": return intent.command === "set_targets" ? targetsTitle(intent) : `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
+    case "package_action": return intent.command === "set_targets" || intent.command === "release_copy" ? targetsTitle(intent) : `${intent.command.charAt(0).toUpperCase()}${intent.command.slice(1)} ${intent.label}`;
   }
 };
 
@@ -185,7 +185,7 @@ const workingLabel = (intent: ProductIntent): string => {
     case "workbench_update": return intent.operation === "install" ? "Installing…" : intent.operation === "repair" ? "Repairing…" : "Updating…";
     case "lifecycle": return { stop: "Stopping…", start: "Starting…", restart: "Restarting…" }[intent.action];
     case "package_install": return "Installing…";
-    case "package_action": return { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…", set_targets: "Changing…" }[intent.command];
+    case "package_action": return { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…", set_targets: "Changing…", release_copy: "Letting go…" }[intent.command];
     default: return "Working…";
   }
 };
@@ -202,17 +202,16 @@ const raisedAccess = (access: AccessControl, selected: Readonly<Record<string, b
   return [limit === "read" ? `${who} can read ${what}.` : limit === "ask" ? `${who} can make changes in ${what} after you approve each one.` : `${who} can make changes in ${what} without asking.`];
 }))];
 
-const PACKAGE_SAY: Record<PackageCommand, (label: string) => string> = {
+const PACKAGE_SAY: Record<Exclude<PackageCommand, "set_targets" | "release_copy">, (label: string) => string> = {
   install: (label) => `Connect installs ${label} on this Mac. Your harnesses can use it once it is on.`,
   update: (label) => `Connect updates ${label} to its newest version.`,
   enable: (label) => `Your harnesses can use ${label} again.`,
   disable: (label) => `Your harnesses stop using ${label}. It stays installed, so you can turn it on again.`,
   recover: (label) => `A change to ${label} stopped part way. Choose whether Connect finishes it or puts it back as it was.`,
   uninstall: (label) => `Connect removes ${label} from this Mac. Your harnesses can no longer use it.`,
-  set_targets: (label) => `Connect changes which harnesses have their own copy of ${label}.`,
 };
 /* Turning a Skill on or off, or choosing which harnesses have it, changes who sees it, so the sheet shows who and where before the owner confirms. */
-const readersChange = (intent: ProductIntent): intent is Extract<ProductIntent, { kind: "package_action" }> => intent.kind === "package_action" && (intent.command === "enable" || intent.command === "disable" || intent.command === "set_targets");
+const readersChange = (intent: ProductIntent): intent is Extract<ProductIntent, { kind: "package_action" }> => intent.kind === "package_action" && (intent.command === "enable" || intent.command === "disable" || intent.command === "set_targets" || intent.command === "release_copy");
 
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
@@ -327,7 +326,10 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     const outcome = disposition(result, intent.kind === "package_action");
     const held = confirmed.current;
     confirmed.current = null;
-    if (outcome.kind === "success" && held !== null && readersChange(intent)) { const lines = seesAfter(intent, held.plan, result); setDone({ say: lines.length ? "Done. Who sees it now:" : "Done.", lines }); return; }
+    if (outcome.kind === "success" && held !== null && readersChange(intent)) { const lines = seesAfter(intent, held.plan, result); setDone({ say: lines.length && intent.command !== "release_copy" ? "Done. Who sees it now:" : "Done.", lines }); return; }
+    /* Letting go of copies can stop part way; the copies still managed can be let go of again from the page. */
+    const partly = partlyReleased(result);
+    if (partly !== null) { setDone(partly); return; }
     if (outcome.kind === "success") { await close(); return; }
     if (outcome.kind === "failure" && intent.kind === "package_action") setSpent(true);
     if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);
@@ -362,6 +364,10 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       if (intent.command === "set_targets") {
         if (!intent.agentIds?.length) return null;
         input.agentIds = intent.agentIds;
+      }
+      if (intent.command === "release_copy") {
+        if (intent.target === undefined) return null;
+        input.agentId = intent.target;
       }
       return { actionId: "packages.install", label: intent.label, input };
     }
@@ -547,7 +553,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           : intent.kind === "finish_sign_in" ? null
           : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your harnesses can use it once it is on.`)
           : <>
-            {note(intent.unavailableReason, PACKAGE_SAY[intent.command](intent.label))}
+            {note(intent.unavailableReason, intent.command === "set_targets" || intent.command === "release_copy" ? targetsSay(intent) : PACKAGE_SAY[intent.command](intent.label))}
             {readerLines}
             {recovering && !intent.unavailableReason && !spent ? select("cer-recovery", "What should Connect do?", recovery, (value) => setRecovery(value as typeof recovery), [
               ["complete_original_generation", intent.desiredState === "disabled" ? "Finish turning it off" : intent.desiredState === "enabled" ? "Finish turning it on" : "Finish the change"],
