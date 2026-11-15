@@ -196,6 +196,8 @@ export interface PackageProjectionTargetV1 {
   readonly attachmentId: string;
   readonly attachmentGeneration: number;
   readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[];
+  /** The folder Connect writes the copy to, shown with ~ for the home folder. */
+  readonly folder?: string;
   /** Other installed harnesses that read this folder too, so they will also see the Skill. */
   readonly alsoSeenBy?: readonly PackageSkillReaderV1[];
 }
@@ -221,7 +223,10 @@ export interface ReadyPackagePlanV1 {
   readonly projectionTargets?: readonly PackageProjectionTargetV1[];
   /** Plain words the owner should read before approving, such as which other harnesses will also see a Skill. */
   readonly notes?: readonly string[];
+  /** Copies this change takes out of one folder and writes to another for the same harness. */
+  readonly moves?: readonly PackageCopyMoveV1[];
 }
+export interface PackageCopyMoveV1 { readonly contributionId: string; readonly attachmentId: string; readonly from: string; readonly to: string }
 export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict"; /** What was found and how to fix it, in words the owner can act on. */ readonly detail?: string }
 export type PackagePlanV1 = ReadyPackagePlanV1 | RejectedPackagePlanV1;
 export interface AppliedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "applied"; readonly planId: string; readonly packageId: string; readonly revision: number; readonly installationId: string; readonly lifecycleState: PackageSummaryV1["lifecycleState"]; /** The plan's notes, true of what was written. */ readonly notes?: readonly string[] }

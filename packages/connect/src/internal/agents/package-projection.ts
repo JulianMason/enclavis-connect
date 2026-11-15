@@ -123,6 +123,8 @@ export interface PackageProjectionReceiptV1 {
   readonly attachmentId: string;
   readonly attachmentGeneration: number;
   readonly contributionId: string;
+  /** The folder this record names, taken from its intent. One agent can hold a record for its old folder and one for its new folder at once. */
+  readonly canonicalTargetId?: string;
   readonly beforeDigest: string;
   readonly afterDigest: string;
   readonly rollbackDigest: string;
@@ -163,6 +165,9 @@ export const canonicalProjectionTarget = (targetPath: string, kind: CanonicalPro
   const identity = { canonicalParentIdentity, normalizedRelativePath, filesystemCaseMode, materializationMode: "atomic_directory" as const, managedObjectKind: kind };
   return Object.freeze({ schema: "CanonicalProjectionTargetV1" as const, ...identity, canonicalTargetId: digest(canonicalJson(identity) ?? "") });
 };
+
+/** The folder a stored target names. */
+export const canonicalTargetPath = (target: CanonicalProjectionTargetV1): string => join(target.canonicalParentIdentity.split(":").slice(2).join(":"), ...target.normalizedRelativePath.split("/"));
 
 /** Repeat all identity checks at the mutation boundary. */
 export const verifyCanonicalProjectionTarget = (targetPath: string, target: CanonicalProjectionTargetV1): void => {
@@ -437,15 +442,15 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   const sourceRoot = (manifest: PackageManifestV1): string => { if (!("rootPath" in manifest.source)) throw new Error("Native Package contribution has no local source root"); return manifest.source.rootPath; };
   const ensureDiscoveryRoot = (): void => { mkdirSync(leaf.discoveryRoot, { recursive: true, mode: 0o700 }); };
   /**
-   * The folder a stored change names, when it sits directly in a root this
-   * harness reads now or an earlier build wrote for it; otherwise the folder
-   * this build writes. A copy an earlier build put elsewhere, or under its
-   * earlier folder name, is so still updated, inspected and taken out in place.
+   * A new copy is written only to the folder this build writes. A stored
+   * folder in a root this harness reads now or an earlier build wrote for it
+   * is only inspected, taken out, or put back as it was by a rollback, so an
+   * update never writes into an old or shared root.
    */
   const targetRootFor = (manifest: PackageManifestV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, stored?: CanonicalProjectionTargetV1): string => {
     const current = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
     if (stored === undefined) return current;
-    const storedRoot = join(stored.canonicalParentIdentity.split(":").slice(2).join(":"), ...stored.normalizedRelativePath.split("/"));
+    const storedRoot = canonicalTargetPath(stored);
     const realOrUndefined = (path: string): string | undefined => existsSync(path) ? realpathSync(path) : undefined;
     const allowed = [leaf.discoveryRoot, ...leaf.legacyDiscoveryRoots ?? []].map(realOrUndefined);
     const storedParent = realOrUndefined(dirname(storedRoot));
@@ -470,7 +475,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       // The stable native discovery parent is not Package content. Establish it
       // before identity capture so first use and later recovery name one target.
       ensureDiscoveryRoot();
-      const targetRoot = targetRootFor(manifest, contribution, storedCanonicalTarget);
+      const targetRoot = targetRootFor(manifest, contribution, rollbackArtifact === undefined ? undefined : storedCanonicalTarget);
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const before = readTree(targetRoot);
       const beforeDigest = digestFiles(before);

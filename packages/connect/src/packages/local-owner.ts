@@ -67,19 +67,19 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
   const reinspect = async (installation: PackageInstallationRowV1): Promise<void> => {
     const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
     for (const intent of listPackageProjectionIntents(options.database, installation.installationId).filter((row) => row.installationGeneration === installation.generation)) {
-      const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+      const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId && candidate.canonicalTargetId === intent.canonicalTarget.canonicalTargetId);
       const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
       if (receipt === undefined || projectionRevision === undefined) continue;
       try {
         const inspected = await inspectIntent(installation, intent, receipt, projectionRevision);
-        if (inspected.status === "ready" && inspected.inspection !== undefined) updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, inspected.inspection.state, clock());
+        if (inspected.status === "ready" && inspected.inspection !== undefined) updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId }, inspected.inspection.state, clock());
       } catch { /* the next start inspects it again */ }
     }
   };
   // A settled rollback put back what was there before it, so an earlier revision it put back is the projection in place.
   const projectionInPlace = (installationId: string): readonly PackageProjectionReceiptV1[] => {
     const intents = listPackageProjectionIntents(options.database, installationId);
-    return listPackageProjectionReceipts(options.database, installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId)?.preimageState === "present"));
+    return listPackageProjectionReceipts(options.database, installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId)?.preimageState === "present"));
   };
   /**
    * Every target of the change is back where it started, so the installation goes back too:
@@ -160,7 +160,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
       let settledAll = true;
       let rolledBackCount = 0;
       for (const intent of intents) {
-        const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+        const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId && candidate.canonicalTargetId === intent.canonicalTarget.canonicalTargetId);
         if (receipt === undefined) { inspectedAll = false; settledAll = false; continue; }
         const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
         if (projectionRevision === undefined) { inspectedAll = false; settledAll = false; continue; }
@@ -168,7 +168,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
         let inspectionPlan: Awaited<ReturnType<typeof options.agentAccess.prepare>>;
         try { inspectionPlan = await options.agentAccess.prepare(inspectionCommand); } catch { inspectedAll = false; settledAll = false; continue; }
         if (inspectionPlan.status !== "ready" || inspectionPlan.inspection === undefined) { inspectedAll = false; settledAll = false; continue; }
-        updatePackageProjectionIntentInspection(options.database, { installationId: intent.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, inspectionPlan.inspection.state, clock());
+        updatePackageProjectionIntentInspection(options.database, { installationId: intent.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId }, inspectionPlan.inspection.state, clock());
         // A settled rollback still holds the exact preimage. Recovery accepts
         // that same proof, and it already wrote the state the owner sees.
         const rolledBack = receipt.status === "rolled_back" && inspectionPlan.inspection.state === "not_applied";

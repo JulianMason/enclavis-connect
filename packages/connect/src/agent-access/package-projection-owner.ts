@@ -7,6 +7,7 @@ import { findLiveAttachment } from "../internal/persistence/attachment-store.js"
 import {
   createNativeSkillsPackageProjectionEffect,
   canonicalProjectionTarget,
+  canonicalTargetPath,
   isSealedPackageAuthorization,
   isSealedPackageProjectionCommand,
   PackageProjectionRefusal,
@@ -19,6 +20,7 @@ import {
 } from "../internal/agents/package-projection.js";
 import { createClaudeNativeEngineExtensionLeaf, nativeSkillsLeaves } from "../internal/agents/native-skills.js";
 import { digest, nativeProjectionHome } from "./agent-access-primitives.js";
+import { shownPath } from "../internal/agents/adapters/owned-file.js";
 
 interface PackageProjectionOwnerOptions {
   readonly database: DatabaseSync;
@@ -83,11 +85,11 @@ const refusalDetail = (error: unknown, agentId: string): string => error instanc
  * method only lets one immutable Package revision fan out without teaching
  * Packages about binaries, paths, or adapter formats.
  */
-const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[]; readonly alsoSeenBy?: readonly PackageSkillReaderV1[] }[]> => {
+const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[]; readonly folder: string; readonly alsoSeenBy?: readonly PackageSkillReaderV1[] }[]> => {
   await initialDiscovery;
   const contribution = manifest.contributions.find((entry) => entry.contributionId === contributionId);
   const extensionRequested = contribution?.kind === "engine_extension";
-  const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[]; root: string }>();
+  const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[]; folder: string; root: string }>();
   // Every installed harness that reads Skills, attached or not, with the other roots it reads.
   const readers: { readonly agentId: string; readonly displayName: string; readonly roots: readonly string[] }[] = [];
   for (const candidate of nativeSkillsLeaves) {
@@ -106,10 +108,11 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
     try {
       createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: live.generation, contributionId, leaf });
       const targetRoot = leaf.targetRoot?.(manifest.packageId, contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contributionId));
-      const canonicalTargetId = canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory").canonicalTargetId;
+      const canonical = canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
+      const canonicalTargetId = canonical.canonicalTargetId;
       const existing = targets.get(canonicalTargetId);
       if (existing !== undefined) existing.consumerAttachmentGenerations.push({ attachmentId: candidate.agentId, generation: live.generation });
-      else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }], root: realRoot(leaf.discoveryRoot) });
+      else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }], folder: shownPath(canonicalTargetPath(canonical)), root: realRoot(leaf.discoveryRoot) });
     } catch { continue; }
   }
   return [...targets.values()].map(({ root, ...target }) => {

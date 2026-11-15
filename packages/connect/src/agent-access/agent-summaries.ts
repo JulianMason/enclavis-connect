@@ -29,9 +29,9 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
     const skillProjections = new Map<string, AgentSkillProjectionV1[]>();
     for (const installation of listPackageInstallations(database)) {
       if (installation.lifecycleState === "uninstalled") continue;
-      const receipts = new Map(listPackageProjectionReceipts(database, installation.installationId).map((receipt) => [`${receipt.attachmentId}:${receipt.contributionId}`, receipt]));
+      const receipts = new Map(listPackageProjectionReceipts(database, installation.installationId).map((receipt) => [`${receipt.attachmentId}:${receipt.contributionId}:${receipt.canonicalTargetId}`, receipt]));
       for (const intent of listPackageProjectionIntents(database, installation.installationId)) {
-        const receipt = receipts.get(`${intent.targetId}:${intent.contributionId}`);
+        const receipt = receipts.get(`${intent.targetId}:${intent.contributionId}:${intent.canonicalTarget.canonicalTargetId}`);
         for (const consumer of intent.consumerAttachmentGenerations) {
           const attachment = live.get(consumer.attachmentId);
           if (attachment?.lifecycleState !== "attached" || attachment.generation !== consumer.generation) continue;

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { BoundedFileRefusal, containedFilePath } from "../internal/bounded-files.js";
 import { canonicalJson } from "../internal/canonical-json.js";
-import type { PackageCommandV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecoveryChoiceV1, PackageSourceInputV1, ReadyPackagePlanV1, RejectedPackagePlanV1 } from "../contracts/types.js";
+import type { PackageCommandV1, PackageCopyMoveV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecoveryChoiceV1, PackageSourceInputV1, ReadyPackagePlanV1, RejectedPackagePlanV1 } from "../contracts/types.js";
 import { findPackageRevision, listPackageInstallations, nextPackageRevision } from "../internal/persistence/package-store.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizePackageSourceCandidate } from "./package-source-candidate-normalizer.js";
@@ -11,7 +11,8 @@ import { normalizeCodexPluginDirectory } from "./codex-plugin-normalizer.js";
 import { admitExternalPackageDescriptor, type AdmittedExternalPackageV1 } from "./external-descriptor-normalizer.js";
 import { resolvePackageSourceCandidate } from "./source-candidate-directory.js";
 import { normalizePublishedIntegrationSource, PublishedIntegrationSourceChangedError } from "./published-integration-source.js";
-import type { PackageProjectionReceiptV1 } from "../internal/agents/package-projection.js";
+import { canonicalTargetPath, type PackageProjectionReceiptV1 } from "../internal/agents/package-projection.js";
+import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
 import type { PackageOwnerContext } from "./local-owner.js";
 
@@ -47,6 +48,18 @@ export const resolveSource = async (source: PackageSourceInputV1, metadata: { re
 /** Plans a Package change. Nothing on disk or in the records changes until the owner confirms it. */
 export const createPackagePrepare = (ctx: PackageOwnerContext) => {
   const { options, clock, pending, pendingSnapshots, dropExpired, supersede, inspectIntent, projectionInPlace } = ctx;
+  /** Copies in place in a folder this change does not write, for a harness it writes elsewhere: each leaves its old folder once the new copy lands. */
+  const copyMoves = (installationId: string, targets: readonly PackageProjectionTargetV1[]): readonly PackageCopyMoveV1[] => {
+    const intents = listPackageProjectionIntents(options.database, installationId);
+    return projectionInPlace(installationId).flatMap((receipt) => {
+      const intent = intents.find((candidate) => candidate.targetId === receipt.attachmentId && candidate.contributionId === receipt.contributionId && candidate.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId);
+      if (intent === undefined) return [];
+      const from = shownPath(canonicalTargetPath(intent.canonicalTarget));
+      const forContribution = targets.filter((target) => target.contributionId === receipt.contributionId);
+      const to = forContribution.find((target) => target.attachmentId === receipt.attachmentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === receipt.attachmentId))?.folder;
+      return to === undefined || forContribution.some((target) => target.folder === from) ? [] : [{ contributionId: receipt.contributionId, attachmentId: receipt.attachmentId, from, to }];
+    });
+  };
   return async (command: PackageCommandV1, session: string | undefined): Promise<PackagePlanV1> => {
     dropExpired();
     const holdNewest = supersede.claim();
@@ -76,7 +89,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         const intents = listPackageProjectionIntents(options.database, installation.installationId);
         if (intents.length === 0 || receipts.length !== intents.length) return rejected(planId, "conflict");
         for (const intent of intents) {
-          const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+          const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId && candidate.canonicalTargetId === intent.canonicalTarget.canonicalTargetId);
           if (receipt === undefined) return rejected(planId, "conflict");
           const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
           if (projectionRevision === undefined) return rejected(planId, "conflict");
@@ -97,7 +110,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       // A retarget moves the Package off another target. When the new target already reads every copy, there is nothing to move.
       if (command.kind === "retarget") {
         const intents = listPackageProjectionIntents(options.database, installation.installationId);
-        const readByTarget = (receipt: PackageProjectionReceiptV1) => receipt.attachmentId === command.targetAttachmentId || intents.some((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === command.targetAttachmentId));
+        const readByTarget = (receipt: PackageProjectionReceiptV1) => receipt.attachmentId === command.targetAttachmentId || intents.some((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId && intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === command.targetAttachmentId));
         if (projectionInPlace(installation.installationId).every(readByTarget)) return rejected(planId, "conflict");
       }
       manifest = revision.manifest;
@@ -126,8 +139,10 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     }
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest, projectionTargets }) ?? "");
     const planBase: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
-    const notes = skillAlsoSeenNotes(projectionTargets ?? []);
-    const plan: ReadyPackagePlanV1 = projectionTargets === undefined ? planBase : { ...planBase, projectionTargets, ...notes.length === 0 ? {} : { notes } };
+    const movingInstallation = command.kind === "update" || command.kind === "retarget" ? listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled") : undefined;
+    const moves = movingInstallation === undefined || projectionTargets === undefined ? [] : copyMoves(movingInstallation.installationId, projectionTargets);
+    const notes = [...skillAlsoSeenNotes(projectionTargets ?? []), ...moves.map((move) => `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`)];
+    const plan: ReadyPackagePlanV1 = projectionTargets === undefined ? planBase : { ...planBase, projectionTargets, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves } };
     pending.set(planId, plan);
     if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {
       try {

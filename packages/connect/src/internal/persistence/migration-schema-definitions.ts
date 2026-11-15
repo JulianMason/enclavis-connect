@@ -411,6 +411,25 @@ CREATE TABLE package_projection_intents (
 ) STRICT
 `.trim();
 
+/** v71: one record per folder, so a change can take a copy out of one folder and write it to another for the same agent. */
+const canonicalTargetKey = "  canonical_target_id   TEXT    NOT NULL CHECK (length(canonical_target_id) = 64),\n  PRIMARY KEY (installation_id, target_id, contribution_id, canonical_target_id)";
+export const packageProjectionReceiptsByFolderTable = packageProjectionReceiptsTable
+  .replace("CREATE TABLE package_projection_receipts", "CREATE TABLE package_projection_receipts_v71")
+  .replace("  PRIMARY KEY (installation_id, target_id, contribution_id)", canonicalTargetKey);
+export const packageProjectionIntentsByFolderTable = packageProjectionIntentsTable
+  .replace("CREATE TABLE package_projection_intents", "CREATE TABLE package_projection_intents_v71")
+  .replace("  PRIMARY KEY (installation_id, target_id, contribution_id)", [
+    "  canonical_target_json TEXT    NOT NULL,",
+    "  effect_identity       TEXT    NOT NULL,",
+    "  preimage_digest       TEXT    NOT NULL,",
+    "  preimage_state        TEXT    NOT NULL CHECK (preimage_state IN ('absent', 'present')),",
+    "  desired_digest        TEXT    NOT NULL,",
+    "  rollback_reference    TEXT    NOT NULL,",
+    "  consumer_generations_json TEXT NOT NULL,",
+    "  rollback_artifact_json TEXT   NOT NULL,",
+    canonicalTargetKey,
+  ].join("\n"));
+
 /** Durable receipt and lifecycle state for an agent acquisition owned by Connect.
  * Adapter detection remains ephemeral; this table records only a receipt for
  * an artifact whose source, publisher and ownership Connect can prove. */

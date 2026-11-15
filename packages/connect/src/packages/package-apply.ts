@@ -59,24 +59,25 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
       const settle = (receipt: PackageProjectionReceiptV1, status: PackageProjectionReceiptV1["status"]): void => {
         const terminal = { ...receipt, status, receiptDigest: digest(JSON.stringify({ ...receipt, status })) };
-        settlePackageProjectionReceipt(options.database, { installationId: receipt.installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, status, receiptDigest: terminal.receiptDigest }, clock(), true);
+        settlePackageProjectionReceipt(options.database, { installationId: receipt.installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, canonicalTargetId: receipt.canonicalTargetId, status, receiptDigest: terminal.receiptDigest }, clock(), true);
       };
       try {
         for (const intent of intents) {
-          const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+          const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId && candidate.canonicalTargetId === intent.canonicalTarget.canonicalTargetId);
           if (receipt === undefined) throw new Error("missing recovery receipt");
+          const intentKey = { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId };
           const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
           if (projectionRevision === undefined) throw new Error("missing recovery revision");
           const inspected = await inspectIntent(installation, intent, receipt, projectionRevision);
           if (inspected.status !== "ready" || inspected.inspection === undefined || inspected.inspection.state === "conflict") throw new Error("recovery target conflict");
           if (choice === "complete_original_generation" && inspected.inspection.state === "settled_exact") {
             settle(receipt, intent.desiredState === "present" ? "applied" : "removed");
-            updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, "settled_exact", clock());
+            updatePackageProjectionIntentInspection(options.database, intentKey, "settled_exact", clock());
             continue;
           }
           if (choice === "rollback_original_generation" && inspected.inspection.state === "not_applied") {
             settle(receipt, "rolled_back");
-            updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, "not_applied", clock());
+            updatePackageProjectionIntentInspection(options.database, intentKey, "not_applied", clock());
             continue;
           }
           const desiredState = choice === "rollback_original_generation" ? (intent.preimageState === "absent" ? "disabled" : "enabled") : intent.desiredState === "present" ? "enabled" : "disabled";
@@ -88,14 +89,16 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           const projectionCommand = sealPackageProjectionCommand({ kind: desiredState === "disabled" ? "remove_package_fragment" : "install_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), rollbackArtifact: choice === "rollback_original_generation" ? intent.rollbackArtifact : undefined, desiredState, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId });
           const prepared = await options.agentAccess.prepare(projectionCommand);
           if (prepared.status !== "ready") throw new Error("recovery projection preparation failed");
-          if (restoresRemoval && (prepared.receipt?.afterDigest !== intent.preimageDigest || prepared.intent?.canonicalTarget.canonicalTargetId !== intent.canonicalTarget.canonicalTargetId)) throw new Error("recovery restore does not match the removed bytes");
+          if (restoresRemoval && prepared.receipt?.afterDigest !== intent.preimageDigest) throw new Error("recovery restore does not match the removed bytes");
+          // A new copy goes only to the folder this build writes, so a change recorded for an older folder can be put back there but not finished there.
+          if (prepared.intent?.canonicalTarget.canonicalTargetId !== intent.canonicalTarget.canonicalTargetId) throw new PackageProjectionRefusal(`Connect no longer writes ${projectionRevision.manifest.label} to the folder this change named, so it cannot finish it there. Choose to put back the earlier copy instead.`);
           const authorization = sealPackageAuthorization({ planDigest: prepared.planDigest, packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationGeneration: installation.generation, installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, projectionIntentId });
           const settled = await options.agentAccess.apply(prepared.planId, authorization);
           // The earlier or the planned state is in place only when its bytes were written, or its absence made,
           // exactly. Any other answer means the folder changed since the plan, so the choice stays open.
           if (settled.status !== (desiredState === "disabled" ? "removed" : "applied")) throw new PackageProjectionRefusal(settled.detail ?? `Connect could not ${choice === "rollback_original_generation" ? "put back the earlier copy of" : "finish"} ${projectionRevision.manifest.label}, because its folder changed after Connect planned this. Look in the folder, then recover the Skill again.`);
-          settle(settled, choice === "rollback_original_generation" ? "rolled_back" : settled.status);
-          updatePackageProjectionIntentInspection(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId }, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
+          settle({ ...settled, canonicalTargetId: receipt.canonicalTargetId }, choice === "rollback_original_generation" ? "rolled_back" : settled.status);
+          updatePackageProjectionIntentInspection(options.database, intentKey, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
         }
         const uninstallingGeneration = installation.desiredState === "enabled" && intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
         const lifecycleState = choice === "rollback_original_generation" ? settleRolledBackGeneration(installation, intents) : installation.desiredState;
@@ -280,11 +283,10 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     try {
       const readsPriorProjection = plan.command.kind === "update" || plan.command.kind === "retarget" || plan.command.kind === "disable" || plan.command.kind === "uninstall";
       const priorIntents = readsPriorProjection && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId) : [];
-      const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId);
+      const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId);
       const priorReceipts = readsPriorProjection && existing !== undefined ? projectionInPlace(existing.installationId) : [];
       const currentTargets = (plan.projectionTargets ?? []);
       const retargetAttachmentId = plan.command.kind === "retarget" ? plan.command.targetAttachmentId : undefined;
-      const coveredPriorPairs = new Set<string>();
       const currentPairKeys = new Set<string>();
       for (const target of currentTargets) {
         const key = `${target.attachmentId}\u0000${target.contributionId}`;
@@ -297,19 +299,15 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         const { projectionManifest, projectionRevision, projectionSnapshotFiles, ...commandInput } = input;
         const projectionPlan = await options.agentAccess.prepare(sealPackageProjectionCommand({ ...commandInput, packageId: (projectionManifest ?? manifest).packageId, packageRevision: projectionRevision ?? revision, installationId, installationGeneration: generation, manifest: projectionManifest ?? manifest, snapshotFiles: projectionSnapshotFiles ?? snapshotFiles }));
         if (projectionPlan.status !== "ready" || projectionPlan.receipt === undefined || projectionPlan.intent === undefined) throw new PackageProjectionRefusal(projectionPlan.status === "rejected" && projectionPlan.detail !== undefined ? projectionPlan.detail : "Connect could not get the Skill ready. Restart Connect, then try again.");
-        return projectionPlan;
+        return { ...projectionPlan, receipt: { ...projectionPlan.receipt, canonicalTargetId: projectionPlan.intent.canonicalTarget.canonicalTargetId } };
       };
       if (desiredState === "enabled") {
         if (plan.command.kind === "update" && priorReceipts.length === 0) throw new Error("Package update has no durable prior projection");
         for (const target of currentTargets) {
-          const priorReceipt = plan.command.kind === "update" ? priorReceipts.find((receipt) => !coveredPriorPairs.has(`${receipt.attachmentId}\u0000${receipt.contributionId}`) && receipt.contributionId === target.contributionId && (receipt.attachmentId === target.attachmentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === receipt.attachmentId))) : undefined;
-          const priorIntent = priorReceipt === undefined ? undefined : intentForReceipt(priorReceipt);
-          if (plan.command.kind === "update" && priorReceipt !== undefined && priorIntent === undefined) throw new Error("Package update has no durable target intent");
-          if (priorReceipt !== undefined) coveredPriorPairs.add(`${priorReceipt.attachmentId}\u0000${priorReceipt.contributionId}`);
           // A folder that several agents read is kept under the agent that already holds it, so the retarget does not take it out again.
           const holder = retargetAttachmentId === undefined ? undefined : priorReceipts.find((receipt) => receipt.contributionId === target.contributionId && intentForReceipt(receipt)?.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === retargetAttachmentId));
           const requested = retargetAttachmentId === undefined ? undefined : target.consumerAttachmentGenerations.find((consumer) => consumer.attachmentId === holder?.attachmentId) ?? target.consumerAttachmentGenerations.find((consumer) => consumer.attachmentId === retargetAttachmentId);
-          const projection = await prepareProjection({ kind: "install_package_fragment", attachmentId: requested?.attachmentId ?? target.attachmentId, attachmentGeneration: requested?.generation ?? target.attachmentGeneration, contributionId: target.contributionId, desiredState: "enabled", canonicalProjectionTarget: priorIntent?.canonicalTarget, consumerAttachmentGenerations: target.consumerAttachmentGenerations });
+          const projection = await prepareProjection({ kind: "install_package_fragment", attachmentId: requested?.attachmentId ?? target.attachmentId, attachmentGeneration: requested?.generation ?? target.attachmentGeneration, contributionId: target.contributionId, desiredState: "enabled", consumerAttachmentGenerations: target.consumerAttachmentGenerations });
           preparedProjections.push(projection);
         }
       } else {
@@ -323,19 +321,21 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       prepared = preparedProjections[0];
       preparedReceipt = prepared.receipt;
       additionalPrepared.push(...preparedProjections.slice(1).map((projection) => ({ plan: projection, desiredState })));
+      // A prior copy in a folder this change does not write is taken out after the new copy lands, so a copy in an old or shared root moves to the folder the agent reads now.
+      const folderKey = (receipt: Pick<PackageProjectionReceiptV1, "contributionId" | "canonicalTargetId">): string => `${receipt.contributionId}\u0000${receipt.canonicalTargetId}`;
+      const writtenFolders = new Set(preparedProjections.map((projection) => folderKey(projection.receipt!)));
       if (plan.command.kind === "update") {
         for (const receipt of priorReceipts) {
-          if (coveredPriorPairs.has(`${receipt.attachmentId}\u0000${receipt.contributionId}`)) continue;
+          if (writtenFolders.has(folderKey(receipt))) continue;
           const intent = intentForReceipt(receipt);
           if (intent === undefined || existingRevision === undefined) throw new Error("Package update has no durable stale target intent");
           additionalPrepared.push({ plan: await prepareProjection({ kind: "remove_package_fragment", attachmentId: receipt.attachmentId, attachmentGeneration: receipt.attachmentGeneration, contributionId: receipt.contributionId, desiredState: "disabled", canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity, projectionManifest: existingRevision.manifest, projectionRevision: existingRevision.revision, projectionSnapshotFiles: listPackageRevisionFiles(options.database, existingRevision.packageId, existingRevision.revision, receipt.contributionId) }), desiredState: "disabled" });
         }
       }
       if (plan.command.kind === "retarget") {
-        const installing = new Set(preparedProjections.map((projection) => `${projection.receipt?.attachmentId}\u0000${projection.receipt?.contributionId}`));
         for (const receipt of priorReceipts) {
-          // The new target may already hold the Package. Its fragment is the one just installed, so it stays.
-          if (installing.has(`${receipt.attachmentId}\u0000${receipt.contributionId}`)) continue;
+          // The new target may already hold the Package. Its folder is the one just written, so it stays.
+          if (writtenFolders.has(folderKey(receipt))) continue;
           const intent = intentForReceipt(receipt);
           if (intent === undefined) throw new Error("Package retarget has no durable prior target intent");
           oldRemovalPlans.push(await prepareProjection({ kind: "remove_package_fragment", attachmentId: receipt.attachmentId, attachmentGeneration: receipt.attachmentGeneration, contributionId: receipt.contributionId, desiredState: "disabled", canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity }));
@@ -375,8 +375,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       changedOnDisk = true;
       options.database.exec("BEGIN IMMEDIATE");
       try {
-        settlePackageProjectionReceipt(options.database, { installationId, attachmentId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, status: settled.status, receiptDigest: settled.receiptDigest }, clock());
-        updatePackageProjectionIntentInspection(options.database, { installationId, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId }, settled.status === "applied" || settled.status === "removed" ? "settled_exact" : "not_applied", clock());
+        settlePackageProjectionReceipt(options.database, { installationId, attachmentId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, canonicalTargetId: preparedReceipt.canonicalTargetId, status: settled.status, receiptDigest: settled.receiptDigest }, clock());
+        updatePackageProjectionIntentInspection(options.database, { installationId, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, canonicalTargetId: preparedReceipt.canonicalTargetId }, settled.status === "applied" || settled.status === "removed" ? "settled_exact" : "not_applied", clock());
         options.database.exec("COMMIT");
       } catch (error) {
         options.database.exec("ROLLBACK");
@@ -391,8 +391,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         if (extraSettled.status !== expectedExtraStatus) unsettled(extraSettled);
         options.database.exec("BEGIN IMMEDIATE");
         try {
-          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: extraPlan.receipt.attachmentId, contributionId: extraPlan.receipt.contributionId, status: extraSettled.status, receiptDigest: extraSettled.receiptDigest }, clock());
-          updatePackageProjectionIntentInspection(options.database, { installationId, targetId: extraPlan.receipt.attachmentId, contributionId: extraPlan.receipt.contributionId }, "settled_exact", clock());
+          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: extraPlan.receipt.attachmentId, contributionId: extraPlan.receipt.contributionId, canonicalTargetId: extraPlan.receipt.canonicalTargetId, status: extraSettled.status, receiptDigest: extraSettled.receiptDigest }, clock());
+          updatePackageProjectionIntentInspection(options.database, { installationId, targetId: extraPlan.receipt.attachmentId, contributionId: extraPlan.receipt.contributionId, canonicalTargetId: extraPlan.receipt.canonicalTargetId }, "settled_exact", clock());
           options.database.exec("COMMIT");
         } catch (error) { options.database.exec("ROLLBACK"); throw error; }
       }
@@ -405,8 +405,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         if (oldSettled.status !== "removed") unsettled(oldSettled);
         options.database.exec("BEGIN IMMEDIATE");
         try {
-          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: oldReceipt.attachmentId, contributionId: oldReceipt.contributionId, status: oldSettled.status, receiptDigest: oldSettled.receiptDigest }, clock());
-          updatePackageProjectionIntentInspection(options.database, { installationId, targetId: oldReceipt.attachmentId, contributionId: oldReceipt.contributionId }, "settled_exact", clock());
+          settlePackageProjectionReceipt(options.database, { installationId, attachmentId: oldReceipt.attachmentId, contributionId: oldReceipt.contributionId, canonicalTargetId: oldReceipt.canonicalTargetId, status: oldSettled.status, receiptDigest: oldSettled.receiptDigest }, clock());
+          updatePackageProjectionIntentInspection(options.database, { installationId, targetId: oldReceipt.attachmentId, contributionId: oldReceipt.contributionId, canonicalTargetId: oldReceipt.canonicalTargetId }, "settled_exact", clock());
           options.database.exec("COMMIT");
         } catch (error) { options.database.exec("ROLLBACK"); throw error; }
         }
@@ -450,8 +450,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         options.database.exec("BEGIN IMMEDIATE");
         try {
           for (const receipt of listPackageProjectionReceipts(options.database, installationId).filter((candidate) => candidate.status === "staged")) {
-            settlePackageProjectionReceipt(options.database, { installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, status: "rolled_back", receiptDigest: digest(JSON.stringify({ ...receipt, status: "rolled_back" })) }, clock());
-            updatePackageProjectionIntentInspection(options.database, { installationId, targetId: receipt.attachmentId, contributionId: receipt.contributionId }, "not_applied", clock());
+            settlePackageProjectionReceipt(options.database, { installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, canonicalTargetId: receipt.canonicalTargetId, status: "rolled_back", receiptDigest: digest(JSON.stringify({ ...receipt, status: "rolled_back" })) }, clock());
+            updatePackageProjectionIntentInspection(options.database, { installationId, targetId: receipt.attachmentId, contributionId: receipt.contributionId, canonicalTargetId: receipt.canonicalTargetId }, "not_applied", clock());
           }
           options.database.exec("COMMIT");
         } catch (settleError) { options.database.exec("ROLLBACK"); throw settleError; }
