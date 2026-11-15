@@ -3,7 +3,7 @@ import type { WorkspacePaneRecord } from "../persistence/workspace-store.js";
 import type { WorkspacePaneOutcomeV1 } from "../../contracts/workbench-types.js";
 import { COMMAND_TIMEOUT_MS, commandErrorCode, isRecord, type JsonRecord, responseResult, runHerdr, text } from "./herdr-command.js";
 import type { PreparedPane } from "./herdr-host.js";
-import { attachmentAgentName, paneAgent, paneEnvironmentArguments, paneHasCurrentAttachmentGeneration, paneId, processInfoIsShell, recordsFrom, restartArguments, sameFolder, SINGLE_OPEN_LABEL, startFreshAgent } from "./herdr-panes.js";
+import { attachmentAgentName, paneAgent, paneEnvironmentArguments, paneHasCurrentAttachmentGeneration, paneId, processInfoIsShell, recordsFrom, restartArguments, sameFolder, startFreshAgent } from "./herdr-panes.js";
 import { growOpenWindow, type PaneWindow, showVisibleHerdr } from "./herdr-server.js";
 
 /** The whole open stops waiting after this, so a hung call fails the harnesses after it plainly. */
@@ -29,28 +29,6 @@ const STALE: Reason = { cause: "This pane still runs the harness from before it 
 const QUIT_BESIDE: Reason = { cause: "The harness quit while Connect added panes beside it, and it did not start again.", fix: "Its pane stays open with what it printed. Read it there, then retry this harness." };
 
 const failed = (slot: WorkspaceSlot, reason: Reason): SlotOutcome => ({ ordinal: slot.ordinal, agentId: slot.agentId, status: "failed", ...reason, next: "retry" });
-
-/**
- * Closes the tabs Connect made that nothing runs in any more: each pane is an
- * idle shell with no harness, or the tab has no pane. Connect made a tab when
- * it carries the single open label, or when a saved workspace names it with
- * its own label. Any other tab is the owner's and is never touched, and so is
- * the tab this open is about to use.
- */
-export const closeDeadConnectTabs = async (binaryPath: string, environment: Readonly<Record<string, string>>, saved: ReadonlyMap<string, string>, keep: string | undefined): Promise<void> => {
-  let tabs: readonly JsonRecord[];
-  try { tabs = recordsFrom(await runHerdr(binaryPath, ["workspace", "list"], environment), "workspaces"); } catch { return; }
-  for (const tab of tabs) {
-    const id = tab.workspace_id;
-    if (!text(id) || id === keep || !(tab.label === SINGLE_OPEN_LABEL || (saved.has(id) && saved.get(id) === tab.label))) continue;
-    try {
-      const panes = recordsFrom(await runHerdr(binaryPath, ["pane", "list", "--workspace", id], environment), "panes");
-      let dead = true;
-      for (const pane of panes) { if (paneAgent(pane) !== undefined || await processInfoIsShell(binaryPath, pane, environment) !== true) { dead = false; break; } }
-      if (dead) await runHerdr(binaryPath, ["workspace", "close", id], environment);
-    } catch { /* A tab Connect cannot read stays as it is. */ }
-  }
-};
 
 /** Where each new pane goes: the column and row of a balanced grid, filled a row at a time. */
 const gridOf = (count: number): { readonly columns: number; readonly rowsIn: (column: number) => number } => {

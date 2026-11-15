@@ -75,7 +75,7 @@ const CLIENT_WAIT_MS = 10_000;
 const CLIENT_POLL_MS = 250;
 /* The only app whose window Connect brings forward; the host checks the bundle again. */
 const TERMINAL_EXECUTABLE = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
-type ProcessRow = { readonly parent: number; readonly tty: string; readonly command: string };
+export type ProcessRow = { readonly parent: number; readonly tty: string; readonly command: string };
 type UnixSocket = { readonly device: string; readonly name: string };
 type LookupStep = "ps" | "lsof" | "parse";
 
@@ -90,7 +90,7 @@ const failureCode = (error: unknown): string => {
 
 /* Both lookups run a fixed program with a fixed argument vector and no shell;
    the only variable argument is a list of process ids. Output is bounded. */
-const processTable = async (): Promise<ReadonlyMap<number, ProcessRow>> => {
+export const processTable = async (): Promise<ReadonlyMap<number, ProcessRow>> => {
   let stdout: string;
   try { stdout = (await execFileAsync("/bin/ps", ["-axo", "pid=,ppid=,tty=,comm="], { timeout: LOOKUP_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" })).stdout; }
   catch (error) { throw new LookupError("ps", failureCode(error)); }
