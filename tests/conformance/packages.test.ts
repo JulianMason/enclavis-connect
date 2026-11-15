@@ -73,8 +73,8 @@ describe("C2 Package and native projection foundation", () => {
     expect(reapplied.status).toBe("ready"); if (reapplied.status !== "ready") throw new Error("expected reapplied executable Package plan");
     const applied = await packages.apply(reapplied.planId, createOwnerConfirmation({ planId: reapplied.planId, planDigest: reapplied.planDigest, decision: "approve", confirmationContext: "executable-mode", confirmedAt: "2026-08-22T12:00:02.000Z" }));
     expect(applied.status).toBe("applied");
-    expect(statSync(join(root, "codex", "skills", "skill-exec", "helper.sh")).mode & 0o111).not.toBe(0);
-    expect(statSync(join(root, "codex", "skills", "skill-exec", "SKILL.md")).mode & 0o111).toBe(0);
+    expect(statSync(join(root, "codex", "skills", "exec", "helper.sh")).mode & 0o111).not.toBe(0);
+    expect(statSync(join(root, "codex", "skills", "exec", "SKILL.md")).mode & 0o111).toBe(0);
     if (applied.status !== "applied" || effect.inspect === undefined) throw new Error("expected an inspectable applied projection");
     const receipt = listPackageProjectionReceipts(owner.database, applied.installationId)[0];
     if (receipt === undefined) throw new Error("expected a durable projection receipt");
@@ -115,7 +115,7 @@ describe("C2 Package and native projection foundation", () => {
     expect(result.status).toBe("applied");
     const snapshot = await packages.snapshot();
     expect(snapshot.packages[0]?.recipeRefs).toEqual([{ packageId: "claude.example", revision: 1, contributionId: "connection-recipe-docs", label: "docs", protocol: "mcp" }]);
-    expect(readFileSync(join(root, "codex", "skills", "skill-example", "SKILL.md"), "utf8")).toBe(skillDocument("example", "Claude skill"));
+    expect(readFileSync(join(root, "codex", "skills", "example", "SKILL.md"), "utf8")).toBe(skillDocument("example", "Claude skill"));
     if (result.status === "applied") expect(listPackageProjectionReceipts(owner.database, result.installationId).map((receipt) => receipt.contributionId)).toEqual(["skill-example"]);
   });
 
@@ -135,7 +135,7 @@ describe("C2 Package and native projection foundation", () => {
     if (result.status !== "applied") throw new Error("expected an applied Package");
     const installation = findPackageInstallation(owner.database, result.installationId);
     expect(installation?.lifecycleState).toBe("enabled");
-    expect(readFileSync(join(root, "codex", "skills", "skill-portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Portable skill"));
+    expect(readFileSync(join(root, "codex", "skills", "portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Portable skill"));
     const beforeDigest = digest("native-before"); const afterDigest = digest("native-after"); const rollbackDigest = digest("native-rollback");
     const unsigned = { packageId: result.packageId, packageRevision: result.revision, installationGeneration: installation?.generation ?? 1, installationId: result.installationId, attachmentId: "codex", attachmentGeneration: 4, contributionId: "skill:portable", beforeDigest, afterDigest, rollbackDigest } as const;
     stagePackageProjectionReceipt(owner.database, unsigned, "2026-08-22T12:00:02.000Z");
@@ -163,7 +163,7 @@ describe("C2 Package and native projection foundation", () => {
     expect(update.manifest.revision).toBe(2);
     const second = await packages.apply(update.planId, createOwnerConfirmation({ planId: update.planId, planDigest: update.planDigest, decision: "approve", confirmationContext: "update", confirmedAt: "2026-08-22T12:00:02.000Z" }));
     expect(second).toMatchObject({ status: "applied", packageId: first.packageId, revision: 2, installationId: first.installationId, lifecycleState: "enabled" });
-    expect(readFileSync(join(root, "codex", "skills", "skill-portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Updated"));
+    expect(readFileSync(join(root, "codex", "skills", "portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Updated"));
     expect(findPackageInstallation(owner.database, first.installationId)).toMatchObject({ revision: 2, currentRevision: 2, generation: 2, lifecycleState: "enabled" });
     expect(findPackageRevision(owner.database, first.packageId, 1)?.manifest.label).toBe("Portable");
     expect(findPackageRevision(owner.database, first.packageId, 2)?.manifest.label).toBe("Portable v2");
@@ -376,8 +376,8 @@ describe("C2 Package and native projection foundation", () => {
     if (retarget.status !== "ready") throw new Error("expected retarget plan");
     const moved = await packages.apply(retarget.planId, createOwnerConfirmation({ planId: retarget.planId, planDigest: retarget.planDigest, decision: "approve", confirmationContext: "retarget", confirmedAt: "2026-08-22T12:00:02.000Z" }));
     expect(moved).toMatchObject({ status: "applied", packageId: first.packageId, revision: 1, installationId: first.installationId, lifecycleState: "enabled" });
-    expect(() => readFileSync(join(root, "codex", "skills", "skill-portable", "SKILL.md"))).toThrow();
-    expect(readFileSync(join(root, "claude", "skills", "skill-portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Retarget"));
+    expect(() => readFileSync(join(root, "codex", "skills", "portable", "SKILL.md"))).toThrow();
+    expect(readFileSync(join(root, "claude", "skills", "portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Retarget"));
     expect(listPackageProjectionReceipts(owner.database, first.installationId).map((receipt) => receipt.attachmentId).sort()).toEqual(["claude-code", "codex"]);
     expect(listPackageProjectionIntents(owner.database, first.installationId).map((intent) => intent.targetId).sort()).toEqual(["claude-code", "codex"]);
   });
@@ -416,8 +416,8 @@ describe("C2 Package and native projection foundation", () => {
     if (recovery.status !== "ready") throw new Error("expected retarget recovery plan");
     const completed = await packages.apply(recovery.planId, createOwnerConfirmation({ planId: recovery.planId, planDigest: recovery.planDigest, decision: "approve", recoveryChoice: "complete_original_generation", confirmationContext: "retarget-recovery", confirmedAt: "2026-08-22T12:00:03.000Z" }));
     expect(completed).toMatchObject({ status: "applied", lifecycleState: "enabled", installationId: first.installationId });
-    expect(() => readFileSync(join(root, "codex", "skills", "skill-portable", "SKILL.md"))).toThrow();
-    expect(readFileSync(join(root, "claude", "skills", "skill-portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Retarget recovery"));
+    expect(() => readFileSync(join(root, "codex", "skills", "portable", "SKILL.md"))).toThrow();
+    expect(readFileSync(join(root, "claude", "skills", "portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Retarget recovery"));
   });
 
   it("keeps the old revision anchor while an update requires same-generation recovery", async () => {
@@ -453,7 +453,7 @@ describe("C2 Package and native projection foundation", () => {
     if (recovery.status !== "ready") throw new Error("expected same-generation recovery");
     const completed = await packages.apply(recovery.planId, createOwnerConfirmation({ planId: recovery.planId, planDigest: recovery.planDigest, decision: "approve", recoveryChoice: "rollback_original_generation", confirmationContext: "update-recovery", confirmedAt: "2026-08-22T12:00:03.000Z" }));
     expect(completed).toMatchObject({ status: "applied", revision: 1, installationId: first.installationId, lifecycleState: "enabled" });
-    expect(readFileSync(join(root, "codex", "skills", "skill-portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Original"));
+    expect(readFileSync(join(root, "codex", "skills", "portable", "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Original"));
     expect(findPackageInstallation(owner.database, first.installationId)).toMatchObject({ revision: 1, currentRevision: undefined, generation: 2, lifecycleState: "enabled" });
   });
 
@@ -462,7 +462,7 @@ describe("C2 Package and native projection foundation", () => {
     expect(leaf?.discoveryRoot).toBe("/tmp/codex/skills");
     expect(leaf?.reload).toBe("new_process");
     expect(leaf?.invocation).toBe("agent_prompt");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/codex/skills/skill-portable/SKILL.md");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/codex/skills/portable/SKILL.md");
     expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.166.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")?.discoveryRoot).toBe("/tmp/codex/skills");
     expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.144.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
     expect(createCodexNativeSkillsLeaf({ agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "1.0.0", configPath: "/tmp/codex/config.toml", supported: true }, "/tmp/codex")).toBeUndefined();
@@ -474,8 +474,8 @@ describe("C2 Package and native projection foundation", () => {
     const manifest = normalizeSkillDirectory({ rootPath: skillRoot, locator: "file:///integrity", packageId: "integrity.example", license: "MIT" });
     const installation = { agentId: "codex", displayName: "Codex", binaryPath: "/usr/local/bin/codex", binaryVersion: "0.145.0", configPath: "/tmp/codex/config.toml", supported: true };
     const effect = createCodexPackageProjectionEffect({ installation, home: join(root, "codex"), attachmentGeneration: 1 });
-    const target = join(root, "codex", "skills", "skill-source"); mkdirSync(target, { recursive: true }); writeFileSync(join(target, "SKILL.md"), skillDocument("source", "Same bytes"));
-    await expect(effect.prepare(manifest, "foreign", 1)).rejects.toThrow(/foreign content/);
+    const target = join(root, "codex", "skills", "source"); mkdirSync(target, { recursive: true }); writeFileSync(join(target, "SKILL.md"), skillDocument("source", "Same bytes"));
+    await expect(effect.prepare(manifest, "foreign", 1)).rejects.toThrow(/that Connect did not write/);
     rmSync(join(root, "codex"), { recursive: true, force: true });
     const realSkills = join(root, "real-skills"); mkdirSync(realSkills, { recursive: true }); mkdirSync(join(root, "codex")); symlinkSync(realSkills, join(root, "codex", "skills"));
     const symlinkPrepared = await effect.prepare(manifest, "symlink", 1);
@@ -487,35 +487,39 @@ describe("C2 Package and native projection foundation", () => {
     const leaf = createClaudeNativeSkillsLeaf(installation, "/tmp/claude");
     expect(leaf?.discoveryRoot).toBe("/tmp/claude/skills");
     expect(leaf?.reload).toBe("live");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/claude/skills/skill-portable/SKILL.md");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/claude/skills/portable/SKILL.md");
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "2.1.234" }, "/tmp/claude")).toBeUndefined();
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "3.0.0" }, "/tmp/claude")).toBeUndefined();
     expect(createClaudeNativeSkillsLeaf({ ...installation, binaryVersion: "unknown" }, "/tmp/claude")).toBeUndefined();
   });
 
-  it("claims Pi 0.80.3's compatible global Agent Skills leaf", () => {
+  it("claims Pi 0.80.3's own Skills root in its agent folder", () => {
     const installation = { agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: "/tmp/custom-pi-agent/models.json", supported: true };
     const leaf = createPiNativeSkillsLeaf(installation, "/tmp/shared-home");
-    expect(leaf?.discoveryRoot).toBe("/tmp/shared-home/.agents/skills");
+    expect(leaf?.discoveryRoot).toBe("/tmp/custom-pi-agent/skills");
+    expect(leaf?.legacyDiscoveryRoots).toEqual(["/tmp/shared-home/.agents/skills"]);
     expect(leaf?.reload).toBe("new_process");
     expect(leaf?.invocation).toBe("agent_prompt");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/shared-home/.agents/skills/skill-portable/SKILL.md");
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/custom-pi-agent/skills/portable/SKILL.md");
     expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.2" }, "/tmp/shared-home")).toBeUndefined();
     expect(createPiNativeSkillsLeaf({ ...installation, binaryVersion: "0.80.4" }, "/tmp/shared-home")).toBeUndefined();
     expect(createPiNativeSkillsLeaf({ ...installation, supported: false }, "/tmp/shared-home")).toBeUndefined();
   });
 
-  it("claims OpenCode 1.18.20's compatible global Agent Skills leaf", () => {
-    const installation = { agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.18.20", configPath: "/tmp/opencode/opencode.jsonc", supported: true };
-    const leaf = createOpenCodeNativeSkillsLeaf(installation, "/tmp/opencode");
-    expect(leaf?.discoveryRoot).toBe("/tmp/opencode/.agents/skills");
+  it("claims OpenCode's own global Skills root across the loader's version range", () => {
+    const installation = { agentId: "opencode", displayName: "OpenCode", binaryPath: "/opt/homebrew/bin/opencode", binaryVersion: "1.18.30", configPath: "/tmp/home/.config/opencode/opencode.jsonc", supported: true };
+    const leaf = createOpenCodeNativeSkillsLeaf(installation, "/tmp/home");
+    expect(leaf?.discoveryRoot).toBe("/tmp/home/.config/opencode/skills");
+    expect(leaf?.alsoReads).toContain("/tmp/home/.claude/skills");
     expect(leaf?.reload).toBe("new_process");
-    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/opencode/.agents/skills/skill-portable/SKILL.md");
-    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.18.19" }, "/tmp/opencode")).toBeUndefined();
-    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.18.21" }, "/tmp/opencode")).toBeUndefined();
+    expect(leaf?.projectionPath("portable.example", "skill-portable")).toBe("/tmp/home/.config/opencode/skills/portable/SKILL.md");
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.18.20" }, "/tmp/home")?.discoveryRoot).toBe("/tmp/home/.config/opencode/skills");
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "1.14.9" }, "/tmp/home")).toBeUndefined();
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, binaryVersion: "2.0.0" }, "/tmp/home")).toBeUndefined();
+    expect(createOpenCodeNativeSkillsLeaf({ ...installation, configPath: "/tmp/elsewhere/opencode.json" }, "/tmp/elsewhere")).toBeUndefined();
   });
 
-  it("projects a Pi Skill through the compatible shared Agent Skills root", async () => {
+  it("projects a Pi Skill into Pi's own agent folder", async () => {
     const root = mkdtempSync(join(tmpdir(), "enclavis-pi-package-")); cleanup.push(() => rmSync(root, { recursive: true, force: true }));
     const skillRoot = join(root, "portable"); mkdirSync(skillRoot); writeFileSync(join(skillRoot, "SKILL.md"), skillDocument("portable", "Portable Pi"));
     const installation = { agentId: "pi", displayName: "Pi", binaryPath: "/opt/homebrew/bin/pi", binaryVersion: "0.80.3", configPath: join(root, "pi-agent", "models.json"), supported: true };
@@ -526,9 +530,9 @@ describe("C2 Package and native projection foundation", () => {
     const prepared = await effect.prepare(manifest, "install-pi", 1);
     const applied = await effect.apply(prepared);
     expect(applied.status).toBe("applied");
-    expect(readFileSync(join(root, ".agents", "skills", "skill-portable", "SKILL.md"), "utf8")).toContain("# Portable Pi");
-    expect(() => readFileSync(join(root, "wrong-home", "skills", "skill-portable", "SKILL.md"))).toThrow();
-    expect(() => readFileSync(join(root, "pi-agent", "skills", "skill-portable", "SKILL.md"))).toThrow();
+    expect(readFileSync(join(root, "pi-agent", "skills", "portable", "SKILL.md"), "utf8")).toContain("# Portable Pi");
+    expect(() => readFileSync(join(root, "wrong-home", "skills", "portable", "SKILL.md"))).toThrow();
+    expect(() => readFileSync(join(root, ".agents", "skills", "portable", "SKILL.md"))).toThrow();
   });
 
   it("uses the same durable projection effect for Claude Skills", async () => {
@@ -542,11 +546,11 @@ describe("C2 Package and native projection foundation", () => {
     const prepared = await effect.prepare(manifest, "install-claude", 1);
     const applied = await effect.apply(prepared);
     expect(applied.status).toBe("applied");
-    expect(readFileSync(join(root, "claude", "skills", "skill-portable", "SKILL.md"), "utf8")).toContain("# Portable");
+    expect(readFileSync(join(root, "claude", "skills", "portable", "SKILL.md"), "utf8")).toContain("# Portable");
     expect(await effect.inspect?.(manifest, applied)).toEqual({ state: "settled_exact", observedDigest: applied.afterDigest });
-    rmSync(join(root, "claude", "skills", "skill-portable", ".enclavis-connect-ownership.json"));
+    rmSync(join(root, "claude", "skills", "portable", ".enclavis-connect-ownership.json"));
     expect(await effect.inspect?.(manifest, applied)).toMatchObject({ state: "conflict" });
-    rmSync(join(root, "claude", "skills", "skill-portable"), { recursive: true, force: true });
+    rmSync(join(root, "claude", "skills", "portable"), { recursive: true, force: true });
     expect(await effect.inspect?.(manifest, applied)).toMatchObject({ state: "not_applied" });
   });
 
@@ -581,7 +585,7 @@ describe("C2 Package and native projection foundation", () => {
     if (plan.status !== "ready") throw new Error("expected install plan");
     const result = await first.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "reconcile", confirmedAt: "2026-08-22T12:00:01.000Z" }));
     if (result.status !== "applied") throw new Error("expected install result");
-    rmSync(join(root, "codex", "skills", "skill-portable"), { recursive: true, force: true });
+    rmSync(join(root, "codex", "skills", "portable"), { recursive: true, force: true });
     const restarted = createLocalPackages({ database: owner.database, agentAccess: createProjectionOnlyAgentAccess(effect), now: () => "2026-08-22T12:00:02.000Z" });
     await restarted.reconcile?.();
     expect(listPackageProjectionIntents(owner.database, result.installationId)[0]?.inspectionState).toBe("not_applied");
@@ -630,7 +634,7 @@ describe("C2 Package and native projection foundation", () => {
     expect(rolledBack).toMatchObject({ status: "applied", lifecycleState: "disabled", installationId: result.installationId });
     expect(findPackageInstallation(owner.database, result.installationId)?.generation).toBe(1);
     expect(listPackageProjectionReceipts(owner.database, result.installationId)[0]?.status).toBe("rolled_back");
-    expect(() => readFileSync(join(root, "codex", "skills", "skill-recover-rollback", "SKILL.md"))).toThrow();
+    expect(() => readFileSync(join(root, "codex", "skills", "recover-rollback", "SKILL.md"))).toThrow();
   });
 
   it("persists exact present preimage bytes and restores them after a restart", async () => {
@@ -693,7 +697,7 @@ describe("C2 Package and native projection foundation", () => {
     const effect: PackageProjectionEffectV1 = {
       prepare: async (manifest, installationId, installationGeneration) => ({
         receipt: { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: "codex", attachmentGeneration: 1, contributionId: "skill-failing", beforeDigest: digest("before"), afterDigest: digest("after"), rollbackDigest: digest("before") },
-        files: [], beforeFiles: [], targetRoot: join(root, "codex", "skills", "skill-failing"),
+        files: [], beforeFiles: [], targetRoot: join(root, "codex", "skills", "failing"),
       }),
       apply: async () => { throw new Error("simulated native write failure"); },
       rollback: async () => "rolled_back",
@@ -719,7 +723,7 @@ describe("C2 Package and native projection foundation", () => {
     if (install.status !== "ready") throw new Error("expected install plan");
     const applied = await packages.apply(install.planId, createOwnerConfirmation({ planId: install.planId, planDigest: install.planDigest, decision: "approve", confirmationContext: "package-remove-test", confirmedAt: "2026-08-22T12:00:01.000Z" }));
     if (applied.status !== "applied") throw new Error("expected install result");
-    const target = join(root, "codex", "skills", "skill-portable");
+    const target = join(root, "codex", "skills", "portable");
     expect(readFileSync(join(target, "SKILL.md"), "utf8")).toBe(skillDocument("portable", "Removable"));
 
     const denied = await packages.prepare({ kind: "disable", packageId: applied.packageId, revision: applied.revision });
@@ -759,7 +763,7 @@ describe("C2 Package and native projection foundation", () => {
     const disable = await packages.prepare({ kind: "disable", packageId: installed.packageId, revision: installed.revision });
     if (disable.status !== "ready") throw new Error("expected disable plan");
     expect(await packages.apply(disable.planId, createOwnerConfirmation({ planId: disable.planId, planDigest: disable.planDigest, decision: "approve", confirmationContext: "disabled-uninstall", confirmedAt: "2026-08-22T12:00:02.000Z" }))).toMatchObject({ status: "applied", lifecycleState: "disabled" });
-    const target = join(root, "codex", "skills", "skill-portable"); mkdirSync(target, { recursive: true }); writeFileSync(join(target, "user.md"), "user-owned after disable\n");
+    const target = join(root, "codex", "skills", "portable"); mkdirSync(target, { recursive: true }); writeFileSync(join(target, "user.md"), "user-owned after disable\n");
     const uninstall = await packages.prepare({ kind: "uninstall", packageId: installed.packageId, revision: installed.revision });
     if (uninstall.status !== "ready") throw new Error("expected uninstall plan");
     expect(await packages.apply(uninstall.planId, createOwnerConfirmation({ planId: uninstall.planId, planDigest: uninstall.planDigest, decision: "approve", confirmationContext: "disabled-uninstall", confirmedAt: "2026-08-22T12:00:03.000Z" }))).toMatchObject({ status: "applied", lifecycleState: "uninstalled" });

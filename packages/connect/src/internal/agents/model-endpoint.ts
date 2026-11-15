@@ -493,6 +493,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               const usageKey = `${targetConnection.connectionId}:${targetConnection.generation}`;
               const chatUpstream = geminiCall !== undefined || native || codexCompatibility ? undefined : compatibility ? path === "/v1/messages" ? messagesToChat(outboundAsked) : responsesToChat(outboundAsked) : path === "/v1/chat/completions" ? upstreamRequest : undefined;
               const chatUsage = chatUpstream === undefined || refusingStreamUsage.has(usageKey) ? undefined : askStreamUsage(chatUpstream);
+              // A streamed answer Connect rewrites carries the provider usage to the harness only when the harness asked for it.
+              const harnessAsksUsage = !askStreamUsage(asked).added;
               let nativeRequest: WireObject | undefined;
               if (native) {
                 try {
@@ -516,7 +518,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
               try {
               if (native) {
                 if (nativeGeminiStreaming) {
-                  const rewrite = createGeminiToChatStreamRewriter(model);
+                  const rewrite = createGeminiToChatStreamRewriter(model, harnessAsksUsage);
                   const relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable);
                   if (relayed.status !== undefined && (relayed.status < 200 || relayed.status > 299)) return { outcome: "provider_rejected", status: relayed.status, retryAfterMs: relayed.retryAfterMs, providerRequestId: relayed.providerRequestId, usage: relayed.usage, noEffectEvidence: providerErrorCode(targetConnection, call.path, relayed.body?.toString("utf8") ?? "") };
                   if (relayed.completed && relayed.outputStarted && rewrite.succeeded()) { witness?.saw(token, "model", model); return { outcome: "completed", completion: "stream", providerRequestId: relayed.providerRequestId, usage: relayed.usage }; }
@@ -528,7 +530,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 const answerRetryAfterMs = retryAfterMs(answer.headers);
                 if (answer.status < 200 || answer.status > 299) return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body) };
                 const chat = nativeMessages ? anthropicToChatCompletion(answer.body, model) : geminiToChatCompletion(answer.body, model);
-                const stream = chat === undefined ? undefined : chatCompletionToSse(chat);
+                const stream = chat === undefined ? undefined : chatCompletionToSse(chat, path !== "/v1/chat/completions" || harnessAsksUsage);
                 if (chat === undefined || stream === undefined) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
                 if (asked.stream === true) {
                   const body = path === "/v1/chat/completions" ? stream : path === "/v1/messages" ? chatToMessages(stream, asked) : chatToResponses(stream, asked);

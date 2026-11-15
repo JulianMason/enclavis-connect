@@ -1,6 +1,7 @@
+import { existsSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { PackageManifestV1 } from "../contracts/types.js";
+import type { PackageManifestV1, PackageSkillReaderV1 } from "../contracts/types.js";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import {
@@ -8,6 +9,7 @@ import {
   canonicalProjectionTarget,
   isSealedPackageAuthorization,
   isSealedPackageProjectionCommand,
+  PackageProjectionRefusal,
   sealPackageProjectionPlan,
   packageReceiptDigest,
   type PackageProjectionEffectV1,
@@ -25,9 +27,18 @@ interface PackageProjectionOwnerOptions {
   readonly newId: () => string;
 }
 
+/** A Skill root by its real path, so a link and its target compare equal; a root not made yet compares by name. */
+const realRoot = (root: string): string => existsSync(root) ? realpathSync(root) : root;
+
 export const createPackageProjectionOwner = ({ database, byId, initialDiscovery, newId }: PackageProjectionOwnerOptions) => {
   const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1 }>();
-const findPackageProjectionEffect = async (manifest: PackageManifestV1, _installationId: string, _installationGeneration: number, requestedAttachmentId?: string, requestedAttachmentGeneration?: number, requestedContributionId?: string, consumerAttachmentGenerations?: readonly { readonly attachmentId: string; readonly generation: number }[]): Promise<PackageProjectionEffectV1 | undefined> => {
+/**
+ * The effect for one harness, or what stops it in the owner's words. A copy
+ * already written is Connect's by its mark and stored folder, not by the
+ * attachment it was written under: a harness attached again, or detached
+ * since, still has that copy taken out and inspected where it is.
+ */
+const findPackageProjectionEffect = async (manifest: PackageManifestV1, existingCopy: boolean, requestedAttachmentId?: string, requestedAttachmentGeneration?: number, requestedContributionId?: string, consumerAttachmentGenerations?: readonly { readonly attachmentId: string; readonly generation: number }[]): Promise<PackageProjectionEffectV1 | string> => {
   // A discovered executable is not an eligible target by itself. Packages
   // may project only into an attachment that AgentAccess has already proved.
   await initialDiscovery;
@@ -36,6 +47,7 @@ const findPackageProjectionEffect = async (manifest: PackageManifestV1, _install
   // remains first for compatibility; Claude is the grounded fallback.
   const requestedContribution = manifest.contributions.find((entry) => entry.contributionId === requestedContributionId);
   const extensionRequested = requestedContribution?.kind === "engine_extension";
+  let refusal = "Connect found no attached agent that can read this Skill. Attach one, then try again.";
   for (const candidate of [
     { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
     { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
@@ -51,21 +63,26 @@ const findPackageProjectionEffect = async (manifest: PackageManifestV1, _install
     const adapter = byId.get(candidate.agentId);
     if (adapter === undefined) continue;
     let installation: AgentInstallationV1 | undefined;
-    try { installation = await adapter.detect(); } catch { continue; }
-    if (installation === undefined || !installation.supported) continue;
+    try { installation = await adapter.detect(); } catch { installation = undefined; }
+    if (installation === undefined || !installation.supported) { refusal = `Connect cannot find a version of ${adapter.displayName} it supports on this Mac. Install it again, then try again.`; continue; }
     const live = findLiveAttachment(database, candidate.agentId);
-    if (live === undefined || live.lifecycleState !== "attached") continue;
-    if (requestedAttachmentGeneration !== undefined && live.generation !== requestedAttachmentGeneration) continue;
-    if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
+    const attached = live !== undefined && live.lifecycleState === "attached" ? live : undefined;
+    if (attached === undefined && !existingCopy) { refusal = `${adapter.displayName} is not attached to Connect. Attach it, then try again.`; continue; }
+    if (attached !== undefined && !existingCopy && requestedAttachmentGeneration !== undefined && attached.generation !== requestedAttachmentGeneration) { refusal = `${adapter.displayName} was attached again while Connect planned this change. Try again.`; continue; }
+    if (attached !== undefined && (attached.binaryPath !== installation.binaryPath || attached.binaryVersion !== installation.binaryVersion || attached.configPath !== installation.configPath)) { refusal = `${adapter.displayName} changed since it was attached. Repair ${adapter.displayName}, then try again.`; continue; }
     const home = nativeProjectionHome(candidate.agentId, installation.configPath);
     const leaf = extensionRequested
       ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined
       : candidate.leaf(installation, home);
-    if (leaf === undefined) continue;
-    try { return createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: live.generation, contributionId: requestedContributionId, consumerAttachmentGenerations, leaf }); } catch { continue; }
+    if (leaf === undefined) { refusal = `Connect cannot write Skills for this version of ${adapter.displayName}, ${installation.binaryVersion}. Remove the Skill folder yourself, or install a version Connect supports.`; continue; }
+    try { return createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: requestedAttachmentGeneration ?? attached?.generation ?? 0, contributionId: requestedContributionId, consumerAttachmentGenerations, leaf }); } catch { continue; }
   }
-  return undefined;
+  return refusal;
 };
+
+/** The owner's words for a projection step that stopped: its own refusal, or a plain fallback. */
+const refusalDetail = (error: unknown, agentId: string): string => error instanceof PackageProjectionRefusal ? error.message
+  : `Connect could not change the Skill for ${byId.get(agentId)?.displayName ?? "this agent"}. Restart Connect, then try again.`;
 
 /**
  * Return every already-attached, version-certified native Skills consumer.
@@ -73,11 +90,13 @@ const findPackageProjectionEffect = async (manifest: PackageManifestV1, _install
  * method only lets one immutable Package revision fan out without teaching
  * Packages about binaries, paths, or adapter formats.
  */
-const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[]> => {
+const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[]; readonly alsoSeenBy?: readonly PackageSkillReaderV1[] }[]> => {
   await initialDiscovery;
   const contribution = manifest.contributions.find((entry) => entry.contributionId === contributionId);
   const extensionRequested = contribution?.kind === "engine_extension";
-  const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[] }>();
+  const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[]; root: string }>();
+  // Every installed harness that reads Skills, attached or not, with the other roots it reads.
+  const readers: { readonly agentId: string; readonly displayName: string; readonly roots: readonly string[] }[] = [];
   for (const candidate of [
     { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
     { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
@@ -94,10 +113,12 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
     let installation: AgentInstallationV1 | undefined;
     try { installation = await adapter.detect(); } catch { continue; }
     if (installation === undefined || !installation.supported) continue;
+    const home = nativeProjectionHome(candidate.agentId, installation.configPath);
+    const skillLeaf = candidate.leaf(installation, home);
+    if (skillLeaf !== undefined) readers.push({ agentId: candidate.agentId, displayName: adapter.displayName, roots: skillLeaf.alsoReads.map(realRoot) });
     const live = findLiveAttachment(database, candidate.agentId);
     if (live === undefined || live.lifecycleState !== "attached" || live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
-    const home = nativeProjectionHome(candidate.agentId, installation.configPath);
-    const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined : candidate.leaf(installation, home);
+    const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined : skillLeaf;
     if (leaf === undefined) continue;
     try {
       createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: live.generation, contributionId, leaf });
@@ -105,10 +126,13 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
       const canonicalTargetId = canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory").canonicalTargetId;
       const existing = targets.get(canonicalTargetId);
       if (existing !== undefined) existing.consumerAttachmentGenerations.push({ attachmentId: candidate.agentId, generation: live.generation });
-      else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }] });
+      else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }], root: realRoot(leaf.discoveryRoot) });
     } catch { continue; }
   }
-  return [...targets.values()].map((target) => ({ ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations]) }));
+  return [...targets.values()].map(({ root, ...target }) => {
+    const alsoSeenBy = readers.filter((reader) => reader.roots.includes(root) && !target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === reader.agentId)).map(({ agentId, displayName }) => Object.freeze({ agentId, displayName }));
+    return { ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations]), ...alsoSeenBy.length === 0 ? {} : { alsoSeenBy: Object.freeze(alsoSeenBy) } };
+  });
 };
 
 /**
@@ -120,8 +144,9 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
 const preparePackageProjection = async (command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1> => {
   if (!isSealedPackageProjectionCommand(command)) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId: newId(), status: "rejected", planDigest: "", reason: "invalid_command" });
   const planId = newId();
-  const effect = await findPackageProjectionEffect(command.manifest, command.installationId, command.installationGeneration, command.attachmentId === "pending" ? undefined : command.attachmentId, command.attachmentGeneration > 0 ? command.attachmentGeneration : undefined, command.contributionId, command.consumerAttachmentGenerations);
-  if (effect === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
+  const existingCopy = command.kind !== "install_package_fragment";
+  const effect = await findPackageProjectionEffect(command.manifest, existingCopy, command.attachmentId === "pending" ? undefined : command.attachmentId, command.attachmentGeneration > 0 ? command.attachmentGeneration : undefined, command.contributionId, command.consumerAttachmentGenerations);
+  if (typeof effect === "string") return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict", detail: effect });
   try {
     if (command.kind === "inspect_package_fragment") {
       if (command.receipt === undefined || effect.inspect === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "invalid_command" });
@@ -130,17 +155,17 @@ const preparePackageProjection = async (command: SealedPackageProjectionCommandV
       return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, inspection });
     }
     const prepared = command.desiredState === "disabled"
-      ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact)
-      : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact);
-    if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
+      ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact, command.canonicalProjectionTarget)
+      : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact, command.canonicalProjectionTarget);
+    if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict", detail: refusalDetail(undefined, command.attachmentId) });
     const receipt = prepared.receipt;
-    if (command.projectionIntentId !== undefined && prepared.intent?.effectIdentity !== command.projectionIntentId) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "generation_conflict" });
+    if (command.projectionIntentId !== undefined && prepared.intent?.effectIdentity !== command.projectionIntentId) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "generation_conflict", detail: "The Skill copy Connect found is not the one it recorded. Restart Connect so it can check it, then try again." });
     const planDigest = digest(JSON.stringify({ planId, command, receipt, intent: prepared.intent }));
     const plan = sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, receipt, intent: prepared.intent });
     pendingPackageProjections.set(planId, { command, effect, prepared, plan });
     return plan;
-  } catch {
-    return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
+  } catch (error) {
+    return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict", detail: refusalDetail(error, command.attachmentId) });
   }
 };
 
@@ -154,10 +179,9 @@ const applyPackageProjection = async (planId: string, authorization: import("../
   try {
     const settled = await pendingProjection.effect.apply(prepared);
     return { ...settled, receiptDigest: settled.receiptDigest || packageReceiptDigest({ ...settled, status: settled.status }) };
-  } catch {
+  } catch (error) {
     const recovery = await pendingProjection.effect.rollback(prepared);
-    const receipt = { ...prepared.receipt, status: recovery, receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: recovery }) };
-    return receipt;
+    return { ...prepared.receipt, status: recovery, receiptDigest: packageReceiptDigest({ ...prepared.receipt, status: recovery }), detail: refusalDetail(error, prepared.receipt.attachmentId) };
   }
 };
 

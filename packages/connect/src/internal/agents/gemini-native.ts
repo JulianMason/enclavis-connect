@@ -84,8 +84,12 @@ export const geminiToChatCompletion = (body: string, model: string): WireObject 
   } catch { return undefined; }
 };
 
-/** A complete Chat Completion expressed as the standard OpenAI SSE terminal sequence. */
-export const chatCompletionToSse = (completion: WireObject): string | undefined => {
+/**
+ * A complete Chat Completion expressed as the standard OpenAI SSE terminal
+ * sequence. With `withUsage`, the provider's usage follows as its own last
+ * chunk, as OpenAI sends it under `stream_options.include_usage`.
+ */
+export const chatCompletionToSse = (completion: WireObject, withUsage = false): string | undefined => {
   if (!isWireText(completion.id) || !isWireText(completion.model) || !isWireArray(completion.choices) || !isWireObject(completion.choices[0])) return undefined;
   const choice = completion.choices[0];
   const message = isWireObject(choice.message) ? choice.message : undefined;
@@ -94,18 +98,26 @@ export const chatCompletionToSse = (completion: WireObject): string | undefined 
   const delta: WireObject = { role: "assistant", content: isWireText(message.content) ? message.content : null, ...(toolCalls === undefined ? {} : { tool_calls: toolCalls }) };
   const first: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta, finish_reason: null }] };
   const final: WireObject = { id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [{ index: 0, delta: {}, finish_reason: choice.finish_reason }] };
-  return `data: ${JSON.stringify(first)}\n\ndata: ${JSON.stringify(final)}\n\ndata: [DONE]\n\n`;
+  const usageChunk = withUsage && isWireObject(completion.usage) ? `data: ${JSON.stringify({ id: completion.id, object: "chat.completion.chunk", created: completion.created, model: completion.model, choices: [], usage: completion.usage })}\n\n` : "";
+  return `data: ${JSON.stringify(first)}\n\ndata: ${JSON.stringify(final)}\n\n${usageChunk}data: [DONE]\n\n`;
 };
 
-/** Rewrites Gemini streamGenerateContent events to an OpenAI Chat Completion stream. */
-export const createGeminiToChatStreamRewriter = (model: string): ModelStreamRewriter => {
+/**
+ * Rewrites Gemini streamGenerateContent events to an OpenAI Chat Completion
+ * stream. With `withUsage`, the last usage Gemini reported follows the finish
+ * as its own chunk, as OpenAI sends it under `stream_options.include_usage`.
+ */
+export const createGeminiToChatStreamRewriter = (model: string, withUsage = false): ModelStreamRewriter => {
   let finished = false;
   let succeeded = false;
   let emittedRole = false;
+  let reported: WireObject | undefined;
   const id = `gemini-${randomBytes(12).toString("hex")}`;
-  const chunk = (choice: WireObject): Buffer => Buffer.from(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1_000), model, choices: [choice] })}\n\n`, "utf8");
+  const record = (value: WireObject): Buffer => Buffer.from(`data: ${JSON.stringify({ id, object: "chat.completion.chunk", created: Math.floor(Date.now() / 1_000), model, ...value })}\n\n`, "utf8");
+  const chunk = (choice: WireObject): Buffer => record({ choices: [choice] });
   const process = (event: IncrementalModelEventV1): Buffer => {
     if (finished || event.kind !== "data") return Buffer.alloc(0);
+    reported = usage(event.payload) ?? reported;
     const text = responseText(event.payload);
     const parts: Buffer[] = [];
     if (text !== undefined && text.length > 0) {
@@ -118,7 +130,9 @@ export const createGeminiToChatStreamRewriter = (model: string): ModelStreamRewr
       const reason = finishReason(event.payload);
       finished = true;
       succeeded = reason !== "content_filter";
-      parts.push(chunk({ index: 0, delta: {}, finish_reason: reason }), Buffer.from("data: [DONE]\n\n", "utf8"));
+      parts.push(chunk({ index: 0, delta: {}, finish_reason: reason }));
+      if (withUsage && reported !== undefined) parts.push(record({ choices: [], usage: reported }));
+      parts.push(Buffer.from("data: [DONE]\n\n", "utf8"));
     }
     return Buffer.concat(parts);
   };

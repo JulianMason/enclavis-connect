@@ -204,20 +204,23 @@ const changedWhileChecking = (planId: string, configPath: string, displayName: s
  * first answer said the file was left changed and asked for a detach; both
  * stopped being true then, so the record says what is true now.
  */
-const changedThenRestored = (planId: string, configPath: string, displayName: string, kept: readonly string[]): AgentResultV1 =>
-  rejectedResult(planId, "apply_failed", `${shownPath(configPath)} changed while Connect checked ${displayName}, so Connect left it then. It no longer holds this attempt's lines, so the attempt has ended and there is nothing to detach.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.map(shownPath).join(" and ")}.`}`);
+const changedThenRestored = (planId: string, configPath: string, displayName: string, kept: readonly string[], failure?: AttachmentApplyFailure): AgentResultV1 => {
+  const cause = failure === undefined ? undefined : applyFailureDetail(displayName, failure);
+  return rejectedResult(planId, "apply_failed", `${shownPath(configPath)} changed while Connect checked ${displayName}, so Connect left it then. It no longer holds this attempt's lines, so the attempt has ended and there is nothing to detach.${kept.length === 0 ? "" : ` Your files from before are kept at ${kept.map(shownPath).join(" and ")}.`}${cause === undefined ? "" : ` What stopped the attempt: ${cause}`}`);
+};
 
 /** A failure after an agent cleared its earlier sign in. The new setup stays, since the old one can no longer sign in. */
 const keptForRepair = (planId: string, displayName: string): AgentResultV1 =>
   rejectedResult(planId, "apply_failed", `${displayName} could not finish its check, and the earlier Connect sign in it kept may already be cleared. Connect kept the new setup, because the old one cannot sign in now. Repair ${displayName} to check it again.`);
 
 /** An apply stopped before it wrote anything, because the keychain it uses would make macOS raise a dialog. */
-const keychainRefused = (planId: string, displayName: string, state: KeychainState): AgentResultV1 => {
+const keychainCause = (displayName: string, state: KeychainState): string => {
   const [cause, fix] = state === "missing" ? ["this Mac user has no default keychain", "Open Keychain Access and make a keychain the default."]
     : state === "locked" ? ["your keychain is locked", "Unlock it in Keychain Access."]
       : ["Connect could not check your keychain", "Restart Connect."];
-  return rejectedResult(planId, "apply_failed", `Connect did not change ${displayName}, because ${cause}. This change uses sign ins kept there, so macOS would interrupt it with a dialog. ${fix} Then try again.`);
+  return `Connect did not change ${displayName}, because ${cause}. This change uses sign ins kept there, so macOS would interrupt it with a dialog. ${fix} Then try again.`;
 };
+const keychainRefused = (planId: string, displayName: string, state: KeychainState): AgentResultV1 => rejectedResult(planId, "apply_failed", keychainCause(displayName, state));
 
 /** The keychain answer when an apply that uses the keychain cannot use it now; nothing when it can or when the apply does not use it. */
 const keychainRefusal = async (planId: string, displayName: string, usesKeychain: boolean): Promise<AgentResultV1 | undefined> => {
@@ -230,9 +233,11 @@ const keychainRefusal = async (planId: string, displayName: string, usesKeychain
 const applyFailureOf = (error: unknown): AttachmentApplyFailure =>
   error instanceof KeychainUnavailableError ? { kind: "keychain", keychain: error.state } : { kind: "write" };
 
+/** Why an apply stopped before any test ran and what to do, when the row kept a cause. */
+const applyFailureDetail = (displayName: string, failure: AttachmentApplyFailure): string | undefined => failure.kind === "keychain" ? keychainCause(displayName, failure.keychain) : failure.detail;
+
 /** The answer for an apply that stopped before any test ran, the same live and when its row is replayed. */
-const applyFailureResult = (planId: string, displayName: string, failure: AttachmentApplyFailure): AgentResultV1 =>
-  failure.kind === "keychain" ? keychainRefused(planId, displayName, failure.keychain) : rejectedResult(planId, "apply_failed", failure.detail);
+const applyFailureResult = (planId: string, displayName: string, failure: AttachmentApplyFailure): AgentResultV1 => rejectedResult(planId, "apply_failed", applyFailureDetail(displayName, failure));
 
 /** A failed apply: the keychain answer when the keychain stopped it, otherwise the plain failure. */
 const failedApply = (planId: string, displayName: string, error: unknown): AgentResultV1 => applyFailureResult(planId, displayName, applyFailureOf(error));

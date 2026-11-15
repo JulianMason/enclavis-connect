@@ -125,8 +125,20 @@ const responseEvents = (body: string): readonly ResponseEvent[] => {
   return events;
 };
 
-/** True when a Responses stream contains an explicit terminal record. */
-export const hasResponsesTerminal = (body: string): boolean => responseEvents(body).some((event) => event.terminal);
+/**
+ * True when a Responses stream holds a whole terminal record. A record's event
+ * line arrives before its data, and that data carries the provider's usage. So
+ * a terminal named only by its event line counts once its record has closed;
+ * ending the read on the line alone loses the usage.
+ */
+export const hasResponsesTerminal = (body: string): boolean => {
+  const text = body.replace(/\r\n/g, "\n");
+  const events = responseEvents(text);
+  if (events.some((event) => event.terminal && event.payload !== undefined)) return true;
+  if (!events.some((event) => event.terminal)) return false;
+  const closed = text.lastIndexOf("\n\n");
+  return closed >= 0 && responseEvents(text.slice(0, closed)).some((event) => event.terminal);
+};
 
 /** Extract the native response object from a completed Codex SSE transcript. */
 export const completedCodexResponse = (body: string): WireObject | undefined => {
