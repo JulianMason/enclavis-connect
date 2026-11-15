@@ -464,9 +464,10 @@ export const createLocalAgentAccess = ({
             const live = findLiveAttachment(database, externalMcpAgentId);
             if ((live?.generation ?? 0) !== plan.expectedGeneration || (live !== undefined && !isExternalMcpAttachment(live))) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
             pending.delete(planId);
+            // Attach, repair and detach each write or remove the app's pass in the keychain, so one check stops all three before anything changes.
+            const keychainBlocked = await keychainRefusal(planId, externalMcpDisplayName, true); if (keychainBlocked !== undefined) return keychainBlocked;
             if (plan.command.kind === "detach") {
               if (live === undefined) return rejectedResult(planId, "generation_conflict");
-              const keychainBlocked = await keychainRefusal(planId, externalMcpDisplayName, true); if (keychainBlocked !== undefined) return keychainBlocked;
               rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
               releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
               externalHandshakeStages.delete(live.attachmentId);
