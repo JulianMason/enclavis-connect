@@ -10,7 +10,7 @@ import { sendOutbound } from "../upstream/http-request.js";
 import { appUpdateConfig, updateTransportAllowed, type AppUpdateConfigV1, type AppUpdateReasonV1 } from "./update-config.js";
 import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
 import { createPlanSupersede } from "../plan-supersede.js";
-import { createPlanTombstones } from "../plan-tombstones.js";
+import { createPlanLifecycle } from "../plan-lifecycle.js";
 
 const run = promisify(execFile);
 const bundleIdentifier = "com.enclavis.connect";
@@ -94,18 +94,23 @@ const healthProblem = async (path: string, version: string, previousPath: string
 };
 
 export const createAppUpdater = ({ database, dataDirectory }: { readonly database: DatabaseSync; readonly dataDirectory: string }): AppUpdater => {
-  type HeldPlan = { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly config: AppUpdateConfigV1; readonly work: string; readonly staged: string };
-  const plans = new Map<string, HeldPlan>();
-  const answered = createPlanTombstones<{ readonly planDigest: string; readonly result: AppUpdateResultV1 }>();
+  type HeldPlan = { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly planDigest: string; readonly config: AppUpdateConfigV1; readonly work: string; readonly staged: string };
+  const plans = createPlanLifecycle<HeldPlan, AppUpdateResultV1>({ failed: () => result("failed", "Connect could not finish the update. The previous version is still installed.") });
   const root = join(dataDirectory, "updates");
   const preparing = new Set<string>();
   let busy = false;
-  const discard = (planId: string): void => { const held = plans.get(planId); plans.delete(planId); if (held !== undefined) rmSync(held.work, { recursive: true, force: true }); };
-  const supersede = createPlanSupersede((planId) => plans.has(planId), discard);
+  /** Closes a plan nobody took, with its files, so a late confirmation is told why. */
+  const discard = (planId: string): void => {
+    const held = plans.plan(planId);
+    if (held === undefined) return;
+    rmSync(held.work, { recursive: true, force: true });
+    plans.close(planId, supersede.withdrew(planId) ? result("failed", "A newer update check replaced this one. Nothing changed.", { reason: "plan_withdrawn" }) : result("failed", "This update plan has expired or changed. Check for updates again."));
+  };
+  const supersede = createPlanSupersede(plans.isOpen, discard);
   const sweep = (): void => {
-    for (const [planId, held] of plans) if (Date.parse(held.plan.expiresAt) <= Date.now()) discard(planId);
+    for (const [planId, held] of plans.plans()) if (Date.parse(held.plan.expiresAt) <= Date.now()) discard(planId);
     if (!existsSync(root)) return;
-    for (const name of readdirSync(root)) if (!plans.has(name) && !preparing.has(name) && !busy && !existsSync(join(root, name, "connect.sqlite"))) rmSync(join(root, name), { recursive: true, force: true });
+    for (const name of readdirSync(root)) if (!plans.isOpen(name) && !preparing.has(name) && !busy && !existsSync(join(root, name, "connect.sqlite"))) rmSync(join(root, name), { recursive: true, force: true });
   };
   /** After an update lands, keep the newest backups of the app and its data and let older ones go. A failed or rolled back update never reaches this. */
   const pruneBackups = (app: string): void => {
@@ -113,11 +118,10 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     held.sort((a, b) => statSync(join(b, "connect.sqlite")).mtimeMs - statSync(join(a, "connect.sqlite")).mtimeMs);
     for (const dir of held.slice(backupsKept)) rmSync(dir, { recursive: true, force: true });
   };
-  /** Swaps the held update in. The plan ends here, whatever the answer. */
-  const install = async (planId: string, held: HeldPlan): Promise<AppUpdateResultV1> => {
+  /** Swaps the held update in. */
+  const install = async (held: HeldPlan): Promise<AppUpdateResultV1> => {
     busy = true;
     const { plan, config, work, staged } = held;
-    plans.delete(planId);
     const previous = join(work, `previous-${basename(config.installPath)}`);
     const backup = join(work, "connect.sqlite");
     try {
@@ -174,7 +178,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         const checks = ["The download matches the update list.", "The update is signed with Connect's update key.", sameSigner ? "The new app is signed by the same certificate as the app you have." : "The new app's signature is intact. The app you have is a test build, so its signer was not compared."];
         const base = { planId, expiresAt: new Date(Date.now() + planLifetimeMs).toISOString(), fromVersion: installed.version, toVersion: manifest.version, artifactSha256: manifest.sha256, releaseMode: config.releaseMode, checks };
         const plan = { schema: "ConnectUpdatePlanV1" as const, status: "ready" as const, ...base, planDigest: createHash("sha256").update(JSON.stringify({ ...base, installPath: config.installPath })).digest("hex") };
-        plans.set(planId, { plan, config, work, staged });
+        plans.open(planId, { plan, planDigest: plan.planDigest, config, work, staged });
         setTimeout(() => discard(planId), planLifetimeMs).unref();
         holdNewest(session, [], planId);
         return plan;
@@ -185,18 +189,15 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     },
     apply: async (confirmation) => {
       sweep();
-      const ended = answered.get(confirmation.planId);
-      if (ended !== undefined && ended.planDigest === confirmation.planDigest) return ended.result;
-      const held = plans.get(confirmation.planId);
-      if (held === undefined && supersede.withdrew(confirmation.planId)) return result("failed", "A newer update check replaced this one. Nothing changed.", { reason: "plan_withdrawn" });
-      if (held === undefined || held.plan.planDigest !== confirmation.planDigest) return result("failed", "This update plan has expired or changed. Check for updates again.");
+      const already = await plans.answered(confirmation.planId, confirmation);
+      if (already !== undefined) return already;
       // A confirmed plan ends with its first answer, so the same confirmation sent again is told it again.
-      if (confirmation.decision === "deny" || busy) discard(confirmation.planId);
-      const answer = confirmation.decision === "deny" ? result("failed", "You declined the update. Nothing changed.", { reason: "owner_denied" })
-        : busy ? result("failed", "Another update was being applied, so this one did not start. Check for updates again.")
-        : await install(confirmation.planId, held);
-      answered.set(confirmation.planId, { planDigest: confirmation.planDigest, result: answer });
-      return answer;
+      return await plans.take(confirmation.planId, (held) => held.planDigest === confirmation.planDigest, async (held) => {
+        if (confirmation.decision === "deny" || busy) rmSync(held.work, { recursive: true, force: true });
+        return confirmation.decision === "deny" ? result("failed", "You declined the update. Nothing changed.", { reason: "owner_denied" })
+          : busy ? result("failed", "Another update was being applied, so this one did not start. Check for updates again.")
+          : await install(held);
+      }) ?? result("failed", "This update plan has expired or changed. Check for updates again.");
     },
   };
 };

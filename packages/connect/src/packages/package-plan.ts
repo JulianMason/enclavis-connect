@@ -15,7 +15,7 @@ import { canonicalTargetPath, type PackageProjectionReceiptV1 } from "../interna
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts, type PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
 import type { DatabaseSync } from "node:sqlite";
-import type { PackageOwnerContext } from "./local-owner.js";
+import type { PackageOwnerContext, PackagePlanRecord } from "./local-owner.js";
 
 export const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
 export const rejected = (planId: string, reason: RejectedPackagePlanV1["reason"], detail?: string): PackagePlanV1 => { const plan: RejectedPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "rejected", reason }; return detail === undefined ? plan : { ...plan, detail }; };
@@ -79,7 +79,7 @@ export const resolveSource = async (source: PackageSourceInputV1, metadata: { re
 
 /** Plans a Package change. Nothing on disk or in the records changes until the owner confirms it. */
 export const createPackagePrepare = (ctx: PackageOwnerContext) => {
-  const { options, clock, pending, pendingSnapshots, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, planStates, stateOf } = ctx;
+  const { options, clock, plans, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, stateOf } = ctx;
   /** Copies in place in a folder this change does not write, for a harness it writes elsewhere: each leaves its old folder once the new copy lands. */
   const copyMoves = (inPlace: readonly PackageProjectionIntentV1[], targets: readonly PackageProjectionTargetV1[]): readonly PackageCopyMoveV1[] => inPlace.flatMap((intent) => {
     const from = shownPath(canonicalTargetPath(intent.canonicalTarget));
@@ -129,8 +129,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         manifest = revision.manifest;
         const recoveryChoices: readonly PackageRecoveryChoiceV1[] = ["complete_original_generation", "rollback_original_generation"];
         const recoveryPlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: Object.freeze({ ...manifest }), planDigest: digest(canonicalJson({ command, manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), recoveryChoices };
-        pending.set(planId, recoveryPlan);
-        planStates.set(planId, madeAgainst);
+        plans.open(planId, { plan: recoveryPlan, planDigest: recoveryPlan.planDigest, madeAgainst });
         holdNewest(session, [manifest.packageId], planId);
         return recoveryPlan;
       }
@@ -139,8 +138,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         const releasedTargets = copiesInPlace(installation.installationId).filter((intent) => heldFor(intent, command.agentId)).map(copyTarget);
         if (releasedTargets.length === 0) return rejected(planId, "conflict", "Connect keeps no copy of this Package for that harness, so there is nothing to let go.");
         const releasePlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: revision.manifest, planDigest: digest(canonicalJson({ command, manifest: revision.manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), notes: packageNotes({ command, releasedTargets }, false), releasedTargets };
-        pending.set(planId, releasePlan);
-        planStates.set(planId, madeAgainst);
+        plans.open(planId, { plan: releasePlan, planDigest: releasePlan.planDigest, madeAgainst });
         holdNewest(session, [command.packageId], planId);
         return releasePlan;
       }
@@ -228,7 +226,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const notes = [...packageNotes({ command, projectionTargets, moves, overwrittenTargets, releasedTargets, removedTargets }, false), ...command.kind === "uninstall" ? edited.map((intent) => `The copy in ${copyTarget(intent).folder} was changed after Connect wrote it, so Connect cannot remove this Package while that copy is there. Let Connect stop managing that copy, or put Connect's copy back, then remove the Package.`) : []];
     const plan: ReadyPackagePlanV1 = { ...planBase, ...projectionTargets === undefined ? {} : { projectionTargets }, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves }, ...removedTargets.length === 0 ? {} : { removedTargets }, ...overwrittenTargets.length === 0 ? {} : { overwrittenTargets }, ...releasedTargets.length === 0 ? {} : { releasedTargets } };
     // The plan opens only once its source bytes are held, so a plan closed while they are read cannot leave them behind.
-    let snapshot: Parameters<PackageOwnerContext["pendingSnapshots"]["set"]>[1] | undefined;
+    let snapshot: PackagePlanRecord["snapshot"];
     if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {
       try {
         const contributions = manifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
@@ -265,9 +263,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
         return rejected(planId, "source_changed");
       }
     }
-    pending.set(planId, plan);
-    planStates.set(planId, madeAgainst);
-    if (snapshot !== undefined) pendingSnapshots.set(planId, snapshot);
+    plans.open(planId, { plan, planDigest: plan.planDigest, madeAgainst, ...snapshot === undefined ? {} : { snapshot } });
     holdNewest(session, [manifest.packageId], planId);
     return plan;
   };

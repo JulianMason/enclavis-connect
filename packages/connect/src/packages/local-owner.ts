@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import type { PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1, PackageResultV1 } from "../contracts/types.js";
+import type { OwnerConfirmationV1, PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1, PackageResultV1 } from "../contracts/types.js";
 import { findPackageRevision, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
-import { createPlanTombstones } from "../internal/plan-tombstones.js";
+import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
 import { searchPackageSourceCandidates } from "./source-candidate-directory.js";
 import { searchPublishedIntegrationSources } from "./published-integration-source.js";
 import { sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
@@ -16,16 +16,13 @@ import { createPackagePrepare, heldAgents } from "./package-plan.js";
 import { createPackageApply } from "./package-apply.js";
 
 export interface PackageOwnerOptions { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly artifacts?: ArtifactStore; readonly now?: () => string; readonly executionHost?: Pick<PackageExecutionHostV1, "sync"> & Partial<Pick<PackageExecutionHostV1, "rehydrate">> }
-/** What the plan and apply halves of the Package owner share: its records, its pending plans and how it reads a copy. */
-/** A closed plan: what it was made against, and once a confirmation reached it, the answer that confirmation got. */
-type ClosedPackagePlan = { readonly packageId?: string; readonly madeAgainst?: string; readonly answered?: { readonly planDigest: string; readonly result: PackageResultV1 } };
+/** An open plan: what was shown, the state it was made against and the source bytes it holds, if any. */
+export interface PackagePlanRecord { readonly plan: ReadyPackagePlanV1; readonly planDigest: string; readonly madeAgainst: string | undefined; readonly snapshot?: readonly PackageProjectionSnapshotFileV1[] }
+/** What the plan and apply halves of the Package owner share: its records, its plans and how it reads a copy. */
 export interface PackageOwnerContext {
   readonly options: PackageOwnerOptions;
   readonly clock: () => string;
-  readonly pending: Map<string, ReadyPackagePlanV1>;
-  readonly pendingSnapshots: Map<string, readonly PackageProjectionSnapshotFileV1[]>;
-  /** A closed plan's Package and the state it was made against, so a late approval is told whether the Package changed since. */
-  readonly closedPlans: ReturnType<typeof createPlanTombstones<ClosedPackagePlan>>;
+  readonly plans: ReturnType<typeof createPlanLifecycle<PackagePlanRecord, PackageResultV1, OwnerConfirmationV1>>;
   readonly closePlan: (planId: string) => void;
   readonly dropExpired: () => void;
   readonly supersede: ReturnType<typeof createPlanSupersede>;
@@ -35,8 +32,6 @@ export interface PackageOwnerContext {
   /** The record of each copy Connect has in place now. */
   readonly copiesInPlace: (installationId: string) => readonly PackageProjectionIntentV1[];
   readonly settleRolledBackGeneration: (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]) => "enabled" | "disabled";
-  /** The state each open plan was made against, by plan id. */
-  readonly planStates: Map<string, string | undefined>;
   /** A digest of a Package's installation generation and the copies Connect has in place for it. A plan applies only while it is unchanged. */
   readonly stateOf: (packageId: string) => Promise<string | undefined>;
 }
@@ -63,20 +58,21 @@ const requirementSummary = (manifest: PackageManifestV1): readonly PackageRequir
 /** Owner-local Package implementation. Native writes are deliberately delegated to AgentAccess. */
 export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
   const clock = options.now ?? now;
-  const pending = new Map<string, ReadyPackagePlanV1>();
-  const pendingSnapshots = new Map<string, readonly PackageProjectionSnapshotFileV1[]>();
+  const plans = createPlanLifecycle<PackagePlanRecord, PackageResultV1, OwnerConfirmationV1>({ failed: (planId) => ({ schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed", detail: "Connect could not finish this change. Check the Package, then try again." }) });
   // A plan the owner never confirms leaves memory, files and all, once it is withdrawn or expires.
-  // Only its id stays a while, so a late confirmation is still told the plan expired.
-  const closedPlans = createPlanTombstones<ClosedPackagePlan>();
-  const planStates = new Map<string, string | undefined>();
+  // A late approval is told first whether its Package changed since, then that the plan expired.
   const closePlan = (planId: string): void => {
-    const command = pending.get(planId)?.command;
-    if (command !== undefined) closedPlans.set(planId, command.kind === "install" ? {} : { packageId: command.packageId, madeAgainst: planStates.get(planId) });
-    pending.delete(planId); pendingSnapshots.delete(planId); planStates.delete(planId);
+    const held = plans.plan(planId);
+    if (held === undefined) return;
+    const command = held.plan.command;
+    plans.close(planId, async (ask): Promise<PackageResultV1> => {
+      if (ask.decision === "approve" && command.kind !== "install" && await stateOf(command.packageId) !== held.madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+      return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired", ...supersede.withdrew(planId) ? { detail: "A newer plan for this Package replaced this one, so nothing changed. Plan again." } : {} };
+    });
   };
-  const dropExpired = (): void => { const atMs = Date.parse(clock()); for (const [planId, plan] of pending) if (Date.parse(plan.expiresAt) <= atMs) closePlan(planId); };
+  const dropExpired = (): void => { const atMs = Date.parse(clock()); for (const [planId, held] of plans.plans()) if (Date.parse(held.plan.expiresAt) <= atMs) closePlan(planId); };
   setInterval(dropExpired, 30_000).unref();
-  const supersede = createPlanSupersede((planId) => { const plan = pending.get(planId); return plan !== undefined && Date.parse(plan.expiresAt) > Date.parse(clock()); }, closePlan);
+  const supersede = createPlanSupersede((planId) => { const held = plans.plan(planId); return held !== undefined && Date.parse(held.plan.expiresAt) > Date.parse(clock()); }, closePlan);
   const inspectionFor = (installation: PackageInstallationRowV1, intent: PackageProjectionIntentV1, receipt: PackageProjectionReceiptV1, projectionRevision: NonNullable<ReturnType<typeof findPackageRevision>>) => sealPackageProjectionCommand({ kind: "inspect_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), desiredState: intent.desiredState === "present" ? "enabled" : "disabled", receipt, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity });
   const inspectIntent = (...input: Parameters<typeof inspectionFor>) => options.agentAccess.prepare(inspectionFor(...input));
   /** After a refused change, record what each current copy holds, so a copy the owner edited shows as edited at once. */
@@ -128,7 +124,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     const copies = copiesInPlace(installation.installationId).map((intent) => [intent.targetId, intent.contributionId, intent.canonicalTarget.canonicalTargetId, intent.packageRevision, intent.installationGeneration, intent.inspectionState].join("\u0000")).sort();
     return createHash("sha256").update(JSON.stringify([installation.installationId, installation.generation, installation.revision, copies])).digest("hex");
   };
-  const ctx: PackageOwnerContext = { options, clock, pending, pendingSnapshots, closedPlans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, planStates, stateOf };
+  const ctx: PackageOwnerContext = { options, clock, plans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, stateOf };
   const prepare = createPackagePrepare(ctx);
   const apply = createPackageApply(ctx);
   const snapshot = async (): Promise<PackageSnapshotV1> => ({

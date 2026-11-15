@@ -6,7 +6,7 @@ import type { ChannelDeliverySnapshotV1, OwnerConfirmationV1 } from "../contract
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
-import { createPlanTombstones } from "../internal/plan-tombstones.js";
+import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
 import { checkpointChannelDelivery, findChannelDelivery, insertChannelDelivery, listChannelDeliveries, revokeChannelDelivery, type ChannelDeliveryBindingRow } from "../internal/persistence/channel-delivery-store.js";
 import type { ChannelAdapterV1, ChannelBindingCommandV1, ChannelDelivery, ChannelDeliveryReceiptV1, ChannelMessageV1, ChannelPlanV1, ChannelProviderV1, ChannelResultV1 } from "./index.js";
 import { createIMessageAdapter, createTelegramAdapter, createWhatsAppBusinessAdapter, verifyWhatsAppWebhook } from "./transports.js";
@@ -24,13 +24,11 @@ export interface LocalChannelDeliveryOptions { readonly database: DatabaseSync; 
 
 /** The private owner persists a binding, cursor, event identities and receipt only. */
 export const createLocalChannelDelivery = ({ database, agents, credentialFor, clock = () => new Date() }: LocalChannelDeliveryOptions): ChannelDelivery => {
-  const pending = new Map<string, Pending>();
-  // A plan leaves memory once it is withdrawn, expires or is answered. Only its answer stays a while, so the same confirmation is told the same thing again.
-  const closedPlans = createPlanTombstones<{ readonly planDigest: string; readonly result: ChannelResultV1 }>();
-  const closePlan = (planId: string): void => { const plan = pending.get(planId); if (plan !== undefined && pending.delete(planId)) closedPlans.set(planId, { planDigest: plan.planDigest, result: { schema: "ChannelResultV1", status: "rejected", reason: "plan_expired" } }); };
-  const dropExpired = (): void => { for (const [planId, plan] of pending) if (plan.expiresAtMs <= clock().getTime()) closePlan(planId); };
+  const plans = createPlanLifecycle<Pending, ChannelResultV1>({ failed: () => ({ schema: "ChannelResultV1", status: "rejected", reason: "apply_failed" }) });
+  const closePlan = (planId: string): void => plans.close(planId, { schema: "ChannelResultV1", status: "rejected", reason: "plan_expired" });
+  const dropExpired = (): void => { for (const [planId, plan] of plans.plans()) if (plan.expiresAtMs <= clock().getTime()) closePlan(planId); };
   setInterval(dropExpired, 30_000).unref();
-  const supersede = createPlanSupersede((planId) => pending.has(planId), closePlan);
+  const supersede = createPlanSupersede(plans.isOpen, closePlan);
   const polling = new Map<string, ReturnType<typeof setInterval>>();
   const pollingNow = new Set<string>();
   const rateWindows = new Map<string, number[]>();
@@ -148,18 +146,15 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor, cl
         if (connection === undefined || (command.provider !== "imessage" && (connection.credentialKind !== "api_key" || connection.credentialLocator === undefined))) return reject("channel_connection_not_ready");
         const attachment = findLiveAttachment(database, command.agentId); if (attachment?.lifecycleState !== "attached" || attachment.modelCanary !== "pass") return reject("agent_not_attached");
       }
-      dropExpired(); const planId = randomUUID(); const planDigest = digest(command); pending.set(planId, { command, planDigest, expiresAtMs: clock().getTime() + planLifetimeMs }); holdNewest(session, command.kind === "revoke" ? [command.kind, command.deliveryId] : [command.kind, command.connectionId, command.conversationId, command.agentId], planId);
+      dropExpired(); const planId = randomUUID(); const planDigest = digest(command); plans.open(planId, { command, planDigest, expiresAtMs: clock().getTime() + planLifetimeMs }); holdNewest(session, command.kind === "revoke" ? [command.kind, command.deliveryId] : [command.kind, command.connectionId, command.conversationId, command.agentId], planId);
       return { schema: "ChannelPlanV1", status: "ready", planId, planDigest, changes: command.kind === "bind" ? [`Bind ${command.provider} conversation to ${command.agentId}.`, `Allow @all to reach at most ${command.allFanoutLimit ?? 5} paired harnesses.`, command.quietHours === undefined ? "Deliver at any hour." : `Pause delivery from ${command.quietHours.start} to ${command.quietHours.end} in ${command.quietHours.timeZone}.`] : [`Revoke Channel delivery ${command.deliveryId}.`] };
     },
     apply: async (planId: string, confirmation: OwnerConfirmationV1): Promise<ChannelResultV1> => {
-      dropExpired(); const plan = pending.get(planId); const ended = plan === undefined ? closedPlans.get(planId) : undefined;
-      if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== planId || confirmation.planDigest !== (plan ?? ended)?.planDigest) return { schema: "ChannelResultV1", status: "rejected", reason: "channel_plan_not_confirmed" };
-      if (plan === undefined) return ended!.result;
+      dropExpired();
+      const notConfirmed: ChannelResultV1 = { schema: "ChannelResultV1", status: "rejected", reason: "channel_plan_not_confirmed" };
+      if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return notConfirmed;
       // A valid answer closes the plan either way and is kept, so a denied plan cannot be approved later and the same confirmation is told the same thing again.
-      pending.delete(planId);
-      const result = settle(plan, confirmation.decision);
-      closedPlans.set(planId, { planDigest: plan.planDigest, result });
-      return result;
+      return await plans.answered(planId, confirmation) ?? await plans.take(planId, (plan) => plan.planDigest === confirmation.planDigest, (plan) => settle(plan, confirmation.decision)) ?? notConfirmed;
     },
     receive: async (deliveryId, event, verifiedWebhook, webhookSignature) => {
       const binding = findChannelDelivery(database, deliveryId); if (binding === undefined) return undefined;

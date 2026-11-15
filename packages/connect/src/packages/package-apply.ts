@@ -9,7 +9,7 @@ import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-c
 import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import { deletePackageProjectionTarget, findPackageTargetChoice, recordPackageTargetChoice, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
 import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldAgents, heldFor, keptTargets, packageNotes, resolveSource, settledCopies, targetChoice } from "./package-plan.js";
-import type { PackageOwnerContext } from "./local-owner.js";
+import type { PackageOwnerContext, PackagePlanRecord } from "./local-owner.js";
 
 /** A failed apply always says what stopped it and what to do next. */
 const applyFailed = (planId: string, detail: string): PackageResultV1 => ({ schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed", detail });
@@ -36,7 +36,7 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
 
 /** Applies a Package plan the owner confirmed: records the change, writes or removes each copy through AgentAccess, and settles or recovers it. */
 export const createPackageApply = (ctx: PackageOwnerContext) => {
-  const { options, clock, pending, pendingSnapshots, closedPlans, closePlan, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, planStates, stateOf } = ctx;
+  const { options, clock, plans, closePlan, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, stateOf } = ctx;
   /**
    * Lets go of each copy and removes its records before the next, so a stop part way names what is let go and what Connect still
    * manages. The mark comes out inside the transaction that removes the records, and goes back if they stay, so the folder and the
@@ -63,35 +63,30 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     }
     return undefined;
   };
+  const invalid = (planId: string): PackageResultV1 => ({ schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" });
+  // An approval must carry everything its plan asks for, a recovery choice the plan offers included, or the plan stays open for one that does.
+  const matches = (held: PackagePlanRecord, confirmation: OwnerConfirmationV1): boolean => held.planDigest === confirmation.planDigest
+    && (held.plan.command.kind !== "recover" || confirmation.decision !== "approve" || (confirmation.recoveryChoice !== undefined && held.plan.recoveryChoices?.includes(confirmation.recoveryChoice) === true));
   const applyOne = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
-    const plan = pending.get(planId);
-    if (plan === undefined) {
-      const closed = closedPlans.get(planId);
-      if (closed === undefined || !validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
-      // A plan a confirmation already reached answers the same confirmation the same way.
-      if (closed.answered !== undefined) return closed.answered.planDigest === confirmation.planDigest ? closed.answered.result : { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
-      // A plan closed by a newer one, from this window or another, is told first that its Package changed since, if it did.
-      if (confirmation.decision === "approve" && closed.packageId !== undefined && await stateOf(closed.packageId) !== closed.madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
-      return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired", ...supersede.withdrew(planId) ? { detail: "A newer plan for this Package replaced this one, so nothing changed. Plan again." } : {} };
-    }
-    const expired = Date.parse(plan.expiresAt) <= Date.parse(clock());
-    const matches = validateOwnerConfirmation(confirmation) && confirmation.planId === plan.planId && confirmation.planDigest === plan.planDigest;
+    if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return invalid(planId);
+    // A plan a confirmation already reached, or one that closed, answers the same confirmation the same way.
+    const already = await plans.answered(planId, confirmation);
+    if (already !== undefined) return already;
+    const open = plans.plan(planId);
+    if (open === undefined) return invalid(planId);
+    if (Date.parse(open.plan.expiresAt) <= Date.parse(clock())) { closePlan(planId); return await plans.answered(planId, confirmation) ?? invalid(planId); }
     // A confirmation of some other plan leaves this one open, so the window that made it can still confirm it.
-    if (!matches && !expired) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
-    const pendingSnapshot = pendingSnapshots.get(planId);
-    const madeAgainst = planStates.get(planId);
-    // An expired plan closes with its tombstone, so a retry of the same confirmation is told it expired.
-    if (expired) closePlan(planId);
-    else { pending.delete(planId); pendingSnapshots.delete(planId); planStates.delete(planId); }
-    if (!matches) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
+    return await plans.take(planId, (held) => matches(held, confirmation), (held) => settlePlan(planId, held, confirmation)) ?? invalid(planId);
+  };
+  /** Carries out a plan a confirmation took. Every answer here is the plan's last. */
+  const settlePlan = async (planId: string, { plan, snapshot: pendingSnapshot, madeAgainst }: PackagePlanRecord, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
     // A plan describes the installation and the copies it saw. Another change since, from any session, or an edit to a copy, makes it stale.
     if (plan.command.kind !== "install" && await stateOf(plan.command.packageId) !== madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
-    if (expired) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
     if (plan.command.kind === "recover") {
       const recoveryCommand = plan.command;
       const choice = confirmation.recoveryChoice;
-      if (choice === undefined || !plan.recoveryChoices?.includes(choice)) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
+      if (choice === undefined) return invalid(planId);
       const installation = listPackageInstallations(options.database).find((row) => row.packageId === recoveryCommand.packageId && row.revision === recoveryCommand.revision && row.lifecycleState === "recovery_required");
       if (installation === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
@@ -543,15 +538,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
   // One change at a time, so the state a plan is checked against stays the state it applies to.
   let queue: Promise<unknown> = Promise.resolve();
   return (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
-    const run = queue.then(async () => {
-      const plan = pending.get(planId);
-      const result = await applyOne(planId, confirmation);
-      // Every answer to a confirmed plan is its last, and is kept a while for the same confirmation.
-      if (plan !== undefined && validateOwnerConfirmation(confirmation) && confirmation.planId === planId && confirmation.planDigest === plan.planDigest) {
-        closedPlans.set(planId, { ...closedPlans.get(planId), answered: { planDigest: plan.planDigest, result } });
-      }
-      return result;
-    });
+    const run = queue.then(() => applyOne(planId, confirmation));
     queue = run.catch(() => undefined);
     return run;
   };

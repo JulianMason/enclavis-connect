@@ -18,18 +18,15 @@ const ownershipFile = ".connect-agent-owner";
 const stagingPrefix = ".acquisition-";
 
 export interface AgentAcquisitionManager {
-  prepare(agentId: string, planId: string, expiresAt: string, mode?: "acquire" | "update"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "platform_not_supported" | "conflict"; readonly detail?: string }>;
-  pending(planId: string): { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly planDigest: string; readonly expiresAtMs: number } | undefined;
-  cancel(planId: string): void;
-  /** Drops every plan expired at `atMs` and says which. */
-  expire(atMs: number): readonly string[];
+  /** Plans an install or update. The caller holds the plan it returns until a confirmation takes it. */
+  prepare(agentId: string, planId: string, expiresAt: string, mode?: "acquire" | "update"): Promise<HeldAcquisition | { readonly reason: "unsupported_in_c0" | "platform_not_supported" | "conflict"; readonly detail?: string }>;
   settled(planId: string, planDigest: string): AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined;
-  apply(planId: string, planDigest: string): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }>;
+  apply(planId: string, held: HeldAcquisition): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }>;
   recover(): Promise<void>;
 }
 
 interface Options { readonly database: DatabaseSync; readonly root: string; readonly now: () => Date; readonly newId: () => string }
-interface Pending { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly record: ConnectManagedAgentAcquisition; readonly planDigest: string; readonly expiresAtMs: number; readonly previous?: { readonly installationId: string; readonly generation: number; readonly version: string; readonly receiptDigest: string } }
+export interface HeldAcquisition { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly record: ConnectManagedAgentAcquisition; readonly planDigest: string; readonly expiresAtMs: number; readonly previous?: { readonly installationId: string; readonly generation: number; readonly version: string; readonly receiptDigest: string } }
 
 const digest = (parts: readonly Uint8Array[]): string => {
   const hash = createHash("sha256");
@@ -279,7 +276,6 @@ const sweepAcquisitionStaging = (root: string): void => {
 export const createAgentAcquisitionManager = ({ database, root: requestedRoot, now, newId }: Options): AgentAcquisitionManager => {
   const root = canonicalAcquisitionRoot(requestedRoot);
   directory(root, true);
-  const pending = new Map<string, Pending>();
   const planDigest = (plan: ConnectManagedAgentAcquisitionPlanV1, planId: string): string => createHash("sha256").update(JSON.stringify({
     planId,
     agentId: plan.agentId,
@@ -292,7 +288,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     normalAttachmentRequired: plan.normalAttachmentRequired,
   })).digest("hex");
 
-  const prepare = async (agentId: string, planId: string, expiresAt: string, mode: "acquire" | "update" = "acquire"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "platform_not_supported" | "conflict"; readonly detail?: string }> => {
+  const prepare = async (agentId: string, planId: string, expiresAt: string, mode: "acquire" | "update" = "acquire"): Promise<HeldAcquisition | { readonly reason: "unsupported_in_c0" | "platform_not_supported" | "conflict"; readonly detail?: string }> => {
     const record = findConnectManagedAgentAcquisition(agentId);
     if (record === undefined) {
       const platforms = acquisitionPlatforms(agentId);
@@ -336,14 +332,10 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     const expiresAtMs = Date.parse(expiresAt);
     const baseDigest = planDigest(plan, planId);
     const updateDigest = previous === undefined ? baseDigest : createHash("sha256").update(JSON.stringify({ baseDigest, previous, targetRecord: record, nextGeneration: lastAgentInstallationGeneration(database, record.agentId) + 1 })).digest("hex");
-    pending.set(planId, { plan, record, planDigest: updateDigest, expiresAtMs, ...(previous === undefined ? {} : { previous }) });
-    return plan;
+    return { plan, record, planDigest: updateDigest, expiresAtMs, ...(previous === undefined ? {} : { previous }) };
   };
 
-  const apply = async (planId: string, confirmationDigest: string): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }> => {
-    const entry = pending.get(planId);
-    if (entry === undefined || entry.planDigest !== confirmationDigest) return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict" };
-    pending.delete(planId);
+  const apply = async (planId: string, entry: HeldAcquisition): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }> => {
     if (!Number.isFinite(entry.expiresAtMs) || entry.expiresAtMs <= now().getTime()) return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     const { plan, record } = entry;
     if (entry.previous !== undefined) {
@@ -442,5 +434,5 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     return row.lifecycleState === "failed" ? { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" } : undefined;
   };
 
-  return { prepare, pending: (planId) => { const entry = pending.get(planId); return entry === undefined ? undefined : { plan: entry.plan, planDigest: entry.planDigest, expiresAtMs: entry.expiresAtMs }; }, cancel: (planId) => { pending.delete(planId); }, expire: (atMs) => [...pending].filter(([, entry]) => !(entry.expiresAtMs > atMs)).map(([planId]) => { pending.delete(planId); return planId; }), settled, apply, recover };
+  return { prepare, settled, apply, recover };
 };

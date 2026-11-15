@@ -39,8 +39,8 @@ import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type Pa
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
-import { createPlanTombstones } from "../internal/plan-tombstones.js";
-import { createAcquisitionPlans } from "./acquisition-plans.js";
+import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
+import { createAcquisitionPlans, type HeldAgentPlan } from "./acquisition-plans.js";
 import { createExternalMcpAccess } from "./external-mcp-access.js";
 import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { createPackageProjectionOwner } from "./package-projection-owner.js";
@@ -88,11 +88,10 @@ export const createLocalAgentAccess = ({
   // so it is refused where it is written rather than reported to an owner as an
   // agent that would not answer.
   if (canaryBudgetMs >= grantLifetimeMs) throw new Error("connectd cannot give a check longer than the pass it runs under");
-  const pending = new Map<string, PendingPlan>();
   const acquisition = createAgentAcquisitionManager({ database, root: acquisitionRoot, now, newId });
-  const refused = createPlanTombstones<AgentResultV1>();
-  const answered = createPlanTombstones<AgentResultV1>();
-  const acquisitions = createAcquisitionPlans({ database, acquisition, newId, refuse: refused.set });
+  // The records a change leaves answer first, so a lost response is answered with the accepted outcome across a restart.
+  const plans = createPlanLifecycle<HeldAgentPlan, AgentResultV1, OwnerConfirmationV1>({ failed: (planId) => rejectedResult(planId, "apply_failed"), durable: (planId, planDigest) => settledResult(planId, planDigest) ?? acquisition.settled(planId, planDigest) });
+  const acquisitions = createAcquisitionPlans({ database, acquisition, newId, plans });
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
   const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
@@ -100,9 +99,11 @@ export const createLocalAgentAccess = ({
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
   // An expired plan of any kind leaves memory and only its answer stays a while, so a late confirmation is told it expired.
-  const closeExpired = (planId: string): AgentResultV1 => { pending.delete(planId); const answer = rejectedResult(planId, "plan_expired"); refused.set(planId, answer); return answer; };
-  const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) closeExpired(planId); for (const planId of acquisitions.expire(wallMs)) closeExpired(planId); };
-  const supersede = createPlanSupersede((planId) => pending.has(planId) || acquisitions.has(planId), (planId) => { acquisitions.withdraw(planId); closeExpired(planId); });
+  const closeExpired = (planId: string): AgentResultV1 => { const answer = rejectedResult(planId, "plan_expired"); plans.close(planId, answer); return answer; };
+  const dropExpired = (atMs: number, wallMs: number): void => {
+    for (const [planId, plan] of plans.plans()) if ("acquiring" in plan ? !(plan.expiresAtMs > wallMs) : !held(planId, atMs) && expired(plan, atMs, wallMs)) closeExpired(planId);
+  };
+  const supersede = createPlanSupersede(plans.isOpen, closeExpired);
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
   /**
@@ -206,7 +207,7 @@ export const createLocalAgentAccess = ({
     recover: async () => { await Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })); await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); },
     packageProjectionTargets,
     packageTargetRefusal,
-    planOpen: (planId: string): boolean => pending.has(planId) || acquisitions.has(planId),
+    planOpen: plans.isOpen,
 
     attachmentLeaf: attachmentLeaf = async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
       const adapter = byId.get(agentId);
@@ -321,7 +322,7 @@ export const createLocalAgentAccess = ({
         installation: { binaryPath: outcome.installation.binaryPath, binaryVersion: outcome.installation.binaryVersion, configPath: outcome.installation.configPath },
         changeSummary,
       }));
-      pending.set(planId, { ...outcome, planId, planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: at.getTime(), expiresAtMs });
+      plans.open(planId, { ...outcome, planId, planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: at.getTime(), expiresAtMs });
       holdNewest(session, subject, planId);
       const readyPlan: ReadyAgentPlanV1 = {
         schema: "AgentPlanV1",
@@ -355,9 +356,8 @@ export const createLocalAgentAccess = ({
       // committed or when the file could not be put back; every other end removes them.
       const kept: string[] = [];
       let keepBackup = false;
-      const heldAtArrival = pending.get(planId);
       try {
-        const result = await change(async () => {
+        return await change(async () => {
           // Anything an earlier change left unfinished is undone before this one
           // reads the world, so no plan is judged against a half changed state.
           await recoverStaged();
@@ -367,236 +367,226 @@ export const createLocalAgentAccess = ({
           // The database answers next, so a lost response is answered with the
           // accepted outcome across a restart rather than repeated as a second
           // ambiguous change to the same file.
-          const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId) ?? answered.get(planId);
+          const already = await plans.answered(planId, confirmation);
           if (already !== undefined) return already;
           const at = now();
-          const acquired = await acquisitions.apply(planId, confirmation, at);
-          if (acquired !== undefined) return acquired;
-          const plan = pending.get(planId);
+          const plan = plans.plan(planId);
           if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
+          if ("acquiring" in plan) return await acquisitions.apply(planId, plan, confirmation, at);
           // The wait is judged as well as the plan. A change that has waited
           // this long can no longer finish inside the window the owner is
           // waiting on, and connectd will not touch an agent's file after the
           // owner has been told their answer was lost.
           if (expired(plan, arrivedMs, arrivedAt.getTime()) || elapsedMs() - arrivedMs > startWaitBudgetMs) return closeExpired(planId);
-          if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
+          // A confirmation that does not match in full leaves the plan open, so the window that made it can still confirm it.
           const confirmedAtMs = Date.parse(confirmation.confirmedAt);
-          if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
-          if (confirmation.decision === "deny") { pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
-
-          if (plan.command.agentId === externalMcpAgentId) { pending.delete(planId); return await externalMcp.apply(plan, planId, at); }
-
           const adapter = byId.get(plan.command.agentId);
-          if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
-          // The world is read again, after the approval. An agent that has been
-          // upgraded, or a file that has changed since the owner looked, is not
-          // the thing they agreed to.
-          if (binaryIdentity(plan.installation.binaryPath) !== plan.binaryIdentity) {
-            pending.delete(planId);
-            return rejectedResult(planId, "generation_conflict");
-          }
-          const installation = plan.installation;
-          const source = await adapter.readSource(plan.installation);
-          if (sourceDigest(source) !== plan.expectedSourceDigest) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-          const live = findLiveAttachment(database, plan.command.agentId);
-          if ((live?.generation ?? 0) !== plan.expectedGeneration) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-          const resumingVendorAcquisition = live?.lifecycleState === "staging" && live.binaryPath.startsWith("vendor-acquisition:");
-          // A repair that keeps its pass stays at the generation it was planned on; every other change takes the next one.
-          const keepsPass = plan.command.kind === "repair" && plan.nextGeneration === plan.expectedGeneration;
-          if (plan.command.kind !== "detach" && !resumingVendorAcquisition && lastAttachmentGeneration(database, plan.command.agentId) !== plan.nextGeneration - (keepsPass ? 0 : 1)) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-          pending.delete(planId);
+          const matches = (): boolean => confirmation.planDigest === plan.planDigest && Number.isFinite(confirmedAtMs) && confirmedAtMs >= plan.issuedAtMs - confirmationSkewMs && confirmedAtMs <= plan.expiresAtMs + confirmationSkewMs
+            && (plan.command.agentId === externalMcpAgentId || adapter !== undefined);
+          // From here every answer is the plan's last and is kept, so the same confirmation is told it again.
+          return await plans.take(planId, matches, async (): Promise<AgentResultV1> => {
+            if (confirmation.decision === "deny") return rejectedResult(planId, "owner_denied");
 
-          if (plan.command.kind === "detach") {
-            if (live === undefined) return rejectedResult(planId, "generation_conflict");
-            // A stored pass is removed with the lines, so a keychain that cannot remove it stops the detach before anything changes.
-            // The row's verifier is the durable sign of that pass; an agent with none needs the keychain only if it opens it itself.
-            const holdsSecret = credentials !== undefined && live.verifierDigest !== undefined;
-            const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || holdsSecret); if (keychainBlocked !== undefined) return keychainBlocked;
-            try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
-            catch (error) { const failed = failedApply(planId, installation.displayName, error); refused.set(planId, failed); return failed; }
-            // The file is read back and the record moves in one transaction, so
-            // the file and the record never part ways. If either fails, the
-            // exact bytes Connect found go back and the agent stays attached.
-            let after: string | undefined;
-            try {
-              after = await adapter.readSource(installation);
-              releaseLiveAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
-            } catch {
-              const put = adapter.restoreManagedFragment !== undefined ? adapter.restoreManagedFragment(installation, source, after ?? plan.bytes) : adapter.applyManagedFragment(installation, source, after ?? plan.bytes);
-              const restored = await put.then(() => true, () => false);
-              const failed = rejectedResult(planId, "apply_failed", restored
-                ? `Connect could not record that ${installation.displayName} is detached, so it put the settings back as they were. ${installation.displayName} is still attached. Try again.`
-                : `Connect could not record that ${installation.displayName} is detached, and the settings file changed before Connect could put it back. Repair ${installation.displayName} or detach it again.`);
-              refused.set(planId, failed);
-              return failed;
-            }
-            attachmentCredentials.delete(live.agentId);
-            // The file is back, so the passes that file was for end here. An
-            // agent already running would otherwise keep reaching this daemon
-            // on a pass issued while it was attached, which is not what the
-            // owner asked for when they detached it.
-            grants.revokeFor(plan.command.agentId);
-            if (holdsSecret) await forgetAttachmentSecrets(credentials, live);
-            // Read off the file that is there now, not off what was planned. A
-            // detach that could not take Connect's lines out says so, so the
-            // owner is never told their settings were put back when they were
-            // not.
-            const leftBehind = adapter.holdsOwnBody(after);
-            let detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
-            if (leftBehind) detached = { ...detached, settingsLeftBehind: true };
-            answered.set(planId, detached);
-            return detached;
-          }
+            if (plan.command.agentId === externalMcpAgentId) return await externalMcp.apply(plan, planId, at);
 
-          const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
-          if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
-          const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || (credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined));
-          if (keychainBlocked !== undefined) return keychainBlocked;
-          if (keepsPass && live !== undefined) { verifyDatabaseIdentity(); const repaired = await repairInPlace(adapter, plan, planId, live, source, at); answered.set(planId, repaired); return repaired; }
+            if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
+            // The world is read again, after the approval. An agent that has been
+            // upgraded, or a file that has changed since the owner looked, is not
+            // the thing they agreed to.
+            if (binaryIdentity(plan.installation.binaryPath) !== plan.binaryIdentity) return rejectedResult(planId, "generation_conflict");
+            const installation = plan.installation;
+            const source = await adapter.readSource(plan.installation);
+            if (sourceDigest(source) !== plan.expectedSourceDigest) return rejectedResult(planId, "generation_conflict");
+            const live = findLiveAttachment(database, plan.command.agentId);
+            if ((live?.generation ?? 0) !== plan.expectedGeneration) return rejectedResult(planId, "generation_conflict");
+            const resumingVendorAcquisition = live?.lifecycleState === "staging" && live.binaryPath.startsWith("vendor-acquisition:");
+            // A repair that keeps its pass stays at the generation it was planned on; every other change takes the next one.
+            const keepsPass = plan.command.kind === "repair" && plan.nextGeneration === plan.expectedGeneration;
+            if (plan.command.kind !== "detach" && !resumingVendorAcquisition && lastAttachmentGeneration(database, plan.command.agentId) !== plan.nextGeneration - (keepsPass ? 0 : 1)) return rejectedResult(planId, "generation_conflict");
 
-          // The durable record is written before the file is touched. From here
-          // on, a daemon that dies has everything it needs to put the file back.
-          verifyDatabaseIdentity();
-          const attachmentLeaf = adapter.attachmentCredentialLeaf;
-          const attachmentSecret = credentials === undefined || attachmentLeaf === undefined ? undefined : issueAttachmentCredential();
-          const attachmentId = resumingVendorAcquisition ? live!.attachmentId : newId();
-          const generation = plan.nextGeneration;
-          const row: AttachmentRow = {
-            attachmentId,
-            toolkitId: plan.toolkitId,
-            agentId: plan.command.agentId,
-            generation,
-            lifecycleState: "staging",
-            binaryPath: installation.binaryPath,
-            binaryVersion: installation.binaryVersion,
-            configPath: installation.configPath,
-            sourceDigest: plan.expectedSourceDigest,
-            managedDigest: sourceDigest(plan.bytes),
-            restoreDigest: plan.expectedSourceDigest,
-            restoreBytes: plan.restoreBytes,
-            modelCanary: capabilities(adapter).model ? "pending" : "skipped",
-            toolCanary: plan.surface?.toolKey === undefined ? "skipped" : "pending",
-            planId,
-            planDigest: plan.planDigest,
-            verifierDigest: attachmentSecret === undefined ? undefined : credentialVerifierDigest(attachmentSecret),
-            deliveryMode: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentLeaf.mode,
-            credentialModelKey: attachmentSecret === undefined ? undefined : plan.surface?.modelKey,
-            credentialToolKey: attachmentSecret === undefined ? undefined : plan.surface?.toolKey,
-            credentialBindingDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialBindingDigest({ schema: "AttachmentCredentialBindingV1", attachmentId, agentId: plan.command.agentId, generation, toolkitId: plan.toolkitId, modelKey: plan.surface?.modelKey, toolKey: plan.surface?.toolKey }),
-            managedEffectDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, plan.bytes),
-          };
-          try {
-            if (resumingVendorAcquisition) replaceVendorPendingAttachment(database, row, at.toISOString());
-            else if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
-            else supersedeAttachment(database, live, row, at.toISOString());
-          }
-          catch (error) {
-            const codeValue = error instanceof Error ? Object.getOwnPropertyDescriptor(error, "code")?.value : undefined;
-            const code = Object.prototype.toString.call(codeValue) === "[object String]" ? String(codeValue) : "unknown";
-            const message = error instanceof Error ? error.message.slice(0, 256) : "database write failed";
-            console.error(JSON.stringify({ event: "attachment_stage_failed", code, message }));
-            return rejectedResult(planId, code === "SQLITE_CONSTRAINT" ? "generation_conflict" : "apply_failed");
-          }
-
-          // Ends an attempt whose file is as Connect found it: the row and its secret go,
-          // and nothing this attempt issued may still be used. `restoredSource` is the file as last
-          // read and verified, so no read here can stop what follows the release.
-          const releaseStaged = async (canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, restoredSource: string | undefined, failure?: AttachmentApplyFailure): Promise<void> => {
-            // A tools upgrade keeps the preceding managed configuration, so its
-            // proven predecessor can become live again. A failed repair does so
-            // only when its restored bytes still carry that projection; owner
-            // drift has no Connect fragment and must remain detached.
-            try { releaseStagedAttachment(database, row, canaries, at.toISOString(), plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin()), failure); }
-            finally {
-              grants.revokeFor(plan.command.agentId);
-              await rehydrateAttachmentCredentials();
-              // Last, so a keychain that refuses cannot stop the steps above. The released row keeps the secret's name for credentials prune.
-              await forgetAttachmentSecrets(credentials, row);
-            }
-          };
-
-          // Keep the staged row as the recovery record before touching Keychain.
-          // A failed write therefore cannot leave a credential without an owner.
-          if (credentials !== undefined && attachmentSecret !== undefined) {
-            try {
-              await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
-              if (row.verifierDigest !== undefined) attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret: attachmentSecret });
-            } catch (error) {
-              // No file was touched yet, so the attempt ends like any unproved one, on the bytes read for this apply.
-              await releaseStaged({ model: row.modelCanary, tool: row.toolCanary }, source, applyFailureOf(error));
-              return settledResult(planId, plan.planDigest) ?? failedApply(planId, installation.displayName, error);
-            }
-          }
-
-          const tally: CanaryTally = { model: capabilities(adapter).model ? "pending" : "skipped", tool: plan.surface?.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
-          let applyFailure: AttachmentApplyFailure | undefined;
-          let wrote = false;
-          try {
-            // The surface is the one the owner's plan was composed against. The
-            // canaries must prove the model and the tool this file names, not
-            // whatever the catalogue happens to hold now.
-            const surface = plan.surface;
-            if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
-            for (const backup of plan.backups ?? []) if (existsSync(backup.from)) kept.push(keepCopy(backup.from, backup.to));
-            await adapter.applyManagedFragment(installation, plan.bytes, source);
-            wrote = true;
-            await runCanaries(adapter, plan.command.agentId, installation, surface, attachmentSecret, tally);
-          } catch (error) {
-            // A write that could not finish ran no check, so its own reason is the answer.
-            if (!wrote || error instanceof AgentApplyError) applyFailure = error instanceof AgentApplyError ? { kind: "write", detail: error.message } : applyFailureOf(error);
-            tally.model = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
-            tally.tool = tally.tool === "skipped" ? "skipped" : "fail";
-          }
-          const { model, tool, detail: canaryDetail, stop: canaryStop } = tally;
-
-          if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
-            const restore = restoreOwed(plan, live);
-            const { after, rewrite, holds } = await fileAfterCanaries(adapter, installation, plan.bytes, row.managedDigest, restore.restoreBytes, row.generation, modelOrigin());
-            // The agent's own rewrite becomes the file on record, for launch, attest and detach alike, in the same write that settles it.
-            // A record that cannot be written ends the attempt like a failed check, so the file goes back too.
-            let settled = false;
-            if (holds) {
+            if (plan.command.kind === "detach") {
+              if (live === undefined) return rejectedResult(planId, "generation_conflict");
+              // A stored pass is removed with the lines, so a keychain that cannot remove it stops the detach before anything changes.
+              // The row's verifier is the durable sign of that pass; an agent with none needs the keychain only if it opens it itself.
+              const holdsSecret = credentials !== undefined && live.verifierDigest !== undefined;
+              const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || holdsSecret); if (keychainBlocked !== undefined) return keychainBlocked;
+              try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
+              catch (error) { return failedApply(planId, installation.displayName, error); }
+              // The file is read back and the record moves in one transaction, so
+              // the file and the record never part ways. If either fails, the
+              // exact bytes Connect found go back and the agent stays attached.
+              let after: string | undefined;
               try {
-                settleStagedAttachment(database, row.attachmentId, model, tool, rewrite === undefined || rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore }, at.toISOString(),
-                  rewrite === undefined ? undefined : { managedDigest: sourceDigest(after), managedEffectDigest: row.managedEffectDigest === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, after) });
-                settled = true;
-              } catch { applyFailure = { kind: "write", detail: `Connect could not record the new setup for ${installation.displayName}, so it put the settings back as they were. Try again.` }; }
+                after = await adapter.readSource(installation);
+                releaseLiveAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
+              } catch {
+                const put = adapter.restoreManagedFragment !== undefined ? adapter.restoreManagedFragment(installation, source, after ?? plan.bytes) : adapter.applyManagedFragment(installation, source, after ?? plan.bytes);
+                const restored = await put.then(() => true, () => false);
+                return rejectedResult(planId, "apply_failed", restored
+                  ? `Connect could not record that ${installation.displayName} is detached, so it put the settings back as they were. ${installation.displayName} is still attached. Try again.`
+                  : `Connect could not record that ${installation.displayName} is detached, and the settings file changed before Connect could put it back. Repair ${installation.displayName} or detach it again.`);
+              }
+              attachmentCredentials.delete(live.agentId);
+              // The file is back, so the passes that file was for end here. An
+              // agent already running would otherwise keep reaching this daemon
+              // on a pass issued while it was attached, which is not what the
+              // owner asked for when they detached it.
+              grants.revokeFor(plan.command.agentId);
+              if (holdsSecret) await forgetAttachmentSecrets(credentials, live);
+              // Read off the file that is there now, not off what was planned. A
+              // detach that could not take Connect's lines out says so, so the
+              // owner is never told their settings were put back when they were
+              // not.
+              const leftBehind = adapter.holdsOwnBody(after);
+              let detached: AgentResultV1 = { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(after) };
+              if (leftBehind) detached = { ...detached, settingsLeftBehind: true };
+              return detached;
             }
-            if (settled) {
-              keepBackup = true;
-              if (rewrite !== undefined) { const cached = attachmentCredentials.get(row.agentId); if (cached?.attachmentId === row.attachmentId) attachmentCredentials.set(row.agentId, { ...cached, managedDigest: sourceDigest(after) }); }
-              if (live !== undefined && (live.attachmentId !== row.attachmentId || live.generation !== row.generation)) await forgetAttachmentSecrets(credentials, live);
-              const applied: AgentResultV1 = { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: appliedVerification(model, tool) };
-              return live?.lifecycleState !== "attached" || adapter.attachmentCredentialLeaf === undefined ? applied : { ...applied, ...await afterPassChanged(adapter, installation) };
-            }
-          }
 
-          // Nothing was proved, so nothing stays. What the canaries said is
-          // recorded before the file is touched, so a daemon that dies here still
-          // finds the truth. The generation is spent either way: it is never
-          // handed out again, so a stale file can always be told from a live one.
-          // A record that cannot be written here must not stop the file going back; the staged row still says what to undo.
-          try { recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), { stop: canaryStop, detail: canaryDetail, failure: applyFailure }); } catch { /* recovery reads the staged row */ }
-          let restored: Awaited<ReturnType<typeof restore>> = "changed";
-          try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
-          if (restored === "changed") {
-            // The file is not what Connect wrote and not what it found. It is not
-            // Connect's to overwrite, so the record stays open: the owner still
-            // sees the change, and a detach can still take the fragment out.
-            keepBackup = true;
-            recordAttachmentLeftChanged(database, row.attachmentId, kept, at.toISOString());
-            const failed = adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, installation.configPath, adapter.displayName, kept);
-            refused.set(planId, failed);
-            return failed;
-          }
-          await releaseStaged({ model, tool }, restored.source, applyFailure);
-          // The released record is the answer, so a replay says what this reply says.
-          return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
+            const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
+            if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
+            const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || (credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined));
+            if (keychainBlocked !== undefined) return keychainBlocked;
+            if (keepsPass && live !== undefined) { verifyDatabaseIdentity(); return await repairInPlace(adapter, plan, planId, live, source, at); }
+
+            // The durable record is written before the file is touched. From here
+            // on, a daemon that dies has everything it needs to put the file back.
+            verifyDatabaseIdentity();
+            const attachmentLeaf = adapter.attachmentCredentialLeaf;
+            const attachmentSecret = credentials === undefined || attachmentLeaf === undefined ? undefined : issueAttachmentCredential();
+            const attachmentId = resumingVendorAcquisition ? live!.attachmentId : newId();
+            const generation = plan.nextGeneration;
+            const row: AttachmentRow = {
+              attachmentId,
+              toolkitId: plan.toolkitId,
+              agentId: plan.command.agentId,
+              generation,
+              lifecycleState: "staging",
+              binaryPath: installation.binaryPath,
+              binaryVersion: installation.binaryVersion,
+              configPath: installation.configPath,
+              sourceDigest: plan.expectedSourceDigest,
+              managedDigest: sourceDigest(plan.bytes),
+              restoreDigest: plan.expectedSourceDigest,
+              restoreBytes: plan.restoreBytes,
+              modelCanary: capabilities(adapter).model ? "pending" : "skipped",
+              toolCanary: plan.surface?.toolKey === undefined ? "skipped" : "pending",
+              planId,
+              planDigest: plan.planDigest,
+              verifierDigest: attachmentSecret === undefined ? undefined : credentialVerifierDigest(attachmentSecret),
+              deliveryMode: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentLeaf.mode,
+              credentialModelKey: attachmentSecret === undefined ? undefined : plan.surface?.modelKey,
+              credentialToolKey: attachmentSecret === undefined ? undefined : plan.surface?.toolKey,
+              credentialBindingDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialBindingDigest({ schema: "AttachmentCredentialBindingV1", attachmentId, agentId: plan.command.agentId, generation, toolkitId: plan.toolkitId, modelKey: plan.surface?.modelKey, toolKey: plan.surface?.toolKey }),
+              managedEffectDigest: attachmentSecret === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, plan.bytes),
+            };
+            try {
+              if (resumingVendorAcquisition) replaceVendorPendingAttachment(database, row, at.toISOString());
+              else if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
+              else supersedeAttachment(database, live, row, at.toISOString());
+            }
+            catch (error) {
+              const codeValue = error instanceof Error ? Object.getOwnPropertyDescriptor(error, "code")?.value : undefined;
+              const code = Object.prototype.toString.call(codeValue) === "[object String]" ? String(codeValue) : "unknown";
+              const message = error instanceof Error ? error.message.slice(0, 256) : "database write failed";
+              console.error(JSON.stringify({ event: "attachment_stage_failed", code, message }));
+              return rejectedResult(planId, code === "SQLITE_CONSTRAINT" ? "generation_conflict" : "apply_failed");
+            }
+
+            // Ends an attempt whose file is as Connect found it: the row and its secret go,
+            // and nothing this attempt issued may still be used. `restoredSource` is the file as last
+            // read and verified, so no read here can stop what follows the release.
+            const releaseStaged = async (canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, restoredSource: string | undefined, failure?: AttachmentApplyFailure): Promise<void> => {
+              // A tools upgrade keeps the preceding managed configuration, so its
+              // proven predecessor can become live again. A failed repair does so
+              // only when its restored bytes still carry that projection; owner
+              // drift has no Connect fragment and must remain detached.
+              try { releaseStagedAttachment(database, row, canaries, at.toISOString(), plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin()), failure); }
+              finally {
+                grants.revokeFor(plan.command.agentId);
+                await rehydrateAttachmentCredentials();
+                // Last, so a keychain that refuses cannot stop the steps above. The released row keeps the secret's name for credentials prune.
+                await forgetAttachmentSecrets(credentials, row);
+              }
+            };
+
+            // Keep the staged row as the recovery record before touching Keychain.
+            // A failed write therefore cannot leave a credential without an owner.
+            if (credentials !== undefined && attachmentSecret !== undefined) {
+              try {
+                await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
+                if (row.verifierDigest !== undefined) attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret: attachmentSecret });
+              } catch (error) {
+                // No file was touched yet, so the attempt ends like any unproved one, on the bytes read for this apply.
+                await releaseStaged({ model: row.modelCanary, tool: row.toolCanary }, source, applyFailureOf(error));
+                return settledResult(planId, plan.planDigest) ?? failedApply(planId, installation.displayName, error);
+              }
+            }
+
+            const tally: CanaryTally = { model: capabilities(adapter).model ? "pending" : "skipped", tool: plan.surface?.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
+            let applyFailure: AttachmentApplyFailure | undefined;
+            let wrote = false;
+            try {
+              // The surface is the one the owner's plan was composed against. The
+              // canaries must prove the model and the tool this file names, not
+              // whatever the catalogue happens to hold now.
+              const surface = plan.surface;
+              if (surface === undefined) throw new Error("connectd has no model to prove this attachment with");
+              for (const backup of plan.backups ?? []) if (existsSync(backup.from)) kept.push(keepCopy(backup.from, backup.to));
+              await adapter.applyManagedFragment(installation, plan.bytes, source);
+              wrote = true;
+              await runCanaries(adapter, plan.command.agentId, installation, surface, attachmentSecret, tally);
+            } catch (error) {
+              // A write that could not finish ran no check, so its own reason is the answer.
+              if (!wrote || error instanceof AgentApplyError) applyFailure = error instanceof AgentApplyError ? { kind: "write", detail: error.message } : applyFailureOf(error);
+              tally.model = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
+              tally.tool = tally.tool === "skipped" ? "skipped" : "fail";
+            }
+            const { model, tool, detail: canaryDetail, stop: canaryStop } = tally;
+
+            if ((model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
+              const restore = restoreOwed(plan, live);
+              const { after, rewrite, holds } = await fileAfterCanaries(adapter, installation, plan.bytes, row.managedDigest, restore.restoreBytes, row.generation, modelOrigin());
+              // The agent's own rewrite becomes the file on record, for launch, attest and detach alike, in the same write that settles it.
+              // A record that cannot be written ends the attempt like a failed check, so the file goes back too.
+              let settled = false;
+              if (holds) {
+                try {
+                  settleStagedAttachment(database, row.attachmentId, model, tool, rewrite === undefined || rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore }, at.toISOString(),
+                    rewrite === undefined ? undefined : { managedDigest: sourceDigest(after), managedEffectDigest: row.managedEffectDigest === undefined || attachmentLeaf === undefined ? undefined : attachmentCredentialEffectDigest(attachmentLeaf, after) });
+                  settled = true;
+                } catch { applyFailure = { kind: "write", detail: `Connect could not record the new setup for ${installation.displayName}, so it put the settings back as they were. Try again.` }; }
+              }
+              if (settled) {
+                keepBackup = true;
+                if (rewrite !== undefined) { const cached = attachmentCredentials.get(row.agentId); if (cached?.attachmentId === row.attachmentId) attachmentCredentials.set(row.agentId, { ...cached, managedDigest: sourceDigest(after) }); }
+                if (live !== undefined && (live.attachmentId !== row.attachmentId || live.generation !== row.generation)) await forgetAttachmentSecrets(credentials, live);
+                const applied: AgentResultV1 = { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: row.generation, verification: appliedVerification(model, tool) };
+                return live?.lifecycleState !== "attached" || adapter.attachmentCredentialLeaf === undefined ? applied : { ...applied, ...await afterPassChanged(adapter, installation) };
+              }
+            }
+
+            // Nothing was proved, so nothing stays. What the canaries said is
+            // recorded before the file is touched, so a daemon that dies here still
+            // finds the truth. The generation is spent either way: it is never
+            // handed out again, so a stale file can always be told from a live one.
+            // A record that cannot be written here must not stop the file going back; the staged row still says what to undo.
+            try { recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), { stop: canaryStop, detail: canaryDetail, failure: applyFailure }); } catch { /* recovery reads the staged row */ }
+            let restored: Awaited<ReturnType<typeof restore>> = "changed";
+            try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
+            if (restored === "changed") {
+              // The file is not what Connect wrote and not what it found. It is not
+              // Connect's to overwrite, so the record stays open: the owner still
+              // sees the change, and a detach can still take the fragment out.
+              keepBackup = true;
+              recordAttachmentLeftChanged(database, row.attachmentId, kept, at.toISOString());
+              return adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true ? keptForRepair(planId, adapter.displayName) : changedWhileChecking(planId, installation.configPath, adapter.displayName, kept);
+            }
+            await releaseStaged({ model, tool }, restored.source, applyFailure);
+            // The released record is the answer, so a replay says what this reply says.
+            return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
+          }) ?? rejectedResult(planId, "invalid_confirmation");
         });
-        // A confirmed plan ends with its first answer. One no record holds yet is kept, so the same confirmation is told it again.
-        const confirmed = heldAtArrival !== undefined && !pending.has(planId) && validateOwnerConfirmation(confirmation) && confirmation.planId === planId && confirmation.planDigest === heldAtArrival.planDigest;
-        if (confirmed && settledResult(planId, heldAtArrival.planDigest) === undefined && refused.get(planId) === undefined && answered.get(planId) === undefined) answered.set(planId, result);
-        return result;
       } finally {
         if (!keepBackup) for (const copy of kept) rmSync(copy, { force: true });
         // The hold ends with the wait, so a plan whose confirmation never came

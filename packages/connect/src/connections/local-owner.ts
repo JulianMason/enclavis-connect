@@ -67,7 +67,7 @@ import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./co
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
-import { createPlanTombstones } from "../internal/plan-tombstones.js";
+import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
 import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, nextModelRouteGeneration, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
 
 /** Private hand-off from PackageExecutionHost to Connections. */
@@ -118,7 +118,11 @@ interface PendingPlan {
    */
   readonly expectedRevision: number;
   readonly change: PlannedChange;
+  /** Rebuilt after a restart from the staged sign in, so it can only finish that sign in. */
+  readonly resumed?: true;
 }
+/** A staged sign in that can no longer finish, held only so the owner can cancel it. */
+interface StagedSignIn { readonly planId: string; readonly planDigest: string; readonly deadlineMs: number; readonly expiresAtMs: number; readonly staged: true }
 export interface LocalConnectionsOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
@@ -174,13 +178,9 @@ export const createLocalConnections = ({
   now = () => new Date(),
   newId = randomUUID,
 }: LocalConnectionsOptions): Connections & { readonly modelTargetEligibility: ModelTargetEligibilityOwnerV1 } => {
-  const pending = new Map<string, PendingPlan>();
   const reauthorizationStarted = new Set<string>();
   const maintenanceParts = { database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now };
   if (sourceRefreshMs !== undefined) startConnectionMaintenance(maintenanceParts, sourceRefreshMs);
-  // A refusal has no durable effect, so it is remembered only for this run and
-  // only a while. A repeat after that is told the plan is unknown.
-  const refused = createPlanTombstones<ConnectionResultV1>();
   const oauthRedirectFor = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "http://localhost:1455/auth/callback" : profile === "claude_subscription" ? "http://localhost:54545/callback" : oauthRedirectUri ?? "";
 
   const currentState = (): AuthorityState => readAuthorityState(database);
@@ -193,22 +193,22 @@ export const createLocalConnections = ({
    * time. The wall clock is kept beside it so a machine that slept, or one whose
    * time jumped forward, expires a plan early rather than late.
    */
-  const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean =>
+  const expired = (plan: { readonly deadlineMs: number; readonly expiresAtMs: number }, atMs: number, wallMs: number): boolean =>
     plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
 
-  /** Ends a plan with its answer, so the same confirmation is told it again rather than applied later. */
-  const end = (planId: string, answer: ConnectionResultV1): ConnectionResultV1 => { pending.delete(planId); refused.set(planId, answer); return answer; };
-  const closeExpired = (planId: string): ConnectionResultV1 => end(planId, rejectedResult(planId, "plan_expired"));
+  // The records a change leaves answer first, so a lost response is answered with the accepted outcome across a restart.
+  const plans = createPlanLifecycle<PendingPlan | StagedSignIn, ConnectionResultV1, OwnerConfirmationV1>({ failed: (planId) => rejectedResult(planId, "apply_failed"), durable: (planId, planDigest) => settledResult(planId, planDigest) });
+  const closeExpired = (planId: string): ConnectionResultV1 => { const answer = rejectedResult(planId, "plan_expired"); plans.close(planId, answer); return answer; };
   const dropExpired = (atMs: number, wallMs: number): void => {
-    for (const [planId, plan] of pending) if (expired(plan, atMs, wallMs)) closeExpired(planId);
+    for (const [planId, plan] of plans.plans()) if (expired(plan, atMs, wallMs)) closeExpired(planId);
     // A started reauthorization is only looked up for an open plan, so its mark goes with the plan.
-    for (const planId of reauthorizationStarted) if (!pending.has(planId)) reauthorizationStarted.delete(planId);
+    for (const planId of reauthorizationStarted) if (!plans.isOpen(planId)) reauthorizationStarted.delete(planId);
   };
   // Nothing calling in is what expires a plan. The key a plan holds must leave
   // memory on time even if the owner walks away, so the sweep is its own clock.
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
-  const supersede = createPlanSupersede((planId) => pending.has(planId), closeExpired);
+  const supersede = createPlanSupersede(plans.isOpen, closeExpired);
 
   /**
    * One writer at a time.
@@ -298,12 +298,15 @@ export const createLocalConnections = ({
     return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: row.planDigest, currentGeneration: row.revision, currentStateDigest: authorityDigest(currentState()) };
   };
 
-  const cancelStagedOAuth = async (planId: string, planDigest: string): Promise<ConnectionResultV1 | undefined> => {
-    if (oauth === undefined || oauth.cancelAuthorization === undefined) return undefined;
+  const stagedSignIn = (planId: string, planDigest: string) => {
     const model = findModelConnectionByPlan(database, planId);
-    const tool = model === undefined ? findToolConnectionByPlan(database, planId) : undefined;
-    const row = model ?? tool;
-    if (row === undefined || row.lifecycleState !== "staging" || row.planDigest !== planDigest || !isOAuthAccountLabel(row.accountLabel)) return undefined;
+    const row = model ?? findToolConnectionByPlan(database, planId);
+    return row !== undefined && row.lifecycleState === "staging" && row.planDigest === planDigest && isOAuthAccountLabel(row.accountLabel) ? { row, model } : undefined;
+  };
+  const cancelStagedOAuth = async (planId: string, planDigest: string): Promise<ConnectionResultV1 | undefined> => {
+    const staged = stagedSignIn(planId, planDigest);
+    if (oauth === undefined || oauth.cancelAuthorization === undefined || staged === undefined) return undefined;
+    const { row, model } = staged;
     try {
       const oauthState = await oauth.statusForConnection(row.connectionId);
       await oauth.cancelAuthorization(row.connectionId);
@@ -312,11 +315,8 @@ export const createLocalConnections = ({
       }
       if (model !== undefined) deleteStagedModelConnection(database, row.connectionId);
       else deleteStagedToolConnection(database, row.connectionId);
-      const denied = rejectedResult(planId, "owner_denied");
-      refused.set(planId, denied);
-      return denied;
-    } catch (error) {
-      if (error instanceof Error && error.message === "OAuth authorization effect is still settling") return rejectedResult(planId, "apply_failed");
+      return rejectedResult(planId, "owner_denied");
+    } catch {
       return rejectedResult(planId, "apply_failed");
     }
   };
@@ -328,30 +328,32 @@ export const createLocalConnections = ({
    * upstream is asked with the material as it was stored, and only then does the
    * row say connected. Every step before the last is recoverable.
    */
-  const addConnection = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "add" }>, state: AuthorityState, at: Date): Promise<ConnectionResultV1> => {
+  const addConnection = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "add" }>, state: AuthorityState, at: Date): Promise<ConnectionResultV1 | ReturnType<typeof plans.wait>> => {
     const planId = plan.planId;
     const staged = findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId);
     if (staged?.lifecycleState === "staging" && isOAuthAccountLabel(staged.accountLabel) && oauth !== undefined) {
-      const challenge = await oauth.challengeForConnection(staged.connectionId);
-      if (challenge !== undefined) {
-        try { await prepareOAuthCallback?.(challenge.subscriptionProfile); } catch { return rejectedResult(planId, "apply_failed"); }
-        return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
-      }
-      const operation = await oauth.statusForConnection(staged.connectionId);
-      if (operation.status !== "succeeded") return rejectedResult(planId, "apply_failed");
-      const draft: ConnectionDraft = "provider" in staged
-        ? { kind: "add_model", provider: staged.provider, endpoint: staged.endpoint, label: staged.label, modelKey: staged.modelKey, wireProfile: staged.wireProfile }
-        : staged.protocol === "executable" && staged.packageId !== undefined && staged.packageRevision !== undefined && staged.trustGrantDigest !== undefined
-          ? { kind: "add_tool_source", protocol: "executable", source: staged.source, label: staged.label, packageBinding: { packageId: staged.packageId, packageRevision: staged.packageRevision, trustGrantDigest: staged.trustGrantDigest } }
-          : { kind: "add_tool_source", protocol: staged.protocol as Exclude<typeof staged.protocol, "executable">, source: staged.source, label: staged.label };
-      const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, artifacts, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel, ...(draft.kind === "add_model" && "provider" in staged ? { subscriptionProfile: staged.subscriptionProfile, wireProfile: staged.wireProfile } : {}) });
-      const credential = await readConnectionCredential(credentials, staged);
-      const verified = credential.secret !== undefined && await write.verify(credential.secret, credential.accountId);
-      if (verified !== true) return rejectedResult(planId, verified === "credential_rejected" ? verified : "verification_failed");
-      write.settle(at.toISOString());
-      pending.delete(planId);
-      const applied = write.appliedState(state);
-      return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
+      // The staging row stays until the sign in settles or the owner cancels it, so every answer short of that hands the plan back open.
+      try {
+        const challenge = await oauth.challengeForConnection(staged.connectionId);
+        if (challenge !== undefined) {
+          try { await prepareOAuthCallback?.(challenge.subscriptionProfile); } catch { return plans.wait(rejectedResult(planId, "apply_failed")); }
+          return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
+        }
+        const operation = await oauth.statusForConnection(staged.connectionId);
+        if (operation.status !== "succeeded") return plans.wait(rejectedResult(planId, "apply_failed"));
+        const draft: ConnectionDraft = "provider" in staged
+          ? { kind: "add_model", provider: staged.provider, endpoint: staged.endpoint, label: staged.label, modelKey: staged.modelKey, wireProfile: staged.wireProfile }
+          : staged.protocol === "executable" && staged.packageId !== undefined && staged.packageRevision !== undefined && staged.trustGrantDigest !== undefined
+            ? { kind: "add_tool_source", protocol: "executable", source: staged.source, label: staged.label, packageBinding: { packageId: staged.packageId, packageRevision: staged.packageRevision, trustGrantDigest: staged.trustGrantDigest } }
+            : { kind: "add_tool_source", protocol: staged.protocol as Exclude<typeof staged.protocol, "executable">, source: staged.source, label: staged.label };
+        const write = connectionWrite(draft, { database, models: probe, protocols: protocolRegistry, artifacts, planId, planDigest: plan.planDigest, connectionId: staged.connectionId, generation: staged.generation, revision: staged.revision, credentialKind: staged.credentialKind, credentialLocator: staged.credentialLocator, accountLabel: staged.accountLabel, ...(draft.kind === "add_model" && "provider" in staged ? { subscriptionProfile: staged.subscriptionProfile, wireProfile: staged.wireProfile } : {}) });
+        const credential = await readConnectionCredential(credentials, staged);
+        const verified = credential.secret !== undefined && await write.verify(credential.secret, credential.accountId);
+        if (verified !== true) return plans.wait(rejectedResult(planId, verified === "credential_rejected" ? verified : "verification_failed"));
+        write.settle(at.toISOString());
+        const applied = write.appliedState(state);
+        return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(applied), currentStateDigest: authorityDigest(applied) };
+      } catch { return plans.wait(rejectedResult(planId, "apply_failed")); }
     }
     // A staging row the last attempt could not clear still holds the unique
     // index on this upstream. Left alone it would turn every later attempt
@@ -368,7 +370,7 @@ export const createLocalConnections = ({
     const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, change.oauth === undefined ? "api_key" : "oauth_grant", generation) : undefined;
     const stamp = at.toISOString();
     const subscriptionProfile = change.oauth === undefined ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
-    if (subscriptionProfile === undefined) return end(planId, rejectedResult(planId, "apply_failed")); if (change.oauth !== undefined && holdsSubscription(database, currentState(), subscriptionProfile)) return end(planId, rejectedResult(planId, "generation_conflict"));
+    if (subscriptionProfile === undefined) return rejectedResult(planId, "apply_failed"); if (change.oauth !== undefined && holdsSubscription(database, currentState(), subscriptionProfile)) return rejectedResult(planId, "generation_conflict");
     const revision = nextAuthorityRevision(database);
     const write = connectionWrite(change.draft, {
       database,
@@ -393,7 +395,7 @@ export const createLocalConnections = ({
     if (change.oauth !== undefined) {
       if (oauth === undefined || oauthRedirectFor(subscriptionProfile).length === 0 || locator === undefined) {
         write.discard();
-        return end(planId, rejectedResult(planId, "apply_failed"));
+        return rejectedResult(planId, "apply_failed");
       }
       try {
         await prepareOAuthCallback?.(subscriptionProfile);
@@ -410,11 +412,11 @@ export const createLocalConnections = ({
           redirectUri: oauthRedirectFor(subscriptionProfile),
           grantLocator: locator,
         });
-        return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
+        return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
       } catch {
         if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(subscriptionProfile).catch(() => undefined);
         try { write.discard(); } catch { /* staging recovery owns a failed cleanup */ }
-        return end(planId, rejectedResult(planId, "apply_failed"));
+        return rejectedResult(planId, "apply_failed");
       }
     }
     let failure: ResultRejectReasonV1 | undefined = "verification_failed";
@@ -467,9 +469,8 @@ export const createLocalConnections = ({
         if (locator !== undefined) await credentials.remove(locator);
         write.discard();
       } catch { /* the staging row is the durable retry */ }
-      return end(planId, rejectedResult(planId, failure, detail));
+      return rejectedResult(planId, failure, detail);
     }
-    pending.delete(planId);
 
     // Nothing that can fail runs after the change is durable. The answer is
     // built from what was just written, so a read that fails now cannot turn
@@ -515,7 +516,6 @@ export const createLocalConnections = ({
       // thing this must never do.
       return rejectedResult(plan.planId, "apply_failed");
     }
-    pending.delete(plan.planId);
     // The answer is built from what was just written, so a read that fails now
     // cannot turn a change that happened into a reported failure.
     const applied = write.appliedState(state);
@@ -550,7 +550,6 @@ export const createLocalConnections = ({
       planId: plan.planId,
       planDigest: plan.planDigest,
     }, at.toISOString());
-    pending.delete(plan.planId);
     const applied = currentState();
     return {
       schema: "ConnectionResultV1",
@@ -566,11 +565,10 @@ export const createLocalConnections = ({
     verifyDatabaseIdentity();
     const revision = nextAuthorityRevision(database);
     const route: ModelRouteGenerationRow = { schema: "ModelRouteV1", routeId: change.routeId, generation: change.generation, revision, label: change.label, modelId: change.modelId, targets: change.targets, policy: change.policy, lifecycleState: "active", planId: plan.planId, planDigest: plan.planDigest };
-    pending.delete(plan.planId);
     // A plan from another session may have given this model a route after this plan was made, so the rule is checked again with the write.
     database.exec("BEGIN IMMEDIATE");
     try {
-      if (nextModelRouteGeneration(database, change.routeId, change.modelId) !== change.generation) { database.exec("ROLLBACK"); return end(plan.planId, rejectedResult(plan.planId, "generation_conflict")); }
+      if (nextModelRouteGeneration(database, change.routeId, change.modelId) !== change.generation) { database.exec("ROLLBACK"); return rejectedResult(plan.planId, "generation_conflict"); }
       insertModelRouteGeneration(database, route, at.toISOString());
       database.exec("COMMIT");
     } catch (error) {
@@ -626,7 +624,7 @@ export const createLocalConnections = ({
       const expiresAt = new Date(expiresAtMs).toISOString();
       const changeSummary = { redactedChanges: outcome.changes };
       const planDigest = digest(JSON.stringify({ planId, command: outcome.command, expiresAt, expectedGeneration: authorityRevision(state), expectedSourceDigest, changeSummary }));
-      pending.set(planId, {
+      plans.open(planId, {
         planId,
         planDigest,
         deadlineMs: elapsedMs() + timeToLiveMs,
@@ -661,89 +659,83 @@ export const createLocalConnections = ({
         // The database answers next, so a lost response is answered with the
         // accepted outcome across a restart rather than repeated as a second
         // ambiguous effect.
-        const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId);
+        const already = await plans.answered(planId, confirmation);
         if (already !== undefined) return already;
 
-        // Denial is also the durable recovery action for a staged OAuth plan.
-        // It must work after restart and after the provider has already returned
-        // a terminal result, while preserving the row until all owned material
-        // has been removed.
-        if (confirmation.decision === "deny") {
-          const cancelled = await cancelStagedOAuth(planId, confirmation.planDigest);
-          if (cancelled !== undefined) return cancelled;
-        }
-
         const at = now();
-        let plan = pending.get(planId);
-        let resumed = plan === undefined;
-        if (plan === undefined) {
+        // A staged sign in outlives a restart. It comes back as a plan that can
+        // only finish that sign in, or, once it can no longer finish, as one the
+        // owner can only cancel. Denial is the durable recovery action, and it
+        // keeps the row until all owned material has been removed.
+        if (!plans.isOpen(planId)) {
           const restored = await recoverOAuthPlan(database, oauth, planId, confirmation.planDigest);
-          if (restored !== undefined) plan = {
-            planId, planDigest: confirmation.planDigest,
-            deadlineMs: Number.MAX_SAFE_INTEGER, issuedAtMs: Number.NEGATIVE_INFINITY, expiresAtMs: Number.MAX_SAFE_INTEGER,
-            command: restored.command, expectedSourceDigest: restored.expectedSourceDigest, expectedRevision: restored.expectedRevision,
-            change: { kind: "add", draft: restored.draft, credentialKind: "api_key", secret: undefined },
-          };
+          const life = { planId, planDigest: confirmation.planDigest, deadlineMs: elapsedMs() + oauthPlanTimeToLiveMs, expiresAtMs: at.getTime() + oauthPlanTimeToLiveMs };
+          if (restored !== undefined) plans.open(planId, { ...life, issuedAtMs: Number.NEGATIVE_INFINITY, resumed: true, command: restored.command, expectedSourceDigest: restored.expectedSourceDigest, expectedRevision: restored.expectedRevision, change: { kind: "add", draft: restored.draft, credentialKind: "api_key", secret: undefined } });
+          else if (confirmation.decision === "deny" && stagedSignIn(planId, confirmation.planDigest) !== undefined) plans.open(planId, { ...life, staged: true });
         }
-        if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
+        const open = plans.plan(planId);
+        if (open === undefined) return rejectedResult(planId, "invalid_confirmation");
         // The first approved OAuth apply intentionally creates this plan's
         // staging row before opening the system browser. Its second approval
         // settles that same row after the callback; it is not a conflicting
-        // authority change. Treat the row as durable OAuth recovery whether
-        // this daemon still has the original plan in memory or reconstructed
-        // it after a restart.
-        const stagedOAuth = plan.change.kind === "add" && plan.change.oauth !== undefined
-          && (findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId))?.lifecycleState === "staging";
-        resumed ||= stagedOAuth;
-        if (!resumed && expired(plan, elapsedMs(), at.getTime())) return closeExpired(planId);
-        if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
+        // authority change.
+        const resumed = "staged" in open || open.resumed === true || (open.change.kind === "add" && open.change.oauth !== undefined
+          && (findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId))?.lifecycleState === "staging");
+        if (!resumed && expired(open, elapsedMs(), at.getTime())) return closeExpired(planId);
         // An approval carries the instant it was made. One from before the plan
-        // existed, or from after it died, did not come from this interaction.
+        // existed, or from after it died, did not come from this interaction. A
+        // confirmation that does not match in full leaves the plan open.
         const confirmedAtMs = Date.parse(confirmation.confirmedAt);
-        if (!resumed && (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs)) return rejectedResult(planId, "invalid_confirmation");
-        if (confirmation.decision === "deny") {
-          if (resumed) return rejectedResult(planId, "invalid_confirmation");
-          return end(planId, rejectedResult(planId, "owner_denied"));
-        }
+        const matches = (held: PendingPlan | StagedSignIn): boolean => confirmation.planDigest === held.planDigest && ("staged" in held ? confirmation.decision === "deny"
+          : resumed || (Number.isFinite(confirmedAtMs) && confirmedAtMs >= held.issuedAtMs - confirmationSkewMs && confirmedAtMs <= held.expiresAtMs + confirmationSkewMs));
+        // From here every answer is the plan's last and is kept, so the same confirmation is told it again.
+        return await plans.take(planId, matches, async (plan) => {
+          if (confirmation.decision === "deny") {
+            const cancelled = await cancelStagedOAuth(planId, plan.planDigest);
+            if (cancelled !== undefined) return "reason" in cancelled && cancelled.reason === "apply_failed" ? plans.wait(cancelled) : cancelled;
+            return resumed ? plans.wait(rejectedResult(planId, "invalid_confirmation")) : rejectedResult(planId, "owner_denied");
+          }
+          if ("staged" in plan) return plans.wait(rejectedResult(planId, "invalid_confirmation"));
 
-        const state = currentState();
-        if (!resumed && plan.change.kind !== "reauthorize" && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) return end(planId, rejectedResult(planId, "generation_conflict"));
+          const state = currentState();
+          if (!resumed && plan.change.kind !== "reauthorize" && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) return rejectedResult(planId, "generation_conflict");
 
-        if (plan.change.kind === "reauthorize") {
-          const change = plan.change;
-          const target = state.models.find((row) => row.connectionId === change.connectionId);
-          if (target === undefined || target.generation !== change.generation || target.revision !== change.revision || target.provider !== change.provider || target.subscriptionProfile !== change.profile || target.credentialLocator !== change.locator) return end(planId, rejectedResult(planId, "generation_conflict"));
-          if (oauth === undefined) return end(planId, rejectedResult(planId, "apply_failed"));
-          const definition = oauthSubscriptionDefinition(plan.change.profile);
-          if (definition === undefined) return end(planId, rejectedResult(planId, "apply_failed"));
-          const existing = await oauth.statusForConnection(change.connectionId);
-          if (existing.status === "authorization_pending") {
-            const challenge = await oauth.challengeForConnection(change.connectionId);
-            if (challenge === undefined) return end(planId, rejectedResult(planId, "apply_failed"));
-            return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
+          if (plan.change.kind === "reauthorize") {
+            const change = plan.change;
+            const target = state.models.find((row) => row.connectionId === change.connectionId);
+            if (target === undefined || target.generation !== change.generation || target.revision !== change.revision || target.provider !== change.provider || target.subscriptionProfile !== change.profile || target.credentialLocator !== change.locator) return rejectedResult(planId, "generation_conflict");
+            if (oauth === undefined) return rejectedResult(planId, "apply_failed");
+            const definition = oauthSubscriptionDefinition(plan.change.profile);
+            if (definition === undefined) return rejectedResult(planId, "apply_failed");
+            const existing = await oauth.statusForConnection(change.connectionId);
+            if (existing.status === "authorization_pending") {
+              const challenge = await oauth.challengeForConnection(change.connectionId);
+              if (challenge === undefined) return rejectedResult(planId, "apply_failed");
+              return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
+            }
+            if (existing.status === "succeeded" && reauthorizationStarted.delete(planId)) {
+              return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(state), currentStateDigest: authorityDigest(state) };
+            }
+            try { await prepareOAuthCallback?.(plan.change.profile); } catch (error) {
+              if (error instanceof Error) return rejectedResult(planId, "apply_failed");
+              throw error;
+            }
+            try {
+              const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, clientId: definition.publicClientId, scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
+              reauthorizationStarted.add(planId);
+              return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
+            } catch (error) {
+              reauthorizationStarted.delete(planId);
+              if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(plan.change.profile).catch(() => undefined);
+              if (error instanceof Error) return rejectedResult(planId, "apply_failed");
+              throw error;
+            }
           }
-          if (existing.status === "succeeded" && reauthorizationStarted.has(planId)) {
-            return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(state), currentStateDigest: authorityDigest(state) };
-          }
-          try { await prepareOAuthCallback?.(plan.change.profile); } catch (error) {
-            if (error instanceof Error) return end(planId, rejectedResult(planId, "apply_failed"));
-            throw error;
-          }
-          try {
-            const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, clientId: definition.publicClientId, scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
-            reauthorizationStarted.add(planId);
-            return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
-          } catch (error) {
-            reauthorizationStarted.delete(planId);
-            if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(plan.change.profile).catch(() => undefined);
-            if (error instanceof Error) return end(planId, rejectedResult(planId, "apply_failed"));
-            throw error;
-          }
-        }
-        if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
-        if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);
-        if (plan.change.kind === "model_route") return configureModelRoute(plan, plan.change, state, at);
-        return addConnection(plan, plan.change, state, at);
+          if (plan.change.kind === "disconnect") return endConnection(plan, plan.change.draft, state, at);
+          if (plan.change.kind === "select_model") return selectConnectionModel(plan, plan.change, at);
+          if (plan.change.kind === "model_route") return configureModelRoute(plan, plan.change, state, at);
+          return addConnection(plan, plan.change, state, at);
+        }) ?? rejectedResult(planId, "invalid_confirmation");
       });
     },
   };
