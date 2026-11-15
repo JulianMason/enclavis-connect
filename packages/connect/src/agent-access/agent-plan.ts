@@ -239,8 +239,10 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     const credentialLeafFor = (generation: number) => adapter.attachmentCredentialLeaf === undefined ? undefined : { ...adapter.attachmentCredentialLeaf, args: [...adapter.attachmentCredentialLeaf.args ?? [], "--generation", String(generation), "--socket", controlSocketPath()] };
     // A repair whose pass still opens, for the same toolkit, model and tool,
     // keeps that pass and its generation. A harness already running holds the
-    // helper's arguments it read at start, and they then stay true.
+    // helper's arguments it read at start, and they then stay true. A harness
+    // that needs repair gets a new generation, so only full checks clear it.
     const keepsPass = command.kind === "repair" && live?.lifecycleState === "attached" && adapter.attachmentCredentialLeaf !== undefined && credentials !== undefined && live.verifierDigest !== undefined
+      && !attachmentRepairRequired(database, live.attachmentId, live.generation)
       && selectedToolkitId === live.toolkitId && surface.modelKey === live.credentialModelKey && surface.toolKey === live.credentialToolKey
       && await readAttachmentCredential(credentials, live.attachmentId, live.generation, live.verifierDigest) !== undefined;
     const generation = keepsPass ? live!.generation : shared.nextGeneration;

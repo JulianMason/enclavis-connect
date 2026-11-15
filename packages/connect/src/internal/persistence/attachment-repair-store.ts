@@ -73,8 +73,8 @@ export const stagedAttachmentRepairs = (db: DatabaseSync): readonly AttachmentRe
 
 /**
  * Whether the last repair of this attachment, at this generation, ended with a
- * file nobody checked. A later repair clears it once it starts, so its own
- * checks can use the pass, and ends it again if it also ends that way.
+ * file nobody checked. Only a repair at a new generation, with its own full
+ * checks, ends it: a repair that keeps the pass never starts on such a row.
  */
 export const attachmentRepairRequired = (db: DatabaseSync, attachmentId: string, generation: number): boolean =>
   (db.prepare("SELECT state FROM attachment_repairs WHERE attachment_id = ? AND generation = ? ORDER BY rowid DESC LIMIT 1").get(attachmentId, generation) as { state: string } | undefined)?.state === "repair_required";

@@ -5,7 +5,7 @@ import { attachmentCredentialEffectDigest, readAttachmentCredential } from "../i
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { findAttachedById, rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
-import { markAttachmentRepairAttempted, settleAttachmentRepair, stageAttachmentRepair, stagedAttachmentRepairs, type AttachmentRepairRow, type ManagedRecord } from "../internal/persistence/attachment-repair-store.js";
+import { attachmentRepairRequired, markAttachmentRepairAttempted, settleAttachmentRepair, stageAttachmentRepair, stagedAttachmentRepairs, type AttachmentRepairRow, type ManagedRecord } from "../internal/persistence/attachment-repair-store.js";
 import { keptForRepair, rejectedResult, rollbackReason, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
 import { appliedVerification, fileAfterCanaries, restoreOwed, type CanaryTally, type createAttachmentCanaries } from "./attachment-canaries.js";
 
@@ -99,6 +99,8 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     const secret = credentials === undefined || leaf === undefined || live.verifierDigest === undefined || live.lifecycleState !== "attached" ? undefined
       : await readAttachmentCredential(credentials, live.attachmentId, live.generation, live.verifierDigest);
     if (leaf === undefined || secret === undefined || live.verifierDigest === undefined || plan.surface === undefined) return rejectedResult(planId, "generation_conflict", `${name}'s pass changed since you looked. Repair ${name} again.`);
+    // A plan made before the harness needed repair cannot clear it here: only a new generation's full checks can.
+    if (attachmentRepairRequired(database, live.attachmentId, live.generation)) return rejectedResult(planId, "generation_conflict", `${name} needs a full repair since you looked. Repair ${name} again.`);
     const installation = plan.installation;
     const restore = restoreOwed(plan, live);
     const written: AttachmentRow = { ...live, ...restore, managedDigest: sourceDigest(plan.bytes), managedEffectDigest: attachmentCredentialEffectDigest(leaf, plan.bytes) };
