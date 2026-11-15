@@ -26,12 +26,22 @@ const codexCardDefaults = {
 };
 
 /**
+ * One entry per model id. Two sign ins of one provider serve the same ids, and
+ * Codex refuses a whole list that names one twice; a call by that id is routed
+ * to one sign in by the model route, not by the list.
+ */
+export const uniqueModels = <Row extends { readonly id: string }>(rows: readonly Row[]): readonly Row[] => {
+  const seen = new Set<string>();
+  return rows.filter((row) => row.id.trim().length > 0 && !seen.has(row.id) && seen.add(row.id) !== undefined);
+};
+
+/**
  * Native Codex accepts the OpenAI list envelope, but its provider
  * catalogue uses a compact model card. These are presentation defaults
  * for Connect's existing operation keys; they do not change upstream
  * routing or advertise a second model identity.
  */
-export const modelCards = (rows: readonly ModelCardRow[]) => rows.map((row, priority) => ({
+export const modelCards = (rows: readonly ModelCardRow[]) => uniqueModels(rows).map((row, priority) => ({
   ...codexCardDefaults,
   id: row.id,
   slug: row.id,
