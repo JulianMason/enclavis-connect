@@ -101,7 +101,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   /** Changes each time the bar's Needs attention is pressed. */
   seek?: number;
   /** Told whether a page that shows Skill copies, Skills or Packages, is open. */
-  onWatch?: (watching: boolean) => void;
+  onWatch?: (page: "skills" | "packages" | null) => void;
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
@@ -138,8 +138,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     setOpen("connections");
   }, [open, detail]);
   const thing = detail && !loose ? findThing(world, section.key, detail) : null;
-  const watching = isOpen && !loose && (section.key === "skills" || (section.key === "connections" && tab === "packages"));
-  useEffect(() => { onWatch?.(watching); }, [watching, onWatch]);
+  const watched = !isOpen || loose ? null : section.key === "skills" ? "skills" : section.key === "connections" && tab === "packages" ? "packages" : null;
+  useEffect(() => { onWatch?.(watched); }, [watched, onWatch]);
   const trail = thing && !readOnly ? trailOf(section.key, thing, stage.usage) : undefined;
   useEffect(() => {
     setWorld(projectionWorld ?? worldFor(stage));

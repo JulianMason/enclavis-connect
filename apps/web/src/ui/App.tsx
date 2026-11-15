@@ -120,12 +120,14 @@ export function App() {
     }
   }, [transport]);
   /* The Skills and Packages pages read again when Connect says a Skill copy changed, not on the beat below. */
-  const [watching, setWatching] = useState(false);
+  const [watched, setWatching] = useState<"skills" | "packages" | null>(null);
+  const watching = watched !== null;
   const waiting = useProductChanges(transport, refresh, watching && !SCENARIOS) && watching;
-  /* Opening those pages asks Connect once to look at every copy on disk. A copy that changed advances product.changes, so the waiter above reads it; a look that fails leaves the last records showing. */
+  /* Opening the Skills page asks Connect once to look at every copy on disk. A copy that changed advances product.changes, so the waiter above reads it; a look that fails leaves the last records showing. */
+  const skillsOpen = watched === "skills";
   useEffect(() => {
-    if (watching && !SCENARIOS) transport.action({ schema: "connect.control.v1", actionId: "packages.inspect_copies", operation: "query", input: {} }).catch(() => undefined);
-  }, [watching, transport]);
+    if (skillsOpen && !SCENARIOS) transport.action({ schema: "connect.control.v1", actionId: "packages.inspect_copies", operation: "query", input: {} }).catch(() => undefined);
+  }, [skillsOpen, transport]);
   const accountAction = useCallback(async (actionId: "enclavis.sign_in" | "enclavis.cancel_sign_in" | "enclavis.sign_out") => {
     setAccountNote(null);
     try {
