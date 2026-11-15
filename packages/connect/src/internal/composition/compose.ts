@@ -16,6 +16,7 @@ import { createProductProjection, type ProductProjection } from "../projection/p
 import { acquireOwnerLock, type OwnerLock } from "../lifecycle/owner-lock.js";
 import { connectDataRuntimeRoot, ensureOwnedDataDirectory } from "../lifecycle/data-directory.js";
 import { startBrowserServer, type BrowserServer } from "../control/browser-server.js";
+import { holdCredentials } from "../credentials/held-credentials.js";
 import { createOsCredentialStore } from "../credentials/os-credential-store.js";
 import { inspectCredentialStore, watchCredentialStore } from "../credentials/store-status.js";
 import { createOnePasswordCredentialProvider } from "../credentials/onepassword-provider.js";
@@ -150,7 +151,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     lock.release();
     throw error;
   }
-  const credentials = watchCredentialStore(createOsCredentialStore());
+  const credentials = holdCredentials(watchCredentialStore(createOsCredentialStore()));
   const onePassword = createOnePasswordCredentialProvider(credentials);
   const oauth = createOAuthOperations({ database: database.database, credentials, exchange: createHttpOAuthExchange() });
   let oauthCallback: OAuthCallbackServer;

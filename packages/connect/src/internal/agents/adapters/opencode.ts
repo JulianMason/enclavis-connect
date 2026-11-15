@@ -286,7 +286,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const modelKeys = ownedProviderShape(held.provider[ownName]);
     const ownsMcp = record(held.mcp) && held.mcp[ownName] !== undefined && ownedMcpShape(held.mcp[ownName]);
     if (modelKeys === undefined || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your OpenCode settings exactly as they were before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass.", "Puts back your OpenCode settings exactly as they were before Connect attached it."] };
     // A `model` naming Connect's provider is either one an older Connect set
     // in place of the owner's, or one the owner picked since. Restoring an old
     // choice would discard an edit, and deleting it would lose a choice, so the

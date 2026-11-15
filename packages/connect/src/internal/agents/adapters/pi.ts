@@ -78,7 +78,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     // only way to give comments, key order and whitespace back byte-for-byte.
     // If they are not exact, fall through to the narrow provider-only edit so
     // an owner's later changes are never overwritten with an old pre-image.
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your Pi settings exactly as they were before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's models from Pi.", "Puts back your Pi settings exactly as they were before Connect attached it."] };
     const providers = { ...held.providers }; delete providers[ownName];
     const bytes = pretty({ ...held, providers }, source);
     return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's models from Pi.", "Your own settings stay as they are."] };

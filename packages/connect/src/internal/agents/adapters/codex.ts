@@ -212,7 +212,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         "Codex gets its models from Connect. Every model you have on in Connect shows in Codex's model list.",
         "Adds a model provider named enclavis-connect.",
         ...(toolUrl === undefined ? ["Adds no tools. You can add them later."] : [
-          "Adds Connect's tools as a tool server named enclavis-connect. There is no sign in step.",
+          "Adds Connect's tools as a tool server named enclavis-connect.",
           "Codex runs Connect's tools without asking first. Connect still asks you before any call that needs your yes.",
         ]),
         namesPick

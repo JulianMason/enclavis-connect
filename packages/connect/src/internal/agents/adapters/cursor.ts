@@ -76,7 +76,7 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
     const held = parse(source); if (held === undefined) return undefined;
     const servers = held.mcpServers ?? {}; const server = servers[ownName];
     if (!owned(server)) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Cursor CLI tool settings exactly as they were before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Takes out Connect's tools from Cursor CLI.", "Puts back your Cursor CLI tool settings exactly as they were before Connect attached it."] };
     const nextServers = { ...servers }; delete nextServers[ownName];
     const next: CursorConfig = { ...held, mcpServers: nextServers };
     const bytes = pretty(next, source);

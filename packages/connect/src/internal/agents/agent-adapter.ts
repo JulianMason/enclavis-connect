@@ -8,6 +8,8 @@ export const AGENT_METADATA = [
 ] as const;
 
 export const agentDisplayName = (agentId: string): string | undefined => AGENT_METADATA.find(([id]) => id === agentId)?.[1];
+/** The harness a person named, by its id or by the name Connect shows for it, in any case. */
+export const agentIdNamed = (name: string): string | undefined => AGENT_METADATA.find(([id, label]) => id === name || label.toLowerCase() === name.toLowerCase())?.[0];
 export const agentGrantTokenEnvironment = (agentId: string): string | undefined => agentId === "kimi-code" ? "KIMI_MODEL_API_KEY" : undefined;
 
 /**
@@ -303,12 +305,15 @@ export type AgentPaneV1 =
 
 /** A harness that reads its pass from its environment stays out of the pane: the
  *  pass would live in the pane server's environment after the harness ends. */
-export const paneRefusedForEnvironmentPass = (agentId: string): AgentPaneV1 => ({
-  opens: false,
-  reason: "pass_in_environment",
-  cause: "It reads its Connect pass from its environment, and the pane cannot end that pass when the harness ends.",
-  fix: `Start it with enclavis-connect run ${agentId}.`,
-});
+export const paneRefusedForEnvironmentPass = (agentId: string): AgentPaneV1 => {
+  const name = agentDisplayName(agentId) ?? agentId;
+  return {
+    opens: false,
+    reason: "pass_in_environment",
+    cause: `${name} gets its Connect pass when it starts, and the pane could not take that pass back when ${name} closes.`,
+    fix: `The app cannot start ${name} yet. To use it with Connect, open Terminal and type enclavis-connect run "${name}".`,
+  };
+};
 
 export interface AgentAdapter {
   readonly agentId: string;

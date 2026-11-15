@@ -4,7 +4,7 @@ import { createConnectClient } from "./client.js";
 import { invokePackagedLifecycle } from "./internal/host/sidecar-client.js";
 import { parseBrowserOpenReceiptOutput } from "./contracts/validation.js";
 import { holdGrant, requestControl, requestGrant, requestAttachmentCredential } from "./internal/control/control-client.js";
-import { AGENT_METADATA, agentDisplayName, launchEnvironmentFor } from "./internal/agents/agent-adapter.js";
+import { AGENT_METADATA, agentDisplayName, agentIdNamed, launchEnvironmentFor } from "./internal/agents/agent-adapter.js";
 import type { EnclavisRoomWakeSnapshotV1 } from "./contracts/types.js";
 import { runLogCommand } from "./internal/cli/log-command.js";
 import { runDoctorCommand } from "./internal/cli/doctor-command.js";
@@ -42,7 +42,7 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
   // environment; an agent with Connect's credential helper never sees it there.
   // The pass is never written to a file and lasts exactly as long as this
   // command runs. Close this, and the pass is gone.
-  const agentId = process.argv[3];
+  const agentId = process.argv[3] === undefined ? undefined : agentIdNamed(process.argv[3]);
   const displayName = agentId === undefined ? undefined : agentDisplayName(agentId);
   if (displayName === undefined || agentId === undefined) {
     console.error(`Usage: enclavis-connect run <harness> [arguments]\nHarnesses Connect can start: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
