@@ -303,8 +303,10 @@ button.row-face {
 .rows li.go:hover .get.now, .get.now:focus-visible { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, transparent); }
 
 /* A card in the grid keeps its state and its button together at the top of
-   the row, level with the name they are about. */
-.rows.wide .row-end { align-items: flex-start; gap: 12px; margin-top: 2px; }
+   the row, level with the name they are about. The end is one line of the
+   name's type tall, so a state, a button or both centre on the name's line
+   and a taller button spills evenly above and below it. */
+.rows.wide .row-end { align-items: center; gap: 12px; height: 1lh; font-size: 13.5px; }
 
 /* Two columns, not as many as fit. An agent card carries a state and a button
    on its right as well as a name and a sentence on its left, so the column

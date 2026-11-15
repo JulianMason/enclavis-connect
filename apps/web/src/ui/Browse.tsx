@@ -144,13 +144,15 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
         </button>
         {/* A row you already hold is managed. A row you do not is added. The
             two never stand in the same place saying different things. */}
-        {list && list.length ? (
-          <Deeds of={o.name} list={list} />
-        ) : o.on ? (
-          <span className="beat" role="img" aria-label="Connected" />
-        ) : word ? (
-          <button type="button" className="get" onClick={() => onPick(o)}>{word}</button>
-        ) : <span className="note">{o.note}</span>}
+        <div className="row-end">
+          {list && list.length ? (
+            <Deeds of={o.name} list={list} />
+          ) : o.on ? (
+            <span className="beat" role="img" aria-label="Connected" />
+          ) : word ? (
+            <button type="button" className="get" onClick={() => onPick(o)}>{word}</button>
+          ) : <span className="note">{o.note}</span>}
+        </div>
       </li>
     );
   };

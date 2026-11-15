@@ -117,10 +117,12 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
     const said = saidOf(item.name, String((item as Option).said ?? ""));
     if (factsFor(item.name)?.how === "") return card(item, said, go, null);
     return card(item, said, go, (
-      <button
-        type="button" className="get"
-        onClick={() => { if (own) onDeed(item as Thing); else onGet(item as Option); }}
-      >{own ? agentWord((item as Thing).state) : "Install"}</button>
+      <div className="row-end">
+        <button
+          type="button" className="get"
+          onClick={() => { if (own) onDeed(item as Thing); else onGet(item as Option); }}
+        >{own ? agentWord((item as Thing).state) : "Install"}</button>
+      </div>
     ));
   };
 
