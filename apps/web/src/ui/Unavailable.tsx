@@ -75,8 +75,8 @@ export function Unavailable({ failure, transport, onRetry }: { failure: ServiceF
       else if (which === "start") await service?.start();
       else if (which === "restart") await service?.restart();
       if (which !== "log") await onRetry();
-    } catch (error) {
-      setNote(which === "log" ? (error instanceof Error ? error.message : "Console could not open the log.") : "The service did not start. Open the log to see why.");
+    } catch {
+      setNote(which === "log" ? "Console could not open the log. Open Console from Applications, then search for Enclavis Connect." : "The service did not start. Open the log to see why.");
     } finally { setBusy(null); }
   };
 

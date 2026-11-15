@@ -109,7 +109,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     const held = parse(source); if (!held) return undefined;
     const providers = held.provider ?? {}; const mcp = held.mcp ?? {};
     if (ownedProviderModel(providers[ownName]) === undefined || (mcp[ownName] !== undefined && !ownedMcpServer(mcp[ownName]))) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Kilo configuration from before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Kilo settings exactly as they were before Connect attached it."] };
     const nextProviders = { ...providers }; delete nextProviders[ownName];
     const nextMcp = { ...mcp }; delete nextMcp[ownName];
     const next: KiloConfig = { ...held, provider: nextProviders };
@@ -117,7 +117,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
     // An older Connect set this line to its own provider, which is now gone.
     if (held.model?.startsWith(`${ownName}/`) === true) delete next.model;
     const bytes = pretty(next, source);
-    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Kilo's Connect model provider and MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's models and tools from Kilo.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && ownedProviderModel(held.provider?.[ownName]) !== undefined; };
   const holdsOwnBody = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && (ownedProviderModel(held.provider?.[ownName]) !== undefined || ownedMcpServer(held.mcp?.[ownName])); };
@@ -159,7 +159,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
           ? `Use the attached Enclavis Connect MCP tool named ${ownName}_invoke with exactly this JSON: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe the call. Reply with the single word ok after it returns.`
           : "Reply with the single word ok.";
         const config = readOwnedFile(request.installation.configPath);
-        if (config === undefined) { finish({ ran: false, detail: "the staged Kilo configuration could not be read" }); return; }
+        if (config === undefined) { finish({ ran: false, stop: "setup_failed", detail: "the staged Kilo configuration could not be read" }); return; }
         // KILO_CONFIG_CONTENT must be the exact managed config, not a newly
         // invented object. The canary source is recovered after the transition
         // has staged it, and the grant remains process-scoped.
@@ -167,7 +167,7 @@ export const createKiloAdapter = (options: KiloAdapterOptions = {}): AgentAdapte
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: failureDetail("the harness did not finish in the time allowed", stderr, request.grantToken) }); }, request.budgetMs); timer.unref();
         child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
         child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length); });
-        child.on("error", () => finish({ ran: false, detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
+        child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
         child.on("close", (code) => finish(code === 0 && stdout.split("\n").some(hasCanaryReply) ? { ran: true, detail: "the harness returned a model reply" } : { ran: false, detail: failureDetail(`the harness exited without a model reply (code ${String(code ?? -1)})`, stderr, request.grantToken) }));
       });
       return held;

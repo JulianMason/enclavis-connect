@@ -78,10 +78,10 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
     // only way to give comments, key order and whitespace back byte-for-byte.
     // If they are not exact, fall through to the narrow provider-only edit so
     // an owner's later changes are never overwritten with an old pre-image.
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's Pi model provider."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your Pi settings exactly as they were before Connect attached it."] };
     const providers = { ...held.providers }; delete providers[ownName];
     const bytes = pretty({ ...held, providers }, source);
-    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's Pi model provider."] };
+    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's models from Pi.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && record(held.providers) && ownedProviderShape(held.providers[ownName]) !== undefined; };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
@@ -119,7 +119,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         inherited: process.env,
         piExtensionPath: bridgePath(),
       });
-      if (environment === undefined) return { ran: false, detail: "the harness launch environment was refused" };
+      if (environment === undefined) return { ran: false, stop: "setup_failed", detail: "the harness launch environment was refused" };
       return await new Promise((resolve) => {
         let done = false;
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
@@ -153,7 +153,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         };
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish(failed("the harness did not finish in the time allowed")); }, request.budgetMs);
         timer.unref();
-        child.on("error", () => finish(failed("the harness would not start")));
+        child.on("error", () => finish({ ...failed("the harness would not start"), stop: "harness_wont_start" }));
         child.on("close", (code) => finish(code === 0 ? completed() : failed(`the harness exited with code ${String(code ?? -1)}`)));
       });
   };

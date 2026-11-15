@@ -111,11 +111,11 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
     const held = parse(source); if (!held || modelFrom(held) === undefined) return undefined;
     const servers = held.mcpServers; const server = servers?.[ownName];
     if (server !== undefined && !isOwnedMcpServer(server)) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact Kimi Code MCP configuration from before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your Kimi Code tool settings exactly as they were before Connect attached it."] };
     const next = { ...held }; delete next[modelMetadata];
     if (server !== undefined && servers !== undefined) { const nextServers = { ...servers }; delete nextServers[ownName]; next.mcpServers = nextServers; }
     const bytes = pretty(next, source);
-    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Kimi Code's Connect model marker and MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's model and tools from Kimi Code.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => {
     const held = parse(source); if (!held || modelFrom(held) === undefined) return false;
@@ -151,7 +151,7 @@ export const createKimiAdapter = (options: KimiAdapterOptions = {}): AgentAdapte
     });
     const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
-    child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+    child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
     child.on("close", (code) => finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the harness returned a model reply" } : { ran: false, detail: `the harness exited without a model reply (code ${String(code ?? -1)})` }));
   });
   return { agentId, displayName, pane: paneRefusedForEnvironmentPass(agentId), detect, readSource, compileManagedFragment, removeManagedFragment, holdsOwnFragment, holdsOwnBody, applyManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, launchArguments, launchEnvironment, runCanary };

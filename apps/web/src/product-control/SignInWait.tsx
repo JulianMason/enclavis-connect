@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import type { ConnectionSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { WarnNote } from "../ui/Note";
+import { useOnce } from "../ui/use-once";
 import { plain } from "./plain";
 import type { ControlTransport } from "./types";
 
@@ -15,7 +16,7 @@ type Answer = { readonly status?: unknown; readonly reason?: unknown; readonly a
    that answer only reads and opens nothing. */
 export function SignInWait({ title, waiting, connections, transport, refresh, onDone }: { title: string; waiting: SignInWaiting; connections: ConnectionSnapshotV1 | undefined; transport: ControlTransport; refresh: () => Promise<void>; onDone: () => void }) {
   const [stage, setStage] = useState<Stage>({ at: "waiting" });
-  const [busy, setBusy] = useState(false);
+  const { working: busy, once } = useOnce();
   const adding = waiting.actionId === "connections.add";
   const entry = adding ? connections?.pendingAuthorizations?.find((item) => item.planId === waiting.planId) : undefined;
   const seen = useRef(false);
@@ -37,16 +38,14 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     try { if (!await answered(await commit("approve"))) setStage({ at: "waiting" }); } catch (error) { failed(error); }
   };
   const reopen = async () => {
-    setBusy(true);
     try {
       const answer = await commit("approve");
       if (answer.status === "authorization_pending" && typeof answer.authorizationUrl === "string") await transport.openAuthorization(answer.authorizationUrl);
       else await answered(answer);
-    } catch (error) { failed(error); } finally { setBusy(false); }
+    } catch (error) { failed(error); }
   };
   const cancel = async () => {
-    setBusy(true);
-    try { await commit("deny"); await refresh(); onDone(); } catch (error) { failed(error); } finally { setBusy(false); }
+    try { await commit("deny"); await refresh(); onDone(); } catch (error) { failed(error); }
   };
 
   useEffect(() => {
@@ -66,7 +65,7 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
   }, [stage.at]);
 
   const working = (text: string) => <p className="working" role="status" aria-live="polite"><span className="beat" />{text}</p>;
-  const button = (word: string, run: () => void, kind = "pill") => <button className={kind} type="button" disabled={busy} onClick={run}>{word}</button>;
+  const button = (word: string, run: () => unknown, kind = "pill") => <button className={kind} type="button" disabled={busy} onClick={() => once(run)}>{word}</button>;
   const body = () => {
     if (stage.at === "finishing") return working(`You signed in. Connect is checking ${label} and getting its models.`);
     if (stage.at === "connected") {
@@ -84,16 +83,16 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     if (stage.at === "failed") return <>
       <WarnNote role="alert">{stage.message}</WarnNote>
       <div className="note-acts">
-        {adding ? button("Try again", () => void finish(), "cta") : null}
-        {adding ? button("Remove", () => void cancel()) : button("Close", onDone)}
+        {adding ? button("Try again", finish, "cta") : null}
+        {adding ? button("Remove", cancel) : button("Close", onDone)}
       </div>
     </>;
     return <>
       {working(entry?.state === "authorized" ? `You signed in. Connect is finishing ${label}.` : "Waiting for you to sign in.")}
       <p className="ask">Sign in on the page that opened in your browser. Connect then finishes the setup by itself. You can close this.</p>
       <div className="note-acts">
-        {button("Open the sign in page again", () => void reopen(), "cta")}
-        {button("Cancel sign in", () => void cancel())}
+        {button("Open the sign in page again", reopen, "cta")}
+        {button("Cancel sign in", cancel)}
       </div>
     </>;
   };

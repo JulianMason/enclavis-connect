@@ -22,7 +22,7 @@ class ControlTransportFailure extends Error {
 
 const readJson = async <T>(response: Response): Promise<T> => {
   const reader = response.body?.getReader();
-  if (!reader) throw new ControlTransportFailure("empty_response", "Connect returned an empty response.", response.status);
+  if (!reader) throw new ControlTransportFailure("empty_response", "Connect sent back an empty answer. Try again. If it happens again, restart Connect.", response.status);
   const decoder = new TextDecoder();
   let size = 0;
   let text = "";
@@ -33,7 +33,7 @@ const readJson = async <T>(response: Response): Promise<T> => {
       size += next.value.byteLength;
       if (size > MAX_RESPONSE_BYTES) {
         await reader.cancel();
-        throw new ControlTransportFailure("response_too_large", "Connect returned more data than the UI can safely read.", response.status);
+        throw new ControlTransportFailure("response_too_large", "Connect sent back more than this window can safely read, so it stopped reading. Try again. If it happens again, restart Connect.", response.status);
       }
       text += decoder.decode(next.value, { stream: true });
     }
@@ -42,7 +42,7 @@ const readJson = async <T>(response: Response): Promise<T> => {
     reader.releaseLock();
   }
   let value: unknown;
-  try { value = JSON.parse(text); } catch { throw new ControlTransportFailure("invalid_response", "Connect returned an invalid control response.", response.status); }
+  try { value = JSON.parse(text); } catch { throw new ControlTransportFailure("invalid_response", "Connect sent back an answer this window could not read. Try again. If it happens again, restart Connect.", response.status); }
   if (!response.ok) {
     const error = value as Partial<ProductControlError>;
     const code = typeof error.error === "string" ? error.error : "control_request_failed";
@@ -61,10 +61,10 @@ const request = async <T>(url: string, init: RequestInit, timeoutMs: number): Pr
     return await readJson<T>(await fetch(url, { ...init, signal: controller.signal }));
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new ControlTransportFailure("timeout", "Connect took too long to answer. The current state was not changed.");
+      throw new ControlTransportFailure("timeout", "Connect took too long to answer, so nothing was changed. Try again in a moment. If it happens again, restart Connect.");
     }
     if (error instanceof ControlTransportFailure) throw error;
-    throw new ControlTransportFailure("unreachable", "Connect is unavailable. Nothing was changed.");
+    throw new ControlTransportFailure("unreachable", "Connect is not answering, so nothing was changed. Check that Connect is open on this Mac, then try again.");
   } finally {
     window.clearTimeout(timer);
   }
@@ -115,7 +115,7 @@ const browserTransport = (): ControlTransport => {
   let sessionPromise: Promise<ControlSession> | undefined;
   const exchange = async (): Promise<ControlSession> => {
     const ticket = ticketFromHash();
-    if (!ticket) throw new ControlTransportFailure("missing_ticket", "Connect needs a fresh signed link to start.");
+    if (!ticket) throw new ControlTransportFailure("missing_ticket", "This page has no signed link from Connect, so it cannot start. Open it again from the Connect app.");
     return request<ControlSession>("/v1/ui/session", {
       method: "POST",
       headers: { authorization: `Bearer ${ticket}`, "content-type": "application/json" },
@@ -144,7 +144,7 @@ const browserTransport = (): ControlTransport => {
     kind: "browser",
     status: () => call<ProductStatus>({ schema: "connect.control.v1", actionId: "product.status", operation: "query", input: {} }),
     action: call,
-    prepareSkillImport: async () => { throw new ControlTransportFailure("unsupported_host", "Importing a Skill folder needs Connect Desktop."); },
+    prepareSkillImport: async () => { throw new ControlTransportFailure("unsupported_host", "Only the Connect app can import a Skill folder. Open the Connect app on this Mac and import it there."); },
     exportUsage: async (name, body, mediaType) => browserDownload(name, body, mediaType),
     openAuthorization: async (url) => {
       const opened = window.open(url, "_blank", "noopener,noreferrer");
@@ -164,8 +164,8 @@ const tauriTransport = (): ControlTransport => {
   if (!invoke) throw new ControlTransportFailure("unsupported_host", "The desktop control bridge is unavailable.");
   const call = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
-    try { return await Promise.race([invoke("connect_control", { envelope }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new ControlTransportFailure("timeout", "Connect took too long to answer.")), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
-    catch (error) { if (error instanceof ControlTransportFailure) throw error; if (error === "enclavis_signing_out") throw new ControlTransportFailure(error, refused(error)); if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length)); throw new ControlTransportFailure("unreachable", "Connect is unavailable. Nothing was changed."); }
+    try { return await Promise.race([invoke("connect_control", { envelope }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new ControlTransportFailure("timeout", "Connect took too long to answer. Try again in a moment. If it happens again, restart Connect.")), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
+    catch (error) { if (error instanceof ControlTransportFailure) throw error; if (error === "enclavis_signing_out") throw new ControlTransportFailure(error, refused(error)); if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length)); throw new ControlTransportFailure("unreachable", "Connect is not answering, so nothing was changed. Check that Connect is open on this Mac, then try again."); }
     finally { if (timer !== undefined) window.clearTimeout(timer); }
   };
   return {
@@ -177,11 +177,11 @@ const tauriTransport = (): ControlTransport => {
       try {
         return await Promise.race([
           invoke("connect_skill_import"),
-          new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new ControlTransportFailure("timeout", "Connect took too long to inspect that Skill folder.")), LONG_REQUEST_TIMEOUT_MS); }),
+          new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(new ControlTransportFailure("timeout", "Connect took too long to read that Skill folder. Try again with a smaller folder.")), LONG_REQUEST_TIMEOUT_MS); }),
         ]);
       } catch (error) {
         if (error instanceof ControlTransportFailure) throw error;
-        const message = typeof error === "string" && error.length > 0 ? error : "Connect could not inspect that Skill folder.";
+        const message = typeof error === "string" && error.length > 0 ? error : "Connect could not read that Skill folder. Choose a folder with a SKILL.md file in it, then try again.";
         throw new ControlTransportFailure("skill_import_failed", message);
       } finally { if (timer !== undefined) window.clearTimeout(timer); }
     },
@@ -192,13 +192,13 @@ const tauriTransport = (): ControlTransport => {
         throw new Error("invalid usage export result");
       }
       catch (error) {
-        const message = typeof error === "string" && error.length > 0 ? error : "Connect could not save that usage export.";
+        const message = typeof error === "string" && error.length > 0 ? error : "Connect could not save the export. Try again. If it happens again, restart Connect.";
         throw new ControlTransportFailure("usage_export_failed", message);
       }
     },
     openAuthorization: async (url) => {
       try { await invoke("connect_open_authorization", { url }); return true; }
-      catch { throw new ControlTransportFailure("browser_open_failed", "Connect could not open your browser."); }
+      catch { throw new ControlTransportFailure("browser_open_failed", "Connect could not open your browser. Check that a default browser is set in System Settings, then try again."); }
     },
     service: {
       diagnose: async () => {

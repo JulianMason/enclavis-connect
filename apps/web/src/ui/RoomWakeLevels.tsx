@@ -205,7 +205,7 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
           ? `Connect adds a commit on ${undoing.into} that reverses this change, only if that is clean. Nothing is pushed.`
           : `The branch is deleted from your ${undoing.projectName} folder, unless it has new commits.`} ${undoing.own ? "The room still shows this change." : "The room still shows this change as accepted."}`}
         act={undoing.result === "merged" ? "Undo the merge" : "Delete branch"}
-        onConfirm={() => void undo(undoing)} onClose={() => { setUndoing(null); requestAnimationFrame(() => opener.current?.focus()); }}
+        onConfirm={() => undo(undoing)} onClose={() => { setUndoing(null); requestAnimationFrame(() => opener.current?.focus()); }}
       />
     ) : null}
   </>;

@@ -441,7 +441,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
       // Nothing of either file left is no source at all, which is what reading
       // it back would say. Anything else and the two digests would never meet.
       bytes: left === undefined ? undefined : sourceBytes({ settings: left, tools: undefined }),
-      redactedChanges: ["Takes out the enclavis-connect tool server.", `Takes out the model lines, the pass command and the ${toolRule} permission Connect added.`, "Leaves every other setting of yours as it is."],
+      redactedChanges: ["Takes out Connect's tools from Claude Code.", "Takes out the model lines Connect added, the step that got Claude Code its pass, and the rule that let it run Connect's tools without asking.", "Your own settings stay as they are."],
     };
   };
 
@@ -538,7 +538,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
         child.stderr?.on("data", (chunk: Buffer) => { if (diagnostic.length < 512) diagnostic += chunk.toString("utf8"); });
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
         clock.unref();
-        child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+        child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
         child.on("close", (code) => {
           const suffix = diagnostic.trim().replaceAll(/Bearer\s+\S+/gi, "Bearer <redacted>").slice(0, 512);
           const output = reply.trim().replaceAll(/Bearer\s+\S+/gi, "Bearer <redacted>").slice(0, 512);

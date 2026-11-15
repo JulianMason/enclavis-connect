@@ -1,3 +1,5 @@
+import type { CanaryStopV1 } from "../../../../packages/connect/src/contracts/types";
+
 import { listed } from "../data/say";
 
 const SAID: Record<string, string> = {
@@ -51,8 +53,8 @@ const SAID: Record<string, string> = {
   process_crash: "Connect stopped while this was running. Check whether it finished before you run it again.",
   connection_lost: "The connection dropped before an answer came back. Check whether it finished before you run it again.",
   provider_timeout: "No answer came back in time. Check whether it finished before you run it again.",
-  model_canary_failed: "The model did not answer a test call, so the change was undone.",
-  mcp_canary_failed: "The tools did not answer a test call, so the change was undone.",
+  model_canary_failed: "In a test, the harness did not reach the model through Connect, so Connect undid the change. Check that the model answers in Models, then attach again.",
+  mcp_canary_failed: "In a test, the harness did not reach its tools through Connect, so Connect undid the change. Check that the tool answers in Connections, then attach again.",
   packages_unavailable: "Packages are not ready in Connect yet, so this was not imported. Restart Connect, then import it again.",
   import_failed: "Connect could not import it. Try again. If it fails again, restart Connect first.",
   local_user_required: "Connect only lets the person using this Mac do this. Open Connect on this Mac, then try again.",
@@ -61,7 +63,21 @@ const SAID: Record<string, string> = {
   herdr_unavailable: "The Harness Orchestration Pane is not ready on this Mac. Install or repair it from the Connect app, then try again.",
   enclavis_unreachable: "Enclavis did not answer, or sent something Connect could not use. Check that this Mac is online, then try again in a moment.",
   enclavis_signing_out:"Connect is signing you out of Enclavis. Wait a moment, then try again.",
-  both_canaries_failed: "The model and tools did not answer a test call, so the change was undone.",
+  both_canaries_failed: "In a test, the harness did not reach the model or its tools through Connect, so Connect undid the change. Check them in Models and Connections, then attach again.",
+};
+
+const STOPPED: Record<CanaryStopV1, (what: string) => string> = {
+  runtime_missing: (what) => `Connect could not start the test, because part of Connect is missing, so the ${what} was never called. Connect undid the change. Install Connect again, then attach again.`,
+  setup_failed: (what) => `Connect could not prepare the test, so the ${what} was never called. Connect undid the change. Try again. If it happens again, restart Connect.`,
+  harness_wont_start: (what) => `The harness would not open for the test, so the ${what} was never called. Connect undid the change. Open the harness once on its own to check that it works, then attach again.`,
+};
+const isStop = (value: unknown): value is CanaryStopV1 => typeof value === "string" && value in STOPPED;
+
+/** An attach Connect undid after its test. When the test stopped before the harness ran, say what stopped it; otherwise say which part did not answer. */
+export const rolledBack = (reason: string | undefined, stop: { readonly model?: unknown; readonly tool?: unknown } | undefined): string => {
+  if (isStop(stop?.model)) return STOPPED[stop.model]("model");
+  if (isStop(stop?.tool)) return STOPPED[stop.tool]("tool");
+  return plain(reason);
 };
 
 /** Only the Connect app can do this, never this page. `why` says what and why; this adds the fix. */

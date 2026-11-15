@@ -1,4 +1,4 @@
-import type { ResourceAddressV1 } from "../../contracts/types.js";
+import type { CanaryStopV1, ResourceAddressV1 } from "../../contracts/types.js";
 
 /** Static identity metadata used by side-effect-free callers such as the CLI. */
 export const AGENT_METADATA = [
@@ -259,6 +259,8 @@ export const toolCanaryArguments = (request: CanaryRequestV1): CanaryToolArgumen
 export interface CanaryReportV1 {
   readonly ran: boolean;
   readonly detail: string;
+  /** Set only when the check stopped before the harness could call Connect. */
+  readonly stop?: CanaryStopV1;
 }
 
 /** Runtime material that the local daemon, not an agent configuration, owns. */

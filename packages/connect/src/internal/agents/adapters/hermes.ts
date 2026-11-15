@@ -104,12 +104,12 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     const provider = providers[ownName];
     const server = servers[ownName];
     if (ownedProviderShape(provider) === undefined || (server !== undefined && !ownedMcpShape(server))) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact Hermes configuration from before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your Hermes settings exactly as they were before Connect attached it."] };
     const nextProviders = { ...providers }; delete nextProviders[ownName];
     const nextServers = { ...servers }; delete nextServers[ownName];
     const next = { ...held, providers: nextProviders, ...(server === undefined ? {} : { mcp_servers: nextServers }) };
     const bytes = pretty(next, source);
-    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's Hermes model provider and MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !options_.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's models and tools from Hermes.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => {
     const held = parse(source); if (!held) return false;
@@ -155,7 +155,7 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-    child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+    child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
     child.on("close", (code) => {
       const stderrDiagnostic = diagnostic(stderr, request.grantToken);
       const stdoutDiagnostic = diagnostic(stdout, request.grantToken);

@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 
+import { toolCallName } from "../../../../packages/connect/src/contracts/operation-label";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
 import { clock, dayName, secs } from "../data/say";
 import { plain } from "../product-control/plain";
-import { toolWords } from "../product-control/tool-words";
 import { AgentFace } from "./RoomWakeRows";
 import { ICONS } from "./icons";
 
@@ -22,9 +22,6 @@ const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
 };
 const PAGE = 100;
 
-/* The catalogue's own name for the tool. A row from an older build, or from a
-   connection since removed, has only its key, and the key is read as words. */
-const toolName = (entry: Entry): string => entry.tool.kind === "code" ? "Run code" : entry.tool.label ?? toolWords(entry.tool.operationKey);
 const when = (iso: string): string => {
   const at = Date.parse(iso);
   return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${dayName(at)}, ${clock(at)}`;
@@ -54,7 +51,7 @@ const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
       <span className="row-face">
         {kid ? null : <AgentFace name={entry.agent.label} />}
         <span className="named">
-          <h4>{toolName(entry)}</h4>
+          <h4>{toolCallName(entry.tool)}</h4>
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
           {entry.failure && !denied ? <span className="s">{plain(entry.failure.reason)}</span> : null}
         </span>

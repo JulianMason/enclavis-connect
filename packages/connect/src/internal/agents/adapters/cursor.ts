@@ -70,17 +70,17 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
     const servers = held.mcpServers ?? {}; const existing = servers[ownName];
     if (existing !== undefined && !matches(existing, surface)) return undefined;
     const next: CursorConfig = { ...held, mcpServers: { ...servers, [ownName]: { type: "http", url: surface.toolUrl, headers: { Authorization: bearer } } } };
-    return { bytes: pretty(next, source), redactedChanges: ["Adds Cursor CLI's documented global Enclavis Connect MCP server.", "Does not configure or claim a Cursor model provider; Cursor CLI remains MCP-only.", "Stores no upstream key; Cursor expands the short-lived Connect pass from ENCLAVIS_CONNECT_TOKEN at launch."] };
+    return { bytes: pretty(next, source), redactedChanges: ["Adds Connect's tools as a tool server named enclavis-connect.", "Leaves Cursor CLI's models as they are. Connect gives it tools only.", "No key or password is written to the file. Cursor CLI gets a short lived pass only when Connect starts it."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const held = parse(source); if (held === undefined) return undefined;
     const servers = held.mcpServers ?? {}; const server = servers[ownName];
     if (!owned(server)) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Cursor CLI MCP configuration from before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Cursor CLI tool settings exactly as they were before Connect attached it."] };
     const nextServers = { ...servers }; delete nextServers[ownName];
     const next: CursorConfig = { ...held, mcpServers: nextServers };
     const bytes = pretty(next, source);
-    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Cursor CLI's Enclavis Connect MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's tools from Cursor CLI.", "Your own settings stay as they are."] };
   };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = parse(source); return held !== undefined && owned(held.mcpServers?.[ownName]); };
   const holdsOwnBody = (source: string | undefined): boolean => holdsOwnFragment(source);
@@ -99,7 +99,7 @@ export const createCursorAdapter = (options: CursorAdapterOptions = {}): AgentAd
       const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs); timer.unref();
       child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
       child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-      child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+      child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
       child.on("close", (code) => {
         const detail = canaryError(stderr, request.grantToken);
         finish(code === 0 && stdout.trim().length > 0 ? { ran: true, detail: "the harness returned a model reply" } : { ran: false, detail: `the harness exited without a model reply (code ${String(code ?? -1)})${detail.length === 0 ? "" : `: ${detail}`}` });

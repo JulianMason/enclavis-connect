@@ -142,7 +142,7 @@ const runDroidToolCanary = async (request: CanaryRequestV1, prompt: string): Pro
     }
   });
   child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-  child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+  child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
   child.on("close", (code) => { if (!completed) { const output = detail(); finish({ ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); } });
   write({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, type: "request", id: "initialize", method: "droid.initialize_session", params: { machineId: "enclavis-connect", cwd, modelId: `custom:${ownName.replaceAll(" ", "-")}-0`, autonomyLevel: "high", mcpServers: request.surface.toolUrl === undefined ? [] : [{ type: "http", name: ownServer, url: request.surface.toolUrl, headers: [{ name: "Authorization", value: `Bearer ${request.grantToken}` }], oauth: false }] } });
 });
@@ -185,7 +185,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     const nextModels = existing.length === 0 ? [...models, ...wanted] : models;
     const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
     const nextMcp: DroidMcp = surface.toolUrl === undefined ? { ...mcp } : { ...mcp, mcpServers: { ...servers, [ownServer]: { type: "http", url: surface.toolUrl, headers: { Authorization: bearer }, disabled: false } } };
-    return { bytes: sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: surface.toolUrl === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) }), redactedChanges: ["Adds Droid's documented user-level custom models, one for every model you have on in Connect. Pick one with /model.", ...(surface.toolUrl === undefined ? ["Leaves Droid MCP tools unconfigured until you explicitly add them."] : ["Adds one authenticated HTTP MCP server to Droid's user-level mcp.json."]), "Stores no upstream key; Droid expands the short-lived Connect pass from ENCLAVIS_CONNECT_TOKEN at launch."] };
+    return { bytes: sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: surface.toolUrl === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) }), redactedChanges: ["Adds a Droid model for every model you have on in Connect. Pick one with /model.", ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]), "No key or password is written to the files. Droid gets a short lived pass only when Connect starts it."] };
   };
   const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, removal: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const heldSource = parseSource(source); const settings = parse(heldSource.settings); const mcp = parse(heldSource.mcp);
@@ -194,11 +194,11 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     if (models === undefined || servers === undefined) return undefined;
     const owned = models.filter((entry) => ownedModel(entry) !== undefined); const server = servers[ownServer];
     if (owned.length === 0 || (server !== undefined && !ownedMcp(server))) return undefined;
-    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Restores your exact Droid user configuration from before Connect attached it."] };
+    if (removal.sourceMatchesManaged === true) return { bytes: removal.restoreBytes, redactedChanges: ["Puts back your Droid settings exactly as they were before Connect attached it."] };
     const nextModels = models.filter((entry) => !owned.includes(entry)); const nextSettings: DroidSettings = { ...settings, customModels: nextModels };
     const nextMcp: DroidMcp = { ...mcp }; if (server !== undefined) { const nextServers = { ...servers }; delete nextServers[ownServer]; nextMcp.mcpServers = nextServers; }
     const next = sourceBytes({ settings: pretty(nextSettings, heldSource.settings), mcp: server === undefined ? heldSource.mcp : pretty(nextMcp, heldSource.mcp) });
-    return { bytes: next.trim().length === 0 && !removal.fileExistedBefore ? undefined : next, redactedChanges: ["Takes out Droid's Connect custom model and user MCP server."] };
+    return { bytes: next.trim().length === 0 && !removal.fileExistedBefore ? undefined : next, redactedChanges: ["Takes out Connect's models and tools from Droid.", "Your own settings stay as they are."] };
   };
   const current = (source: string | undefined): { settings: DroidSettings; mcp: DroidMcp } | undefined => { const held = parseSource(source); const settings = parse(held.settings); const mcp = parse(held.mcp); return isRecord(settings) && isRecord(mcp) ? { settings, mcp } : undefined; };
   const holdsOwnFragment = (source: string | undefined): boolean => { const held = current(source); if (held === undefined) return false; const models = asModels(held.settings.customModels); const servers = isRecord(held.mcp.mcpServers) ? held.mcp.mcpServers : {}; return models?.some((entry) => ownedModel(entry) !== undefined) === true || ownedMcp(servers[ownServer]); };
@@ -230,7 +230,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
     const detail = (): string => [canaryError(stderr, request.grantToken), canaryError(stdout, request.grantToken)].filter((value) => value.length > 0).join("; ");
     const timer = setTimeout(() => { child.kill("SIGKILL"); const output = detail(); finish({ ran: false, detail: `the harness did not finish in the time allowed${output.length === 0 ? "" : `: ${output}`}` }); }, request.budgetMs); timer.unref();
-    child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+    child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
     child.on("close", (code) => { const output = detail(); finish(code === 0 ? { ran: true, detail: "the harness ran and finished" } : { ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); });
     });
   };

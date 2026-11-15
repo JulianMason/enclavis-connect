@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import type { AgentImportItemV1, AgentImportPreviewV1, AgentImportResultV1 } from "../../../../packages/connect/src/contracts/agent-imports";
 import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
+import { useOnce } from "../ui/use-once";
 import { plain } from "./plain";
 import type { ControlTransport } from "./types";
 
@@ -18,21 +19,23 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
   const [preview, setPreview] = useState<AgentImportPreviewV1 | null>(null);
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set());
   const [message, setMessage] = useState<string | null>(null);
-  const [busy, setBusy] = useState(true);
+  const [loading, setLoading] = useState(true);
+  const { working, once } = useOnce();
+  const busy = loading || working;
 
   const load = async () => {
-    setBusy(true);
+    setLoading(true);
     try {
       const value = await transport.action<AgentImportPreviewV1>({ schema: "connect.control.v1", actionId: "agents.import_preview", operation: "query", input: {} });
       setPreview(value);
       setChosen(new Set(value.items.filter((item) => item.status === "new").map((item) => item.itemId)));
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not read your harnesses."); }
-    finally { setBusy(false); }
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not read your harnesses' settings. Close this and open Import again. If it happens again, restart Connect."); }
+    finally { setLoading(false); }
   };
   useEffect(() => { void load(); }, [transport]);
 
   const confirm = async () => {
-    setBusy(true); setMessage(null);
+    setMessage(null);
     try {
       const result = await transport.action<AgentImportResultV1>({ schema: "connect.control.v1", actionId: "agents.import", operation: "commit", input: { itemIds: [...chosen] } });
       await refresh();
@@ -41,7 +44,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
       const why = (label: string, reason: string) => reason === "conflict" && skill(label) ? "Attach a harness that can use skills, then import it again." : plain(reason);
       setMessage([`Imported ${result.imported.length}.`, ...result.failed.map((item) => `${item.label} was not imported. ${why(item.label, item.reason)}`)].join(" "));
       await load();
-    } catch (error) { setMessage(error instanceof Error ? error.message : "Connect could not import these."); setBusy(false); }
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Connect did not answer, so it may not have imported these. Close this and open Import again to see what came in."); }
   };
 
   const toggle = (itemId: string, on: boolean) => setChosen((current) => { const next = new Set(current); if (on) next.add(itemId); else next.delete(itemId); return next; });
@@ -51,10 +54,10 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
     {message ? <WarnNote>{message}</WarnNote> : null}
     <section className="scroll">
       <p className="imports-lead">Connect found these in your harnesses’ settings. Choose what to bring in. Your harnesses’ own files are not changed, and any keys move into your Mac’s keychain.</p>
-      {preview === null ? <p className="imports-lead">{busy ? "Looking at your harnesses…" : "Nothing to show."}</p>
+      {preview === null ? loading ? <p className="imports-lead">Looking at your harnesses…</p> : null
         : preview.items.length === 0 ? <p className="imports-lead">Your harnesses have nothing Connect can import yet.</p>
           : <ul className="rows imports">{preview.items.map((item) => {
-            const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.settingNames.length ? ` · Uses ${item.settingNames.join(", ")}` : ""}`;
+            const detail = item.status === "unsupported" && item.reason ? item.reason : `${where(item)}${item.settingNames.length ? ` · Uses ${item.settingNames.length === 1 ? "1 setting" : `${item.settingNames.length} settings`}` : ""}`;
             const agents = item.agents.join(", ");
             return <li key={item.itemId} className={item.status === "new" ? undefined : "shut"}><label>
               <Checkbox checked={chosen.has(item.itemId)} disabled={item.status !== "new" || busy} onCheckedChange={(checked) => toggle(item.itemId, checked === true)} />
@@ -64,7 +67,7 @@ export function AgentImport({ transport, refresh, onDone }: { transport: Control
             </label></li>;
           })}</ul>}
       {preview?.notCovered.map((item) => <p key={item.agent} className="imports-lead">{item.agent}: {item.reason}</p>)}
-      <div className="note-acts"><button className="cta" type="button" disabled={busy || chosen.size === 0} onClick={() => void confirm()}>{chosen.size ? `Import ${chosen.size}` : "Import"}</button><button className="pill" type="button" disabled={busy} onClick={onDone}>Cancel</button></div>
+      <div className="note-acts"><button className="cta" type="button" disabled={busy || chosen.size === 0} onClick={() => once(confirm)}>{chosen.size ? `Import ${chosen.size}` : "Import"}</button><button className="pill" type="button" disabled={busy} onClick={onDone}>Cancel</button></div>
     </section>
   </div>;
 }

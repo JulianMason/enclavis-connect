@@ -19,12 +19,12 @@ export const onDesktop = (): boolean => invoke() !== undefined;
 /** The native folder picker. Null when the owner closed it without choosing. */
 export const chooseFolder = async (): Promise<string | null> => {
   try { const chosen = await invoke()?.("connect_choose_project_folder"); return typeof chosen === "string" ? chosen : null; }
-  catch (error) { throw new Error(said(error, "The folder picker could not open.")); }
+  catch (error) { throw new Error(said(error, "The folder picker did not open. Try again. If it happens again, quit and reopen Connect.")); }
 };
 
 export const revealFolder = async (projectId: string): Promise<void> => {
   try { await invoke()?.("connect_reveal_project_folder", { projectId }); }
-  catch (error) { throw new Error(said(error, "Finder could not show that folder.")); }
+  catch (error) { throw new Error(said(error, "Finder could not show that folder. It may have moved. Choose Change to link it again.")); }
 };
 
 const SIGNED_IN = new Set(["ready", "reauth_required", "unavailable"]);
@@ -75,25 +75,25 @@ export function useLiveAccount(account: EnclavisAccountSnapshotV1 | undefined, c
   }, [transport, signedIn]);
 
   const change = useCallback(async (input: RoomWakeChange): Promise<EnclavisAccountSnapshotV1> => {
-    if (commit === undefined) throw new Error("Connect is not running, so nothing was changed.");
+    if (commit === undefined) throw new Error("Connect is not running, so nothing was changed. Start Connect, then try again.");
     const snapshot = await commit(input);
     setHeld({ base: account, snapshot });
     return snapshot;
   }, [commit, account]);
 
   const retry = useCallback(async (): Promise<void> => {
-    if (transport === undefined) throw new Error("Connect is not running, so nothing was tried.");
+    if (transport === undefined) throw new Error("Connect is not running, so nothing was tried. Start Connect, then try again.");
     const snapshot = await transport.action<EnclavisAccountSnapshotV1>({ schema: "connect.control.v1", actionId: "enclavis.retry", operation: "commit", input: {} });
     setHeld({ base: account, snapshot });
   }, [transport, account]);
 
   /** Asks Enclavis for every refused agent and opens the page where the owner allows them. */
   const allow = useCallback(async (): Promise<void> => {
-    if (transport === undefined) throw new Error("Connect is not running, so nothing was asked.");
+    if (transport === undefined) throw new Error("Connect is not running, so nothing was asked. Start Connect, then try again.");
     const result = await transport.action<{ readonly url: string | null }>({ schema: "connect.control.v1", actionId: "enclavis.allow", operation: "commit", input: {} });
     if (result.url === null) return;
     const page = allowPage(result.url, account?.signInOrigin);
-    if (page === undefined) throw new Error("Enclavis returned an address Connect does not trust. Nothing was opened.");
+    if (page === undefined) throw new Error("Enclavis sent back an address Connect does not trust, so nothing was opened. Try again. If it happens again, sign in to Enclavis again from Account.");
     await transport.openAuthorization(page);
   }, [transport, account]);
 

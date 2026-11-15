@@ -148,7 +148,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     const retainedMarketplace = marketplaceBlock(stripped);
     const addedByGrok = retainedMarketplace === undefined ? marketplaceBlock(source) : undefined;
     const bytes = addedByGrok === undefined ? stripped : `${stripped}${stripped.length === 0 || stripped.endsWith("\n") ? "" : "\n"}${addedByGrok}`;
-    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Grok Build's enclavis-connect model and MCP server."] };
+    return { bytes: bytes.trim().length === 0 && !removal.fileExistedBefore ? undefined : bytes, redactedChanges: ["Takes out Connect's models and tools from Grok Build.", "Your own settings stay as they are."] };
   };
 
   const holdsOwnFragment = (source: string | undefined): boolean => holdsTomlFragment(source);
@@ -200,7 +200,7 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
         });
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
         timer.unref();
-        child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+        child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
         child.on("close", (code) => finish(code === 0 ? { ran: true, detail: "the harness ran and finished" } : { ran: false, detail: `the harness exited with code ${String(code ?? -1)}` }));
       });
     } finally { rmSync(workDir, { recursive: true, force: true }); }

@@ -286,7 +286,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const modelKeys = ownedProviderShape(held.provider[ownName]);
     const ownsMcp = record(held.mcp) && held.mcp[ownName] !== undefined && ownedMcpShape(held.mcp[ownName]);
     if (modelKeys === undefined || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
-    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Restores your exact OpenCode configuration from before Connect attached it."] };
+    if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Puts back your OpenCode settings exactly as they were before Connect attached it."] };
     // A `model` naming Connect's provider is either one an older Connect set
     // in place of the owner's, or one the owner picked since. Restoring an old
     // choice would discard an edit, and deleting it would lose a choice, so the
@@ -297,7 +297,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const next: Record<string, unknown> = { ...held, provider: providers };
     if (Object.keys(providers).length === 0) delete next.provider;
     if (ownsMcp && record(held.mcp)) { const { [ownName]: _server, ...servers } = held.mcp; if (Object.keys(servers).length === 0) delete next.mcp; else next.mcp = servers; }
-    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin: undefined }), redactedChanges: ["Takes out the enclavis-connect provider and tool server, and the Connect plugin.", "Leaves every other setting of yours as it is."] };
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin: undefined }), redactedChanges: ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass.", "Your own settings stay as they are."] };
   };
   const leftovers = (installation: AgentInstallationV1, source: string | undefined): ConnectLeftoversV1 | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config);
@@ -352,12 +352,12 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const agentHome = join(directory, "home");
     mkdirSync(agentHome, { mode: 0o700 });
     try {
-      if (!await initializeOpenCodeCanaryProject(directory, deadlineMs)) return { ran: false, detail: "the temporary OpenCode project could not be prepared" };
+      if (!await initializeOpenCodeCanaryProject(directory, deadlineMs)) return { ran: false, stop: "setup_failed", detail: "the temporary OpenCode project could not be prepared" };
       const canaryPlugin = pluginBytes(request.surface);
-      if (canaryPlugin === undefined) return { ran: false, detail: "the OpenCode credential plugin could not be prepared" };
+      if (canaryPlugin === undefined) return { ran: false, stop: "setup_failed", detail: "the OpenCode credential plugin could not be prepared" };
       const configHome = join(agentHome, ".config", "opencode");
       mkdirSync(join(configHome, "plugins"), { recursive: true, mode: 0o700 });
-      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, detail: pluginRuntimeMissing() };
+      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, stop: "runtime_missing", detail: pluginRuntimeMissing() };
       writeFileSync(join(configHome, "plugins", "enclavis-connect.js"), canaryPlugin, { mode: 0o600 });
       return await new Promise((resolve) => {
         let done = false;
@@ -395,7 +395,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
           // Keep diagnostics useful without retaining an unbounded process log.
           if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length);
         });
-        child.on("error", () => finish({ ran: false, detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
+        child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
         child.on("close", (code, signal) => {
           if (timedOut) return finish({ ran: false, detail: timeoutDetail(stdout, stderr, request.grantToken, elapsedMs(), code, signal) });
           if (code !== 0) return finish({ ran: false, detail: failureDetail(`the harness exited with code ${String(code ?? -1)}`, stderr, request.grantToken) });
