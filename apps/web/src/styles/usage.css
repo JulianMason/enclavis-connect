@@ -18,6 +18,10 @@
 @supports (animation-timeline: scroll()) {
   .scroll { animation: fade-under linear both; animation-timeline: scroll(self); animation-range: 0 44px; }
 }
+/* In a sheet the scroll bar runs in the sheet's own margin, so a line that
+   ends at the right edge, like a call's state, ends where the rest of the
+   sheet does and never under the bar. */
+.sheet .scroll { padding-right: 16px; margin-right: -16px; }
 .scroll .rows, .scroll .fields { flex: none; overflow: visible; }
 /* The window tabs keep the scroll fade below them, so a list scrolled up dissolves in a gap of its own instead of under the tabs. */
 .tabs.window { margin-bottom: 20px; }
