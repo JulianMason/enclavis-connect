@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import type { PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1 } from "../contracts/types.js";
-import { findPackageRevision, listPackageInstallations, listPackageRevisionFiles, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
+import { findPackageRevision, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanTombstones } from "../internal/plan-tombstones.js";
@@ -12,7 +12,7 @@ import { sealPackageProjectionCommand, type PackageProjectionReceiptV1, type Pac
 import type { AgentAccess } from "../agent-access/index.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts, type PackageInstallationRowV1, type PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
 import type { PackageExecutionHostV1 } from "../internal/host/package-execution-host-v1.js";
-import { createPackagePrepare } from "./package-plan.js";
+import { createPackagePrepare, heldAgents } from "./package-plan.js";
 import { createPackageApply } from "./package-apply.js";
 
 export interface PackageOwnerOptions { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly artifacts?: ArtifactStore; readonly now?: () => string; readonly executionHost?: Pick<PackageExecutionHostV1, "sync"> & Partial<Pick<PackageExecutionHostV1, "rehydrate">> }
@@ -116,6 +116,9 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     const startedEnabled = intents.some((intent) => intent.installationGeneration === installation.generation && (intent.desiredState === "absent" || intent.preimageState === "present"));
     // An update goes back to the state its predecessor had, which is the one written below.
     const lifecycleState = updatingGeneration ? installation.desiredState : startedEnabled ? "enabled" : "disabled";
+    // A Package turned on before Connect kept target choices goes back to the harnesses this change was for, not to every one.
+    const changed = intents.filter((intent) => intent.installationGeneration === installation.generation);
+    if (changed.length > 0 && findPackageTargetChoice(options.database, installation.installationId) === undefined) recordPackageTargetChoice(options.database, installation.installationId, heldAgents(changed), clock());
     if (updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
     else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;
