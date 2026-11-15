@@ -175,8 +175,12 @@ export interface ReadyAgentPlanV1 {
   /** Enabled Packages whose copy Connect takes out of this harness once the detach applies, as part of the same approval. */
   readonly skillsToRemove?: readonly AgentPlanSkillV1[];
 }
-/** An enabled Package an attach plan adds to the harness. */
-export interface AgentPlanSkillV1 { readonly packageId: string; readonly revision: number; readonly label: string }
+/** An enabled Package an attach plan adds to the harness, or a detach plan takes out of it. */
+export interface AgentPlanSkillV1 {
+  readonly packageId: string; readonly revision: number; readonly label: string;
+  /** On a detach: the attached harnesses that see this Skill only through the detached harness's folder. Connect writes each its own copy before that folder goes, so they keep the Skill. */
+  readonly keptBy?: readonly PackageSkillReaderV1[];
+}
 /** What happened to a Package the attach plan named: added with the copies written, or not added and why. */
 export type AgentAddedSkillV1 = AgentPlanSkillV1 & ({ readonly status: "added"; readonly written: readonly PackageCopyTargetV1[] } | { readonly status: "not_added"; readonly detail: string });
 /** What happened to a Package the detach plan named: its copy taken out, or left in place and why. */

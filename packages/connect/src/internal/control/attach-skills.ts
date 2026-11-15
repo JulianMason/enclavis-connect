@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
 import type { Packages } from "../../packages/index.js";
-import type { AgentAddedSkillV1, AgentPlanSkillV1, AgentPlanV1, AgentRemovedSkillV1, AgentResultV1 } from "../../contracts/types.js";
+import type { AgentAddedSkillV1, AgentPlanSkillV1, AgentPlanV1, AgentRemovedSkillV1, AgentResultV1, PackageSkillReaderV1 } from "../../contracts/types.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { listPackageInstallations, listPackageProjectionInPlace } from "../persistence/package-store.js";
 import { clearAttachFollowUp, listAttachFollowUps, recordAttachFollowUp } from "../persistence/attach-followup-store.js";
@@ -17,7 +17,9 @@ import { findAttachmentByPlan, findLiveAttachment } from "../persistence/attachm
  * plan and its skillsToAdd, and only a confirmation of that digest, with the
  * same Packages still to add, reaches the attach plan under its own digest.
  * Detaching takes back what attaching gave: the detach plan names the copies
- * Connect keeps in that harness, and they come out once the detach applies.
+ * Connect keeps in that harness, and they come out once the detach applies. A
+ * harness that sees a copy only through the detached harness's folder is named
+ * on it, and gets its own copy in the same change, so it keeps the Skill.
  */
 type Direction = "add" | "remove";
 const digestOf = (planDigest: string, skills: readonly AgentPlanSkillV1[], direction: Direction): string =>
@@ -49,11 +51,16 @@ const addSkills = async (agents: AgentAccess, packages: Packages, database: Data
 };
 
 /** Takes each Skill copy an approved detach named out of its now detached harness, or says why it stayed. */
-const removeSkills = async (packages: Packages, database: DatabaseSync, agentId: string, skills: readonly AgentPlanSkillV1[], confirmationContext: string): Promise<readonly AgentRemovedSkillV1[]> => {
+const removeSkills = async (agents: AgentAccess, packages: Packages, database: DatabaseSync, agentId: string, skills: readonly AgentPlanSkillV1[], confirmationContext: string): Promise<readonly AgentRemovedSkillV1[]> => {
   const skillsRemoved: AgentRemovedSkillV1[] = [];
-  for (const skill of skills) {
+  for (const { keptBy: named, ...planned } of skills) {
+    // A reader detached since the plan is no longer Connect's to write to, so the answer names only the readers that got a copy.
+    const attached = new Set((await agents.snapshot({})).agents.filter((agent) => agent.attached).map((agent) => agent.agentId));
+    const keptBy = (named ?? []).filter((reader) => attached.has(reader.agentId));
+    const skill = keptBy.length === 0 ? planned : { ...planned, keptBy };
     const notRemoved = (detail: string): void => { skillsRemoved.push({ ...skill, status: "not_removed", detail }); };
-    const packagePlan = await packages.prepare({ kind: "set_targets", packageId: skill.packageId, revision: skill.revision, agentIds: holdersOf(database, skill.packageId, skill.revision).filter((holder) => holder !== agentId) }, undefined);
+    const agentIds = [...new Set([...holdersOf(database, skill.packageId, skill.revision).filter((holder) => holder !== agentId), ...keptBy.map((reader) => reader.agentId)])];
+    const packagePlan = await packages.prepare({ kind: "set_targets", packageId: skill.packageId, revision: skill.revision, agentIds }, undefined);
     if (packagePlan.status !== "ready") { notRemoved(packagePlan.detail ?? "Connect could not plan taking this Package out of the harness. Choose its harnesses on the Package."); continue; }
     // The owner approved taking this harness's copy out, and nothing else.
     const others = (packagePlan.removedTargets ?? []).filter((target) => target.attachmentId !== agentId);
@@ -77,11 +84,15 @@ export const recoverAttachSkills = async (agents: AgentAccess, packages: Package
     const attachment = findAttachmentByPlan(database, owed.planId);
     const settled = owed.direction === "add"
       ? attachment?.lifecycleState === "attached" && attachment.agentId === owed.agentId ? await addSkills(agents, packages, database, owed.agentId, owed.skills.filter((skill) => !holds(skill)), owed.confirmationContext) : []
-      : findLiveAttachment(database, owed.agentId) === undefined ? await removeSkills(packages, database, owed.agentId, owed.skills.filter(holds), owed.confirmationContext) : [];
+      : findLiveAttachment(database, owed.agentId) === undefined ? await removeSkills(agents, packages, database, owed.agentId, owed.skills.filter(holds), owed.confirmationContext) : [];
     for (const skill of settled) console.error(JSON.stringify({ event: "attach_skill_recovered", agentId: owed.agentId, packageId: skill.packageId, status: skill.status }));
     clearAttachFollowUp(database, owed.planId);
   }
 };
+
+/** The harnesses that see a Package's copy only because they read the folder Connect keeps it in for this holder. */
+const readersOf = (snapshot: Awaited<ReturnType<AgentAccess["snapshot"]>>, packageId: string, holder: string): readonly PackageSkillReaderV1[] =>
+  [...new Map((snapshot.agents.find((agent) => agent.agentId === holder)?.skillProjections ?? []).filter((copy) => copy.packageId === packageId && copy.targetId === holder).flatMap((copy) => copy.alsoSeenBy ?? []).map((reader) => [reader.agentId, reader] as const)).values()];
 
 export const createAttachSkills = (agents: AgentAccess, packages: Packages, database: DatabaseSync) => {
   // What each plan showed, so an approval adds exactly the Packages it named. An entry goes with its
@@ -103,19 +114,30 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
   const skillsFor = async (agentId: string): Promise<readonly AgentPlanSkillV1[]> => {
     const snapshot = await agents.snapshot({});
     if (snapshot.agents.find((agent) => agent.agentId === agentId)?.readsSkills !== true) return [];
-    // A harness that reads another harness's folder already sees that copy.
-    const seen = (packageId: string): boolean => snapshot.agents.some((agent) => (agent.skillProjections ?? []).some((copy) => copy.packageId === packageId && (copy.alsoSeenBy ?? []).some((reader) => reader.agentId === agentId)));
     const skills: AgentPlanSkillV1[] = [];
     for (const item of (await packages.snapshot()).packages) {
       if (item.lifecycleState !== "enabled" || !(item.contributions ?? []).some((contribution) => contribution.kind === "skill")) continue;
-      if (!holdersOf(database, item.packageId, item.revision).includes(agentId) && !seen(item.packageId)) skills.push({ packageId: item.packageId, revision: item.revision, label: item.label });
+      const holders = holdersOf(database, item.packageId, item.revision);
+      // A harness that reads another harness's folder already sees a copy that is there.
+      if (!holders.includes(agentId) && !holders.some((holder) => readersOf(snapshot, item.packageId, holder).some((reader) => reader.agentId === agentId))) skills.push({ packageId: item.packageId, revision: item.revision, label: item.label });
     }
     return skills;
   };
-  /** The enabled Packages with a Skill whose copy Connect keeps for this harness, which a detach takes out. */
-  const skillsHeldBy = async (agentId: string): Promise<readonly AgentPlanSkillV1[]> => (await packages.snapshot()).packages
-    .filter((item) => item.lifecycleState === "enabled" && (item.contributions ?? []).some((contribution) => contribution.kind === "skill") && holdersOf(database, item.packageId, item.revision).includes(agentId))
-    .map((item) => ({ packageId: item.packageId, revision: item.revision, label: item.label }));
+  /**
+   * The enabled Packages with a Skill whose copy Connect keeps for this harness, which a detach takes out,
+   * each with the attached harnesses that see it only through this harness's folder.
+   */
+  const skillsHeldBy = async (agentId: string): Promise<readonly AgentPlanSkillV1[]> => {
+    const snapshot = await agents.snapshot({});
+    const attachedReaders = new Set(snapshot.agents.filter((agent) => agent.attached && agent.readsSkills === true).map((agent) => agent.agentId));
+    return (await packages.snapshot()).packages.flatMap((item) => {
+      const holders = holdersOf(database, item.packageId, item.revision);
+      if (item.lifecycleState !== "enabled" || !(item.contributions ?? []).some((contribution) => contribution.kind === "skill") || !holders.includes(agentId)) return [];
+      const seenElsewhere = new Set(holders.filter((holder) => holder !== agentId).flatMap((holder) => [holder, ...readersOf(snapshot, item.packageId, holder).map((reader) => reader.agentId)]));
+      const keptBy = readersOf(snapshot, item.packageId, agentId).filter((reader) => attachedReaders.has(reader.agentId) && !seenElsewhere.has(reader.agentId));
+      return [{ packageId: item.packageId, revision: item.revision, label: item.label, ...keptBy.length === 0 ? {} : { keptBy } }];
+    });
+  };
   const skillsOf = (direction: Direction, agentId: string): Promise<readonly AgentPlanSkillV1[]> => direction === "add" ? skillsFor(agentId) : skillsHeldBy(agentId);
 
   const plan = async (prepared: AgentPlanV1): Promise<AgentPlanV1> => {
@@ -126,9 +148,12 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     const skills = await skillsOf(direction, agentId);
     if (skills.length === 0) return prepared;
     const planDigest = digestOf(prepared.planDigest, skills, direction);
+    const holderName = (await agents.snapshot({})).agents.find((agent) => agent.agentId === agentId)?.displayName ?? agentId;
+    const kept = skills.flatMap((skill) => (skill.keptBy ?? []).map((reader) => `${reader.displayName} reads ${skill.label} from ${holderName}'s folder, so Connect writes ${reader.displayName} its own copy first. ${reader.displayName} keeps ${skill.label} in its own folder.`));
     shown.set(prepared.planId, { agentId, direction, skills, untilMs: Date.parse(prepared.expiresAt), attachDigest: prepared.planDigest, planDigest, applying: false });
     if (shown.size > shownLimit) shown.delete(shown.keys().next().value!);
-    return { ...prepared, planDigest, ...direction === "add" ? { skillsToAdd: skills } : { skillsToRemove: skills } };
+    const changeSummary = kept.length === 0 ? prepared.changeSummary : { ...prepared.changeSummary, redactedChanges: [...prepared.changeSummary.redactedChanges, ...kept] };
+    return { ...prepared, planDigest, changeSummary, ...direction === "add" ? { skillsToAdd: skills } : { skillsToRemove: skills } };
   };
 
   /**
@@ -164,7 +189,7 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     if (result.status === "rejected" && result.reason === "generation_conflict") { shown.set(planId, { ...held, applying: false }); clearAttachFollowUp(database, planId); return result; }
     shown.delete(planId);
     if (result.status === "detached" && held.direction === "remove") {
-      const skillsRemoved = await removeSkills(packages, database, held.agentId, held.skills, confirmationContext);
+      const skillsRemoved = await removeSkills(agents, packages, database, held.agentId, held.skills, confirmationContext);
       clearAttachFollowUp(database, planId);
       return { ...result, skillsRemoved };
     }

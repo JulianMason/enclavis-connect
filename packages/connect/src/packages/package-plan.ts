@@ -27,7 +27,7 @@ export const canonicalProjectionTargets = (targets: readonly PackageProjectionTa
  * a choice that leaves no copy, the harnesses that also see a Skill through a folder they read and do not get their own copy,
  * each copy moved, each edited copy written over and each copy left in place and no longer managed.
  */
-export const packageNotes = (plan: Pick<ReadyPackagePlanV1, "command" | "projectionTargets" | "moves" | "overwrittenTargets" | "releasedTargets">, done: boolean): readonly string[] => {
+export const packageNotes = (plan: Pick<ReadyPackagePlanV1, "command" | "projectionTargets" | "moves" | "overwrittenTargets" | "releasedTargets" | "removedTargets">, done: boolean): readonly string[] => {
   const targets = plan.projectionTargets ?? [];
   const written = new Set(targets.flatMap((target) => [target.attachmentId, ...target.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId)]));
   const alsoSeen = new Set(targets.flatMap((target) => target.alsoSeenBy ?? []).filter((reader) => !written.has(reader.agentId)).map((reader) => reader.displayName));
@@ -35,6 +35,7 @@ export const packageNotes = (plan: Pick<ReadyPackagePlanV1, "command" | "project
   return [
     ...plan.projectionTargets?.length === 0 ? [plan.command.kind === "set_targets" ? `Connect keeps no copy of this Package for any harness ${done ? "now" : "after this"}. It stays on. Choose its harnesses to give it a copy.` : `Connect manages no copy of this Package, so turning it on ${done ? "wrote" : "writes"} none. Choose its harnesses to give it a copy.`] : [],
     ...[...alsoSeen].map((name) => done ? `${name} also sees this Skill, because it reads the folder Connect wrote it to.` : `${name} will also see this Skill, because it reads the folder Connect writes it to.`),
+    ...(plan.removedTargets ?? []).flatMap((target) => (target.alsoSeenBy ?? []).map((reader) => done ? `${reader.displayName} read the copy in ${target.folder}, so it no longer sees this Skill. Choose ${reader.displayName} on the Package to give it its own copy.` : `${reader.displayName} reads the copy in ${target.folder}, so it stops seeing this Skill too. Choose ${reader.displayName} as well to give it its own copy.`)),
     ...(plan.moves ?? []).map((move) => done ? `Connect took the copy out of ${move.from} and wrote it to ${move.to}, the folder that harness reads now.` : `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`),
     ...(plan.overwrittenTargets ?? []).map((target) => `Connect ${done ? "wrote" : "writes"} its own copy over the changes in ${target.folder}.`),
     ...(plan.releasedTargets ?? []).map((target) => `${edited ? `The copy in ${target.folder} was changed after Connect wrote it, so Connect ${done ? "left it in place and stopped" : "leaves it in place and stops"} managing it.` : `Connect ${done ? "stopped" : "stops"} managing the copy in ${target.folder}.`} It stays as it is, with any change you made, and Connect will not update it or take it out.${target.readers.length > 1 ? " Every harness that reads that folder keeps seeing it." : ""}`),
@@ -168,6 +169,8 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const refuseChoice = async (agentId: string | undefined): Promise<PackagePlanV1> => rejected(planId, "conflict", agentId === undefined ? undefined : await options.agentAccess.packageTargetRefusal?.(agentId).catch(() => undefined));
     let unmetChoice: string | undefined;
     let kept: readonly string[] | undefined;
+    // Every folder this Package could go to, with the harnesses that only read it, so a folder the change empties names who loses the Skill with it.
+    let offered: readonly PackageProjectionTargetV1[] = [];
     if (enabledProjection && projectableContributions.length > 0) {
       if (options.agentAccess.packageProjectionTargets === undefined) return rejected(planId, "conflict");
       const choosing = command.kind === "install" ? undefined : listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled");
@@ -179,6 +182,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       else try {
         const targetSets = await Promise.all(projectableContributions.map(async (contribution) => {
           const targets = await options.agentAccess.packageProjectionTargets!(frozenManifest, contribution.contributionId);
+          offered = [...offered, ...targets.map((target) => ({ contributionId: contribution.contributionId, ...target }))];
           const selected = keptTargets(targets, kept);
           if (selected.length === 0) { unmetChoice = chosenAgents(command)?.[0]; throw new Error("Package projection has no eligible target"); }
           return selected.map((target): PackageProjectionTargetV1 => ({ contributionId: contribution.contributionId, ...target }));
@@ -213,9 +217,15 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     // Removing the Package keeps Connect's records until each copy is gone, so it stops at an edited copy and the plan says so first.
     const edited = command.kind === "disable" || command.kind === "uninstall" ? inPlace.filter((intent) => intent.inspectionState === "conflict") : [];
     const leftInPlace = command.kind === "disable" ? edited : [];
-    const removedTargets = inPlace.filter((intent) => !leftInPlace.includes(intent) && !writtenFolders.has(folderOf(intent)) && !moves.some((move) => move.attachmentId === intent.targetId && move.contributionId === intent.contributionId)).map(copyTarget);
+    // A harness that only reads a folder a retarget or set_targets empties stops seeing the Skill, unless a copy that stays is in a folder it reads.
+    const stillSeen = new Set((projectionTargets ?? []).flatMap((target) => [target.attachmentId, ...target.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId), ...(target.alsoSeenBy ?? []).map((reader) => reader.agentId)]));
+    const losing = (copy: PackageCopyTargetV1): PackageCopyTargetV1 => {
+      const readers = chosenAgents(command) === undefined ? [] : [...new Map(offered.filter((target) => target.contributionId === copy.contributionId && target.folder === copy.folder).flatMap((target) => target.alsoSeenBy ?? []).filter((reader) => !stillSeen.has(reader.agentId)).map((reader) => [reader.agentId, reader])).values()];
+      return readers.length === 0 ? copy : { ...copy, alsoSeenBy: readers };
+    };
+    const removedTargets = inPlace.filter((intent) => !leftInPlace.includes(intent) && !writtenFolders.has(folderOf(intent)) && !moves.some((move) => move.attachmentId === intent.targetId && move.contributionId === intent.contributionId)).map(copyTarget).map(losing);
     const releasedTargets = leftInPlace.map(copyTarget);
-    const notes = [...packageNotes({ command, projectionTargets, moves, overwrittenTargets, releasedTargets }, false), ...command.kind === "uninstall" ? edited.map((intent) => `The copy in ${copyTarget(intent).folder} was changed after Connect wrote it, so Connect cannot remove this Package while that copy is there. Let Connect stop managing that copy, or put Connect's copy back, then remove the Package.`) : []];
+    const notes = [...packageNotes({ command, projectionTargets, moves, overwrittenTargets, releasedTargets, removedTargets }, false), ...command.kind === "uninstall" ? edited.map((intent) => `The copy in ${copyTarget(intent).folder} was changed after Connect wrote it, so Connect cannot remove this Package while that copy is there. Let Connect stop managing that copy, or put Connect's copy back, then remove the Package.`) : []];
     const plan: ReadyPackagePlanV1 = { ...planBase, ...projectionTargets === undefined ? {} : { projectionTargets }, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves }, ...removedTargets.length === 0 ? {} : { removedTargets }, ...overwrittenTargets.length === 0 ? {} : { overwrittenTargets }, ...releasedTargets.length === 0 ? {} : { releasedTargets } };
     // The plan opens only once its source bytes are held, so a plan closed while they are read cannot leave them behind.
     let snapshot: Parameters<PackageOwnerContext["pendingSnapshots"]["set"]>[1] | undefined;
