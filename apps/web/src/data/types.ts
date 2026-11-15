@@ -70,7 +70,7 @@ export type Turn = (typeof TURN_KINDS)[number];
 export type Field = [label: string, value: string] | [label: string, value: string, action: string];
 
 /** One harness, as a package's receipts see it: whether it is attached, whether its own folder holds a copy, whether that copy was changed after Connect wrote it, whether it reads Skills at all (absent while Connect does not know its version), which other harnesses read its copy too, and the folders of edited copies a detach left on disk that Connect still manages. */
-export type PackageHarness = { agentId: string; name: string; generation: number; attached: boolean; copy: "has" | "unsettled" | "none"; edited?: true; readsSkills?: boolean; skillRoot?: string; alsoSeenBy?: readonly string[]; kept?: readonly string[] };
+export type PackageHarness = { agentId: string; name: string; generation: number; attached: boolean; needsRepair?: true; copy: "has" | "unsettled" | "none"; edited?: true; readsSkills?: boolean; skillRoot?: string; alsoSeenBy?: readonly string[]; kept?: readonly string[] };
 
 /** One entry per real thing. The mark on the canvas, the row in the list and
  *  the page behind the click are all this same object, which is why they

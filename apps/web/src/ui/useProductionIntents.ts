@@ -73,8 +73,10 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     const harnesses = (world.agents.rows ?? world.agents.marks).flatMap((thing) => {
       const control = thing.agentControl;
       if (!control) return [];
-      const refusal = control.attached && !control.workbenchEligible ? control.paneRefusal ?? { cause: "This harness cannot open in the Harness Orchestration Pane yet.", fix: "Check for a Connect update, then try again." } : undefined;
-      return [{ agentId: control.agentId, label: thing.name, thing, attached: control.attached, ...(refusal ? { refusal } : {}), attach: agentIntent(thing, "attach") }];
+      /* A harness that needs repair cannot open until it is repaired, so it is listed with the refused ones, in Connect's own words. */
+      const mending = control.needsRepair && control.workbenchEligible;
+      const refusal = mending ? { cause: `${thing.name} needs repair.`, fix: `Repair ${thing.name} in Connect, then try again.` } : control.attached && !control.workbenchEligible ? control.paneRefusal ?? { cause: "This harness cannot open in the Harness Orchestration Pane yet.", fix: "Check for a Connect update, then try again." } : undefined;
+      return [{ agentId: control.agentId, label: thing.name, thing, attached: control.attached, ...(mending ? { needsRepair: true as const } : {}), ...(refusal ? { refusal } : {}), attach: agentIntent(thing, "attach") }];
     });
     onProductIntent({ kind: "workspace", view, ...(workspaceId ? { workspaceId } : {}), harnesses });
   };

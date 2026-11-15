@@ -61,7 +61,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
 }) {
   const [text, setText] = useState("");
   /* Why the harness just pressed cannot change on its own yet, said under the row it was pressed on. */
-  const [why, setWhy] = useState<{ readonly packageId: string; readonly text: string } | null>(null);
+  const [why, setWhy] = useState<{ readonly packageId: string; readonly text: string; readonly repair?: ProductIntent } | null>(null);
   const rows = listOf(world, "skills");
   const held = useMemo(() => new Set(rows.map((r) => r.name)), [rows]);
 
@@ -113,7 +113,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
     const packageId = lead.packageControl?.packageId;
     if (!harnesses.length || packageId === undefined || onHarness === undefined) return null;
     const ask = (change: ReturnType<typeof harnessChange>) => {
-      if ("why" in change) { setWhy({ packageId, text: change.why }); return; }
+      if ("why" in change) { setWhy({ packageId, text: change.why, ...(change.repair ? { repair: change.repair } : {}) }); return; }
       setWhy(null);
       onHarness(change.intent);
     };
@@ -124,8 +124,8 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
     const edited = settled ? harnesses.filter((harness) => harness.edited && harness.copy === "has") : [];
     /* An edited copy a detach left on disk: Connect can let go of it at once, and write its own copy over it only once the harness is attached again. */
     const kept = settled ? harnesses.filter((harness) => harness.kept?.length) : [];
-    /* A detached harness is on the row only for the copy it kept, so it gets no press of its own. */
-    const chips = harnesses.filter((harness) => harness.attached || harness.copy !== "none");
+    /* A detached harness is on the row only for the copy it kept, or to say it needs repair before it gets one. */
+    const chips = harnesses.filter((harness) => harness.attached || harness.needsRepair || harness.copy !== "none");
     /* Harnesses that read another harness's copy, from what Connect sees in place now. */
     const holders = harnesses.filter((harness) => harness.copy === "has").map((harness) => harness.name);
     const also = harnesses.flatMap((harness) => {
@@ -163,6 +163,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
           </div>
         ))}
         {why?.packageId === packageId ? <p className="reach-why" role="status">{why.text}</p> : null}
+        {why?.packageId === packageId && why.repair ? <div className="reach-acts"><button type="button" className="get" onClick={() => { const repair = why.repair!; setWhy(null); onHarness(repair); }}>Repair</button></div> : null}
       </div>
     );
   };

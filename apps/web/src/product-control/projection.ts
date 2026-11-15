@@ -353,7 +353,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
 
 type PackageItem = ControlStatusV1["product"]["packages"]["packages"][number];
 type AgentItem = ControlStatusV1["product"]["agentAccess"]["agents"][number];
-/** Every harness that holds a copy from this package, keeps an edited one a detach left, or is attached, with what its receipts say it holds.
+/** Every harness that holds a copy from this package, keeps an edited one a detach left, is attached or needs repair, with what its receipts say it holds.
  *  Whether a harness reads Skills is Connect's word for its installed version, absent while Connect does not know it. */
 const harnessesOf = (item: PackageItem, agents: readonly AgentItem[]): PackageHarness[] => agents.flatMap((agent) => {
   const mine = (agent.skillProjections ?? []).filter((projection) => projection.packageId === item.packageId);
@@ -361,7 +361,9 @@ const harnessesOf = (item: PackageItem, agents: readonly AgentItem[]): PackageHa
   const copy = mine.some((projection) => projection.managedCopyState === "present" || projection.managedCopyState === "edited") ? "has" as const
     : mine.some((projection) => projection.managedCopyState === "pending" || projection.managedCopyState === "failed") ? "unsettled" as const : "none" as const;
   const also = [...new Set(mine.flatMap((projection) => (projection.alsoSeenBy ?? []).map((reader) => reader.displayName)))];
-  return copy !== "none" || agent.attached || kept.length ? [{ agentId: agent.agentId, name: agent.displayName, generation: agent.generation, attached: agent.attached, copy, ...(mine.some((projection) => projection.managedCopyState === "edited") ? { edited: true as const } : {}), ...(agent.readsSkills === undefined ? {} : { readsSkills: agent.readsSkills }), ...(agent.skillRoot === undefined ? {} : { skillRoot: agent.skillRoot }), ...(also.length ? { alsoSeenBy: also } : {}), ...(kept.length ? { kept } : {}) }] : [];
+  /* A harness that reads Skills but needs repair stays on the row, so it can say why it gets none until it is repaired. */
+  const mending = agent.needsRepair === true && agent.readsSkills === true;
+  return copy !== "none" || agent.attached || mending || kept.length ? [{ agentId: agent.agentId, name: agent.displayName, generation: agent.generation, attached: agent.attached, ...(agent.needsRepair === true ? { needsRepair: true as const } : {}), copy, ...(mine.some((projection) => projection.managedCopyState === "edited") ? { edited: true as const } : {}), ...(agent.readsSkills === undefined ? {} : { readsSkills: agent.readsSkills }), ...(agent.skillRoot === undefined ? {} : { skillRoot: agent.skillRoot }), ...(also.length ? { alsoSeenBy: also } : {}), ...(kept.length ? { kept } : {}) }] : [];
 });
 const packageControlOf = (item: PackageItem, agents: readonly AgentItem[], trouble: string | undefined): NonNullable<Thing["packageControl"]> => ({ packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label, ...(trouble === undefined ? {} : { trouble }), harnesses: harnessesOf(item, agents) });
 /** The harnesses whose folder holds a copy from this package now, by receipt. */

@@ -55,9 +55,11 @@ const sharedLines = (notes: string[], plan: unknown, getters: readonly string[])
 };
 const holderIds = (intent: PackageIntent): string[] => (intent.harnesses ?? []).filter((harness) => harness.copy !== "none").map((harness) => harness.agentId);
 const losing = (name: string, folders: string) => `${name} loses it. Connect takes out ${folders}.`;
+/** A harness that needs repair gets no new copy until a repair settles, said in Connect's own words, with the Repair that settles it. */
+const mend = (harness: PackageHarness): { readonly why: string; readonly repair: ProductIntent } => ({ why: `${harness.name} needs repair. Repair ${harness.name} in Connect, then try again.`, repair: { kind: "agent_action", command: "repair", agentId: harness.agentId, label: harness.name } });
 
 /** What pressing one harness on a Skill row asks Connect to do, or the plain reason it cannot. */
-export const harnessChange = (thing: Thing, harness: PackageHarness, on: boolean): { readonly intent: PackageIntent } | { readonly why: string } => {
+export const harnessChange = (thing: Thing, harness: PackageHarness, on: boolean): { readonly intent: PackageIntent } | { readonly why: string; readonly repair?: ProductIntent } => {
   const control = thing.packageControl;
   if (control === undefined) return { why: "Connect does not manage this Skill, so it cannot change who gets it." };
   const all = control.harnesses ?? [];
@@ -67,6 +69,7 @@ export const harnessChange = (thing: Thing, harness: PackageHarness, on: boolean
   if (lifecycle === "recovery_required") return { why: control.trouble ?? "A change stopped part way. Select Recover to finish it or put it back." };
   const holders = all.filter((other) => other.copy !== "none").map((other) => other.agentId);
   if (on) {
+    if (harness.needsRepair) return mend(harness);
     if (harness.readsSkills === false) return { why: `${harness.name} cannot read Skills in the version on this Mac, so Connect cannot give it one.` };
     if (harness.readsSkills === undefined) return { why: `Connect does not know which version of ${harness.name} is on this Mac yet, so it cannot tell whether it reads Skills. Try again in a moment.` };
     if (lifecycle === "disabled" || lifecycle === "failed") return { intent: { ...base, command: "enable" } };
@@ -78,14 +81,14 @@ export const harnessChange = (thing: Thing, harness: PackageHarness, on: boolean
 };
 
 /** The owner's answer to a copy they changed after Connect wrote it: keep the edit, and Connect lets go of that copy, or have Connect write its own copy back over it. */
-export const settleEdit = (thing: Thing, harness: PackageHarness, keep: boolean): { readonly intent: PackageIntent } | { readonly why: string } => {
+export const settleEdit = (thing: Thing, harness: PackageHarness, keep: boolean): { readonly intent: PackageIntent } | { readonly why: string; readonly repair?: ProductIntent } => {
   const control = thing.packageControl;
   if (control === undefined) return { why: "Connect does not manage this Skill, so it cannot settle the copy." };
   if (packageBusy(control.lifecycleState)) return { why: "A change to it is still running. Wait for it to finish, then try again." };
   const all = control.harnesses ?? [];
   const base = { kind: "package_action", packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source, desiredState: control.desiredState, harnesses: all, target: harness.agentId } as const;
   if (keep) return { intent: { ...base, command: "release_copy" } };
-  if (!harness.attached) return { why: `Connect writes its copy only for an attached harness. Attach ${harness.name}, then try again.` };
+  if (!harness.attached) return harness.needsRepair ? mend(harness) : { why: `Connect writes its copy only for an attached harness. Attach ${harness.name}, then try again.` };
   if (control.lifecycleState !== "enabled") return { why: control.trouble ?? `Connect writes its copy back only while ${base.label} is on. Turn it on first.` };
   /* A copy a detach left is not one of the harness's copies now, so the harness is named on its own. */
   return { intent: { ...base, command: "set_targets", agentIds: [...new Set([...all.filter((other) => other.copy !== "none").map((other) => other.agentId), harness.agentId])] } };

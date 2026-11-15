@@ -42,7 +42,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   const harnessOf = (agentId: string): WorkspaceHarness | undefined => intent.harnesses.find((harness) => harness.agentId === agentId);
   const thingOf = (agentId: string) => harnessOf(agentId)?.thing;
   const eligible = intent.harnesses.filter((harness) => harness.attached && harness.refusal === undefined);
-  const refused = intent.harnesses.filter((harness) => harness.attached && harness.refusal !== undefined);
+  const refused = intent.harnesses.filter((harness) => (harness.attached || harness.needsRepair) && harness.refusal !== undefined);
   const [view, setView] = useState<View>(intent.view === "resume" ? { kind: "opening", title: "", starting: [] } : { kind: intent.view });
   const [list, setList] = useState<WorkspaceListV1 | undefined>(undefined);
   const [message, setMessage] = useState<string | null>(null);
@@ -199,7 +199,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
         {total >= PANE_BOUND ? <p className="field-note">One workspace holds up to {PANE_BOUND} panes.</p> : null}
         {refused.length ? <details className="ws-refused" open={eligible.length === 0}>
           <summary>{refused.length === 1 ? "1 harness cannot open in the pane" : `${refused.length} harnesses cannot open in the pane`}</summary>
-          <ul className="lines quiet">{refused.map((harness) => <li key={harness.agentId}><strong>{harness.label}.</strong> {harness.refusal!.cause} {harness.refusal!.fix}</li>)}</ul>
+          <ul className="lines quiet">{refused.map((harness) => <li key={harness.agentId}><strong>{harness.label}.</strong> {harness.refusal!.cause} {harness.refusal!.fix}{harness.needsRepair && onSwitch ? <> <button className="pill" type="button" onClick={() => onSwitch(harness.attach)}>Repair</button></> : null}</li>)}</ul>
         </details> : null}
         {acts(
           <button key="open" className="cta" type="submit" disabled={busy || !folder || total < 1}>Open</button>,
