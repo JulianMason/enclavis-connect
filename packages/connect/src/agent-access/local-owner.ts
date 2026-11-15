@@ -21,6 +21,7 @@ import {
   findLiveAttachment,
   insertStagedAttachment,
   lastAttachmentGeneration,
+  liveAttachments,
   recordAttachmentCanaries,
   recordAttachmentLeftChanged,
   replaceVendorPendingAttachment,
@@ -201,7 +202,8 @@ export const createLocalAgentAccess = ({
 
   let attachmentLeaf: NonNullable<AgentAccess["attachmentLeaf"]>;
   return {
-    recover: async () => { await initialDiscovery; await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); },
+    // Recovery and the pass cache touch only harnesses with a record, so start waits for their version checks alone.
+    recover: async () => { await Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })); await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); },
     packageProjectionTargets,
     packageTargetRefusal,
     planOpen: (planId: string): boolean => pending.has(planId) || acquisitions.has(planId),
