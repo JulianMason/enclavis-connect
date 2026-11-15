@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import type { Catalogue } from "./index.js";
+import { createExpiringMap } from "../internal/expiring-map.js";
 import type { InvocationInspectRequestV1, InvocationOutcomeV1, InvocationRequestV1, ResourceAddressV1, ResourceSummaryV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../contracts/types.js";
 
 interface RevisionSet { readonly local: number; readonly enclavis: number; readonly digest: string }
@@ -7,6 +8,12 @@ interface Cursor { readonly schema: "FederatedSearchCursorV1"; readonly revision
 const maximumRevisions = 64;
 const pageSize = 50;
 const maximumAuthorityItems = 10_000;
+// Result, resume, inspect, cancel and retry find Enclavis only by invocation id. An id stays while its
+// invocation can still move, since a failed one can be retried, and a short while after it completes.
+// Only so many stay at once.
+const openInvocationLifetimeMs = 24 * 60 * 60_000;
+const settledInvocationLifetimeMs = 15 * 60_000;
+const maximumRemoteInvocations = 4096;
 const key = randomBytes(32);
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 const sign = (payload: string): string => createHash("sha256").update(key).update(payload).digest("base64url");
@@ -44,7 +51,7 @@ const collect = async (owner: Catalogue, query: Omit<SearchQueryV1, "cursor">): 
 };
 
 export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue): Catalogue => {
-  let revision = 0; let currentDigest = ""; const revisions = new Map<number, RevisionSet>(); const remoteInvocations = new Set<string>();
+  let revision = 0; let currentDigest = ""; const revisions = new Map<number, RevisionSet>(); const remoteInvocations = createExpiringMap<true>(openInvocationLifetimeMs, maximumRemoteInvocations);
   const remember = (localRevision: number, enclavisRevision: number): number => {
     const nextDigest = digest(JSON.stringify({ localRevision, enclavisRevision }));
     if (nextDigest !== currentDigest) { currentDigest = nextDigest; revision += 1; revisions.set(revision, { local: localRevision, enclavis: enclavisRevision, digest: nextDigest }); while (revisions.size > maximumRevisions) revisions.delete(revisions.keys().next().value!); }
@@ -56,7 +63,7 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
   const known = { local: 0, enclavis: 0 };
   const revisionOf = (page: SearchPageV1, authority: keyof typeof known): number => page.status === "empty" ? known[authority] : (known[authority] = page.authorityRevision);
   const ownerForAddress = (address: ResourceAddressV1): Catalogue => address.authorityId === "enclavis" ? enclavis : local;
-  const track = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => { if (outcome.status === "continuation" || outcome.status === "completed" || outcome.status === "effect_unknown" || outcome.status === "failed") remoteInvocations.add(outcome.invocationId); return outcome.status === "continuation" ? { ...outcome, authorityId: "enclavis" } : outcome.status === "completed" && outcome.output.kind === "artifact" ? { ...outcome, output: { ...outcome.output, authorityId: "enclavis" } } : outcome; };
+  const track = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => { remoteInvocations.set(outcome.invocationId, true, outcome.status === "completed" ? settledInvocationLifetimeMs : openInvocationLifetimeMs); return outcome.status === "continuation" ? { ...outcome, authorityId: "enclavis" } : outcome.status === "completed" && outcome.output.kind === "artifact" ? { ...outcome, output: { ...outcome.output, authorityId: "enclavis" } } : outcome; };
   const useRemote = (request: { readonly authorityId?: string; readonly invocationId?: string }): boolean => request.authorityId === "enclavis" || request.invocationId !== undefined && remoteInvocations.has(request.invocationId);
   return {
     search: async (query: SearchQueryV1): Promise<SearchPageV1> => {
