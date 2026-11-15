@@ -69,6 +69,7 @@ import { roomWakeCertified, roomWakeDeviceName, roomWakeWorks, runRoomWake, stop
 import { connectProductControlCompatibilityV1 } from "@enclavis/connect-sdk";
 import type { RemoteAuthorityRegistrationV1 } from "@enclavis/connect-sdk/contracts";
 import { liveAttachments } from "../persistence/attachment-store.js";
+import { attachmentUsable } from "../persistence/attachment-repair-store.js";
 import { currentToolkit } from "../../toolkits/local-owner.js";
 import { projectInvocationUsage } from "../projection/usage-projection.js";
 import { queryUsage } from "../projection/usage-query.js";
@@ -280,7 +281,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;
-      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.lifecycleState === "attached").flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, installationIdentity: database.installationIdentity, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
+      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => attachmentUsable(database.database, row)).flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, installationIdentity: database.installationIdentity, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
       await enclavis.replaceRegistrations(registrations);
     };
     const startedAgent = await startModelEndpoint({
