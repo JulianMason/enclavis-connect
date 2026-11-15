@@ -18,8 +18,18 @@ import { listPackageInstallations, listPackageProjectionIntents } from "../persi
 const digestOf = (planDigest: string, skillsToAdd: readonly AgentPlanSkillV1[]): string => createHash("sha256").update(JSON.stringify({ planDigest, skillsToAdd })).digest("hex");
 
 export const createAttachSkills = (agents: AgentAccess, packages: Packages, database: DatabaseSync) => {
-  // What each plan showed, kept until the plan would expire, so an approval adds exactly the Packages it named.
-  const shown = new Map<string, { readonly agentId: string; readonly skills: readonly AgentPlanSkillV1[]; readonly untilMs: number; readonly attachDigest: string; readonly planDigest: string }>();
+  // What each plan showed, so an approval adds exactly the Packages it named. An entry goes with its
+  // plan: when AgentAccess closes it (applied, denied, expired or withdrawn by a newer sheet) or it
+  // expires. An approved one is held while its apply runs, for at most applyingMs.
+  // ponytail: the newest shownLimit entries, swept every sweepMs as well as on each prepare.
+  const shownLimit = 256;
+  const sweepMs = 60_000;
+  const applyingMs = 30 * 60_000;
+  const shown = new Map<string, { readonly agentId: string; readonly skills: readonly AgentPlanSkillV1[]; readonly untilMs: number; readonly attachDigest: string; readonly planDigest: string; readonly applying: boolean }>();
+  const sweep = (): void => {
+    for (const [planId, held] of shown) if (held.untilMs <= Date.now() || !held.applying && agents.planOpen?.(planId) === false) shown.delete(planId);
+  };
+  setInterval(sweep, sweepMs).unref();
   // ponytail: the last 256 digests a plan with Packages was confirmed under, in memory, so a lost answer asked again is answered.
   const confirmedAs = new Map<string, { readonly attachDigest: string; readonly planDigest: string }>();
   // The harnesses Connect keeps a copy for, attached or not: a detached harness can still have its copy.
@@ -43,13 +53,14 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
   };
 
   const plan = async (prepared: AgentPlanV1): Promise<AgentPlanV1> => {
-    for (const [planId, held] of shown) if (held.untilMs <= Date.now()) shown.delete(planId);
+    sweep();
     if (prepared.status !== "ready" || (prepared.command.kind !== "attach" && prepared.command.kind !== "attach_model")) return prepared;
     const agentId = prepared.command.agentId;
     const skills = await skillsFor(agentId);
     if (skills.length === 0) return prepared;
     const planDigest = digestOf(prepared.planDigest, skills);
-    shown.set(prepared.planId, { agentId, skills, untilMs: Date.parse(prepared.expiresAt), attachDigest: prepared.planDigest, planDigest });
+    shown.set(prepared.planId, { agentId, skills, untilMs: Date.parse(prepared.expiresAt), attachDigest: prepared.planDigest, planDigest, applying: false });
+    if (shown.size > shownLimit) shown.delete(shown.keys().next().value!);
     return { ...prepared, planDigest, skillsToAdd: skills };
   };
 
@@ -66,6 +77,7 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     if (held !== undefined && decision === "approve" && JSON.stringify(await skillsFor(held.agentId)) !== JSON.stringify(held.skills)) {
       return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict", detail: "The Packages this harness would be given changed after this plan was made. Plan the attach again to see them." };
     }
+    if (held !== undefined && decision === "approve") shown.set(planId, { ...held, applying: true, untilMs: Date.now() + applyingMs });
     confirmedAs.delete(planId);
     confirmedAs.set(planId, { attachDigest: settled.attachDigest, planDigest: settled.planDigest });
     if (confirmedAs.size > 256) confirmedAs.delete(confirmedAs.keys().next().value!);
@@ -77,7 +89,8 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     const shownAs = confirmedAs.get(planId)?.planDigest;
     const result = shownAs !== undefined && "planDigest" in settled ? { ...settled, planDigest: shownAs } : settled;
     const held = shown.get(planId);
-    if (held === undefined || result.status === "rejected" && result.reason === "generation_conflict") return result;
+    if (held === undefined) return result;
+    if (result.status === "rejected" && result.reason === "generation_conflict") { shown.set(planId, { ...held, applying: false }); return result; }
     shown.delete(planId);
     if (result.status !== "applied") return result;
     const skillsAdded: AgentAddedSkillV1[] = [];

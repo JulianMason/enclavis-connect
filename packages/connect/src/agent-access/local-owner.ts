@@ -200,6 +200,7 @@ export const createLocalAgentAccess = ({
     recover: async () => { await initialDiscovery; await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); },
     packageProjectionTargets,
     packageTargetRefusal,
+    planOpen: (planId: string): boolean => pending.has(planId) || acquisitions.has(planId),
 
     attachmentLeaf: attachmentLeaf = async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
       const adapter = byId.get(agentId);

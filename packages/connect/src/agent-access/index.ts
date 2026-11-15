@@ -22,6 +22,8 @@ export interface AgentAccess {
   prepare(command: AgentCommandV1, session: string | undefined): Promise<AgentPlanV1>;
   /** Internal in-process overload. The branded variant cannot cross a decoder or serializer. */
   prepare(command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1>;
+  /** Whether an owner plan can still be confirmed: not applied, denied, expired or withdrawn by a newer one. */
+  planOpen?(planId: string): boolean;
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<AgentResultV1>;
   /** Internal in-process overload. AgentAccess owns the adapter effect and rollback. */
   apply(planId: string, confirmation: SealedPackageAuthorizationV1): Promise<PackageProjectionReceiptV1>;
