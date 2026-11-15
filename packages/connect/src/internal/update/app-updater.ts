@@ -111,6 +111,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
   };
   return {
     prepare: async (session) => {
+      const holdNewest = supersede.claim();
       sweep();
       const configured = appUpdateConfig();
       if (configured.status !== "ready") return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: configured.reason };
@@ -144,7 +145,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         const base = { planId, expiresAt: new Date(Date.now() + planLifetimeMs).toISOString(), fromVersion: installed.version, toVersion: manifest.version, artifactSha256: manifest.sha256, releaseMode: config.releaseMode, checks };
         const plan = { schema: "ConnectUpdatePlanV1" as const, status: "ready" as const, ...base, planDigest: createHash("sha256").update(JSON.stringify({ ...base, installPath: config.installPath })).digest("hex") };
         plans.set(planId, { plan, config, work, staged });
-        supersede(session, [], planId);
+        holdNewest(session, [], planId);
         return plan;
       } catch (error) {
         rmSync(work, { recursive: true, force: true });

@@ -121,6 +121,7 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor, cl
   return {
     snapshot,
     prepare: async (command, session) => {
+      const holdNewest = supersede.claim();
       if (command.kind === "revoke") { if (!id(command.deliveryId, 128) || findChannelDelivery(database, command.deliveryId) === undefined) return reject("channel_delivery_not_found"); }
       else {
         if (command.provider === undefined || !id(command.connectionId, 128) || !Number.isSafeInteger(command.connectionGeneration) || command.connectionGeneration! < 1 || !id(command.accountId) || !id(command.conversationId) || !id(command.senderId) || !id(command.agentId, 64) || !Number.isSafeInteger(command.allFanoutLimit ?? 5) || (command.allFanoutLimit ?? 5) < 1 || (command.allFanoutLimit ?? 5) > 10 || !validQuietHours(command.quietHours)) return reject("invalid_channel_binding");
@@ -128,7 +129,7 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor, cl
         if (connection === undefined || (command.provider !== "imessage" && (connection.credentialKind !== "api_key" || connection.credentialLocator === undefined))) return reject("channel_connection_not_ready");
         const attachment = findLiveAttachment(database, command.agentId); if (attachment?.lifecycleState !== "attached" || attachment.modelCanary !== "pass") return reject("agent_not_attached");
       }
-      const planId = randomUUID(); const planDigest = digest(command); pending.set(planId, { command, planDigest }); supersede(session, command.kind === "revoke" ? [command.kind, command.deliveryId] : [command.kind, command.connectionId, command.conversationId, command.agentId], planId);
+      const planId = randomUUID(); const planDigest = digest(command); pending.set(planId, { command, planDigest }); holdNewest(session, command.kind === "revoke" ? [command.kind, command.deliveryId] : [command.kind, command.connectionId, command.conversationId, command.agentId], planId);
       return { schema: "ChannelPlanV1", status: "ready", planId, planDigest, changes: command.kind === "bind" ? [`Bind ${command.provider} conversation to ${command.agentId}.`, `Allow @all to reach at most ${command.allFanoutLimit ?? 5} paired harnesses.`, command.quietHours === undefined ? "Deliver at any hour." : `Pause delivery from ${command.quietHours.start} to ${command.quietHours.end} in ${command.quietHours.timeZone}.`] : [`Revoke Channel delivery ${command.deliveryId}.`] };
     },
     apply: async (planId: string, confirmation: OwnerConfirmationV1): Promise<ChannelResultV1> => {

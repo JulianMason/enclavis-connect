@@ -148,6 +148,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       return value;
     },
     prepareUpdate: async (session) => {
+      const holdNewest = supersede.claim();
       const manifest = await stableManifest();
       const now = Date.now();
       for (const [id, update] of updates) if (Date.parse(update.expiresAt) <= now) updates.delete(id);
@@ -167,7 +168,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       const planDigest = createHash("sha256").update(JSON.stringify(planBase)).digest("hex");
       const plan = { schema: "WorkbenchUpdatePlanV1" as const, status: "ready" as const, ...planBase, planDigest };
       updates.set(planId, { ...plan, targetProtocol: manifest.protocol, ...(repairLeaf === undefined ? {} : { integrationLeaf: repairLeaf }) });
-      supersede(session, [], planId);
+      holdNewest(session, [], planId);
       return plan;
     },
     applyUpdate: async (planId, confirmation) => {

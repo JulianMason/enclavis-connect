@@ -131,6 +131,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     return contribution;
   };
   const prepare = async (command: PackageCommandV1, session?: string): Promise<PackagePlanV1> => {
+    const holdNewest = supersede.claim();
     const planId = randomUUID();
     let manifest: PackageManifestV1;
     if (command.kind === "install") {
@@ -168,7 +169,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         const recoveryChoices: readonly PackageRecoveryChoiceV1[] = ["complete_original_generation", "rollback_original_generation"];
         const recoveryPlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: Object.freeze({ ...manifest }), planDigest: digest(canonicalJson({ command, manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), recoveryChoices };
         pending.set(planId, recoveryPlan);
-        supersede(session, [manifest.packageId], planId);
+        holdNewest(session, [manifest.packageId], planId);
         return recoveryPlan;
       }
       if (command.kind === "enable" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
@@ -240,7 +241,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         return rejected(planId, "source_changed");
       }
     }
-    supersede(session, [manifest.packageId], planId);
+    holdNewest(session, [manifest.packageId], planId);
     return plan;
   };
   /**

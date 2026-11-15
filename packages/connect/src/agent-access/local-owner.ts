@@ -293,6 +293,7 @@ export const createLocalAgentAccess = ({
     // package brand before host commands enter this function.
     prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1, session?: string): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
       if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
+      const holdNewest = supersede.claim();
       await serialize(recoverStaged);
       // A legacy detached fragment is relevant only to the agent the owner is
       // preparing. Keep that compatibility repair targeted; probing every
@@ -312,7 +313,7 @@ export const createLocalAgentAccess = ({
           const acquisition = { agentId: vendorRecord.agentId, displayName: vendorRecord.displayName, officialUrl: vendorRecord.officialUrl, distribution: "vendor" as const, vendorJourneyUrl: vendorRecord.vendorJourneyUrl, journey: vendorRecord.journey, detection: vendorRecord.detection, normalAttachmentRequired: true as const };
           const planDigest = digest(JSON.stringify({ planId, command, expiresAt, generation, acquisition }));
           vendorAcquisitions.set(planId, { record: vendorRecord, planDigest, expiresAtMs: Date.parse(expiresAt), generation, kind: command.kind });
-          supersede(session, subject, planId);
+          holdNewest(session, subject, planId);
           return {
             schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt,
             expectedGeneration: existing?.generation ?? 0, nextGeneration: generation,
@@ -325,7 +326,7 @@ export const createLocalAgentAccess = ({
         if ("reason" in acquisitionPlan) return rejectedPlan(planId, acquisitionPlan.reason, acquisitionPlan.detail);
         const planDigest = acquisition.pending(planId)?.planDigest;
         if (planDigest === undefined) return rejectedPlan(planId, "conflict");
-        supersede(session, subject, planId);
+        holdNewest(session, subject, planId);
         return {
           schema: "AgentPlanV1",
           planId,
@@ -365,7 +366,7 @@ export const createLocalAgentAccess = ({
         changeSummary,
       }));
       pending.set(planId, { ...outcome, planId, planDigest, deadlineMs: elapsedMs() + planTimeToLiveMs, issuedAtMs: at.getTime(), expiresAtMs });
-      supersede(session, subject, planId);
+      holdNewest(session, subject, planId);
       const readyPlan: ReadyAgentPlanV1 = {
         schema: "AgentPlanV1",
         planId,

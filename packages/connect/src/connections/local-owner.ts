@@ -582,6 +582,7 @@ export const createLocalConnections = ({
     },
 
     prepare: async (command: ConnectionCommandV1, session?: string): Promise<ConnectionPlanV1> => {
+      const holdNewest = supersede.claim();
       await ensureRecovered();
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
@@ -621,7 +622,7 @@ export const createLocalConnections = ({
         change: outcome.change,
       });
       const proposed = outcome.command;
-      supersede(session, "connectionId" in proposed ? [proposed.kind, proposed.connectionId] : proposed.kind === "add_model" ? [proposed.kind, proposed.provider, proposed.endpoint] : proposed.kind === "add_tool_source" ? [proposed.kind, proposed.protocol, proposed.source] : proposed.kind === "add_agentcard" ? [proposed.kind] : [proposed.kind, proposed.modelId], planId);
+      holdNewest(session, "connectionId" in proposed ? [proposed.kind, proposed.connectionId] : proposed.kind === "add_model" ? [proposed.kind, proposed.provider, proposed.endpoint] : proposed.kind === "add_tool_source" ? [proposed.kind, proposed.protocol, proposed.source] : proposed.kind === "add_agentcard" ? [proposed.kind] : [proposed.kind, proposed.modelId], planId);
       return {
         schema: "ConnectionPlanV1",
         planId,
