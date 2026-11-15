@@ -173,7 +173,11 @@ export const seesBefore = (intent: PackageIntent, plan: unknown): string[] => {
     return typeof attachmentId === "string" && typeof from === "string" && typeof to === "string" ? [`Connect moves ${name(attachmentId)}'s copy from ${from} to ${to}.`] : [];
   }) : [];
   const asked = intent.command === "enable" && intent.target !== undefined && getters.length > 1 ? [`Connect turns it on for every attached harness that reads Skills, not only ${name(intent.target)}.`] : [];
-  return [...(kept.length ? kept : [`${listed(getters)} ${verb(getters, "gets", "get")} it.`]), ...moves, ...removed, ...asked, ...sharedLines(notes, plan, getters)];
+  /* Copies the owner changed that this writes over, each said once here rather than again in Connect's own note. */
+  const overwrittenTo = copiesOf(value.overwrittenTargets);
+  const overwritten = perHarness(overwrittenTo, name, (who, folders) => `Connect writes its own copy over your changes to ${who}'s copy in ${folders}.`);
+  const said = notes.filter((note) => !overwrittenTo.some((copy) => note.includes(copy.folder)));
+  return [...(kept.length ? kept : [`${listed(getters)} ${verb(getters, "gets", "get")} it.`]), ...overwritten, ...moves, ...removed, ...asked, ...(notes.length && !said.length ? [] : sharedLines(said, plan, getters))];
 };
 
 /** What Connect wrote, took out and let go of, from its result, with its own lines about shared folders. */
