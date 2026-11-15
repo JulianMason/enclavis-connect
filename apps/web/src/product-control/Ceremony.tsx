@@ -61,6 +61,8 @@ const record = (value: unknown): Record<string, unknown> | undefined => typeof v
 const LOST = "Connect stopped before it answered this change. Try again to see what it did.";
 const noAnswer = (error: unknown): boolean => error instanceof Error && ["unreachable", "timeout"].includes(String((error as { readonly code?: unknown }).code));
 const BUSY = "herdr_update_in_progress";
+/* A plan turned down, or one that ran out, can no longer run. */
+const ENDED = ["owner_denied", "plan_expired", "invalid_or_expired_update_plan"];
 const errorText = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 type ResultDisposition = { readonly kind: "success" | "pending" | "failure"; readonly message?: string; readonly url?: string; readonly detail?: Record<string, unknown> };
 const disposition = (result: unknown, packageChange = false): ResultDisposition => {
@@ -283,6 +285,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [done, setDone] = useState<{ readonly say: string; readonly lines: readonly string[]; readonly next?: { readonly label: string; readonly intent: ProductIntent }; readonly partial?: true } | null>(null);
   const confirmed = useRef<Planned | null>(null);
   const shown = useRef<Pending | null>(null);
+  /* A pane change confirmed while another ran stays open, so Try again sends it again while it is fresh. */
+  const waited = useRef<Pending | null>(null);
 
   useEffect(() => {
     setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false);
@@ -309,7 +313,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
      plan is made as the sheet opens. A plan nobody confirmed, or one a newer
      plan replaced, is turned down, and asked once more if the first ask fails. */
   const turnDown = async (plan: Pending): Promise<boolean> => {
-    const deny = () => transport.action(envelope(plan.actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "deny" })).then((result) => record(result)?.status === "rejected" || record(result)?.reason === "owner_denied", () => false);
+    const deny = () => transport.action(envelope(plan.actionId, "commit", { planId: plan.planId, planDigest: plan.planDigest, decision: "deny" })).then((result) => record(result)?.status === "rejected" || ENDED.includes(String(record(result)?.reason)), () => false);
     return await deny() || await deny();
   };
   /* A change that writes into the owner's own files shows its lines before they choose it. */
@@ -317,7 +321,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const lostApproval = () => subject === undefined ? undefined : unanswered(subject);
   const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair") || (intent.kind === "package_action" && intent.command === "uninstall") || readersChange(intent);
   /* A plan Connect refused to make has nothing to approve, so the button makes it again. */
-  const refused = ((previewed || intent.kind === "workbench_update") && planned === null && message !== null) || lostApproval() !== undefined;
+  const refused = ((previewed || intent.kind === "workbench_update") && planned === null && message !== null) || lostApproval() !== undefined || waited.current !== null;
   /* A removal an edited copy holds back cannot go ahead, so its sheet offers only the ways out. */
   const held = intent.kind === "package_action" && intent.command === "uninstall" && planned !== null && onSwitch !== undefined && heldBack(intent, planned.plan).length > 0;
   const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
@@ -338,14 +342,14 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     return () => {
       open = false;
       if (shown.current) void turnDown(shown.current);
-      shown.current = null;
+      shown.current = null; waited.current = null;
     };
   }, [intent]);
 
   const close = async (): Promise<void> => {
     setSecret("");
     const plan = shown.current;
-    shown.current = null;
+    shown.current = null; waited.current = null;
     if (subject !== undefined) awaitAnswer(subject, undefined);
     if (plan !== null && !await turnDown(plan)) {
       setPlanned(null);
@@ -459,7 +463,14 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     setGoing(true); setReplan(false);
     try {
       const lost = lostApproval();
-      if (lost !== undefined) { shown.current = null; confirmed.current = plannedOf(lost); await decide(lost, "approve"); return; }
+      if (lost !== undefined) { confirmed.current = plannedOf(lost); await decide(lost, "approve"); return; }
+      const open = waited.current;
+      waited.current = null;
+      if (open !== null) {
+        shown.current = null;
+        if (plannedOf(open).expiresAtMs > Date.now() + 5_000) { confirmed.current = plannedOf(open); await decide(open, "approve"); return; }
+        void turnDown(open);
+      }
       if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
@@ -487,10 +498,9 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   const decide = async (pending: Pending, decision: Decision) => {
     const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision, ...(recovering && decision === "approve" ? { recoveryChoice: recovery } : {}) });
-    /* A pane change that waited on another stays open, so Try again sends this same approval, and closing the sheet turns it down. */
-    const waited = record(result)?.reason === BUSY;
-    if (decision === "approve" && subject !== undefined) awaitAnswer(subject, result === undefined || waited ? pending : undefined);
-    if (decision === "approve" && waited) shown.current = pending;
+    if (decision === "approve" && subject !== undefined) awaitAnswer(subject, result === undefined ? pending : undefined);
+    /* Closing the sheet turns a waiting plan down. */
+    if (decision === "approve" && record(result)?.reason === BUSY) { waited.current = pending; shown.current = pending; }
     setPending(null); setSecret("");
     await refresh();
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
