@@ -189,11 +189,15 @@ export interface PackageSnapshotV1 {
   readonly schema: "PackageSnapshotV1";
   readonly packages: readonly PackageSummaryV1[];
 }
+/** An installed harness that reads a Skill folder Connect writes for another harness. */
+export interface PackageSkillReaderV1 { readonly agentId: string; readonly displayName: string }
 export interface PackageProjectionTargetV1 {
   readonly contributionId: string;
   readonly attachmentId: string;
   readonly attachmentGeneration: number;
   readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[];
+  /** Other installed harnesses that read this folder too, so they will also see the Skill. */
+  readonly alsoSeenBy?: readonly PackageSkillReaderV1[];
 }
 export type PackageCommandV1 =
   | { readonly kind: "install"; readonly source: PackageSourceInputV1; readonly label: string; readonly license: string; readonly desiredState: PackageDesiredStateV1 }
@@ -215,9 +219,11 @@ export interface ReadyPackagePlanV1 {
   readonly recoveryChoices?: readonly PackageRecoveryChoiceV1[];
   /** Eligible native consumers frozen by Packages before an enabled projection is approved. */
   readonly projectionTargets?: readonly PackageProjectionTargetV1[];
+  /** Plain words the owner should read before approving, such as which other harnesses will also see a Skill. */
+  readonly notes?: readonly string[];
 }
 export interface RejectedPackagePlanV1 { readonly schema: "PackagePlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: "invalid_command" | "source_changed" | "conflict"; /** What was found and how to fix it, in words the owner can act on. */ readonly detail?: string }
 export type PackagePlanV1 = ReadyPackagePlanV1 | RejectedPackagePlanV1;
-export interface AppliedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "applied"; readonly planId: string; readonly packageId: string; readonly revision: number; readonly installationId: string; readonly lifecycleState: PackageSummaryV1["lifecycleState"] }
+export interface AppliedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "applied"; readonly planId: string; readonly packageId: string; readonly revision: number; readonly installationId: string; readonly lifecycleState: PackageSummaryV1["lifecycleState"]; /** The plan's notes, true of what was written. */ readonly notes?: readonly string[] }
 export interface RejectedPackageResultV1 { readonly schema: "PackageResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "invalid_confirmation" | "owner_denied" | "plan_expired" | "source_changed" | "generation_conflict" | "apply_failed" }
 export type PackageResultV1 = AppliedPackageResultV1 | RejectedPackageResultV1;

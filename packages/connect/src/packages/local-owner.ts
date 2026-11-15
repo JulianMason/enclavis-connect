@@ -28,6 +28,12 @@ const rejected = (planId: string, reason: RejectedPackagePlanV1["reason"], detai
 const sourceRefused = (planId: string, cause: unknown): PackagePlanV1 => cause instanceof PublishedIntegrationSourceChangedError ? rejected(planId, "source_changed") : rejected(planId, "invalid_command", cause instanceof BoundedFileRefusal ? cause.message : undefined);
 const leftoverDetail = (paths: readonly string[] | undefined): string | undefined => paths === undefined || paths.length === 0 ? undefined : `Connect left ${paths.join(", ")} in place, because what is inside does not match what Connect wrote. Look inside, move any file you want to keep somewhere else, delete ${paths.length === 1 ? "it" : "them"}, then recover again.`;
 const canonicalProjectionTargets = (targets: readonly PackageProjectionTargetV1[]): readonly PackageProjectionTargetV1[] => Object.freeze([...targets].map((target) => Object.freeze({ ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations].sort((left, right) => left.attachmentId.localeCompare(right.attachmentId) || left.generation - right.generation)) })).sort((left, right) => left.contributionId.localeCompare(right.contributionId) || left.attachmentId.localeCompare(right.attachmentId) || left.attachmentGeneration - right.attachmentGeneration));
+/** Which other harnesses will see a Skill because they read a folder it is written to, not counting harnesses that get their own copy. */
+const skillAlsoSeenNotes = (targets: readonly PackageProjectionTargetV1[]): readonly string[] => {
+  const written = new Set(targets.flatMap((target) => [target.attachmentId, ...target.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId)]));
+  const names = new Set(targets.flatMap((target) => target.alsoSeenBy ?? []).filter((reader) => !written.has(reader.agentId)).map((reader) => reader.displayName));
+  return [...names].map((name) => `${name} will also see this Skill, because it reads the folder Connect writes it to.`);
+};
 interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string; readonly admittedExternal?: AdmittedExternalPackageV1 }
 const executableTrust = (manifest: PackageManifestV1, rootArtifactId: string, at: string) => {
   const contribution = manifest.contributions.find((entry) => entry.kind === "executable_integration");
@@ -208,7 +214,8 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     }
     const planDigest = digest(canonicalJson({ command, manifest: frozenManifest, projectionTargets }) ?? "");
     const planBase: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
-    const plan: ReadyPackagePlanV1 = projectionTargets === undefined ? planBase : { ...planBase, projectionTargets };
+    const notes = skillAlsoSeenNotes(projectionTargets ?? []);
+    const plan: ReadyPackagePlanV1 = projectionTargets === undefined ? planBase : { ...planBase, projectionTargets, ...notes.length === 0 ? {} : { notes } };
     pending.set(planId, plan);
     if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {
       try {
@@ -641,7 +648,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         await compensateFinalStateFailure();
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "apply_failed" };
       }
-      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState };
+      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...plan.notes === undefined ? {} : { notes: plan.notes } };
     } catch {
       if (additionalPrepared.length > 0 || isUpdatingTransition) {
         try {

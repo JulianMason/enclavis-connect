@@ -48,7 +48,7 @@ describe("external Package descriptors", () => {
       expect(plan.manifest.source).toMatchObject({ kind: "external_descriptor", descriptorPath: descriptor(root) });
       const result = await packages.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: "external-enabled", confirmedAt: "2026-08-22T12:00:01.000Z" }));
       expect(result).toMatchObject({ status: "applied", lifecycleState: "enabled" });
-      expect(readFileSync(join(root, "codex", "skills", "skill-skill", "SKILL.md"), "utf8")).toBe(skillDocument("External enabled"));
+      expect(readFileSync(join(root, "codex", "skills", "skill", "SKILL.md"), "utf8")).toBe(skillDocument("External enabled"));
       const snapshot = await packages.snapshot();
       expect(snapshot.packages[0]?.recipeRefs).toEqual([{ packageId: "external.example", revision: 1, contributionId: "docs", label: "Docs", protocol: "mcp" }]);
     } finally { owner.close(); rmSync(root, { recursive: true, force: true }); }

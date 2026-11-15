@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { isPortableSegment } from "../bounded-files.js";
 import type { AgentInstallationV1 } from "./agent-adapter.js";
 import { atLeast, versionOf } from "./adapters/agent-binary.js";
@@ -10,6 +11,10 @@ export interface NativeSkillsLeafV1 {
   /** The version/range contract this leaf was built and tested against. */
   readonly binaryVersion: string;
   readonly discoveryRoot: string;
+  /** Other Skill roots this harness version also reads, so a copy written there for another harness shows here too. */
+  readonly alsoReads: readonly string[];
+  /** Roots earlier Connect builds wrote for this harness. A stored copy there is still found, removed and inspected. */
+  readonly legacyDiscoveryRoots?: readonly string[];
   readonly reload: "new_process" | "live";
   readonly invocation: "agent_prompt";
   readonly supportsManagedDirectory: true;
@@ -25,14 +30,22 @@ const safeSkillName = (value: string): string => {
   return value;
 };
 
-const nativeSkillLeaf = (agentId: string, binaryVersion: string, home: string, reload: "new_process" | "live"): NativeSkillsLeafV1 => {
-  const discoveryRoot = join(home, "skills");
-  return Object.freeze({
-    schema: "NativeSkillsLeafV1" as const, agentId, binaryVersion, discoveryRoot, reload,
-    invocation: "agent_prompt" as const, supportsManagedDirectory: true as const, contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId), "SKILL.md"),
-  });
-};
+/**
+ * A Skill's folder carries the Skill's own name, as the Agent Skills format
+ * asks, so a harness that lists Skills by folder shows that name. A Skill
+ * contribution is always named `skill-<name>`; only the prefix comes off.
+ */
+const skillFolder = (contributionId: string): string => safeSkillName(contributionId.startsWith("skill-") ? contributionId.slice("skill-".length) : contributionId);
+
+const nativeSkillLeaf = (agentId: string, binaryVersion: string, discoveryRoot: string, reload: "new_process" | "live", alsoReads: readonly string[] = [], legacyDiscoveryRoots?: readonly string[]): NativeSkillsLeafV1 => Object.freeze({
+  schema: "NativeSkillsLeafV1" as const, agentId, binaryVersion, discoveryRoot, alsoReads: Object.freeze([...alsoReads]), reload,
+  ...legacyDiscoveryRoots === undefined ? {} : { legacyDiscoveryRoots: Object.freeze([...legacyDiscoveryRoots]) },
+  invocation: "agent_prompt" as const, supportsManagedDirectory: true as const, contributionKind: "skill" as const,
+  projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, skillFolder(contributionId), "SKILL.md"),
+});
+
+/** The cross harness root several harnesses read. Connect never writes it, so a Skill on for one harness is not shown in another. */
+const sharedAgentsSkills = (): string => join(homedir(), ".agents", "skills");
 
 /** The Codex versions a fresh process was seen to read `$CODEX_HOME/skills` on. */
 const codexSkillsFrom = [0, 145, 0] as const;
@@ -41,14 +54,15 @@ const codexSkillsBelow = [1, 0, 0] as const;
 /**
  * Codex discovers Skills from `$CODEX_HOME/skills/<skill>/SKILL.md` when a new
  * process starts. A live canary showed it on 0.145.0, 0.153.3 and 0.166.0.
- * Codex also reads `~/.agents/skills` and lists a Skill twice when both roots
- * hold it, so Connect keeps to the one root.
+ * Codex 0.166.0 also reads `~/.agents/skills` (its app server `skills/list`
+ * names both roots) and lists a Skill twice when both hold it. Only Codex
+ * reads `$CODEX_HOME/skills`, so a Skill written there is Codex's alone.
  */
 export const createCodexNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   const version = versionOf(installation.binaryVersion);
   if (installation.agentId !== "codex" || !installation.supported || version === undefined) return undefined;
   if (!atLeast(version, codexSkillsFrom) || atLeast(version, codexSkillsBelow)) return undefined;
-  return nativeSkillLeaf("codex", installation.binaryVersion, home, "new_process");
+  return nativeSkillLeaf("codex", installation.binaryVersion, join(home, "skills"), "new_process", [sharedAgentsSkills()]);
 };
 
 /**
@@ -58,6 +72,8 @@ export const createCodexNativeSkillsLeaf = (installation: AgentInstallationV1, h
  * installations remain ineligible. Claude watches this directory, so a
  * projection is visible to the current session after its documented live
  * reload (a newly-created top-level directory may require a new process).
+ * Claude Code 2.1.283 reads no other personal root and lists a Skill by its
+ * folder name. OpenCode also reads this root, which its leaf says.
  */
 export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   if (installation.agentId !== "claude-code" || !installation.supported) return undefined;
@@ -65,17 +81,7 @@ export const createClaudeNativeSkillsLeaf = (installation: AgentInstallationV1, 
   if (version.length !== 3 || version.some((part) => !Number.isInteger(part) || part < 0)) return undefined;
   const [major, minor, patch] = version;
   if (major !== 2 || minor < 1 || (minor === 1 && patch < 235)) return undefined;
-  return Object.freeze({
-    schema: "NativeSkillsLeafV1" as const,
-    agentId: "claude-code",
-    binaryVersion: installation.binaryVersion,
-    discoveryRoot: join(home, "skills"),
-    reload: "live" as const,
-    invocation: "agent_prompt" as const,
-    supportsManagedDirectory: true as const,
-    contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(home, "skills", safeSkillName(contributionId), "SKILL.md"),
-  });
+  return nativeSkillLeaf("claude-code", installation.binaryVersion, join(home, "skills"), "live");
 };
 
 /** Claude 2.1.238's skills-directory plugin agent leaf. Only markdown agents
@@ -89,6 +95,7 @@ export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstall
     agentId: "claude-code" as const,
     binaryVersion: "2.1.238",
     discoveryRoot,
+    alsoReads: Object.freeze([]),
     reload: "live" as const,
     invocation: "agent_prompt" as const,
     supportsManagedDirectory: true as const,
@@ -99,73 +106,66 @@ export const createClaudeNativeEngineExtensionLeaf = (installation: AgentInstall
 };
 
 /**
- * Pi 0.80.3 natively reads the cross-agent `~/.agents/skills` directory. That
- * documented compatibility path is also native to OpenCode, so the pair can
- * share one exact managed projection without a second Skill runtime.
+ * Pi 0.80.3 reads `<agent dir>/skills` and the cross harness `~/.agents/skills`
+ * (package-manager.js, user scope). The agent dir is the one holding Pi's
+ * `models.json`: `~/.pi/agent` or `PI_CODING_AGENT_DIR`. Only Pi reads it, so
+ * Connect writes there. Earlier builds wrote `~/.agents/skills`, which Codex
+ * and OpenCode read too; a copy left there is still found and taken out.
  *
  * Pi discovers Skills when a new process is created. This leaf therefore
  * advertises only the exact version exercised by the loader canary.
  */
 export const createPiNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
   if (installation.agentId !== "pi" || installation.binaryVersion !== "0.80.3" || !installation.supported) return undefined;
-  const discoveryRoot = join(home, ".agents", "skills");
-  return Object.freeze({
-    schema: "NativeSkillsLeafV1" as const,
-    agentId: "pi" as const,
-    binaryVersion: "0.80.3",
-    discoveryRoot,
-    reload: "new_process" as const,
-    invocation: "agent_prompt" as const,
-    supportsManagedDirectory: true as const,
-    contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId), "SKILL.md"),
-  });
+  return nativeSkillLeaf("pi", "0.80.3", join(dirname(installation.configPath), "skills"), "new_process", [sharedAgentsSkills()], [join(home, ".agents", "skills")]);
 };
 
+/** The OpenCode versions whose Skill loader has the roots named below. */
+const openCodeSkillsFrom = [1, 15, 0] as const;
+const openCodeSkillsBelow = [2, 0, 0] as const;
+
 /**
- * OpenCode 1.18.20 natively scans `~/.agents/skills/<name>/SKILL.md` as a
- * global compatibility source. Config is loaded at process start, so a fresh
- * OpenCode process is the reload boundary. The leaf is exact-version until
- * another installed version gets its own discovery canary.
+ * OpenCode reads Skills from `~/.claude/skills` and `~/.agents/skills`, then
+ * from every config folder as `{skill,skills}/<name>/SKILL.md`, among them its
+ * global `~/.config/opencode`. It keys Skills by their own name, so the same
+ * Skill in two roots is one entry. Source: anomalyco/opencode
+ * `packages/opencode/src/skill/index.ts`, the same at v1.15.0, v1.18.20 and
+ * v1.18.30, and opencode.ai/docs/skills. Only OpenCode reads
+ * `~/.config/opencode/skills`, so Connect writes there; a custom config file
+ * elsewhere does not move that root, so such an install gets no copy. A fresh
+ * OpenCode process is the reload boundary.
  */
 export const createOpenCodeNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined => {
-  if (installation.agentId !== "opencode" || installation.binaryVersion !== "1.18.20" || !installation.supported) return undefined;
-  const discoveryRoot = join(home, ".agents", "skills");
-  return Object.freeze({
-    schema: "NativeSkillsLeafV1" as const,
-    agentId: "opencode" as const,
-    binaryVersion: "1.18.20",
-    discoveryRoot,
-    reload: "new_process" as const,
-    invocation: "agent_prompt" as const,
-    supportsManagedDirectory: true as const,
-    contributionKind: "skill" as const,
-    projectionPath: (_packageId: string, contributionId: string): string => join(discoveryRoot, safeSkillName(contributionId), "SKILL.md"),
-  });
+  const version = versionOf(installation.binaryVersion);
+  if (installation.agentId !== "opencode" || !installation.supported || version === undefined) return undefined;
+  if (!atLeast(version, openCodeSkillsFrom) || atLeast(version, openCodeSkillsBelow)) return undefined;
+  const configDirectory = dirname(installation.configPath);
+  if (!configDirectory.endsWith(join(".config", "opencode"))) return undefined;
+  return nativeSkillLeaf("opencode", installation.binaryVersion, join(configDirectory, "skills"), "new_process", [join(home, ".claude", "skills"), sharedAgentsSkills()], [join(home, ".agents", "skills")]);
 };
 
 /** Hermes's documented personal directory is `~/.hermes/skills`; 0.11.0 is
  * the exact attachment line used by this adapter's certified leaf. */
 export const createHermesNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
   installation.agentId === "hermes" && installation.binaryVersion === "0.11.0" && installation.supported
-    ? nativeSkillLeaf("hermes", "0.11.0", home, "new_process") : undefined;
+    ? nativeSkillLeaf("hermes", "0.11.0", join(home, "skills"), "new_process") : undefined;
 
 /** Grok Build 1.0.5 discovers `<GROK_HOME>/skills/<name>/SKILL.md`. */
 export const createGrokNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
   installation.agentId === "grok-build" && installation.binaryVersion === "1.0.5" && installation.supported
-    ? nativeSkillLeaf("grok-build", "1.0.5", home, "new_process") : undefined;
+    ? nativeSkillLeaf("grok-build", "1.0.5", join(home, "skills"), "new_process") : undefined;
 
 /** Kimi's user Skills root moves with KIMI_CODE_HOME. */
 export const createKimiNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
   installation.agentId === "kimi-code" && installation.binaryVersion === "0.40.1" && installation.supported
-    ? nativeSkillLeaf("kimi-code", "0.40.1", home, "new_process") : undefined;
+    ? nativeSkillLeaf("kimi-code", "0.40.1", join(home, "skills"), "new_process") : undefined;
 
 /** Kilo 7.4.23 uses the profile-local `~/.kilo/skills` root. */
 export const createKiloNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
   installation.agentId === "kilo-code" && installation.binaryVersion === "7.4.23" && installation.supported
-    ? nativeSkillLeaf("kilo-code", "7.4.23", home, "new_process") : undefined;
+    ? nativeSkillLeaf("kilo-code", "7.4.23", join(home, "skills"), "new_process") : undefined;
 
 /** Droid 0.174.0 discovers personal Skills from `~/.factory/skills`. */
 export const createDroidNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
   installation.agentId === "droid" && installation.binaryVersion === "0.174.0" && installation.supported
-    ? nativeSkillLeaf("droid", "0.174.0", home, "new_process") : undefined;
+    ? nativeSkillLeaf("droid", "0.174.0", join(home, "skills"), "new_process") : undefined;

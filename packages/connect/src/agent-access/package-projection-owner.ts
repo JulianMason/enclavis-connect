@@ -1,6 +1,7 @@
+import { existsSync, realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
-import type { PackageManifestV1 } from "../contracts/types.js";
+import type { PackageManifestV1, PackageSkillReaderV1 } from "../contracts/types.js";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import {
@@ -24,6 +25,9 @@ interface PackageProjectionOwnerOptions {
   readonly initialDiscovery: Promise<unknown>;
   readonly newId: () => string;
 }
+
+/** A Skill root by its real path, so a link and its target compare equal; a root not made yet compares by name. */
+const realRoot = (root: string): string => existsSync(root) ? realpathSync(root) : root;
 
 export const createPackageProjectionOwner = ({ database, byId, initialDiscovery, newId }: PackageProjectionOwnerOptions) => {
   const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1 }>();
@@ -73,11 +77,13 @@ const findPackageProjectionEffect = async (manifest: PackageManifestV1, _install
  * method only lets one immutable Package revision fan out without teaching
  * Packages about binaries, paths, or adapter formats.
  */
-const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[]> => {
+const packageProjectionTargets = async (manifest: PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[]; readonly alsoSeenBy?: readonly PackageSkillReaderV1[] }[]> => {
   await initialDiscovery;
   const contribution = manifest.contributions.find((entry) => entry.contributionId === contributionId);
   const extensionRequested = contribution?.kind === "engine_extension";
-  const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[] }>();
+  const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[]; root: string }>();
+  // Every installed harness that reads Skills, attached or not, with the other roots it reads.
+  const readers: { readonly agentId: string; readonly displayName: string; readonly roots: readonly string[] }[] = [];
   for (const candidate of [
     { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
     { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
@@ -94,10 +100,12 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
     let installation: AgentInstallationV1 | undefined;
     try { installation = await adapter.detect(); } catch { continue; }
     if (installation === undefined || !installation.supported) continue;
+    const home = nativeProjectionHome(candidate.agentId, installation.configPath);
+    const skillLeaf = candidate.leaf(installation, home);
+    if (skillLeaf !== undefined) readers.push({ agentId: candidate.agentId, displayName: adapter.displayName, roots: skillLeaf.alsoReads.map(realRoot) });
     const live = findLiveAttachment(database, candidate.agentId);
     if (live === undefined || live.lifecycleState !== "attached" || live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
-    const home = nativeProjectionHome(candidate.agentId, installation.configPath);
-    const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined : candidate.leaf(installation, home);
+    const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined : skillLeaf;
     if (leaf === undefined) continue;
     try {
       createNativeSkillsPackageProjectionEffect({ installation, home, attachmentGeneration: live.generation, contributionId, leaf });
@@ -105,10 +113,13 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
       const canonicalTargetId = canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory").canonicalTargetId;
       const existing = targets.get(canonicalTargetId);
       if (existing !== undefined) existing.consumerAttachmentGenerations.push({ attachmentId: candidate.agentId, generation: live.generation });
-      else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }] });
+      else targets.set(canonicalTargetId, { attachmentId: candidate.agentId, attachmentGeneration: live.generation, consumerAttachmentGenerations: [{ attachmentId: candidate.agentId, generation: live.generation }], root: realRoot(leaf.discoveryRoot) });
     } catch { continue; }
   }
-  return [...targets.values()].map((target) => ({ ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations]) }));
+  return [...targets.values()].map(({ root, ...target }) => {
+    const alsoSeenBy = readers.filter((reader) => reader.roots.includes(root) && !target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === reader.agentId)).map(({ agentId, displayName }) => Object.freeze({ agentId, displayName }));
+    return { ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations]), ...alsoSeenBy.length === 0 ? {} : { alsoSeenBy: Object.freeze(alsoSeenBy) } };
+  });
 };
 
 /**
@@ -130,8 +141,8 @@ const preparePackageProjection = async (command: SealedPackageProjectionCommandV
       return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, inspection });
     }
     const prepared = command.desiredState === "disabled"
-      ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact)
-      : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact);
+      ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact, command.canonicalProjectionTarget)
+      : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact, command.canonicalProjectionTarget);
     if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict" });
     const receipt = prepared.receipt;
     if (command.projectionIntentId !== undefined && prepared.intent?.effectIdentity !== command.projectionIntentId) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "generation_conflict" });

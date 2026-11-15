@@ -309,8 +309,8 @@ export interface PackageProjectionInspectionV1 {
 }
 
 export interface PackageProjectionEffectV1 {
-  prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1): Promise<PreparedPackageProjectionV1>;
-  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1): Promise<PreparedPackageProjectionV1>;
+  prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1, storedCanonicalTarget?: CanonicalProjectionTargetV1): Promise<PreparedPackageProjectionV1>;
+  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1, storedCanonicalTarget?: CanonicalProjectionTargetV1): Promise<PreparedPackageProjectionV1>;
   inspect?(manifest: PackageManifestV1, receipt: PackageProjectionReceiptV1, canonicalTarget?: CanonicalProjectionTargetV1): Promise<PackageProjectionInspectionV1>;
   apply(prepared: PreparedPackageProjectionV1): Promise<PackageProjectionReceiptV1>;
   rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
@@ -428,6 +428,21 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
   const leaf = options.leaf;
   const sourceRoot = (manifest: PackageManifestV1): string => { if (!("rootPath" in manifest.source)) throw new Error("Native Package contribution has no local source root"); return manifest.source.rootPath; };
   const ensureDiscoveryRoot = (): void => { mkdirSync(leaf.discoveryRoot, { recursive: true, mode: 0o700 }); };
+  /**
+   * The folder a stored change names, when it sits directly in a root this
+   * harness reads now or an earlier build wrote for it; otherwise the folder
+   * this build writes. A copy an earlier build put elsewhere, or under its
+   * earlier folder name, is so still updated, inspected and taken out in place.
+   */
+  const targetRootFor = (manifest: PackageManifestV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, stored?: CanonicalProjectionTargetV1): string => {
+    const current = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+    if (stored === undefined) return current;
+    const storedRoot = join(stored.canonicalParentIdentity.split(":").slice(2).join(":"), ...stored.normalizedRelativePath.split("/"));
+    const realOrUndefined = (path: string): string | undefined => existsSync(path) ? realpathSync(path) : undefined;
+    const allowed = [leaf.discoveryRoot, ...leaf.legacyDiscoveryRoots ?? []].map(realOrUndefined);
+    const storedParent = realOrUndefined(dirname(storedRoot));
+    return storedParent !== undefined && allowed.includes(storedParent) ? storedRoot : current;
+  };
   /** The immutable stored snapshot when present; otherwise the contained source files. */
   const contributionFiles = (manifest: PackageManifestV1, contribution: PackageSkillContributionV1 | PackageEngineExtensionContributionV1, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[]): BoundedTreeFileV1[] => snapshotFiles === undefined ? contribution.files.map((file) => {
     const path = containedFilePath(sourceRoot(manifest), safePath(file.path));
@@ -441,13 +456,13 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     return { path: file.path, bytes: file.bytes, executable: file.executable === true };
   });
   return {
-    prepare: async (manifest, installationId, installationGeneration, snapshotFiles, rollbackArtifact) => {
+    prepare: async (manifest, installationId, installationGeneration, snapshotFiles, rollbackArtifact, storedCanonicalTarget) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const files = rollbackArtifact !== undefined ? filesFromRollbackArtifact(rollbackArtifact) : contributionFiles(manifest, contribution, snapshotFiles);
       // The stable native discovery parent is not Package content. Establish it
       // before identity capture so first use and later recovery name one target.
       ensureDiscoveryRoot();
-      const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const targetRoot = targetRootFor(manifest, contribution, storedCanonicalTarget);
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const before = readTree(targetRoot);
       const beforeDigest = digestFiles(before);
@@ -466,9 +481,9 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles(projectedFiles), rollbackDigest: rollback.reference };
       return { operation: rollbackArtifact === undefined ? "install" : "restore", receipt: { ...receipt, afterDigest: rollbackArtifact === undefined ? receipt.afterDigest : digestFiles(projectedFiles) }, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };
     },
-    prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles, _rollbackArtifact) => {
+    prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles, _rollbackArtifact, storedCanonicalTarget) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
-      const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const targetRoot = targetRootFor(manifest, contribution, storedCanonicalTarget);
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const beforeFiles = readTree(targetRoot);
       const beforeDigest = digestFiles(beforeFiles);
@@ -533,7 +548,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     },
     inspect: async (manifest, receipt, persistedCanonicalTarget) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
-      const targetRoot = leaf.targetRoot?.(manifest.packageId, contribution.contributionId) ?? dirname(leaf.projectionPath(manifest.packageId, contribution.contributionId));
+      const targetRoot = targetRootFor(manifest, contribution, persistedCanonicalTarget);
       const canonicalTarget = persistedCanonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const expectedEffectIdentity = digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration: receipt.installationGeneration, installationId: receipt.installationId, contributionId: contribution.contributionId, canonicalTargetId: canonicalTarget.canonicalTargetId }) ?? "");
       // Settle first so this pass judges the folder the owner will see.
