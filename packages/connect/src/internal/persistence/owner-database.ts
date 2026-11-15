@@ -61,6 +61,7 @@ export const plannedTableNames = [
   "provider_limit_readings",
   "workspaces",
   "connection_checks",
+  "package_target_choices",
 ] as const;
 
 const defaultDataDirectory = (): string =>

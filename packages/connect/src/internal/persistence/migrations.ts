@@ -570,6 +570,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   ] },
   // When Connect last asked each connection's upstream, so the owner can see how fresh a connection's state is.
   { version: 72, statements: ["CREATE TABLE connection_checks (connection_id TEXT NOT NULL PRIMARY KEY CHECK (length(connection_id) BETWEEN 1 AND 128), checked_at TEXT NOT NULL CHECK (length(checked_at) <= 64)) STRICT"] },
+  // The harnesses an enabled Package had copies for when the owner turned it off, so turning it on again writes to those and no others.
+  { version: 73, statements: ["CREATE TABLE package_target_choices (installation_id TEXT NOT NULL PRIMARY KEY REFERENCES package_installations (installation_id) ON DELETE CASCADE, agent_ids_json TEXT NOT NULL CHECK (length(agent_ids_json) BETWEEN 2 AND 65536), updated_at TEXT NOT NULL CHECK (length(updated_at) <= 64)) STRICT"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

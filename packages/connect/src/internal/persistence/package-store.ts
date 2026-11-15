@@ -604,6 +604,19 @@ export const updatePackageProjectionIntentInspection = (db: DatabaseSync, key: P
   db.prepare("UPDATE package_projection_intents SET inspection_state = ?, updated_at = ? WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND canonical_target_id = ?").run(state, at, ...where);
   projectionChanged(db);
 };
+/** The harnesses an off Package goes back to when it is turned on. None recorded means every harness that can take it. */
+export const findPackageTargetChoice = (db: DatabaseSync, installationId: string): readonly string[] | undefined => {
+  const row = db.prepare("SELECT agent_ids_json FROM package_target_choices WHERE installation_id = ?").get(installationId) as { agent_ids_json: string } | undefined;
+  if (row === undefined) return undefined;
+  const agentIds: unknown = JSON.parse(row.agent_ids_json);
+  if (!Array.isArray(agentIds) || !agentIds.every((agentId) => typeof agentId === "string")) throw new Error("Stored Package target choice is invalid");
+  return agentIds;
+};
+/** Keeps the harnesses, or forgets the choice when there are none, so an empty choice reads as a first enable. */
+export const recordPackageTargetChoice = (db: DatabaseSync, installationId: string, agentIds: readonly string[], at: string): void => {
+  if (agentIds.length === 0) { db.prepare("DELETE FROM package_target_choices WHERE installation_id = ?").run(installationId); return; }
+  db.prepare("INSERT INTO package_target_choices (installation_id, agent_ids_json, updated_at) VALUES (?, ?, ?) ON CONFLICT (installation_id) DO UPDATE SET agent_ids_json = excluded.agent_ids_json, updated_at = excluded.updated_at").run(installationId, JSON.stringify([...new Set(agentIds)].sort()), at);
+};
 /** Connect stops managing one copy: its intent and receipt go, and the folder is the owner's. */
 export const deletePackageProjectionTarget = (db: DatabaseSync, key: { readonly installationId: string; readonly targetId: string; readonly contributionId: string; readonly canonicalTargetId: string }): void => {
   db.prepare("DELETE FROM package_projection_intents WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND canonical_target_id = ?").run(key.installationId, key.targetId, key.contributionId, key.canonicalTargetId);

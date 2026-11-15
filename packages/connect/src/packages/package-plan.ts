@@ -3,7 +3,7 @@ import { lstatSync, readFileSync } from "node:fs";
 import { BoundedFileRefusal, containedFilePath } from "../internal/bounded-files.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { PackageCommandV1, PackageCopyMoveV1, PackageCopyTargetV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecoveryChoiceV1, PackageSourceInputV1, ReadyPackagePlanV1, RejectedPackagePlanV1 } from "../contracts/types.js";
-import { findPackageRevision, listPackageInstallations, nextPackageRevision } from "../internal/persistence/package-store.js";
+import { findPackageRevision, findPackageTargetChoice, listPackageInstallations, nextPackageRevision } from "../internal/persistence/package-store.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizePackageSourceCandidate } from "./package-source-candidate-normalizer.js";
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
@@ -14,6 +14,7 @@ import { normalizePublishedIntegrationSource, PublishedIntegrationSourceChangedE
 import { canonicalTargetPath, type PackageProjectionReceiptV1 } from "../internal/agents/package-projection.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { listPackageProjectionIntents, listPackageProjectionReceipts, type PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
+import type { DatabaseSync } from "node:sqlite";
 import type { PackageOwnerContext } from "./local-owner.js";
 
 export const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
@@ -31,6 +32,14 @@ const skillAlsoSeenNotes = (targets: readonly PackageProjectionTargetV1[]): read
 export const chosenAgents = (command: PackageCommandV1): readonly string[] | undefined => command.kind === "retarget" ? [command.targetAttachmentId] : command.kind === "set_targets" ? command.agentIds : undefined;
 export const keptTargets = <Target extends { readonly attachmentId: string; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string }[] }>(targets: readonly Target[], chosen: readonly string[] | undefined): readonly Target[] =>
   chosen === undefined ? targets : targets.filter((target) => chosen.includes(target.attachmentId) || target.consumerAttachmentGenerations.some((consumer) => chosen.includes(consumer.attachmentId)));
+/** Every harness the copies are held for: the one each was written for and every one that shares its folder. */
+export const heldAgents = (intents: readonly PackageProjectionIntentV1[]): readonly string[] => [...new Set(intents.flatMap((intent) => [intent.targetId, ...intent.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId)]))].sort();
+/**
+ * The harnesses a plan writes to: the owner's choice in a retarget or set_targets, the harnesses that hold copies now for an update,
+ * and the ones kept when the Package was turned off for an enable. Undefined means every harness that can take it, for a first install or enable.
+ */
+export const targetChoice = (database: DatabaseSync, command: PackageCommandV1, installationId: string | undefined, inPlace: readonly PackageProjectionIntentV1[]): readonly string[] | undefined =>
+  chosenAgents(command) ?? (installationId === undefined ? undefined : command.kind === "update" ? heldAgents(inPlace) : command.kind === "enable" ? findPackageTargetChoice(database, installationId) : undefined);
 /** Whether a copy is one this harness reads: Connect wrote it for that harness or for a folder it shares. */
 export const heldFor = (intent: PackageProjectionIntentV1, agentId: string): boolean => intent.targetId === agentId || intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === agentId);
 export const copyTarget = (intent: PackageProjectionIntentV1): PackageCopyTargetV1 => ({ contributionId: intent.contributionId, attachmentId: intent.targetId, folder: shownPath(canonicalTargetPath(intent.canonicalTarget)), readers: [...new Set(intent.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId))].sort() });
@@ -147,12 +156,16 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     // A harness the owner chose that gets no copy is named, with why and what to do.
     const refuseChoice = async (agentId: string | undefined): Promise<PackagePlanV1> => rejected(planId, "conflict", agentId === undefined ? undefined : await options.agentAccess.packageTargetRefusal?.(agentId).catch(() => undefined));
     let unmetChoice: string | undefined;
+    let kept: readonly string[] | undefined;
     if (enabledProjection && projectableContributions.length > 0) {
       if (options.agentAccess.packageProjectionTargets === undefined) return rejected(planId, "conflict");
+      const choosing = command.kind === "install" ? undefined : listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled");
+      kept = targetChoice(options.database, command, choosing?.installationId, choosing === undefined ? [] : copiesInPlace(choosing.installationId));
+      if (command.kind === "update" && kept?.length === 0) return rejected(planId, "conflict", "Connect manages no copy of this Package now, so the update has no harness to go to. Choose its harnesses, then update it.");
       try {
         const targetSets = await Promise.all(projectableContributions.map(async (contribution) => {
           const targets = await options.agentAccess.packageProjectionTargets!(frozenManifest, contribution.contributionId);
-          const selected = keptTargets(targets, chosenAgents(command));
+          const selected = keptTargets(targets, kept);
           if (selected.length === 0) { unmetChoice = chosenAgents(command)?.[0]; throw new Error("Package projection has no eligible target"); }
           return selected.map((target): PackageProjectionTargetV1 => ({ contributionId: contribution.contributionId, ...target }));
         }));

@@ -6,8 +6,8 @@ import type { OwnerConfirmationV1, PackageExecutableIntegrationContributionV1, P
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
-import { deletePackageProjectionTarget, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
-import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldFor, keptTargets, resolveSource, settledCopies } from "./package-plan.js";
+import { deletePackageProjectionTarget, findPackageTargetChoice, recordPackageTargetChoice, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
+import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldAgents, heldFor, keptTargets, resolveSource, settledCopies, targetChoice } from "./package-plan.js";
 import type { PackageOwnerContext } from "./local-owner.js";
 
 /** A failed apply always says what stopped it and what to do next. */
@@ -148,6 +148,9 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         try {
           options.database.exec("BEGIN IMMEDIATE");
           deletePackageProjectionTarget(options.database, { installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, canonicalTargetId: intent.canonicalTarget.canonicalTargetId });
+          // A copy let go is not written again when the Package is turned on.
+          const choice = findPackageTargetChoice(options.database, installation.installationId);
+          if (choice !== undefined) recordPackageTargetChoice(options.database, installation.installationId, choice.filter((agentId) => !heldAgents([intent]).includes(agentId)), clock());
           putMarkBack = releaseManagedCopy(intent.canonicalTarget);
           options.database.exec("COMMIT");
         } catch {
@@ -197,9 +200,10 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       const projectableContributions = manifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
       if (projectableContributions.length === 0 || options.agentAccess.packageProjectionTargets === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       try {
+        const kept = targetChoice(options.database, plan.command, existing?.installationId, existing === undefined ? [] : copiesInPlace(existing.installationId));
         const targetSets = await Promise.all(projectableContributions.map(async (contribution) => {
           const targets = await options.agentAccess.packageProjectionTargets!(manifest, contribution.contributionId);
-          const selected = keptTargets(targets, chosen);
+          const selected = keptTargets(targets, kept);
           return selected.map((target): PackageProjectionTargetV1 => ({ contributionId: contribution.contributionId, ...target }));
         }));
         const currentTargets = canonicalProjectionTargets(targetSets.flat());
@@ -237,6 +241,9 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       } else {
         const stagedDesiredState = lifecycleCommand?.kind === "uninstall" ? existing?.desiredState ?? desiredState : desiredState;
         stagePackageInstallationTransition(options.database, installationId, generation, stagedDesiredState, clock(), chosen !== undefined ? revision : undefined, chosen !== undefined ? existingTrust : undefined);
+        // Turning the Package on again writes to the harnesses the owner chose, or to those holding copies when it was turned off.
+        if (chosen !== undefined) recordPackageTargetChoice(options.database, installationId, chosen, clock());
+        else if (lifecycleCommand.kind === "disable" && existing?.lifecycleState === "enabled") recordPackageTargetChoice(options.database, installationId, heldAgents(copiesInPlace(installationId)), clock());
         // A change of targets keeps the same revision, so the trust approved for it still holds and is bound again in this write.
         const reboundTrust = lifecycleCommand?.kind === "enable" ? installationTrust : chosen !== undefined ? existingTrust : undefined;
         if (reboundTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, reboundTrust, clock())) throw new Error("Package executable trust rebind was rejected");
