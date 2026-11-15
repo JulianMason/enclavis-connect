@@ -53,7 +53,7 @@ export function Attention({ list, onGo, onAll, still, all = false }: {
                 </div>
               </div>
               <div className="at-acts">
-                <button className="get" onClick={() => onGo(item)}>{item.act}</button>
+                <button className="get" aria-label={`${item.act}: ${item.title}`} onClick={() => onGo(item)}>{item.act}</button>
                 {item.detail ? (
                   <button
                     className={`dot at-more${shown === item.id ? " on" : ""}`}

@@ -126,7 +126,7 @@ button.row-face {
   font: inherit; font-size: 13.5px; letter-spacing: -0.005em;
   transition: border-color 0.2s var(--ease);
 }
-.hunt input:focus { outline: none; border-color: var(--ink3); }
+.hunt input:focus { border-color: var(--ink3); }
 .hunt input::-webkit-search-cancel-button { -webkit-appearance: none; }
 
 /* The two ways a package arrives from outside. They sit under the search box
@@ -160,7 +160,7 @@ button.row-face {
 }
 .shelf-pick span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shelf-pick:hover { color: var(--ink); }
-.shelf-pick:focus-visible { outline: none; border-color: var(--ink3); }
+.shelf-pick:focus-visible { border-color: var(--ink3); }
 .shelf-pick.on { color: var(--ink); border-color: var(--ink3); }
 
 .pick-list {

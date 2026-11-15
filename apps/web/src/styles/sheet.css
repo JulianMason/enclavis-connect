@@ -147,4 +147,4 @@
   border-radius: 9px; border: 1px solid var(--line); background: var(--chip);
   color: var(--ink); font: inherit; font-size: 13px;
 }
-.ws-rename input:focus { outline: none; border-color: var(--accent); }
+.ws-rename input:focus { border-color: var(--accent); }

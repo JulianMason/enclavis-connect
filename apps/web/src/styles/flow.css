@@ -24,7 +24,7 @@
   transition: border-color 0.2s var(--ease);
 }
 .field input::placeholder { color: var(--ink3); }
-.field input:focus, .field select:focus { outline: none; border-color: var(--accent); }
+.field input:focus, .field select:focus { border-color: var(--accent); }
 
 /* One dominant action per screen, in ink. Everything else stays quiet. */
 .cta {

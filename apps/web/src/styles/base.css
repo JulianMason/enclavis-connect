@@ -107,8 +107,7 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
   outline-offset: 2px;
   border-radius: inherit;
 }
-/* A field says where focus is with its border. A heading takes focus only
-   from code, after a move, so a screen reader starts at the new page; nobody
-   tabbed to it, so it draws nothing. */
-.field input:focus-visible, .field select:focus-visible, .hunt input:focus-visible,
-.palette input:focus-visible, .body-top h3[tabindex]:focus { outline: none; }
+/* A field wears the same ring as everything else; its border only adds to
+   it. A heading takes focus only from code, after a move, so a screen reader
+   starts at the new page; nobody tabbed to it, so it draws nothing. */
+.body-top h3[tabindex]:focus { outline: none; }
