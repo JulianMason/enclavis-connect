@@ -2,7 +2,8 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { basename, isAbsolute } from "node:path";
-import { realpath } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, realpath } from "node:fs/promises";
 import { COMMAND_TIMEOUT_MS, commandEnvironment, configuredIsolatedHerdrPath, execFileAsync, herdrSocketPath, isRecord, launchEnvironment, runHerdrApi, text } from "./herdr-command.js";
 
 const MINIMUM_ENDPOINT_GENERATION = 1;
@@ -73,7 +74,7 @@ const CLIENT_WAIT_MS = 10_000;
 const CLIENT_POLL_MS = 250;
 /* The only app whose window Connect brings forward; the host checks the bundle again. */
 const TERMINAL_EXECUTABLE = "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
-type ProcessRow = { readonly parent: number; readonly command: string };
+type ProcessRow = { readonly parent: number; readonly tty: string; readonly command: string };
 type UnixSocket = { readonly device: string; readonly name: string };
 type LookupStep = "ps" | "lsof" | "parse";
 
@@ -90,12 +91,12 @@ const failureCode = (error: unknown): string => {
    the only variable argument is a list of process ids. Output is bounded. */
 const processTable = async (): Promise<ReadonlyMap<number, ProcessRow>> => {
   let stdout: string;
-  try { stdout = (await execFileAsync("/bin/ps", ["-axo", "pid=,ppid=,comm="], { timeout: LOOKUP_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" })).stdout; }
+  try { stdout = (await execFileAsync("/bin/ps", ["-axo", "pid=,ppid=,tty=,comm="], { timeout: LOOKUP_TIMEOUT_MS, maxBuffer: 8 * 1024 * 1024, encoding: "utf8" })).stdout; }
   catch (error) { throw new LookupError("ps", failureCode(error)); }
   const table = new Map<number, ProcessRow>();
   for (const line of stdout.split("\n")) {
-    const row = /^\s*(\d+)\s+(\d+)\s+(.+)$/.exec(line);
-    if (row !== null) table.set(Number(row[1]), { parent: Number(row[2]), command: row[3].trim() });
+    const row = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.+)$/.exec(line);
+    if (row !== null) table.set(Number(row[1]), { parent: Number(row[2]), tty: row[3], command: row[4].trim() });
   }
   return table;
 };
@@ -124,7 +125,7 @@ const unixSockets = async (pids: readonly number[]): Promise<ReadonlyMap<number,
   return sockets;
 };
 
-export type PaneClient = { readonly status: "open"; readonly terminalPid?: number } | { readonly status: "none" } | { readonly status: "failed"; readonly step: LookupStep; readonly code: string };
+export type PaneClient = { readonly status: "open"; readonly terminalPid?: number; readonly tty?: string } | { readonly status: "none" } | { readonly status: "failed"; readonly step: LookupStep; readonly code: string };
 
 /**
  * The pane window already open for this server, if there is one. Herdr lists
@@ -147,14 +148,16 @@ export const openHerdrClient = async (binaryPath: string): Promise<PaneClient> =
     const clientEnds = new Set(server[1].filter((socket) => !socket.name.startsWith("->") && socket.name !== api).map((socket) => socket.device));
     const client = [...sockets].find(([pid, held]) => pid !== server[0] && held.some((socket) => socket.name.startsWith("->") && clientEnds.has(socket.name.slice(2))));
     if (client === undefined) return { status: "none" };
+    const tty = table.get(client[0])?.tty;
+    const named = tty !== undefined && /^ttys\d+$/.test(tty) ? { tty } : {};
     let app = client[0];
     for (let depth = 0; depth < 64; depth += 1) {
       const parent = table.get(app)?.parent;
       if (parent === undefined) break;
-      if (parent === 1) return app !== client[0] && table.get(app)?.command === TERMINAL_EXECUTABLE ? { status: "open", terminalPid: app } : { status: "open" };
+      if (parent === 1) return app !== client[0] && table.get(app)?.command === TERMINAL_EXECUTABLE ? { status: "open", terminalPid: app, ...named } : { status: "open", ...named };
       app = parent;
     }
-    return { status: "open" };
+    return { status: "open", ...named };
   } catch (error) {
     return error instanceof LookupError ? { status: "failed", step: error.step, code: error.code } : { status: "failed", step: "parse", code: "error" };
   }
@@ -172,7 +175,20 @@ const lookupFailed = (client: PaneClient): void => {
   if (client.status === "failed") console.error(JSON.stringify({ event: "pane_window_lookup_failed", step: client.step, code: client.code }));
 };
 
-const launch = async (binaryPath: string, additional: Readonly<Record<string, string>>): Promise<PaneWindow> => {
+/** The size, in character cells, a new pane window opens at. */
+export type WindowSize = { readonly columns: number; readonly rows: number };
+
+/* Asks Terminal to size the window Connect just opened, by the xterm window
+   size request written to that window's own terminal. Terminal asks nothing
+   and the panes follow the new size. */
+const sizeWindow = async (tty: string, size: WindowSize): Promise<void> => {
+  try {
+    const handle = await open(`/dev/${tty}`, constants.O_WRONLY | constants.O_NOCTTY);
+    try { await handle.write(`\u001b[8;${size.rows};${size.columns}t`); } finally { await handle.close(); }
+  } catch { /* The window stays at Terminal's own size. */ }
+};
+
+const launch = async (binaryPath: string, additional: Readonly<Record<string, string>>, size: WindowSize | undefined): Promise<PaneWindow> => {
   const found = await openHerdrClient(binaryPath);
   if (found.status === "open") return { status: "shown", ...(found.terminalPid === undefined ? {} : { terminalPid: found.terminalPid }) };
   /* A failed lookup still opens a window, so the owner sees the panes; the log says which step failed. */
@@ -188,6 +204,7 @@ const launch = async (binaryPath: string, additional: Readonly<Record<string, st
   for (const deadline = Date.now() + CLIENT_WAIT_MS; Date.now() < deadline;) {
     await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
     last = await openHerdrClient(binaryPath);
+    if (last.status === "open" && size !== undefined && last.tty !== undefined && last.terminalPid !== undefined) await sizeWindow(last.tty, size);
     if (last.status === "open") return { status: "shown", ...(last.terminalPid === undefined ? {} : { terminalPid: last.terminalPid }) };
   }
   lookupFailed(last);
@@ -204,12 +221,14 @@ const launches = new Map<string, Promise<PaneWindow>>();
  * instance carries the Herdr environment and skips window restore, and the
  * open waits until its window connects. An open that arrives while another is
  * starting the window waits for that one and never starts a second Terminal.
+ * Only a Terminal this open started is sized; a window the owner already has
+ * keeps its size.
  */
-export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record<string, string>>): Promise<PaneWindow> => {
+export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record<string, string>>, size?: WindowSize): Promise<PaneWindow> => {
   const server = herdrSocketPath();
   const first = launches.get(server);
   if (first !== undefined) return first.then((window): PaneWindow => window.status === "launched" ? { status: "opening" } : window);
-  const started = launch(binaryPath, additional);
+  const started = launch(binaryPath, additional, size);
   launches.set(server, started);
   void started.finally(() => { if (launches.get(server) === started) launches.delete(server); });
   return started;
