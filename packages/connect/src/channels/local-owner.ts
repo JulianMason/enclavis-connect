@@ -91,7 +91,9 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor, cl
   const dispatch = async (binding: ChannelDeliveryBindingRow, adapter: ChannelAdapterV1, message: ChannelMessageV1): Promise<ChannelDeliveryReceiptV1 | undefined> => {
     if (message.provider !== binding.provider || message.accountId !== binding.accountId || message.conversationId !== binding.conversationId || message.senderId !== binding.senderId || !id(message.eventId) || eventText(message.text) === undefined) return undefined;
     const routeKey = [binding.provider, binding.connectionId, binding.connectionGeneration, binding.accountId, binding.conversationId, binding.senderId].join("\u0000");
-    const at = clock().getTime(); const window = (rateWindows.get(routeKey) ?? []).filter((seen) => seen > at - 60_000);
+    const at = clock().getTime();
+    for (const [key, seen] of rateWindows) if ((seen.at(-1) ?? 0) <= at - 60_000) rateWindows.delete(key);
+    const window = (rateWindows.get(routeKey) ?? []).filter((seen) => seen > at - 60_000);
     if (window.length >= 20) { rateWindows.set(routeKey, window); return receipt(binding.provider, message.eventId, "failed", "rate_limited_retry_after_window"); }
     rateWindows.set(routeKey, [...window, at]);
     const mention = /^@([A-Za-z0-9_-]{1,64})\s+([\s\S]+)$/.exec(message.text);

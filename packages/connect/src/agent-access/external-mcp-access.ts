@@ -31,7 +31,10 @@ export const createExternalMcpAccess = ({ database, credentials, toolkits, now, 
 
   /** Settles a staged attachment once the app has made both handshake calls with its pass. */
   const observeHandshake = async (attachmentId: string, generation: number, stage: "initialize" | "tools_list"): Promise<boolean> => {
-    const row = liveAttachments(database).find((candidate) => candidate.attachmentId === attachmentId && candidate.generation === generation);
+    const live = liveAttachments(database);
+    // A staged attempt released by any other path leaves no stage behind.
+    for (const staged of handshakeStages.keys()) if (!live.some((candidate) => candidate.attachmentId === staged && candidate.lifecycleState === "staging")) handshakeStages.delete(staged);
+    const row = live.find((candidate) => candidate.attachmentId === attachmentId && candidate.generation === generation);
     if (row === undefined || row.lifecycleState !== "staging" || !isExternalMcpAttachment(row) || row.modelCanary !== "skipped" || row.toolCanary !== "pending") return false;
     if (stage === "initialize") {
       handshakeStages.set(row.attachmentId, new Set(["initialize"]));

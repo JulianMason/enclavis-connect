@@ -35,6 +35,7 @@ const views = new Set(["model", "tool", "packages", "mcp-app", "agents", "workbe
 const actions = new Set(["presentation.reveal"]);
 const minimumExpiryMs = 60_000;
 const maximumExpiryMs = 15 * 60_000;
+const heldPerSession = 16;
 
 type Session = {
   readonly session: SurfaceSessionV1;
@@ -70,6 +71,9 @@ export const createSurfaceSessionAuthority = (currentView: () => Promise<string 
       if (!Number.isSafeInteger(action.expiresInMs) || action.expiresInMs < minimumExpiryMs || action.expiresInMs > maximumExpiryMs || action.permittedActionIds.length === 0 || action.permittedActionIds.some((id) => !actions.has(id))) return result("unsupported_target", session.session);
       const grant = randomBytes(32).toString("base64url");
       const expiresAt = Date.now() + action.expiresInMs;
+      for (const [held, value] of session.grants) if (value.expiresAt <= Date.now()) session.grants.delete(held);
+      const oldest = session.grants.keys().next();
+      if (session.grants.size >= heldPerSession && oldest.done !== true) session.grants.delete(oldest.value);
       session.grants.set(grant, { identity: caller.identity, permittedActionIds: [...action.permittedActionIds], expiresAt });
       return { ...result("shared", session.session), grant, expiresAt: new Date(expiresAt).toISOString(), permittedActionIds: action.permittedActionIds };
     }
@@ -94,6 +98,7 @@ export const createSurfaceSessionAuthority = (currentView: () => Promise<string 
     const grant = session.grants.get(action.grant);
     if (caller.kind !== "local-control" || caller.identity === undefined || grant === undefined || grant.identity !== caller.identity || grant.expiresAt <= Date.now() || !grant.permittedActionIds.includes("presentation.reveal")) return result("unauthorized", session.session);
     if ((await currentView()) !== action.viewId) return result("stale_target", session.session);
+    if (session.pending.length >= heldPerSession) session.pending.shift();
     session.pending.push(action);
     return result("queued", session.session);
   };
