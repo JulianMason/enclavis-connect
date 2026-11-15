@@ -117,6 +117,7 @@ export function Home({
               tabIndex={shown && !down ? 0 : -1}
               disabled={down}
               title={section.act}
+              aria-label={section.act}
               onMouseEnter={() => setHover(nav.key)}
               onMouseLeave={() => setHover(null)}
               onClick={() => onAct(nav.key)}

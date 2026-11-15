@@ -193,6 +193,7 @@ export function Spine({
               onMouseEnter={() => { setZoom(nav.key); setHover(nav.key); }}
               onMouseLeave={() => { setZoom(null); setHover(null); }}
               title={`${nav.label} · ${count}`}
+              aria-label={`${nav.label}, ${count}`}
             >
               {/* In the spine the face falls to the icon alone, because the
                   page beside it is already titled and a 48px button is no
