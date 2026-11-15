@@ -6,6 +6,7 @@ import type { ChannelDeliverySnapshotV1, OwnerConfirmationV1 } from "../contract
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
+import { createPlanTombstones } from "../internal/plan-tombstones.js";
 import { checkpointChannelDelivery, findChannelDelivery, insertChannelDelivery, listChannelDeliveries, revokeChannelDelivery, type ChannelDeliveryBindingRow } from "../internal/persistence/channel-delivery-store.js";
 import type { ChannelAdapterV1, ChannelBindingCommandV1, ChannelDelivery, ChannelDeliveryReceiptV1, ChannelMessageV1, ChannelPlanV1, ChannelProviderV1, ChannelResultV1 } from "./index.js";
 import { createIMessageAdapter, createTelegramAdapter, createWhatsAppBusinessAdapter, verifyWhatsAppWebhook } from "./transports.js";
@@ -17,13 +18,19 @@ const validQuietHours = (value: ChannelBindingCommandV1["quietHours"]): boolean 
   if (value === undefined || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.start) || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value.end) || value.timeZone.length < 1 || value.timeZone.length > 128) return value === undefined;
   try { new Intl.DateTimeFormat("en-GB", { timeZone: value.timeZone }).format(new Date(0)); return true; } catch { return false; }
 };
-type Pending = Readonly<{ readonly command: ChannelBindingCommandV1; readonly planDigest: string }>;
+type Pending = Readonly<{ readonly command: ChannelBindingCommandV1; readonly planDigest: string; readonly expiresAtMs: number }>;
+const planLifetimeMs = 5 * 60_000;
 export interface LocalChannelDeliveryOptions { readonly database: DatabaseSync; readonly agents: AgentAccess; readonly credentialFor: (reference: { readonly connectionId: string; readonly generation: number }) => Promise<string | undefined>; readonly clock?: () => Date }
 
 /** The private owner persists a binding, cursor, event identities and receipt only. */
 export const createLocalChannelDelivery = ({ database, agents, credentialFor, clock = () => new Date() }: LocalChannelDeliveryOptions): ChannelDelivery => {
   const pending = new Map<string, Pending>();
-  const supersede = createPlanSupersede((planId) => pending.has(planId), (planId) => pending.delete(planId));
+  // A plan leaves memory once it is withdrawn or expires. Only its id stays a while, so a late confirmation is told it expired.
+  const closedPlans = createPlanTombstones<true>();
+  const closePlan = (planId: string): void => { if (pending.delete(planId)) closedPlans.set(planId, true); };
+  const dropExpired = (): void => { for (const [planId, plan] of pending) if (plan.expiresAtMs <= clock().getTime()) closePlan(planId); };
+  setInterval(dropExpired, 30_000).unref();
+  const supersede = createPlanSupersede((planId) => pending.has(planId), closePlan);
   const polling = new Map<string, ReturnType<typeof setInterval>>();
   const pollingNow = new Set<string>();
   const rateWindows = new Map<string, number[]>();
@@ -129,11 +136,11 @@ export const createLocalChannelDelivery = ({ database, agents, credentialFor, cl
         if (connection === undefined || (command.provider !== "imessage" && (connection.credentialKind !== "api_key" || connection.credentialLocator === undefined))) return reject("channel_connection_not_ready");
         const attachment = findLiveAttachment(database, command.agentId); if (attachment?.lifecycleState !== "attached" || attachment.modelCanary !== "pass") return reject("agent_not_attached");
       }
-      const planId = randomUUID(); const planDigest = digest(command); pending.set(planId, { command, planDigest }); holdNewest(session, command.kind === "revoke" ? [command.kind, command.deliveryId] : [command.kind, command.connectionId, command.conversationId, command.agentId], planId);
+      dropExpired(); const planId = randomUUID(); const planDigest = digest(command); pending.set(planId, { command, planDigest, expiresAtMs: clock().getTime() + planLifetimeMs }); holdNewest(session, command.kind === "revoke" ? [command.kind, command.deliveryId] : [command.kind, command.connectionId, command.conversationId, command.agentId], planId);
       return { schema: "ChannelPlanV1", status: "ready", planId, planDigest, changes: command.kind === "bind" ? [`Bind ${command.provider} conversation to ${command.agentId}.`, `Allow @all to reach at most ${command.allFanoutLimit ?? 5} paired harnesses.`, command.quietHours === undefined ? "Deliver at any hour." : `Pause delivery from ${command.quietHours.start} to ${command.quietHours.end} in ${command.quietHours.timeZone}.`] : [`Revoke Channel delivery ${command.deliveryId}.`] };
     },
     apply: async (planId: string, confirmation: OwnerConfirmationV1): Promise<ChannelResultV1> => {
-      const plan = pending.get(planId); if (plan === undefined && supersede.withdrew(planId)) return { schema: "ChannelResultV1", status: "rejected", reason: "plan_expired" }; if (plan === undefined || !validateOwnerConfirmation(confirmation) || confirmation.planId !== planId || confirmation.planDigest !== plan.planDigest || confirmation.decision !== "approve") return { schema: "ChannelResultV1", status: "rejected", reason: "channel_plan_not_confirmed" };
+      dropExpired(); const plan = pending.get(planId); if (plan === undefined && closedPlans.get(planId) === true) return { schema: "ChannelResultV1", status: "rejected", reason: "plan_expired" }; if (plan === undefined || !validateOwnerConfirmation(confirmation) || confirmation.planId !== planId || confirmation.planDigest !== plan.planDigest || confirmation.decision !== "approve") return { schema: "ChannelResultV1", status: "rejected", reason: "channel_plan_not_confirmed" };
       pending.delete(planId);
       if (plan.command.kind === "revoke") { const prior = findChannelDelivery(database, plan.command.deliveryId!); stopPolling(plan.command.deliveryId!); const revoked = revokeChannelDelivery(database, plan.command.deliveryId!, now()); if (revoked && prior !== undefined) { const remaining = routeBindings(prior); if (remaining[0] !== undefined) startPolling(remaining[0].deliveryId); } return revoked ? { schema: "ChannelResultV1", status: "revoked", deliveryId: plan.command.deliveryId! } : { schema: "ChannelResultV1", status: "rejected", reason: "channel_delivery_not_found" }; }
       const command = plan.command; const attachment = findLiveAttachment(database, command.agentId!); if (attachment?.lifecycleState !== "attached") return { schema: "ChannelResultV1", status: "rejected", reason: "agent_not_attached" };

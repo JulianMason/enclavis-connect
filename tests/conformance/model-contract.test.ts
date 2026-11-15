@@ -104,7 +104,8 @@ describe("the internal model compatibility contract", () => {
     const records = body.split("\n\n").filter((record) => record.startsWith("data: {")).map((record) => JSON.parse(record.slice(6)) as { choices: Array<{ delta: { tool_calls?: Array<{ index: number }> } }>; usage?: { prompt_tokens: number } });
     expect(records[0]?.choices[0]?.delta.tool_calls?.[0]?.index).toBe(0);
     expect(records.at(-1)?.usage?.prompt_tokens).toBe(3);
-    expect(records.at(-1)?.choices[0]).not.toHaveProperty("usage");
+    expect(records.at(-1)?.choices).toEqual([]);
+    expect(records.at(-2)).not.toHaveProperty("usage");
   });
 
   it("normalizes SSE framing, heartbeats and terminals before a dialect adapter reads chunks", () => {

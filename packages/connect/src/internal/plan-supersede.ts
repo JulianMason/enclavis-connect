@@ -1,3 +1,5 @@
+import { createPlanTombstones } from "./plan-tombstones.js";
+
 /**
  * A plan is answered only on the sheet that asked for it last. An owner session's newer ask for
  * the same subject withdraws its older open plan, so a replaced or closed sheet cannot be
@@ -10,14 +12,15 @@
  * Newer means asked later, not finished later. A prepare takes its place with `claim` as it
  * starts and holds its plan through the function `claim` returns. A slow older ask that finishes
  * after a newer one withdraws its own plan. The latest place held stays per session and subject
- * after its plan closes, so a late older plan cannot take over either.
+ * after its plan closes, so a late older plan cannot take over either. Both that place and the
+ * mark of a withdrawn plan are kept only a while, so many sessions and plans cannot grow memory.
  */
 export const createPlanSupersede = (open: (planId: string) => boolean, withdraw: (planId: string) => void) => {
   let asked = 0;
   const held = new Map<string, string>();
-  const latestAsk = new Map<string, number>();
-  const withdrawn = new Set<string>();
-  const settle = (planId: string): void => { withdrawn.add(planId); withdraw(planId); };
+  const latestAsk = createPlanTombstones<number>(30 * 60_000, 4096);
+  const withdrawn = createPlanTombstones<true>();
+  const settle = (planId: string): void => { withdrawn.set(planId, true); withdraw(planId); };
   const claim = () => {
     const ask = ++asked;
     return (session: string | undefined, subject: readonly unknown[], planId: string): void => {
@@ -31,5 +34,5 @@ export const createPlanSupersede = (open: (planId: string) => boolean, withdraw:
       if (older !== undefined && older !== planId) settle(older);
     };
   };
-  return { claim, withdrew: (planId: string): boolean => withdrawn.has(planId) };
+  return { claim, withdrew: (planId: string): boolean => withdrawn.get(planId) === true };
 };

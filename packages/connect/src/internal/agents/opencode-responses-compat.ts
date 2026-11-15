@@ -332,7 +332,11 @@ export const chatToMessages = (body: string, asked: WireObject): string => {
   if (upstreamError !== undefined || !terminal) return event("error", { error: { type: "api_error", message: upstreamError === undefined ? "the upstream stream ended before its terminal event" : "the upstream returned an error event" } });
   if ([...calls.values()].some((call) => !isWireText(call.id) || call.name.length === 0)) return event("error", { error: { type: "api_error", message: "the compatible upstream returned an incomplete tool call" } });
   const usage = responseUsage(chunks);
-  let output = event("message_start", { message: { id, type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: usage?.input_tokens ?? 0, output_tokens: 0 } } });
+  // Messages requires usage on message_start and message_delta, so a figure the provider did not
+  // send stays zero. Messages counts cache reads apart from input_tokens, as Chat does not.
+  const cachedInput = isWireObject(usage.input_tokens_details) && isWireNumber(usage.input_tokens_details.cached_tokens) && isWireNumber(usage.input_tokens) && usage.input_tokens_details.cached_tokens <= usage.input_tokens ? usage.input_tokens_details.cached_tokens : 0;
+  const startUsage = { input_tokens: isWireNumber(usage.input_tokens) ? usage.input_tokens - cachedInput : 0, output_tokens: 0, ...(cachedInput > 0 ? { cache_read_input_tokens: cachedInput } : {}) };
+  let output = event("message_start", { message: { id, type: "message", role: "assistant", model: asked.model, content: [], stop_reason: null, stop_sequence: null, usage: startUsage } });
   let index = 0;
   for (const [, text] of [...textByChoice.entries()].filter(([, value]) => value.length > 0).sort(([left], [right]) => left - right)) { output += event("content_block_start", { index, content_block: { type: "text", text: "" } }); output += event("content_block_delta", { index, delta: { type: "text_delta", text } }); output += event("content_block_stop", { index }); index += 1; }
   for (const call of [...calls.values()].sort((left, right) => left.choiceIndex - right.choiceIndex || left.callIndex - right.callIndex)) { output += event("content_block_start", { index, content_block: { type: "tool_use", id: call.id, name: call.name, input: {} } }); output += event("content_block_delta", { index, delta: { type: "input_json_delta", partial_json: call.arguments } }); output += event("content_block_stop", { index }); index += 1; }
@@ -410,6 +414,8 @@ export const chatToResponses = (body: string, asked: WireObject, state?: ModelCo
   const event = (type: string, value: WireObject): string => `event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: ++sequence, ...value })}\n\n`;
   const base: WireObject = { id, object: "response", created_at: created, background: false, error: null, model: asked.model, output: [] };
   const usage = responseUsage(chunks);
+  // Grok Build refuses a response.completed without usage, so zeros stand in
+  // for figures a Chat provider did not send.
   const completedMetadata = { usage };
   let output = event("response.created", { response: { ...base, status: "in_progress" } }) + event("response.in_progress", { response: { ...base, status: "in_progress" } });
   // Chat Completions promises a terminal [DONE].  An EOF after partial chunks,

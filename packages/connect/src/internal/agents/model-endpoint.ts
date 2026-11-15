@@ -13,7 +13,7 @@ import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-g
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { anthropicToChatCompletion, chatToAnthropic, speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
-import { chatRequestToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasResponsesTerminal, responsesToChatCompletions } from "./codex-chat-compat.js";
+import { chatRequestToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasResponsesTerminal, responsesToChatCompletion, responsesToChatCompletions } from "./codex-chat-compat.js";
 import { chatToMessage, chatToMessages, chatToResponse, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, type ModelConversionFailure, type ModelConversionState } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
@@ -557,25 +557,24 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 const answerRetryAfterMs = retryAfterMs(answer.headers);
                 if (answer.status < 200 || answer.status > 299) return { outcome: "provider_rejected", status: answer.status, retryAfterMs: answerRetryAfterMs, providerRequestId: answerProviderRequestId, usage: answerUsage, noEffectEvidence: providerErrorCode(targetConnection, call.path, answer.body) };
                 const conversion: ModelConversionState = { done: false, succeeded: false, failed: false };
-                const chatBody = codexCompatibility ? responsesToChatCompletions(answer.body, asked, conversion) : answer.body;
+                const chatBody = codexCompatibility ? responsesToChatCompletions(answer.body, asked, conversion, !codexChatCompatibility || harnessAsksUsage) : answer.body;
+                // The converter's bounded error is a controlled response, not a
+                // successful model output. End this buffered call before
+                // Catalogue's output observer or canary sees it.
+                const rejected = (): ModelPhysicalResultV1 => { observedCodexFailure = conversion.failure; return { outcome: "provider_rejected", status: codexFailureStatus(conversion.failure), retryAfterMs: answerRetryAfterMs ?? conversion.failure?.retryAfterMs, noEffectEvidence: codexFailureEvidence(targetConnection, conversion.failure), providerRequestId: answerProviderRequestId, usage: answerUsage }; };
+                const converted = (): boolean => conversion.done && conversion.succeeded && !conversion.failed;
+                if (codexCompatibility && !converted()) return rejected();
                 if (asked.stream === true) {
                   const body = codexChatCompatibility ? chatBody : codexMessagesCompatibility ? chatToMessages(chatBody, asked) : path === "/v1/messages" ? chatToMessages(chatBody, asked) : chatToResponses(chatBody, asked, conversion);
                   const bytes = Buffer.from(body);
-                  if ((codexCompatibility || path === "/v1/responses" || path === "/v1/responses/compact") && (conversion.failed || !conversion.done || !conversion.succeeded)) {
-                    // The converter's bounded error is a controlled response,
-                    // not a successful model output. End this buffered call
-                    // before Catalogue's output observer or canary sees it.
-                    observedCodexFailure = conversion.failure;
-                    const status = codexFailureStatus(conversion.failure);
-                    return { outcome: "provider_rejected", status, retryAfterMs: answerRetryAfterMs ?? conversion.failure?.retryAfterMs, noEffectEvidence: codexFailureEvidence(targetConnection, conversion.failure), providerRequestId: answerProviderRequestId, usage: answerUsage };
-                  }
+                  if ((path === "/v1/responses" || path === "/v1/responses/compact") && !converted()) return rejected();
                   response.writeHead(answer.status, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
                   output.emit(bytes, () => response.write(bytes));
                   output.finishStream("text/event-stream");
                   witness?.saw(token, "model", model);
                   return { outcome: "completed", completion: "stream", providerRequestId: answerProviderRequestId, usage: answerUsage };
                 }
-                const value = codexChatCompatibility ? chatToResponse(chatBody, asked) : codexMessagesCompatibility ? chatToMessage(chatBody, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
+                const value = codexChatCompatibility ? responsesToChatCompletion(answer.body, asked) : codexMessagesCompatibility ? chatToMessage(chatBody, asked) : path === "/v1/messages" ? chatToMessage(answer.body, asked) : chatToResponse(answer.body, asked);
                 if (refuses(value)) return { outcome: "effect_unknown", reason: "connection_lost", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
                 const canonical = canonicalJson(value);
                 if (canonical === undefined) return { outcome: "effect_unknown", reason: "process_crash", outputStarted: false, providerRequestId: answerProviderRequestId, usage: answerUsage };
@@ -584,7 +583,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
                 return { outcome: "completed", completion: "json", providerRequestId: answerProviderRequestId, usage: answerUsage };
               }
               if (asked.stream === true) {
-                  const rewriter = () => codexChatCompatibility ? createResponsesToChatCompletionsStreamRewriter(asked) : targetConnection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
+                  const rewriter = () => codexChatCompatibility ? createResponsesToChatCompletionsStreamRewriter(asked, harnessAsksUsage) : targetConnection.provider === "ollama" && hasAdditionalTools(asked) ? createOllamaAdditionalToolsStreamRewriter(asked) : undefined;
                   let rewrite = rewriter();
                   let relayed = await relayModelAnswer(forward, response, call, token, principal, stop, rewrite, false, output, assertDispatchable, chatUsage?.added === true);
                   const retry = relayed.outputStarted ? undefined : withoutStreamUsage(relayed.status, relayed.body);

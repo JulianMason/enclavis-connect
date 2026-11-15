@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import type { PackageDesiredStateV1, PackageManifestV1, PackageSummaryV1 } from "../../contracts/types.js";
+import { projectionChanged } from "./projection-changes.js";
 import type { CanonicalProjectionTargetV1, PackageProjectionReceiptV1, ProjectionRollbackArtifactV1 } from "../agents/package-projection.js";
 import { decodePackageTrustGrant as decodePublicPackageTrustGrant, encodePackageTrustGrant, type PackageTrustGrantV1 as PublicPackageTrustGrantV1 } from "@enclavis/connect-sdk/contracts";
 
@@ -575,18 +576,22 @@ export const stagePackageInstallationTransition = (db: DatabaseSync, installatio
 export const stagePackageProjectionReceipt = (db: DatabaseSync, receipt: Omit<PackageProjectionReceiptV1, "status" | "receiptDigest">, at: string): void => {
   const digest = "0".repeat(64);
   db.prepare("INSERT INTO package_projection_receipts (installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, attachment_generation, status, before_digest, after_digest, rollback_digest, receipt_digest, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'staged', ?, ?, ?, ?, ?) ON CONFLICT (installation_id, target_id, contribution_id) DO UPDATE SET package_id = excluded.package_id, package_revision = excluded.package_revision, installation_generation = excluded.installation_generation, attachment_generation = excluded.attachment_generation, status = 'staged', before_digest = excluded.before_digest, after_digest = excluded.after_digest, rollback_digest = excluded.rollback_digest, receipt_digest = excluded.receipt_digest, updated_at = excluded.updated_at").run(receipt.installationId, receipt.packageId, receipt.packageRevision, receipt.installationGeneration, receipt.attachmentId, receipt.contributionId, receipt.attachmentGeneration, receipt.beforeDigest, receipt.afterDigest, receipt.rollbackDigest, digest, at);
+  projectionChanged(db);
 };
 export const settlePackageProjectionReceipt = (db: DatabaseSync, receipt: Pick<PackageProjectionReceiptV1, "installationId" | "attachmentId" | "contributionId" | "status" | "receiptDigest">, at: string, recovery = false): void => {
   if (receipt.status === "staged") throw new Error("a projection receipt must settle to a terminal state");
   const changes = db.prepare(`UPDATE package_projection_receipts SET status = ?, receipt_digest = ?, updated_at = ? WHERE installation_id = ? AND target_id = ? AND contribution_id = ? AND status ${recovery ? "IN ('staged', 'applied', 'removed', 'recovery_required')" : "= 'staged'"}`).run(receipt.status, receipt.receiptDigest, at, receipt.installationId, receipt.attachmentId, receipt.contributionId).changes;
   if (changes !== 1) throw new Error("Package projection receipt was not in the staged state");
+  projectionChanged(db);
 };
 export const upsertPackageProjectionIntent = (db: DatabaseSync, intent: PackageProjectionIntentV1, at: string): void => {
   db.prepare("INSERT INTO package_projection_intents (installation_id, package_id, package_revision, installation_generation, target_id, contribution_id, ownership_marker, desired_state, expected_digest, inspection_state, canonical_target_json, effect_identity, preimage_digest, preimage_state, desired_digest, rollback_reference, rollback_artifact_json, consumer_generations_json, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (installation_id, target_id, contribution_id) DO UPDATE SET package_id = excluded.package_id, package_revision = excluded.package_revision, installation_generation = excluded.installation_generation, ownership_marker = excluded.ownership_marker, desired_state = excluded.desired_state, expected_digest = excluded.expected_digest, inspection_state = excluded.inspection_state, canonical_target_json = excluded.canonical_target_json, effect_identity = excluded.effect_identity, preimage_digest = excluded.preimage_digest, preimage_state = excluded.preimage_state, desired_digest = excluded.desired_digest, rollback_reference = excluded.rollback_reference, rollback_artifact_json = excluded.rollback_artifact_json, consumer_generations_json = excluded.consumer_generations_json, updated_at = excluded.updated_at").run(intent.installationId, intent.packageId, intent.packageRevision, intent.installationGeneration, intent.targetId, intent.contributionId, intent.ownershipMarker, intent.desiredState, intent.expectedDigest, intent.inspectionState, JSON.stringify(intent.canonicalTarget), intent.effectIdentity, intent.preimageDigest, intent.preimageState, intent.desiredDigest, intent.rollbackReference, JSON.stringify(intent.rollbackArtifact), JSON.stringify(intent.consumerAttachmentGenerations), at);
+  projectionChanged(db);
 };
 export const updatePackageProjectionIntentInspection = (db: DatabaseSync, key: Pick<PackageProjectionIntentV1, "installationId" | "targetId" | "contributionId">, state: PackageProjectionInspectionStateV1, at: string): void => {
   const changes = db.prepare("UPDATE package_projection_intents SET inspection_state = ?, updated_at = ? WHERE installation_id = ? AND target_id = ? AND contribution_id = ?").run(state, at, key.installationId, key.targetId, key.contributionId).changes;
   if (changes !== 1) throw new Error("Package projection intent was not found");
+  projectionChanged(db);
 };
 export const listPackageProjectionIntents = (db: DatabaseSync, installationId: string): readonly PackageProjectionIntentV1[] => {
   // SAFETY: SQLite returns only named columns from the STRICT intent table.

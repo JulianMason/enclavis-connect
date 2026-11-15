@@ -422,9 +422,10 @@ export interface AgentAdapter {
   restoreLeansOnClearedLogin?(restoreBytes: string | undefined): boolean;
   /**
    * The plan line saying that applying `bytes` clears any sign in the agent
-   * kept from an earlier Connect. Nothing when the apply clears none.
+   * kept from an earlier Connect, and whether macOS may ask about it. Nothing
+   * when the apply clears none.
    */
-  clearsEarlierLogin?(bytes: string | undefined): string | undefined;
+  clearsEarlierLogin?(bytes: string | undefined): Promise<string | undefined>;
   /**
    * A sign in the agent keeps for Connect's tools and sends ahead of Connect's
    * own pass, so the tools fail until Repair clears it. Reads only where such a

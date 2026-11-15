@@ -169,3 +169,16 @@ export const createKiloNativeSkillsLeaf = (installation: AgentInstallationV1, ho
 export const createDroidNativeSkillsLeaf = (installation: AgentInstallationV1, home: string): NativeSkillsLeafV1 | undefined =>
   installation.agentId === "droid" && installation.binaryVersion === "0.174.0" && installation.supported
     ? nativeSkillLeaf("droid", "0.174.0", join(home, "skills"), "new_process") : undefined;
+
+/** Every harness Connect writes Skills for, in the order a Package picks its first target. */
+export const nativeSkillsLeaves = [
+  { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
+  { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
+  { agentId: "pi", leaf: createPiNativeSkillsLeaf },
+  { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
+  { agentId: "hermes", leaf: createHermesNativeSkillsLeaf },
+  { agentId: "grok-build", leaf: createGrokNativeSkillsLeaf },
+  { agentId: "kimi-code", leaf: createKimiNativeSkillsLeaf },
+  { agentId: "kilo-code", leaf: createKiloNativeSkillsLeaf },
+  { agentId: "droid", leaf: createDroidNativeSkillsLeaf },
+] as const;

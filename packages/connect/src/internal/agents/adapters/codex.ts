@@ -10,7 +10,7 @@ import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInst
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand, shellArg } from "../attachment-credentials.js";
-import { closes, holdsTomlFragment, stripTomlFragment, tomlFragmentClash, tomlFragmentLines, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
+import { holdsTomlFragment, stripTomlFragment, tomlFragmentConflict, tomlFragmentLines, tomlMarkedTables, tomlString, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 /**
  * What Connect knows about the Codex command line agent.
@@ -52,8 +52,25 @@ const headersHelperLine = (command: string, args: readonly string[]): string | u
  * holding it, or a login left from it, keeps the tools on a pass that ends at
  * the next repair.
  */
-const earlierOAuthToolTable = new RegExp(`^\\[mcp_servers\\.enclavis-connect\\]\\nurl = ("http://127\\.0\\.0\\.1:[1-9][0-9]{3,4}/mcp")\\noauth_resource = \\1\\n\\n\\[mcp_servers\\.enclavis-connect\\.oauth\\]\\nclient_id = "com\\.enclavis\\.connect\\.codex"\\ncallback_url = "http://127\\.0\\.0\\.1:[1-9][0-9]{3,4}/callback/[A-Za-z0-9_-]{16,128}"\\n(?=${closes}$)`, "gm");
-const holdsEarlierOAuthToolTable = (source: string | undefined): boolean => source !== undefined && [...source.matchAll(earlierOAuthToolTable)].length > 0;
+const earlierToolOrigin = /^"http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/mcp"$/;
+const earlierCallback = /^"http:\/\/127\.0\.0\.1:[1-9][0-9]{3,4}\/callback\/[A-Za-z0-9_-]{16,128}"$/;
+const exactly = (values: Readonly<Record<string, string>>, keys: readonly string[]): boolean => Object.keys(values).length === keys.length && keys.every((key) => Object.hasOwn(values, key));
+/**
+ * The earlier tool server tables, read by table and setting inside Connect's
+ * own block rather than by the bytes an earlier Connect printed, so a blank
+ * line or a line moved inside the block does not hide them from repair.
+ */
+const earlierOAuthTables = (source: string | undefined) => {
+  const tables = tomlMarkedTables(source);
+  const server = tables?.find((table) => table.name === `mcp_servers.${ownName}`);
+  const login = tables?.find((table) => table.name === `mcp_servers.${ownName}.oauth`);
+  const toolUrl = server?.values.url;
+  if (server === undefined || login === undefined || toolUrl === undefined) return undefined;
+  if (!exactly(server.values, ["url", "oauth_resource"]) || server.values.oauth_resource !== toolUrl || !earlierToolOrigin.test(toolUrl)) return undefined;
+  if (!exactly(login.values, ["client_id", "callback_url"]) || login.values.client_id !== '"com.enclavis.connect.codex"' || !earlierCallback.test(login.values.callback_url ?? "")) return undefined;
+  return { server, login, toolUrl };
+};
+const holdsEarlierOAuthToolTable = (source: string | undefined): boolean => earlierOAuthTables(source) !== undefined;
 /** The canary copies the owner's file, effort included. A one word test call needs no deep thought. */
 const canaryEffortArguments = ["-c", 'model_reasoning_effort = "low"'] as const;
 /**
@@ -223,8 +240,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   };
 
   const settingsClash = (installation: AgentInstallationV1, source: string | undefined): SettingsClashV1 | undefined => {
-    const base = stripTomlFragment(source, ours);
-    const key = base === undefined ? undefined : tomlFragmentClash(base, ours);
+    const key = tomlFragmentConflict(source, ours);
     return key === undefined ? undefined : { file: installation.configPath, key };
   };
 
@@ -250,8 +266,6 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
   // plan names it, whenever Connect writes the helper.
   const writesHelper = (bytes: string | undefined): bytes is string => bytes !== undefined && tomlValueAt(bytes, helperKey) !== undefined;
 
-  const clearsEarlierLogin = (bytes: string | undefined): string | undefined =>
-    writesHelper(bytes) ? "Clears any earlier Connect sign in that Codex kept." : undefined;
 
   const applyManagedFragment = async (installation: AgentInstallationV1, bytes: string | undefined, expected: string | undefined): Promise<void> => {
     // The logout reads Codex's keychain item, so it never runs while that could raise a dialog.
@@ -268,28 +282,43 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
 
   // Codex keeps a tool server's sign in under `<name>|<hash of its address>`,
   // in the keychain item "Codex MCP Credentials" or in `.credentials.json`
-  // (rmcp-client oauth.rs, 0.166.0), and sends it ahead of the helper. Only the
-  // name is looked up, never the sign in. Every status read asks, so a keychain
-  // answer is kept a short while; a keychain Connect cannot use gives none.
+  // (rmcp-client oauth.rs, 0.166.0), and sends it ahead of the helper. The
+  // file's `mcp_oauth_credentials_store` says which: "file" uses the file only,
+  // "keyring" the keychain only, and "auto" (the default) both. Only the name is
+  // looked up, never the sign in. Every status read asks, so a keychain answer
+  // is kept a short while; a keychain Connect cannot use gives none.
   const loginKey = (url: string): string => `${ownName}|${createHash("sha256").update(JSON.stringify({ type: "http", url, headers: {} })).digest("hex").slice(0, 16)}`;
   let keychainSeen: { readonly key: string; readonly held: boolean; readonly at: number } | undefined;
-  const heldToolLogin = async (_installation: AgentInstallationV1, source: string | undefined): Promise<AgentRepairNeedV1 | undefined> => {
+  const keptLogin = async (source: string | undefined): Promise<"file" | "keychain" | "none" | undefined> => {
     const quoted = source === undefined ? undefined : tomlValueAt(source, `mcp_servers.${ownName}.url`);
     let url: unknown;
     try { url = quoted === undefined ? undefined : JSON.parse(quoted); } catch { url = undefined; }
-    if (typeof url !== "string") return undefined;
+    if (typeof url !== "string") return "none";
     const key = loginKey(url);
-    let held: boolean;
-    try { held = Object.hasOwn(JSON.parse(readFileSync(join(home, ".credentials.json"), "utf8")) as object, key); } catch { held = false; }
-    if (!held && process.platform === "darwin") {
-      if (keychainSeen?.key !== key || Date.now() - keychainSeen.at > 30_000) {
-        const found = await itemPresent("Codex MCP Credentials", key).catch(() => undefined);
-        if (found === undefined) return undefined;
-        keychainSeen = { key, held: found, at: Date.now() };
-      }
-      held = keychainSeen.held;
+    const store = source === undefined ? undefined : tomlValueAt(source, "mcp_oauth_credentials_store");
+    if (store !== '"keyring"') {
+      try { if (Object.hasOwn(JSON.parse(readFileSync(join(home, ".credentials.json"), "utf8")) as object, key)) return "file"; } catch { /* no file store */ }
     }
-    return held ? { reason: "stale_tool_login", cause: "Codex keeps an earlier sign in for Connect's tools. Codex sends it instead of the pass Connect gives it, so Connect's tools fail in Codex.", fix: "Choose Repair. Connect clears that sign in, then checks the tools again." } : undefined;
+    if (store === '"file"' || process.platform !== "darwin") return "none";
+    if (keychainSeen?.key !== key || Date.now() - keychainSeen.at > 30_000) {
+      const found = await itemPresent("Codex MCP Credentials", key).catch(() => undefined);
+      if (found === undefined) return undefined;
+      keychainSeen = { key, held: found, at: Date.now() };
+    }
+    return keychainSeen.held ? "keychain" : "none";
+  };
+  const heldToolLogin = async (_installation: AgentInstallationV1, source: string | undefined): Promise<AgentRepairNeedV1 | undefined> => {
+    const kept = await keptLogin(source);
+    return kept === "file" || kept === "keychain" ? { reason: "stale_tool_login", cause: "Codex keeps an earlier sign in for Connect's tools. Codex sends it instead of the pass Connect gives it, so Connect's tools fail in Codex.", fix: "Choose Repair. Connect clears that sign in, then checks the tools again." } : undefined;
+  };
+
+  // Codex reads a keychain sign in before it clears it. macOS lets any Codex
+  // that OpenAI signed read an item a Codex made, but asks the owner about an
+  // item another program made. So the plan says so before the owner confirms.
+  const clearsEarlierLogin = async (bytes: string | undefined): Promise<string | undefined> => {
+    if (!writesHelper(bytes)) return undefined;
+    const line = "Clears any earlier Connect sign in that Codex kept.";
+    return await keptLogin(bytes) === "keychain" ? `${line} That sign in is in your keychain, so macOS may ask you to let Codex use it. Allow it so Codex can clear it.` : line;
   };
 
   /**
@@ -302,9 +331,13 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     const args = wordsOf(tomlValueAt(source, `model_providers.${ownName}.auth.args`));
     const toolUrl = tomlValueAt(source, `mcp_servers.${ownName}.url`);
     const headersHelper = headersHelperLine(helperCommand, args);
-    const found = [...source.matchAll(earlierOAuthToolTable)];
-    if (args[4] !== String(generation) || headersHelper === undefined || found.length !== 1 || found[0]?.[1] !== toolUrl) return undefined;
-    return source.replace(earlierOAuthToolTable, () => `[mcp_servers.${ownName}]\nurl = ${toolUrl}\nhttp_headers_helper = ${headersHelper}\n`);
+    const earlier = earlierOAuthTables(source);
+    if (args[4] !== String(generation) || headersHelper === undefined || earlier === undefined || earlier.toolUrl !== toolUrl) return undefined;
+    const { server, login } = earlier;
+    const lines = source.split("\n");
+    const rewritten = (range: { readonly from: number; readonly to: number }) => range.from === server.from ? [`[mcp_servers.${ownName}]`, `url = ${toolUrl}`, `http_headers_helper = ${headersHelper}`] : [];
+    const [first, second] = server.from < login.from ? [server, login] : [login, server];
+    return [...lines.slice(0, first.from), ...rewritten(first), ...lines.slice(first.to, second.from), ...rewritten(second), ...lines.slice(second.to)].join("\n");
   };
 
   const runCanary = async (request: CanaryRequestV1, kind: CanaryKindV1): Promise<CanaryReportV1> => {

@@ -21,6 +21,8 @@ export interface AgentAcquisitionManager {
   prepare(agentId: string, planId: string, expiresAt: string, mode?: "acquire" | "update"): Promise<ConnectManagedAgentAcquisitionPlanV1 | { readonly reason: "unsupported_in_c0" | "platform_not_supported" | "conflict"; readonly detail?: string }>;
   pending(planId: string): { readonly plan: ConnectManagedAgentAcquisitionPlanV1; readonly planDigest: string; readonly expiresAtMs: number } | undefined;
   cancel(planId: string): void;
+  /** Drops every plan expired at `atMs` and says which. */
+  expire(atMs: number): readonly string[];
   settled(planId: string, planDigest: string): AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined;
   apply(planId: string, planDigest: string): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }>;
   recover(): Promise<void>;
@@ -436,5 +438,5 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     return row.lifecycleState === "failed" ? { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" } : undefined;
   };
 
-  return { prepare, pending: (planId) => { const entry = pending.get(planId); return entry === undefined ? undefined : { plan: entry.plan, planDigest: entry.planDigest, expiresAtMs: entry.expiresAtMs }; }, cancel: (planId) => { pending.delete(planId); }, settled, apply, recover };
+  return { prepare, pending: (planId) => { const entry = pending.get(planId); return entry === undefined ? undefined : { plan: entry.plan, planDigest: entry.planDigest, expiresAtMs: entry.expiresAtMs }; }, cancel: (planId) => { pending.delete(planId); }, expire: (atMs) => [...pending].filter(([, entry]) => !(entry.expiresAtMs > atMs)).map(([planId]) => { pending.delete(planId); return planId; }), settled, apply, recover };
 };

@@ -107,7 +107,15 @@ export const anthropicToChatCompletion = (body: string, model: string): WireObje
     if (toolCalls.length > 0) message.tool_calls = toolCalls;
     const completion: WireObject = { id: `chatcmpl-${isWireText(answer.id) ? answer.id : randomBytes(12).toString("hex")}`, object: "chat.completion", created: Math.floor(Date.now() / 1_000), model, choices: [{ index: 0, message, finish_reason: finishReason(answer.stop_reason) }] };
     const usage = isWireObject(answer.usage) ? answer.usage : undefined;
-    if (usage !== undefined && isWireNumber(usage.input_tokens) && isWireNumber(usage.output_tokens)) completion.usage = { prompt_tokens: usage.input_tokens, completion_tokens: usage.output_tokens, total_tokens: usage.input_tokens + usage.output_tokens };
+    if (usage !== undefined && isWireNumber(usage.input_tokens) && isWireNumber(usage.output_tokens)) {
+      // Anthropic counts cache reads and cache writes apart from input_tokens; Chat counts every
+      // prompt token in prompt_tokens and names the cache reads in cached_tokens. Chat has no
+      // field for cache writes, so they stay inside prompt_tokens.
+      const read = isWireNumber(usage.cache_read_input_tokens) ? usage.cache_read_input_tokens : undefined;
+      const written = isWireNumber(usage.cache_creation_input_tokens) ? usage.cache_creation_input_tokens : 0;
+      const prompt = usage.input_tokens + (read ?? 0) + written;
+      completion.usage = { prompt_tokens: prompt, completion_tokens: usage.output_tokens, total_tokens: prompt + usage.output_tokens, ...(read === undefined ? {} : { prompt_tokens_details: { cached_tokens: read } }) };
+    }
     return completion;
   } catch { return undefined; }
 };

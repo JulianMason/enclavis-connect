@@ -17,7 +17,7 @@ import {
   type SealedPackageProjectionCommandV1,
   type SealedPackageProjectionPlanV1,
 } from "../internal/agents/package-projection.js";
-import { createClaudeNativeEngineExtensionLeaf, createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createDroidNativeSkillsLeaf, createGrokNativeSkillsLeaf, createHermesNativeSkillsLeaf, createKiloNativeSkillsLeaf, createKimiNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
+import { createClaudeNativeEngineExtensionLeaf, nativeSkillsLeaves } from "../internal/agents/native-skills.js";
 import { digest, nativeProjectionHome } from "./agent-access-primitives.js";
 
 interface PackageProjectionOwnerOptions {
@@ -31,7 +31,10 @@ interface PackageProjectionOwnerOptions {
 const realRoot = (root: string): string => existsSync(root) ? realpathSync(root) : root;
 
 export const createPackageProjectionOwner = ({ database, byId, initialDiscovery, newId }: PackageProjectionOwnerOptions) => {
-  const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1 }>();
+  const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1; readonly untilMs: number }>();
+  // Packages applies a copy it prepared within the same change. One it gave up on, with its files, leaves memory a while later.
+  const dropAbandoned = (): void => { for (const [planId, held] of pendingPackageProjections) if (held.untilMs <= Date.now()) pendingPackageProjections.delete(planId); };
+  setInterval(dropAbandoned, 60_000).unref();
 /**
  * The effect for one harness, or what stops it in the owner's words. A copy
  * already written is Connect's by its mark and stored folder, not by the
@@ -48,17 +51,7 @@ const findPackageProjectionEffect = async (manifest: PackageManifestV1, existing
   const requestedContribution = manifest.contributions.find((entry) => entry.contributionId === requestedContributionId);
   const extensionRequested = requestedContribution?.kind === "engine_extension";
   let refusal = "Connect found no attached agent that can read this Skill. Attach one, then try again.";
-  for (const candidate of [
-    { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
-    { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
-    { agentId: "pi", leaf: createPiNativeSkillsLeaf },
-    { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
-    { agentId: "hermes", leaf: createHermesNativeSkillsLeaf },
-    { agentId: "grok-build", leaf: createGrokNativeSkillsLeaf },
-    { agentId: "kimi-code", leaf: createKimiNativeSkillsLeaf },
-    { agentId: "kilo-code", leaf: createKiloNativeSkillsLeaf },
-    { agentId: "droid", leaf: createDroidNativeSkillsLeaf },
-  ] as const) {
+  for (const candidate of nativeSkillsLeaves) {
     if (requestedAttachmentId !== undefined && candidate.agentId !== requestedAttachmentId) continue;
     const adapter = byId.get(candidate.agentId);
     if (adapter === undefined) continue;
@@ -97,17 +90,7 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
   const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[]; root: string }>();
   // Every installed harness that reads Skills, attached or not, with the other roots it reads.
   const readers: { readonly agentId: string; readonly displayName: string; readonly roots: readonly string[] }[] = [];
-  for (const candidate of [
-    { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
-    { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
-    { agentId: "pi", leaf: createPiNativeSkillsLeaf },
-    { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
-    { agentId: "hermes", leaf: createHermesNativeSkillsLeaf },
-    { agentId: "grok-build", leaf: createGrokNativeSkillsLeaf },
-    { agentId: "kimi-code", leaf: createKimiNativeSkillsLeaf },
-    { agentId: "kilo-code", leaf: createKiloNativeSkillsLeaf },
-    { agentId: "droid", leaf: createDroidNativeSkillsLeaf },
-  ] as const) {
+  for (const candidate of nativeSkillsLeaves) {
     const adapter = byId.get(candidate.agentId);
     if (adapter === undefined) continue;
     let installation: AgentInstallationV1 | undefined;
@@ -162,7 +145,8 @@ const preparePackageProjection = async (command: SealedPackageProjectionCommandV
     if (command.projectionIntentId !== undefined && prepared.intent?.effectIdentity !== command.projectionIntentId) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "generation_conflict", detail: "The Skill copy Connect found is not the one it recorded. Restart Connect so it can check it, then try again." });
     const planDigest = digest(JSON.stringify({ planId, command, receipt, intent: prepared.intent }));
     const plan = sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, receipt, intent: prepared.intent });
-    pendingPackageProjections.set(planId, { command, effect, prepared, plan });
+    dropAbandoned();
+    pendingPackageProjections.set(planId, { command, effect, prepared, plan, untilMs: Date.now() + 5 * 60_000 });
     return plan;
   } catch (error) {
     return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict", detail: refusalDetail(error, command.attachmentId) });
