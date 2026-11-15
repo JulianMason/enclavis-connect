@@ -90,8 +90,9 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       if (installation === undefined || revision === undefined) return rejected(planId, "conflict");
       if (command.kind === "recover") {
         if (installation.lifecycleState !== "recovery_required") return rejected(planId, "conflict");
-        const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
-        const intents = listPackageProjectionIntents(options.database, installation.installationId);
+        // Only the change that stopped is recovered; an earlier generation's settled folder is not this change's.
+        const receipts = listPackageProjectionReceipts(options.database, installation.installationId).filter((receipt) => receipt.installationGeneration === installation.generation);
+        const intents = listPackageProjectionIntents(options.database, installation.installationId).filter((intent) => intent.installationGeneration === installation.generation);
         if (intents.length === 0 || receipts.length !== intents.length) return rejected(planId, "conflict");
         for (const intent of intents) {
           const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId && candidate.canonicalTargetId === intent.canonicalTarget.canonicalTargetId);

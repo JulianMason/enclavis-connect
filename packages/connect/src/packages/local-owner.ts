@@ -153,7 +153,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     for (const installation of listPackageInstallations(options.database)) {
       const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
       if (revision === undefined) continue;
-      const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
+      const receipts = listPackageProjectionReceipts(options.database, installation.installationId).filter((receipt) => receipt.installationGeneration === installation.generation);
       // An earlier generation's settled target is not part of the change this row records.
       const intents = listPackageProjectionIntents(options.database, installation.installationId).filter((intent) => intent.installationGeneration === installation.generation);
       const hasExecutable = revision.manifest.contributions.some((entry) => entry.kind === "executable_integration");

@@ -56,7 +56,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       // Only the change that stopped is undone. A target an earlier generation
       // already removed keeps its old intent, and it is not this change's to touch.
       const intents = listPackageProjectionIntents(options.database, installation.installationId).filter((intent) => intent.installationGeneration === installation.generation);
-      const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
+      const receipts = listPackageProjectionReceipts(options.database, installation.installationId).filter((receipt) => receipt.installationGeneration === installation.generation);
       const settle = (receipt: PackageProjectionReceiptV1, status: PackageProjectionReceiptV1["status"]): void => {
         const terminal = { ...receipt, status, receiptDigest: digest(JSON.stringify({ ...receipt, status })) };
         settlePackageProjectionReceipt(options.database, { installationId: receipt.installationId, attachmentId: receipt.attachmentId, contributionId: receipt.contributionId, canonicalTargetId: receipt.canonicalTargetId, status, receiptDigest: terminal.receiptDigest }, clock(), true);
@@ -106,7 +106,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           setPackageInstallationState(options.database, installation.installationId, "disabled", installation.revision, clock());
           try {
             options.database.exec("BEGIN IMMEDIATE");
-            if (listPackageProjectionReceipts(options.database, installation.installationId).some((receipt) => receipt.status !== "removed") || intents.some((intent) => intent.desiredState !== "absent") || !deleteDisabledPackage(options.database, installation.installationId, installation.packageId)) throw new Error("Package uninstall recovery generation changed");
+            if (listPackageProjectionReceipts(options.database, installation.installationId).some((receipt) => receipt.installationGeneration === installation.generation && receipt.status !== "removed") || intents.some((intent) => intent.desiredState !== "absent") || !deleteDisabledPackage(options.database, installation.installationId, installation.packageId)) throw new Error("Package uninstall recovery generation changed");
             options.database.exec("COMMIT");
           } catch (error) {
             try { options.database.exec("ROLLBACK"); } catch { /* preserve durable recovery state */ }
