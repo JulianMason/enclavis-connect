@@ -207,6 +207,7 @@ export const createLocalAgentAccess = ({
     recover: async () => { await Promise.all(liveAttachments(database).map((row) => { const found = discoveries.get(row.agentId); return found?.status === "pending" ? found.work : undefined; })); await serialize(recoverStaged); await serialize(rehydrateAttachmentCredentials); },
     packageProjectionTargets,
     packageTargetRefusal,
+    agentDisplayName: (agentId: string) => byId.get(agentId)?.displayName,
     planOpen: plans.isOpen,
     planCommand: (planId: string) => { const held = plans.plan(planId); return held !== undefined && "command" in held ? held.command : undefined; },
 

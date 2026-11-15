@@ -92,6 +92,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const to = forContribution.find((target) => target.attachmentId === intent.targetId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === intent.targetId))?.folder;
     return to === undefined || forContribution.some((target) => target.folder === from) ? [] : [{ contributionId: intent.contributionId, attachmentId: intent.targetId, from, to }];
   });
+  const harnessName = (agentId: string): string => options.agentAccess.agentDisplayName?.(agentId) ?? "That harness";
   return async (command: PackageCommandV1, session: string | undefined): Promise<PackagePlanV1> => {
     dropExpired();
     const holdNewest = supersede.claim();
@@ -156,7 +157,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       if (command.kind === "retarget") {
         const intents = listPackageProjectionIntents(options.database, installation.installationId);
         const readByTarget = (receipt: PackageProjectionReceiptV1) => receipt.attachmentId === command.targetAttachmentId || intents.some((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId && intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === command.targetAttachmentId));
-        if (projectionInPlace(installation.installationId).every(readByTarget)) return rejected(planId, "conflict");
+        if (projectionInPlace(installation.installationId).every(readByTarget)) return rejected(planId, "conflict", `${harnessName(command.targetAttachmentId)} has this Package already, in the folders it reads. Nothing changes.`);
       }
       manifest = revision.manifest;
     }
@@ -194,6 +195,11 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       } catch {
         return await refuseChoice(unmetChoice);
       }
+    }
+    // A retarget names the attachment the owner chose. One attached again since is not that choice, so the plan stops here.
+    if (command.kind === "retarget" && projectionTargets !== undefined) {
+      const generation = projectionTargets.flatMap((target) => [{ attachmentId: target.attachmentId, generation: target.attachmentGeneration }, ...target.consumerAttachmentGenerations]).find((held) => held.attachmentId === command.targetAttachmentId)?.generation;
+      if (generation !== command.targetAttachmentGeneration) return rejected(planId, "conflict", `${harnessName(command.targetAttachmentId)} was attached again after you chose it, so Connect did not plan this change. Plan again.`);
     }
     const planBase = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() } as const;
     const changingInstallation = command.kind === "install" || command.kind === "enable" ? undefined : listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled");

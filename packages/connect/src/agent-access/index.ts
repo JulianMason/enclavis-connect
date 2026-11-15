@@ -38,6 +38,8 @@ export interface AgentAccess {
   packageProjectionTargets?(manifest: import("../contracts/types.js").PackageManifestV1, contributionId: string): Promise<readonly { readonly attachmentId: string; readonly attachmentGeneration: number; readonly consumerAttachmentGenerations: readonly { readonly attachmentId: string; readonly generation: number }[] }[]>;
   /** Why a harness the owner chose gets no copy of a Package, in the owner's words and naming the harness. */
   packageTargetRefusal?(agentId: string): Promise<string>;
+  /** The name the owner knows a harness by, for words that name it. */
+  agentDisplayName?(agentId: string): string | undefined;
   /** Certified portable Channel start seam. Implementations must refuse unproved agent launch forms. */
   /** The detected native binary room wake launches under the owner's own login, never an attachment leaf. */
   roomWakeInstallation?(agentId: string): { readonly displayName: string; readonly binaryPath: string; readonly binaryVersion: string } | undefined;
