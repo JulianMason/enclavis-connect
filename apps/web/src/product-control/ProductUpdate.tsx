@@ -6,8 +6,19 @@ import type { ControlTransport, ProductControlEnvelope } from "./types";
 /* The shapes the Updater answers with. They live behind the daemon's private
    boundary, so the parts this sheet reads are written out here. */
 type Ready = { readonly status: "ready"; readonly planId: string; readonly planDigest: string; readonly fromVersion: string; readonly toVersion: string; readonly checks: readonly string[] };
-type AppUpdatePlanV1 = Ready | { readonly status: "unavailable" | "current"; readonly reason: string; readonly installedVersion?: string };
-type AppUpdateResultV1 = { readonly status: "applied" | "rolled_back" | "failed"; readonly message: string };
+type AppUpdatePlanV1 = Ready | { readonly status: "unavailable" | "current"; readonly reason: string; readonly reasonCode?: string; readonly installedVersion?: string };
+type AppUpdateResultV1 = { readonly status: "applied" | "rolled_back" | "failed"; readonly message: string; readonly reason?: string };
+
+/* The causes this sheet words for itself: what happened, what to do, and a
+   code to quote. Any other cause keeps the Updater's own sentence. A declined
+   update closes the sheet, so it needs no words here. */
+interface Said { readonly what: string; readonly todo: string; readonly code: string }
+const SAID: Readonly<Record<string, Said>> = {
+  update_address_insecure: { what: "This build of Connect has an update address that does not use HTTPS, so it does not check for updates.", todo: "Install the newest Connect from the Enclavis website. That build checks for updates over HTTPS.", code: "CONNECT_UPDATE_ADDRESS" },
+  download_insecure: { what: "The update list points to a download that does not use HTTPS, so Connect did not download it.", todo: "Check for updates again later. If this happens again, install the newest Connect from the Enclavis website.", code: "CONNECT_UPDATE_DOWNLOAD" },
+  plan_withdrawn: { what: "A newer update check replaced this one, so Connect did not install from it. Nothing changed.", todo: "Check for updates again.", code: "CONNECT_UPDATE_REPLACED" },
+};
+const saidNote = (said: Said) => <WarnNote role="status"><strong>{said.what}</strong> {said.todo}<span className="unavailable-code">{said.code}</span></WarnNote>;
 type Stage =
   | { readonly at: "checking" } | { readonly at: "applying" } | { readonly at: "restarting" }
   | { readonly at: "plan"; readonly plan: AppUpdatePlanV1 }
@@ -56,16 +67,18 @@ export function ProductUpdate({ transport, onDone, onRestarted }: { transport: C
     if (stage.at === "lost") return <><WarnNote>{stage.message}</WarnNote><div className="note-acts"><button className="cta" type="button" onClick={() => void (stage.again === "restart" ? restart() : check())}>Try again</button>{close()}</div></>;
     if (stage.at === "done") {
       const applied = stage.result.status === "applied";
+      const said = stage.result.reason === undefined ? undefined : SAID[stage.result.reason];
       return <>
-        {applied ? <p className="ask" role="status">{stage.result.message}</p> : <WarnNote role="status">{stage.result.message}</WarnNote>}
+        {applied ? <p className="ask" role="status">{stage.result.message}</p> : said ? saidNote(said) : <WarnNote role="status">{stage.result.message}</WarnNote>}
         <div className="note-acts">{applied ? <button className="cta" type="button" onClick={() => void restart()}>Restart</button> : null}{close(applied ? "Later" : "Close")}</div>
       </>;
     }
     const { plan } = stage;
     if (plan.status !== "ready") {
       const current = plan.status === "current";
+      const said = plan.reasonCode === undefined ? undefined : SAID[plan.reasonCode];
       return <>
-        <p className="ask" role="status">{current ? "Connect is up to date." : plan.reason}</p>
+        {said ? saidNote(said) : <p className="ask" role="status">{current ? "Connect is up to date." : plan.reason}</p>}
         {plan.installedVersion ? <p className="field-note">You have version {plan.installedVersion}.</p> : null}
         <div className="note-acts">{close("Done")}</div>
       </>;
