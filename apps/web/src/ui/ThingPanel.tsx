@@ -32,6 +32,7 @@ import { ProductionEntityUsage } from "./ProductionEntityUsage";
 import type { UsageQuery } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
+import { ConnectionCheck } from "./ConnectionCheck";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { SkillCopies } from "./SkillCopies";
 import { StartInTerminal } from "./StartInTerminal";
@@ -403,6 +404,9 @@ export function ThingPanel({
               </Fragment>
             );
           })}
+          {(section.key === "connections" || section.key === "models") && thing.control?.authorityId === "local"
+            ? <ConnectionCheck key={thing.control.connectionId} connectionId={thing.control.connectionId} label={thing.name} lastChecked={thing.control.lastChecked} />
+            : null}
           {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one, keeps) => onConnectionIntent("disconnect", one, keeps) : undefined} /> : null}
         </dl>
         {/* The failure in the service's own words, folded away. It is the only

@@ -27,6 +27,7 @@ const fields = (...items: Field[]): Field[] => items;
 
 const UNKNOWN = "Not known yet";
 type Fact = { readonly status: "available"; readonly value: unknown } | { readonly status: "unavailable" } | undefined;
+const factValue = (fact: { readonly status: string; readonly value?: string } | undefined): string | undefined => fact?.status === "available" ? fact.value : undefined;
 const factField = (label: string, fact: Fact): Field[] =>
   fact?.status === "available" ? [[label, Array.isArray(fact.value) ? fact.value.join(", ") || "None" : String(fact.value)]] : [];
 const credentialText = (method: string | undefined): string => method === undefined ? UNKNOWN : method === "api_key" ? "API key" : method === "agentcard_user_token" ? "AgentCard sign in" : method === "oauth" ? "Signed in with the service" : "None needed";
@@ -298,7 +299,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
   warn: toolState(source) === "Needs attention",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
-  control: { authorityId: source.authorityId, connectionId: source.connectionId, signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token") },
+  control: { authorityId: source.authorityId, connectionId: source.connectionId, signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token"), ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: row?.reaches ?? row?.name ?? source.label,
   accessControl: access && access.kind === "connection" ? access : undefined,
@@ -311,7 +312,6 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
     ...factField("Account", source.detail?.identity.account),
     ...factField("Workspace", source.detail?.identity.workspace),
     ...factField("Profile", source.detail?.identity.profile),
-    ...factField("Last checked", source.detail?.identity.lastChecked),
     ...factField("Permissions granted", source.detail?.identity.scopes),
     ...(source.detail?.operations.length && source.detail.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval")
       ? [["Actions", source.detail.operations.map(operationName).join(", "), "Manage"] as Field]
@@ -521,7 +521,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     const ways = [...new Set(connections.map(signInWord))];
     const modelKeys = new Set(connections.flatMap((item) => item.detail?.models.map((model) => model.operationKey) ?? []));
     const modelCount = modelKeys.size || Math.max(0, ...connections.map((item) => item.detail?.modelCount ?? 0));
-    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId });
+    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}) });
     return {
       name: providerName(first),
       icon: "models",

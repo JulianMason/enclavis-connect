@@ -72,6 +72,7 @@ const SAID: Record<string, string> = {
   unsupported_host: "Only the Connect app can do that, not a browser. Open the Connect app on this Mac and do it there.",
   local_user_required: "Connect only lets the person using this Mac do this. Open Connect on this Mac, then try again.",
   catalogue_unavailable: "The list Connect reads from is not answering, so Connect cannot show it now. Try again in a moment.",
+  connection_not_found: "Connect could not find that connection. It may have been removed. Refresh, then try again.",
   not_found: "Connect could not find that. It may have been removed. Refresh, then try again.",
   herdr_unavailable: "The Harness Orchestration Pane is not ready on this Mac. Install or repair it from the Connect app, then try again.",
   enclavis_unreachable: "Enclavis did not answer, or sent something Connect could not use. Check that this Mac is online, then try again in a moment.",
