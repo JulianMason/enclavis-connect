@@ -21,6 +21,8 @@
   --bg: #f2f2ef;
   --page: #e8e8e4;
   --liquid: #ffffff;
+  /* The chosen segment of a segmented control, raised off its track. */
+  --raised: #ffffff;
   --chip: #e3e3de;
   --ink: #101110;
   /* Two quiet levels, both measured rather than eyeballed. They used to be
@@ -41,6 +43,7 @@
   --bg: #0a0b0a;
   --page: #060706;
   --liquid: #171917;
+  --raised: #2e322e;
   --chip: #1f221f;
   --ink: #eaeee9;
   --ink2: #a0a6a0;
@@ -57,6 +60,7 @@
     --bg: #0a0b0a;
     --page: #060706;
     --liquid: #171917;
+    --raised: #2e322e;
     --chip: #1f221f;
     --ink: #eaeee9;
     --ink2: #a0a6a0;

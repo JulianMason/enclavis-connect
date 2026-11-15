@@ -213,7 +213,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, 
           </> : null}
           {totals.toolCalls ? <Read label="Tool call, typical" value={took(totals.toolMs.typical)} under="Half the tool calls are faster" /> : null}
         </div></> : null}
-        <div className="a-tabs" role="group" aria-label="Group calls by">{DIMENSIONS.map(([dimension, label]) => <button key={dimension} type="button" aria-pressed={groupBy === dimension} onClick={() => setGroupBy(dimension)}>{`By ${label.toLowerCase()}`}</button>)}</div>
+        <div className="seg group-by" role="tablist" aria-label="Group calls by">{DIMENSIONS.map(([dimension, label]) => <button key={dimension} type="button" role="tab" aria-selected={groupBy === dimension} onClick={() => setGroupBy(dimension)}>{`By ${label.toLowerCase()}`}</button>)}</div>
         {report.groups.length === 0 ? <p className="a-none">Nothing in this window.</p> : <ul className="rows activity">{report.groups.map((group) => <UsageGroupRow key={group.folded === undefined ? group.key ?? "" : "other"} group={group} dimension={report.groupBy} faces={faces} onPick={narrow} />)}</ul>}
         {report.groupBy === "skill" ? <p className="a-note">These are tool calls through connections a skill brought. Connect cannot yet see when a harness reads a skill on its own.</p> : null}
         <ProviderLimits limits={usage.providerLimits} faces={faces} />
