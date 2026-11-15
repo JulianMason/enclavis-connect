@@ -14,15 +14,13 @@ import type {
   AgentSnapshotV1,
   OwnerConfirmationV1,
 } from "../contracts/types.js";
-import { defaultToolkitId, type CanaryStopV1 } from "../contracts/types.js";
+import type { CanaryStopV1 } from "../contracts/types.js";
 import { AgentApplyError, agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
 import { grantLifetimeMs } from "../internal/agents/grants.js";
 import {
   findLiveAttachment,
   insertStagedAttachment,
   lastAttachmentGeneration,
-  liveAttachments,
-  nextAttachmentGeneration,
   recordAttachmentCanaries,
   recordAttachmentLeftChanged,
   replaceVendorPendingAttachment,
@@ -42,9 +40,9 @@ import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanTombstones } from "../internal/plan-tombstones.js";
-import { findAgentAcquisition } from "./acquisition-registry.js";
-import type { VendorManagedAgentAcquisition } from "./acquisition-registry.js";
-import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { createAcquisitionPlans } from "./acquisition-plans.js";
+import { createExternalMcpAccess } from "./external-mcp-access.js";
+import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { createPackageProjectionOwner } from "./package-projection-owner.js";
 import { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
@@ -53,7 +51,7 @@ import { createAttachmentResults } from "./attachment-results.js";
 import { createAgentSummaries } from "./agent-summaries.js";
 import { createAgentPlanner } from "./agent-plan.js";
 import { wakeCurrentCertifiedAgent } from "./channel-wake.js";
-import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { externalMcpAgentId } from "../internal/agents/external-mcp-client.js";
 /**
  * The one attachment transition.
  * Every supported agent goes through exactly this path: find the binary and the
@@ -91,11 +89,10 @@ export const createLocalAgentAccess = ({
   // agent that would not answer.
   if (canaryBudgetMs >= grantLifetimeMs) throw new Error("connectd cannot give a check longer than the pass it runs under");
   const pending = new Map<string, PendingPlan>();
-  const vendorAcquisitions = new Map<string, { readonly record: VendorManagedAgentAcquisition; readonly planDigest: string; readonly expiresAtMs: number; readonly generation: number; readonly kind: "acquire" | "update" }>();
   const acquisition = createAgentAcquisitionManager({ database, root: acquisitionRoot, now, newId });
   const refused = createPlanTombstones<AgentResultV1>();
   const answered = createPlanTombstones<AgentResultV1>();
-  const externalHandshakeStages = new Map<string, ReadonlySet<"initialize" | "tools_list">>();
+  const acquisitions = createAcquisitionPlans({ database, acquisition, newId, refuse: refused.set });
   const surfaceNow = createAgentSurfaceResolver({ database, modelOrigin, catalogue });
   const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
@@ -103,8 +100,8 @@ export const createLocalAgentAccess = ({
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
   // An expired plan of any kind leaves memory and only its answer stays a while, so a late confirmation is told it expired.
-  const dropExpired = (atMs: number, wallMs: number): void => { const close = (planId: string): void => refused.set(planId, rejectedResult(planId, "plan_expired")); for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) { pending.delete(planId); close(planId); } for (const [planId, plan] of vendorAcquisitions) if (plan.expiresAtMs <= wallMs) { vendorAcquisitions.delete(planId); close(planId); } for (const planId of acquisition.expire(wallMs)) close(planId); };
-  const supersede = createPlanSupersede((planId) => pending.has(planId) || vendorAcquisitions.has(planId) || acquisition.pending(planId) !== undefined, (planId) => { pending.delete(planId); vendorAcquisitions.delete(planId); acquisition.cancel(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
+  const dropExpired = (atMs: number, wallMs: number): void => { const close = (planId: string): void => refused.set(planId, rejectedResult(planId, "plan_expired")); for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) { pending.delete(planId); close(planId); } for (const planId of acquisitions.expire(wallMs)) close(planId); };
+  const supersede = createPlanSupersede((planId) => pending.has(planId) || acquisitions.has(planId), (planId) => { pending.delete(planId); acquisitions.withdraw(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
   /**
@@ -195,6 +192,7 @@ export const createLocalAgentAccess = ({
   const summaries = createAgentSummaries({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, cachedAttachmentCredential, capabilities });
 
   const { externalPendingResult, settledResult } = createAttachmentResults({ database, modelOrigin, byId });
+  const externalMcp = createExternalMcpAccess({ database, credentials, toolkits, now, newId, verifyDatabaseIdentity, settledResult, externalPendingResult });
 
   const planned = createAgentPlanner({ database, modelOrigin, credentials, toolkits, byId, installationFor, capabilities, surfaceNow });
 
@@ -241,32 +239,13 @@ export const createLocalAgentAccess = ({
     channelWake: (request) => wakeCurrentCertifiedAgent({ database, attachmentLeaf, grants, ...request }),
     roomWakeInstallation: (agentId) => { const found = discoveries.get(agentId); return found?.status === "ready" ? found.installation : undefined; },
 
-    observeExternalMcpHandshake: async (attachmentId, generation, stage) => serialize(async () => {
-      const row = liveAttachments(database).find((candidate) => candidate.attachmentId === attachmentId && candidate.generation === generation);
-      if (row === undefined || row.lifecycleState !== "staging" || !isExternalMcpAttachment(row) || row.modelCanary !== "skipped" || row.toolCanary !== "pending") return false;
-      if (stage === "initialize") {
-        externalHandshakeStages.set(row.attachmentId, new Set(["initialize"]));
-        return false;
-      }
-      if (!externalHandshakeStages.get(row.attachmentId)?.has("initialize")) return false;
-      if (credentials === undefined || row.verifierDigest === undefined || await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest) === undefined) return false;
-      const selected = await toolkits.snapshot({ toolkitId: row.toolkitId });
-      if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== row.toolkitId || selected.toolkits[0].lifecycleState !== "active") return false;
-      verifyDatabaseIdentity();
-      settleStagedAttachment(database, row.attachmentId, "skipped", "pass", { restoreDigest: row.restoreDigest, restoreBytes: row.restoreBytes }, now().toISOString());
-      externalHandshakeStages.delete(row.attachmentId);
-      return true;
-    }),
+    observeExternalMcpHandshake: async (attachmentId, generation, stage) => serialize(() => externalMcp.observeHandshake(attachmentId, generation, stage)),
 
-    readAttachmentCredential: async (agentId, generation) => {
-      if (agentId !== externalMcpAgentId) return cachedAttachmentCredential(agentId, generation);
-      const row = liveAttachments(database).find((candidate) => candidate.agentId === agentId && candidate.generation === generation && isExternalMcpAttachment(candidate));
-      return credentials === undefined || row?.verifierDigest === undefined ? undefined : readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest);
-    },
+    readAttachmentCredential: async (agentId, generation) => agentId === externalMcpAgentId ? externalMcp.readCredential(generation) : cachedAttachmentCredential(agentId, generation),
 
     isAttached: async (agentId: string): Promise<boolean> => {
+      if (agentId === externalMcpAgentId) return externalMcp.isAttached();
       const row = findLiveAttachment(database, agentId);
-      if (agentId === externalMcpAgentId) return credentials !== undefined && row?.lifecycleState === "attached" && isExternalMcpAttachment(row) && row.verifierDigest !== undefined && await readAttachmentCredential(credentials, row.attachmentId, row.generation, row.verifierDigest) !== undefined;
       if (row?.lifecycleState !== "attached" || (row.modelCanary !== "pass" && row.toolCanary !== "pass") || (row.modelCanary !== "pass" && row.modelCanary !== "skipped") || (row.toolCanary !== "pass" && row.toolCanary !== "skipped")) return false;
       const adapter = byId.get(agentId);
       if (adapter === undefined) return false;
@@ -307,42 +286,9 @@ export const createLocalAgentAccess = ({
       const planId = newId();
       const subject = [command.kind === "update" ? "agents.update" : "agents.attach", command.agentId];
       if (command.kind === "acquire" || command.kind === "update") {
-        const expiresAt = new Date(at.getTime() + planTimeToLiveMs).toISOString();
-        const vendorRecord = findAgentAcquisition(command.agentId);
-        if (vendorRecord !== undefined && "acquisition" in vendorRecord) {
-          const existing = findLiveAttachment(database, command.agentId);
-          if (command.kind === "acquire" && existing !== undefined && !existing.binaryPath.startsWith("vendor-acquisition:")) return rejectedPlan(planId, "conflict");
-          const generation = existing?.generation ?? nextAttachmentGeneration(database, command.agentId);
-          const acquisition = { agentId: vendorRecord.agentId, displayName: vendorRecord.displayName, officialUrl: vendorRecord.officialUrl, distribution: "vendor" as const, vendorJourneyUrl: vendorRecord.vendorJourneyUrl, journey: vendorRecord.journey, detection: vendorRecord.detection, normalAttachmentRequired: true as const };
-          const planDigest = digest(JSON.stringify({ planId, command, expiresAt, generation, acquisition }));
-          vendorAcquisitions.set(planId, { record: vendorRecord, planDigest, expiresAtMs: Date.parse(expiresAt), generation, kind: command.kind });
-          holdNewest(session, subject, planId);
-          return {
-            schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt,
-            expectedGeneration: existing?.generation ?? 0, nextGeneration: generation,
-            expectedSourceDigest: sourceDigest(undefined),
-            changeSummary: { redactedChanges: [command.kind === "update" ? `Opens ${vendorRecord.displayName}'s own update page. Connect does not install, update or remove ${vendorRecord.displayName} itself.` : `Opens ${vendorRecord.displayName}'s own install page. Connect does not install, update or remove ${vendorRecord.displayName} itself.`, vendorRecord.detection] },
-            acquisition,
-          };
-        }
-        const acquisitionPlan = await acquisition.prepare(command.agentId, planId, expiresAt, command.kind);
-        if ("reason" in acquisitionPlan) return rejectedPlan(planId, acquisitionPlan.reason, acquisitionPlan.detail);
-        const planDigest = acquisition.pending(planId)?.planDigest;
-        if (planDigest === undefined) return rejectedPlan(planId, "conflict");
-        holdNewest(session, subject, planId);
-        return {
-          schema: "AgentPlanV1",
-          planId,
-          status: "ready",
-          command,
-          planDigest,
-          expiresAt,
-          expectedGeneration: command.kind === "update" ? (findLiveAttachment(database, command.agentId)?.generation ?? 0) : 0,
-          nextGeneration: command.kind === "update" ? (findLiveAttachment(database, command.agentId)?.generation ?? 0) : 1,
-          expectedSourceDigest: sourceDigest(undefined),
-          changeSummary: { redactedChanges: [command.kind === "update" ? `Updates ${acquisitionPlan.displayName} to version ${acquisitionPlan.distribution === "npm" ? acquisitionPlan.packageVersion : acquisitionPlan.archiveVersion} in a new folder that Connect keeps. The version you have now stays until the update has finished.` : `Installs ${acquisitionPlan.displayName} version ${acquisitionPlan.distribution === "npm" ? acquisitionPlan.packageVersion : acquisitionPlan.archiveVersion} from its official source into a folder that Connect keeps.`] },
-          acquisition: acquisitionPlan,
-        };
+        const acquiring = await acquisitions.prepare(command, planId, at);
+        if (acquiring.status === "ready") holdNewest(session, subject, planId);
+        return acquiring;
       }
       if (command.kind !== "attach" && command.kind !== "attach_model" && command.kind !== "repair" && command.kind !== "detach") return rejectedPlan(planId, "invalid_command");
       const outcome = await planned(command);
@@ -415,41 +361,10 @@ export const createLocalAgentAccess = ({
           // ambiguous change to the same file.
           const already = settledResult(planId, confirmation.planDigest) ?? refused.get(planId) ?? answered.get(planId);
           if (already !== undefined) return already;
-          const acquired = acquisition.settled(planId, confirmation.planDigest);
-          if (acquired !== undefined) return acquired;
-
           const at = now();
+          const acquired = await acquisitions.apply(planId, confirmation, at);
+          if (acquired !== undefined) return acquired;
           const plan = pending.get(planId);
-          const vendorAcquisition = vendorAcquisitions.get(planId);
-          if (vendorAcquisition !== undefined) {
-            if (!Number.isFinite(vendorAcquisition.expiresAtMs) || vendorAcquisition.expiresAtMs <= at.getTime()) { vendorAcquisitions.delete(planId); return rejectedResult(planId, "plan_expired"); }
-            if (confirmation.planDigest !== vendorAcquisition.planDigest) return rejectedResult(planId, "invalid_confirmation");
-            if (confirmation.decision === "deny") { vendorAcquisitions.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
-            const current = findLiveAttachment(database, vendorAcquisition.record.agentId);
-            if (vendorAcquisition.kind === "acquire" && current === undefined) {
-              const marker = `vendor-acquisition:${vendorAcquisition.record.agentId}:${planId}`;
-              const staged: AttachmentRow = {
-                attachmentId: newId(), toolkitId: defaultToolkitId, agentId: vendorAcquisition.record.agentId,
-                generation: vendorAcquisition.generation, lifecycleState: "staging", binaryPath: marker,
-                binaryVersion: "vendor-pending", configPath: marker, sourceDigest: sourceDigest(undefined),
-                managedDigest: sourceDigest(undefined), restoreDigest: sourceDigest(undefined), restoreBytes: undefined,
-                modelCanary: "pending", toolCanary: "pending", planId, planDigest: vendorAcquisition.planDigest,
-              };
-              try { insertStagedAttachment(database, staged, at.toISOString()); }
-              catch { return rejectedResult(planId, "generation_conflict"); }
-            } else if (vendorAcquisition.kind === "acquire" && (current === undefined || !current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== vendorAcquisition.generation)) return rejectedResult(planId, "generation_conflict");
-            vendorAcquisitions.delete(planId);
-            return { schema: "AgentResultV1", status: "vendor_acquisition_pending", planId, planDigest: confirmation.planDigest, agentId: vendorAcquisition.record.agentId, attachmentGeneration: vendorAcquisition.generation, vendorJourneyUrl: vendorAcquisition.record.vendorJourneyUrl, detection: vendorAcquisition.record.detection };
-          }
-          const acquisitionPending = acquisition.pending(planId);
-          if (acquisitionPending !== undefined) {
-            if (!Number.isFinite(acquisitionPending.expiresAtMs) || acquisitionPending.expiresAtMs <= at.getTime()) { acquisition.cancel(planId); return rejectedResult(planId, "plan_expired"); }
-            if (confirmation.planDigest !== acquisitionPending.planDigest) { acquisition.cancel(planId); return rejectedResult(planId, "invalid_confirmation"); }
-            const confirmedAtMs = Date.parse(confirmation.confirmedAt);
-            if (!Number.isFinite(confirmedAtMs) || confirmedAtMs > acquisitionPending.expiresAtMs + confirmationSkewMs) { acquisition.cancel(planId); return rejectedResult(planId, "invalid_confirmation"); }
-            if (confirmation.decision === "deny") { acquisition.cancel(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
-            return await acquisition.apply(planId, confirmation.planDigest);
-          }
           if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
           // The wait is judged as well as the plan. A change that has waited
           // this long can no longer finish inside the window the owner is
@@ -461,69 +376,7 @@ export const createLocalAgentAccess = ({
           if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
           if (confirmation.decision === "deny") { pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied; }
 
-          if (plan.command.agentId === externalMcpAgentId) {
-            if (credentials === undefined || (plan.command.kind !== "attach" && plan.command.kind !== "repair" && plan.command.kind !== "detach")) return rejectedResult(planId, "invalid_confirmation");
-            const live = findLiveAttachment(database, externalMcpAgentId);
-            if ((live?.generation ?? 0) !== plan.expectedGeneration || (live !== undefined && !isExternalMcpAttachment(live))) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-            pending.delete(planId);
-            // Attach, repair and detach each write or remove the app's pass in the keychain, so one check stops all three before anything changes.
-            const keychainBlocked = await keychainRefusal(planId, externalMcpDisplayName, true); if (keychainBlocked !== undefined) return keychainBlocked;
-            if (plan.command.kind === "detach") {
-              if (live === undefined) return rejectedResult(planId, "generation_conflict");
-              rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
-              releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
-              externalHandshakeStages.delete(live.attachmentId);
-              try { await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)); }
-              catch { console.error(JSON.stringify({ event: "external_mcp_credential_cleanup_deferred", generation: live.generation })); }
-              return { schema: "AgentResultV1", status: "detached", planId, planDigest: plan.planDigest, releasedGeneration: live.generation, restoredStateDigest: sourceDigest(undefined) };
-            }
-            const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
-            if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
-            if (lastAttachmentGeneration(database, externalMcpAgentId) !== plan.nextGeneration - 1) return rejectedResult(planId, "generation_conflict");
-            const secret = issueAttachmentCredential();
-            const attachmentId = newId();
-            const row: AttachmentRow = {
-              attachmentId,
-              toolkitId: plan.toolkitId,
-              agentId: externalMcpAgentId,
-              generation: plan.nextGeneration,
-              lifecycleState: "staging",
-              binaryPath: externalMcpMarker,
-              binaryVersion: "MCP Streamable HTTP",
-              configPath: externalMcpMarker,
-              sourceDigest: sourceDigest(undefined),
-              managedDigest: digest(JSON.stringify({ kind: "external_mcp_client", toolkitId: plan.toolkitId, generation: plan.nextGeneration })),
-              restoreDigest: sourceDigest(undefined),
-              restoreBytes: undefined,
-              modelCanary: "skipped",
-              toolCanary: "pending",
-              planId,
-              planDigest: plan.planDigest,
-              verifierDigest: credentialVerifierDigest(secret),
-              deliveryMode: externalMcpDeliveryMode,
-              credentialToolKey: "invoke",
-              credentialBindingDigest: attachmentCredentialBindingDigest({ schema: "AttachmentCredentialBindingV1", attachmentId, agentId: externalMcpAgentId, generation: plan.nextGeneration, toolkitId: plan.toolkitId, toolKey: "invoke" }),
-              managedEffectDigest: digest(JSON.stringify({ kind: "external_mcp_client", path: externalMcpScopedPath(plan.toolkitId), header: "Authorization", scheme: "Bearer" })),
-            };
-            try {
-              if (live === undefined) insertStagedAttachment(database, row, at.toISOString());
-              else supersedeAttachment(database, live, row, at.toISOString());
-            } catch { return rejectedResult(planId, "generation_conflict"); }
-            try { await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), secret); }
-            catch (error) {
-              console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
-              // No pass was issued, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
-              const reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true, applyFailureOf(error));
-              if (live !== undefined && !reinstated) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
-              return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
-            }
-            if (live !== undefined) {
-              externalHandshakeStages.delete(live.attachmentId);
-              try { await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)); }
-              catch { console.error(JSON.stringify({ event: "external_mcp_prior_credential_cleanup_deferred", generation: live.generation })); }
-            }
-            return externalPendingResult(row, secret);
-          }
+          if (plan.command.agentId === externalMcpAgentId) { pending.delete(planId); return await externalMcp.apply(plan, planId, at); }
 
           const adapter = byId.get(plan.command.agentId);
           if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
