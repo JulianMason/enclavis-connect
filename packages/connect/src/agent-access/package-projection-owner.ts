@@ -157,7 +157,7 @@ const preparePackageProjection = async (command: SealedPackageProjectionCommandV
       return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "ready", planDigest, inspection });
     }
     const prepared = command.desiredState === "disabled"
-      ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact, command.canonicalProjectionTarget)
+      ? await effect.prepareRemoval?.(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact, command.canonicalProjectionTarget, command.projectionIntentId)
       : await effect.prepare(command.manifest, command.installationId, command.installationGeneration, command.snapshotFiles, command.rollbackArtifact, command.canonicalProjectionTarget);
     if (prepared === undefined) return sealPackageProjectionPlan({ schema: "AgentPackageProjectionPlanV1", planId, status: "rejected", planDigest: "", reason: "conflict", detail: refusalDetail(undefined, command.attachmentId) });
     const receipt = prepared.receipt;

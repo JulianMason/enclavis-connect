@@ -337,7 +337,8 @@ export interface PackageProjectionInspectionV1 {
 
 export interface PackageProjectionEffectV1 {
   prepare(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1, storedCanonicalTarget?: CanonicalProjectionTargetV1): Promise<PreparedPackageProjectionV1>;
-  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1, storedCanonicalTarget?: CanonicalProjectionTargetV1): Promise<PreparedPackageProjectionV1>;
+  /** `recordedIntentId` names the copy Connect recorded, so a copy the owner already removed can still be settled as that copy. */
+  prepareRemoval?(manifest: PackageManifestV1, installationId: string, installationGeneration: number, snapshotFiles?: readonly PackageProjectionSnapshotFileV1[], rollbackArtifact?: ProjectionRollbackArtifactV1, storedCanonicalTarget?: CanonicalProjectionTargetV1, recordedIntentId?: string): Promise<PreparedPackageProjectionV1>;
   inspect?(manifest: PackageManifestV1, receipt: PackageProjectionReceiptV1, canonicalTarget?: CanonicalProjectionTargetV1): Promise<PackageProjectionInspectionV1>;
   apply(prepared: PreparedPackageProjectionV1): Promise<PackageProjectionReceiptV1>;
   rollback(prepared: PreparedPackageProjectionV1): Promise<"rolled_back" | "recovery_required">;
@@ -510,7 +511,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles(projectedFiles), rollbackDigest: rollback.reference };
       return { operation: rollbackArtifact === undefined ? "install" : "restore", receipt: { ...receipt, afterDigest: rollbackArtifact === undefined ? receipt.afterDigest : digestFiles(projectedFiles) }, files: projectedFiles, beforeFiles: before, targetRoot, canonicalTarget, intent };
     },
-    prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles, _rollbackArtifact, storedCanonicalTarget) => {
+    prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles, _rollbackArtifact, storedCanonicalTarget, recordedIntentId) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const targetRoot = targetRootFor(manifest, contribution, storedCanonicalTarget);
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
@@ -521,7 +522,15 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       // marker is the ownership proof that makes removal safe.
       const marker = markerIntent(targetRoot);
       const nativeFiles = beforeFiles.filter((file) => file.path !== ownershipMarkerName);
-      if (beforeFiles.length === 0) throw new PackageProjectionRefusal(`The copy for ${options.installation.displayName} at ${shownPath(targetRoot)} is gone already. Turn the Skill on, then off again, so Connect can record that.`);
+      if (beforeFiles.length === 0) {
+        // The owner took the copy out already, so the removal asks for what is there. It is recorded as removed and nothing on disk changes.
+        const recordedTarget = storedCanonicalTarget ?? canonicalTarget;
+        const absent = rollbackArtifactFromFiles([], "absent");
+        const consumers = options.consumerAttachmentGenerations === undefined || options.consumerAttachmentGenerations.length === 0 ? [{ attachmentId: options.installation.agentId, generation: options.attachmentGeneration }] : options.consumerAttachmentGenerations;
+        const effectIdentity = recordedIntentId ?? digest(canonicalJson({ packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, contributionId: contribution.contributionId, canonicalTargetId: recordedTarget.canonicalTargetId }) ?? "");
+        const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: beforeDigest, rollbackDigest: beforeDigest };
+        return { operation: "remove", receipt, files: [], beforeFiles, targetRoot, canonicalTarget: recordedTarget, intent: { schema: "ProjectionIntentV1", effectIdentity, canonicalTarget: recordedTarget, preimageDigest: beforeDigest, preimageState: "absent", desiredDigest: digestFiles(expectedFiles), rollbackReference: absent.reference, rollbackArtifact: absent, consumerAttachmentGenerations: consumers } };
+      }
       if (marker === undefined) throw new PackageProjectionRefusal(`The Skill folder at ${shownPath(targetRoot)} has no mark from Connect, so Connect left it alone. Remove it yourself if you do not want it.`);
       const copiedFrom = markedElsewhere(targetRoot, marker);
       if (copiedFrom !== undefined) throw new PackageProjectionRefusal(`The Skill folder at ${shownPath(targetRoot)} is a copy of the one Connect wrote at ${shownPath(copiedFrom)}, so Connect left it alone. Remove it yourself if you do not want it.`);
