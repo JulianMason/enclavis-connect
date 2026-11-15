@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import type { AgentAccess } from "../../agent-access/index.js";
+import type { OwnerConfirmationV1 } from "../../contracts/types.js";
 import { createAgentAdapters } from "../agents/adapters/index.js";
 import { createAgentImports } from "../agents/agent-imports.js";
 import { createAppUpdater } from "../update/app-updater.js";
@@ -251,6 +252,16 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     // when its pinned version or protocol is not available.
     const herdr = createHerdrHost({ panes: new Map(adapters.map((adapter) => [adapter.agentId, adapter.pane])), attachmentLeaf: agentAccess.attachmentLeaf?.bind(agentAccess) });
     const workspaces = createWorkspaces({ database: database.database, herdr });
+    /* Herdr's OpenCode pane files are part of an OpenCode attach, as its plan says: whichever door the owner
+       confirms it through, the files go in before the result comes back. Packages keep the plain seam. */
+    const ownerAgentAccess: AgentAccess = {
+      ...agentAccess,
+      apply: (async (planId: string, confirmation: OwnerConfirmationV1) => {
+        const result = await agentAccess.apply(planId, confirmation);
+        if (result.status === "applied" || result.status === "updated") await herdr.settleOpenCode().catch(() => undefined);
+        return result;
+      }) as AgentAccess["apply"],
+    };
     const usageContext = async () => ({ agents: await agentAccess.snapshot({}), connections: [await localConnections.snapshot({ authorityId: "local" }), await remoteConnections.snapshot({ authorityId: "enclavis" })] });
     const usageSnapshot = async () => { const context = await usageContext(); return projectInvocationUsage(database.database, context); };
     const usageQuery = async (query: import("../../contracts/usage-types.js").UsageQueryV1) => queryUsage(database.database, await usageContext(), query);
@@ -307,11 +318,13 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await registrationsChanged().catch(() => undefined);
     const imports = createAgentImports({ adapters, connections, packages });
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
-    const startedBrowser = await startBrowserServer(projection, database, connections, agentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces);
+    const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: runRoomWake, works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: agentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
+    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
     control = startedControl;
+    /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
+    void herdr.settleOpenCode().catch(() => undefined);
 
     return {
       connections,

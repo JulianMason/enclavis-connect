@@ -37,6 +37,8 @@ export interface HerdrHost {
   takeFolder(folderHandle: string): Promise<string | HerdrRefusal>;
   /** Clears a harness to open in a pane in this folder, with the pane server it opens in. */
   preparePane(agentKind: string, folder: string): Promise<PreparedPane | HerdrRefusal>;
+  /** Puts Herdr's OpenCode files in place for the OpenCode attachment that is live now, once per attachment generation. */
+  settleOpenCode(): Promise<void>;
 }
 
 const agentLaunchEnvironment = async (harness: PaneHarness, leaf: HerdrAttachmentLeaf): Promise<Readonly<Record<string, string>> | undefined> => {
@@ -105,15 +107,24 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     const leaf = integrated === undefined ? undefined : await options.attachmentLeaf?.(integrated[0]);
     return await isAttachmentLeaf(leaf) ? leaf : undefined;
   };
-  /* An attachment made while Connect runs gets Herdr's OpenCode files on its own, as its attach plan said.
-     One already there when the pane is first asked about waits for the owner to choose Repair. The first ask
-     comes through a served page, so the agent address a leaf needs is known by then; at start it is not. */
-  let firstGeneration: number | undefined;
-  const noteFirstGeneration = async (): Promise<void> => { firstGeneration ??= (await integrationLeaf().catch(() => undefined))?.attachmentGeneration ?? 0; };
+  /* Herdr's OpenCode files are part of an OpenCode attachment, as its attach plan says. They go in when the
+     attach settles, and whenever Connect sees a live attachment whose files are not current: one made from the
+     command line with no app open, one from before a restart, one from before an update. Each attachment
+     generation gets one try on its own, so a failed install is reported and left for Repair, never repeated. */
   const installs = new Map<number, OpenCodeIntegrationInstall>();
-  const settleNewAttachment = async (binaryPath: string, leaf: HerdrAttachmentLeaf): Promise<void> => {
-    if (firstGeneration === undefined || installs.has(leaf.attachmentGeneration) || leaf.attachmentGeneration <= firstGeneration || await hasCurrentOpenCodeIntegration(leaf)) return;
-    installs.set(leaf.attachmentGeneration, await installCurrentOpenCodeIntegration(binaryPath, leaf));
+  const attempts = new Map<number, Promise<void>>();
+  const settleAttachment = async (binaryPath: string, leaf: HerdrAttachmentLeaf): Promise<void> => {
+    const generation = leaf.attachmentGeneration;
+    if (installs.has(generation)) return;
+    const running = attempts.get(generation);
+    if (running !== undefined) return running;
+    const attempt = (async () => {
+      if (await hasCurrentOpenCodeIntegration(leaf)) return;
+      installs.set(generation, await installCurrentOpenCodeIntegration(binaryPath, leaf));
+      snapshotCache = undefined;
+    })().finally(() => attempts.delete(generation));
+    attempts.set(generation, attempt);
+    return attempt;
   };
   const staleRefusal = (agentId: string, leaf: HerdrAttachmentLeaf): WorkbenchPaneRefusalV1 => {
     const install = installs.get(leaf.attachmentGeneration);
@@ -148,7 +159,6 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     const harness = options.panes.get(agentKind);
     if (harness === undefined) return { status: "unsupported", reason: "native_session_incompatible" };
     if (!harness.opens) return { status: "unsupported", reason: harness.reason, cause: harness.cause, fix: harness.fix };
-    await noteFirstGeneration();
     const leaf = await options.attachmentLeaf?.(agentKind, folder);
     if (!await isAttachmentLeaf(leaf, folder) || leaf === undefined) return { status: "unavailable", reason: "attachment_not_active" };
     const environment = await agentLaunchEnvironment(harness, leaf);
@@ -157,15 +167,20 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     if ("reason" in inspection) return inspection.reason === "herdr_response_unknown" ? { status: "unknown", reason: "open_outcome_unknown" } : { status: "unavailable", reason: inspection.reason };
     const readiness = await ensureInstanceServer(inspection.path, inspection.version, environment);
     if ((readiness === "already_running" || readiness === "started") && harness.integration === "opencode") {
-      await settleNewAttachment(inspection.path, leaf);
+      await settleAttachment(inspection.path, leaf);
       if (!await hasCurrentOpenCodeIntegration(leaf)) { const { reason, cause, fix } = staleRefusal(agentKind, leaf); return { status: "unsupported", reason, cause, fix }; }
     }
     return { binaryPath: inspection.path, harness, leaf, environment, readiness };
   };
   return {
+    settleOpenCode: async () => {
+      const inspection = await inspectBinary();
+      if ("reason" in inspection) return;
+      const leaf = await integrationLeaf().catch(() => undefined);
+      if (leaf !== undefined) await settleAttachment(inspection.path, leaf);
+    },
     snapshot: async () => {
       if (snapshotCache !== undefined && Date.now() - snapshotCache.at < UPDATE_INSPECTION_TTL_MS) return snapshotCache.value;
-      await noteFirstGeneration();
       const manifest = await stableManifest();
       const found = await inspectBinary();
       // A Workbench Connect cannot use, with no managed copy beside it, is fixed
@@ -175,7 +190,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
       const inspection: Inspection = candidate !== undefined && "operation" in candidate && candidate.operation === "install" ? { reason: "herdr_not_installed" } : found;
       const leaf = "reason" in inspection ? undefined : await integrationLeaf();
       const server = "reason" in inspection ? undefined : await serverState(inspection.path, inspection.version, 1_000);
-      if (leaf !== undefined && !("reason" in inspection)) await settleNewAttachment(inspection.path, leaf);
+      if (leaf !== undefined && !("reason" in inspection)) await settleAttachment(inspection.path, leaf);
       /* A stale OpenCode setup keeps only OpenCode out of the pane; every other harness still opens. */
       const stale = leaf !== undefined && integrated !== undefined && !await hasCurrentOpenCodeIntegration(leaf) ? staleRefusal(integrated[0], leaf) : undefined;
       const value: WorkbenchSnapshotV1 = "reason" in inspection
