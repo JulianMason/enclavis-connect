@@ -465,11 +465,12 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const additionalPrepared: { readonly plan: ReadyProjectionPlan; readonly desiredState: "enabled" | "disabled" }[] = [];
     try {
       const readsPriorProjection = plan.command.kind === "update" || plan.command.kind === "retarget" || plan.command.kind === "disable" || plan.command.kind === "uninstall";
-      const priorReceipts = readsPriorProjection && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId).filter((receipt) => receipt.status === "applied") : [];
       const priorIntents = readsPriorProjection && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId) : [];
+      const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId);
+      // A settled rollback put back what was there before it, so an earlier revision it put back is the projection in place.
+      const priorReceipts = readsPriorProjection && existing !== undefined ? listPackageProjectionReceipts(options.database, existing.installationId).filter((receipt) => receipt.status === "applied" || (receipt.status === "rolled_back" && intentForReceipt(receipt)?.preimageState === "present")) : [];
       const currentTargets = (plan.projectionTargets ?? []);
       const retargetAttachmentId = plan.command.kind === "retarget" ? plan.command.targetAttachmentId : undefined;
-      const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId);
       const coveredPriorPairs = new Set<string>();
       const currentPairKeys = new Set<string>();
       for (const target of currentTargets) {
