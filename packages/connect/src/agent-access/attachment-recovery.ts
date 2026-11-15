@@ -8,6 +8,7 @@ import { detachedAttachments, findLiveAttachment, recordAttachmentLeftChanged, r
 import type { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import { sourceDigest } from "./agent-access-primitives.js";
+import { recoverRepairs } from "./running-harness.js";
 
 interface AttachmentRecoveryOptions {
   readonly database: DatabaseSync;
@@ -96,6 +97,7 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
    */
   const recoverStaged = async (): Promise<void> => {
     await acquisition.recover();
+    await recoverRepairs(database, byId, now());
     for (const row of stagedAttachments(database)) {
       try {
         // A vendor journey has not touched configuration yet. It is a durable

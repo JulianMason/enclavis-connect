@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentResultV1 } from "../contracts/types.js";
 import { findAttachmentByPlan, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { findAttachmentRepair } from "../internal/persistence/attachment-repair-store.js";
 import { externalMcpAgentId, externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
 import { applyFailureResult, changedThenRestored, changedWhileChecking, keptForRepair, rejectedResult, rollbackReason } from "./agent-access-primitives.js";
@@ -31,6 +32,10 @@ export const createAttachmentResults = ({ database, modelOrigin, byId }: Attachm
 
   /** The settled outcome of a plan that is already in the database. */
   const settledResult = (planId: string, planDigest: string): AgentResultV1 | undefined => {
+    // A repair made at the attachment's own generation keeps the row's plan,
+    // so its own record answers for it, once it has ended.
+    const repair = findAttachmentRepair(database, planId);
+    if (repair !== undefined) return repair.planDigest !== planDigest ? rejectedResult(planId, "invalid_confirmation") : repair.result;
     const row = findAttachmentByPlan(database, planId);
     if (row === undefined) return undefined;
     // The durable record answers only for the change the owner confirmed.

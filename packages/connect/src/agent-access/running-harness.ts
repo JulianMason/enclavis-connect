@@ -4,7 +4,8 @@ import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent
 import { attachmentCredentialEffectDigest, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
-import { rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { findAttachedById, rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { markAttachmentRepairAttempted, settleAttachmentRepair, stageAttachmentRepair, stagedAttachmentRepairs, type AttachmentRepairRow, type ManagedRecord } from "../internal/persistence/attachment-repair-store.js";
 import { keptForRepair, rejectedResult, rollbackReason, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
 import { appliedVerification, fileAfterCanaries, restoreOwed, type CanaryTally, type createAttachmentCanaries } from "./attachment-canaries.js";
 
@@ -33,14 +34,63 @@ interface RepairInPlaceOptions {
   readonly capabilities: (adapter: AgentAdapter) => { readonly model: boolean };
 }
 
+const managedOf = ({ managedDigest, managedEffectDigest, restoreDigest, restoreBytes }: ManagedRecord): ManagedRecord => ({ managedDigest, managedEffectDigest, restoreDigest, restoreBytes });
+
+/**
+ * Ends a repair with its answer, and with the row back as it was unless the
+ * harness keeps the new lines. Both land together, so a repair is never ended
+ * with its row half way.
+ */
+const settleRepair = (database: DatabaseSync, repair: AttachmentRepairRow, state: "settled" | "repair_required", result: AgentResultV1, rowBack: boolean, at: Date): AgentResultV1 => {
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const row = rowBack ? findAttachedById(database, repair.attachmentId) : undefined;
+    if (row?.generation === repair.generation && row.managedDigest === repair.after.managedDigest) rewriteAttachedManaged(database, row, repair.before.managedDigest, repair.before.managedEffectDigest, at.toISOString(), { restoreDigest: repair.before.restoreDigest, restoreBytes: repair.before.restoreBytes });
+    settleAttachmentRepair(database, repair.planId, state, result, at.toISOString());
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+  return result;
+};
+
+/**
+ * Ends a repair that proved nothing.
+ *
+ * A harness that may have cleared the sign in its old lines used cannot use
+ * them again, so those are never written back: the new lines stay and the
+ * harness needs repair. Otherwise the file goes back to what the repair found
+ * and the row to the attachment that was already working. A file somebody else
+ * changed meanwhile is theirs, so it stays, the row still goes back, and the
+ * harness needs repair, since nothing checked what it holds now.
+ */
+const unwindRepair = async (database: DatabaseSync, adapter: AgentAdapter, installation: AgentInstallationV1, repair: AttachmentRepairRow, loginCleared: boolean, failed: AgentResultV1, at: Date): Promise<AgentResultV1> => {
+  const name = installation.displayName;
+  if (loginCleared) return settleRepair(database, repair, "repair_required", keptForRepair(repair.planId, name), false, at);
+  const current = await adapter.readSource(installation).catch(() => undefined);
+  let back = sourceDigest(current) === sourceDigest(repair.source);
+  if (!back && sourceDigest(current) === repair.after.managedDigest) {
+    try {
+      if (adapter.restoreManagedFragment !== undefined) await adapter.restoreManagedFragment(installation, repair.source, current);
+      else await adapter.applyManagedFragment(installation, repair.source, current);
+    } catch { /* the file read next decides */ }
+    back = sourceDigest(await adapter.readSource(installation).catch(() => undefined)) === sourceDigest(repair.source);
+  }
+  return back ? settleRepair(database, repair, "settled", failed, true, at)
+    : settleRepair(database, repair, "repair_required", rejectedResult(repair.planId, "apply_failed", `${shownPath(installation.configPath)} changed while Connect checked ${name}, so Connect left it as it is. Repair ${name} again.`), true, at);
+};
+
 /**
  * A repair whose pass still opens, made at the attachment's own generation.
  *
  * The pass, the generation and the helper's arguments stay as they are, so a
  * harness already running on them keeps working. Only the file and the
- * owner's earlier copy on record change. The record moves first, while it is
- * still the one read here, and the file follows; the checks then run on the
- * same pass. Checks that fail put the file and the record back as they were.
+ * owner's earlier copy on record change. The repair is recorded first, with
+ * the row and the file as they were. The row moves next, while it is still
+ * the one read here, and the file follows; the checks then run on the same
+ * pass. Checks that pass end the record with the answer. Checks that fail put
+ * the file and the row back as they were, or mark the harness for repair.
  */
 export const createRepairInPlace = ({ database, credentials, modelOrigin, runCanaries, attachmentCredentials, capabilities }: RepairInPlaceOptions) =>
   async (adapter: AgentAdapter, plan: PendingPlan, planId: string, live: AttachmentRow, source: string | undefined, at: Date): Promise<AgentResultV1> => {
@@ -53,12 +103,15 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     const restore = restoreOwed(plan, live);
     const written: AttachmentRow = { ...live, ...restore, managedDigest: sourceDigest(plan.bytes), managedEffectDigest: attachmentCredentialEffectDigest(leaf, plan.bytes) };
     const remember = (managedDigest: string): void => { attachmentCredentials.set(live.agentId, { attachmentId: live.attachmentId, generation: live.generation, verifierDigest: live.verifierDigest!, managedDigest, secret }); };
-    if (!rewriteAttachedManaged(database, live, written.managedDigest, written.managedEffectDigest, at.toISOString(), restore)) return rejectedResult(planId, "generation_conflict");
+    const repair: AttachmentRepairRow = { planId, planDigest: plan.planDigest, attachmentId: live.attachmentId, generation: live.generation, state: "staged", before: managedOf(live), after: managedOf(written), source, attempted: false };
+    stageAttachmentRepair(database, repair, at.toISOString());
+    if (!rewriteAttachedManaged(database, live, written.managedDigest, written.managedEffectDigest, at.toISOString(), restore)) return settleRepair(database, repair, "settled", rejectedResult(planId, "generation_conflict"), false, at);
     remember(written.managedDigest);
 
     const tally: CanaryTally = { model: capabilities(adapter).model ? "pending" : "skipped", tool: plan.surface.toolKey === undefined ? "skipped" : "pending", detail: {}, stop: {} };
     let wrote = false;
     try {
+      markAttachmentRepairAttempted(database, planId);
       await adapter.applyManagedFragment(installation, plan.bytes, source);
       wrote = true;
       await runCanaries(adapter, live.agentId, installation, plan.surface, secret, tally);
@@ -69,29 +122,53 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     const { model, tool } = tally;
     if (wrote && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped")) {
       const { after, rewrite, holds } = await fileAfterCanaries(adapter, installation, plan.bytes, written.managedDigest, restore.restoreBytes, live.generation, modelOrigin());
-      if (holds && (rewrite === undefined || rewriteAttachedManaged(database, written, sourceDigest(after), attachmentCredentialEffectDigest(leaf, after), at.toISOString(), rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore }))) {
-        if (rewrite !== undefined) remember(sourceDigest(after));
-        return { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: live.generation, verification: appliedVerification(model, tool), runningHarness: "kept_working" };
+      if (holds) {
+        const applied: AgentResultV1 = { schema: "AgentResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: live.generation, verification: appliedVerification(model, tool), runningHarness: "kept_working" };
+        database.exec("BEGIN IMMEDIATE");
+        let promoted = false;
+        try {
+          promoted = rewrite === undefined || rewriteAttachedManaged(database, written, sourceDigest(after), attachmentCredentialEffectDigest(leaf, after), at.toISOString(), rewrite.restore === restore.restoreBytes ? restore : { restoreDigest: sourceDigest(rewrite.restore), restoreBytes: rewrite.restore });
+          if (promoted) settleAttachmentRepair(database, planId, "settled", applied, at.toISOString());
+          database.exec(promoted ? "COMMIT" : "ROLLBACK");
+        } catch { database.exec("ROLLBACK"); promoted = false; }
+        if (promoted) {
+          if (rewrite !== undefined) remember(sourceDigest(after));
+          return applied;
+        }
       }
     }
 
     // Nothing new was proved, so the file and the record go back to the
-    // attachment that was already working. An agent that cleared its earlier
-    // sign in cannot use the old lines again, so those stay for repair.
-    if (wrote && adapter.restoreLeansOnClearedLogin?.(source) === true) return keptForRepair(planId, name);
-    const leftAsIs = rejectedResult(planId, "apply_failed", `${shownPath(installation.configPath)} changed while Connect checked ${name}, so Connect left it as it is. Repair ${name} again.`);
-    const current = await adapter.readSource(installation).catch(() => undefined);
-    if (sourceDigest(current) !== sourceDigest(source)) {
-      if (sourceDigest(current) !== written.managedDigest) return leftAsIs;
-      try {
-        if (adapter.restoreManagedFragment !== undefined) await adapter.restoreManagedFragment(installation, source, current);
-        else await adapter.applyManagedFragment(installation, source, current);
-      } catch { /* the file read next decides */ }
-      if (sourceDigest(await adapter.readSource(installation).catch(() => undefined)) !== sourceDigest(source)) return leftAsIs;
-    }
-    rewriteAttachedManaged(database, written, live.managedDigest, live.managedEffectDigest, at.toISOString(), { restoreDigest: live.restoreDigest, restoreBytes: live.restoreBytes });
-    remember(live.managedDigest);
-    if (!wrote) return rejectedResult(planId, "apply_failed", `Connect could not write ${name}'s settings, so it left them as they were. Try again.`);
-    const failed = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
-    return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(failed, tally.tool), restoredStateDigest: sourceDigest(source), ...(Object.keys(tally.detail).length === 0 ? {} : { canaryDetail: tally.detail }), ...(Object.keys(tally.stop).length === 0 ? {} : { canaryStop: tally.stop }) };
+    // attachment that was already working, or the harness needs repair.
+    const loginCleared = wrote && adapter.restoreLeansOnClearedLogin?.(source) === true;
+    const failed = (): AgentResultV1 => {
+      if (!wrote) return rejectedResult(planId, "apply_failed", `Connect could not write ${name}'s settings, so it left them as they were. Try again.`);
+      const outcome = tally.model === "pass" || tally.model === "skipped" ? tally.model : "fail";
+      return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(outcome, tally.tool), restoredStateDigest: sourceDigest(source), ...(Object.keys(tally.detail).length === 0 ? {} : { canaryDetail: tally.detail }), ...(Object.keys(tally.stop).length === 0 ? {} : { canaryStop: tally.stop }) };
+    };
+    const ended = await unwindRepair(database, adapter, installation, { ...repair, attempted: true }, loginCleared, failed(), at);
+    remember(findAttachedById(database, live.attachmentId)?.managedDigest ?? live.managedDigest);
+    return ended;
   };
+
+/**
+ * Ends the repairs a stopped daemon left part way.
+ *
+ * Nothing here guesses that a repair worked. One that never reached the file
+ * puts the row back. One that did is unwound like a repair whose checks
+ * failed, so the file and the row go back, or the harness needs repair.
+ */
+export const recoverRepairs = async (database: DatabaseSync, byId: ReadonlyMap<string, AgentAdapter>, at: Date): Promise<void> => {
+  for (const repair of stagedAttachmentRepairs(database)) {
+    try {
+      const row = findAttachedById(database, repair.attachmentId);
+      const adapter = row === undefined ? undefined : byId.get(row.agentId);
+      if (row === undefined || adapter === undefined || row.generation !== repair.generation) { settleRepair(database, repair, "settled", rejectedResult(repair.planId, "generation_conflict"), false, at); continue; }
+      const installation: AgentInstallationV1 = { agentId: row.agentId, displayName: adapter.displayName, binaryPath: row.binaryPath, binaryVersion: row.binaryVersion, configPath: row.configPath, supported: true };
+      const name = adapter.displayName;
+      const stopped = rejectedResult(repair.planId, "apply_failed", `Connect stopped before it finished checking ${name}, so it ${repair.attempted ? "put" : "left"} ${name}'s settings ${repair.attempted ? "back " : ""}as they were. Repair ${name} again.`);
+      if (!repair.attempted) { settleRepair(database, repair, "settled", stopped, true, at); continue; }
+      await unwindRepair(database, adapter, installation, repair, adapter.restoreLeansOnClearedLogin?.(repair.source) === true, stopped, at);
+    } catch { /* left staged, so the next pass tries again */ }
+  }
+};

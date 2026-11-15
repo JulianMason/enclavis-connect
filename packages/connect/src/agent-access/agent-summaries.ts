@@ -10,6 +10,7 @@ import { canonicalTargetPath } from "../internal/agents/package-projection.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import { findLiveAttachment, lastAttachmentGeneration, liveAttachments } from "../internal/persistence/attachment-store.js";
+import { attachmentRepairRequired } from "../internal/persistence/attachment-repair-store.js";
 import { listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
 import { compareVersions } from "../internal/update/update-verify.js";
 import { nativeProjectionHome } from "./agent-access-primitives.js";
@@ -120,6 +121,8 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       if (attached && row !== undefined && adapter.attachmentCredentialLeaf !== undefined && await cachedAttachmentCredential(adapter.agentId, row.generation) === undefined) { attached = false; needsRepair = true; }
       // An attempt kept open because the agent already cleared the login it replaced.
       if (row?.lifecycleState === "staging" && row.leftChangedAt !== undefined && adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) needsRepair = true;
+      // A repair that ended with lines nothing checked, or that a stop left part way, is not an attachment to trust.
+      if (attached && row !== undefined && attachmentRepairRequired(database, row.attachmentId, row.generation)) { attached = false; needsRepair = true; }
       if (attached && installation !== undefined) {
         try {
           const source = await adapter.readSource(installation);
