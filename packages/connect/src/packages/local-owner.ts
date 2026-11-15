@@ -659,7 +659,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       }
       let inspectedAll = true;
       let settledAll = true;
-      let rolledBackAll = true;
+      let rolledBackCount = 0;
       for (const intent of intents) {
         const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
         if (receipt === undefined) { inspectedAll = false; settledAll = false; continue; }
@@ -673,12 +673,14 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
         // A settled rollback still holds the exact preimage. Recovery accepts
         // that same proof, and it already wrote the state the owner sees.
         const rolledBack = receipt.status === "rolled_back" && inspectionPlan.inspection.state === "not_applied";
-        rolledBackAll = rolledBackAll && rolledBack;
+        if (rolledBack) rolledBackCount += 1;
         settledAll = settledAll && (inspectionPlan.inspection.state === "settled_exact" || rolledBack);
       }
-      if (intents.length === 0 || !inspectedAll || (settledAll && rolledBackAll)) continue;
-      // An unfinished update keeps its old revision as the anchor recovery rolls back to.
-      if (!settledAll) setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock());
+      if (intents.length === 0 || !inspectedAll || (settledAll && rolledBackCount === intents.length)) continue;
+      // An unfinished update keeps its old revision as the anchor recovery rolls
+      // back to. Some targets rolled back and others on the new revision is not
+      // finished either: only every target settled on it records the new revision.
+      if (!settledAll || rolledBackCount > 0) setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock());
       else setPackageInstallationState(options.database, installation.installationId, intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
     }
   };
