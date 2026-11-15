@@ -32,6 +32,7 @@ import { ProductionEntityUsage } from "./ProductionEntityUsage";
 import { SkillFolders } from "./SkillFolders";
 import { KeptCopies } from "./KeptCopies";
 import type { ProductIntent } from "../product-control/Ceremony";
+import { repairSaid } from "../product-control/repair-said";
 import type { UsageQuery } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
@@ -300,6 +301,8 @@ export function ThingPanel({
         <p className="thing-why">{thing.packageControl.trouble}</p>
       ) : null}
       {section.key === "agents" && thing.agentControl?.repair ? <p className="thing-why">{thing.agentControl.repair.cause} {thing.agentControl.repair.fix}</p> : null}
+      {/* A Repair that did not finish leaves the harness detached and needing repair, and only its answer said why. */}
+      {section.key === "agents" && thing.agentControl?.needsRepair && !thing.agentControl.attached && repairSaid(thing.agentControl.agentId) ? <p className="thing-why">{repairSaid(thing.agentControl.agentId)}</p> : null}
       {deed && !(thing.packageControl && onPackageAction && !makeWhole) ? (
       <div className="thing-do">
           <button className="say-do" onClick={() => {

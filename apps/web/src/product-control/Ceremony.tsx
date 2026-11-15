@@ -19,6 +19,7 @@ import { plain, planRefusal, rolledBack } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
+import { heardRepair } from "./repair-said";
 import { restartWords } from "./running-harness";
 import { partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
 
@@ -259,9 +260,11 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [done, setDone] = useState<{ readonly say: string; readonly lines: readonly string[] } | null>(null);
   const confirmed = useRef<Planned | null>(null);
   const shown = useRef<Pending | null>(null);
+  /* A harness approval that got no answer, because Connect stopped while it ran. Connect keeps the first answer to a plan, so Try again sends the same approval and reads that answer. */
+  const unanswered = useRef<Pending | null>(null);
 
   useEffect(() => {
-    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false);
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false); unanswered.current = null;
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -336,6 +339,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     const outcome = disposition(result, intent.kind === "package_action");
     const held = confirmed.current;
     confirmed.current = null;
+    /* A harness change that did not finish says why in its answer only, so the harness page keeps those words beside Repair until a change settles. */
+    if (intent.kind === "agent_action" && intent.command !== "update") heardRepair(intent.agentId, outcome.kind === "success" ? undefined : record(result)?.reason === "apply_failed" && typeof record(result)?.detail === "string" ? String(record(result)?.detail) : undefined);
     if (outcome.kind === "success" && held !== null && readersChange(intent)) { const lines = seesAfter(intent, held.plan, result); setDone({ say: lines.length && intent.command !== "release_copy" ? "Done. Who sees it now:" : "Done.", lines }); return; }
     /* Letting go of copies can stop part way; the copies still managed can be let go of again from the page. */
     const partly = partlyReleased(result);
@@ -427,6 +432,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     setGoing(true); setReplan(false);
     try {
       if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
+      const lost = unanswered.current;
+      if (lost !== null) { unanswered.current = null; confirmed.current = null; await decide(lost, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
       const held = planned;
@@ -453,6 +460,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   const decide = async (pending: Pending, decision: Decision) => {
     const result = await run(pending.actionId, "commit", { planId: pending.planId, planDigest: pending.planDigest, decision, ...(recovering && decision === "approve" ? { recoveryChoice: recovery } : {}) });
+    if (result === undefined && decision === "approve" && intent.kind === "agent_action") unanswered.current = pending;
     setPending(null); setSecret("");
     await refresh();
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
