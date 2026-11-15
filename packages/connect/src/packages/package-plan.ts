@@ -154,10 +154,12 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
       if ((command.kind === "retarget" || command.kind === "set_targets") && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
       // A retarget moves the Package off another target. When the new target already reads every copy, there is nothing to move.
+      // With no copy at all there is nothing it reads yet, so the plan writes the copies for it.
       if (command.kind === "retarget") {
         const intents = listPackageProjectionIntents(options.database, installation.installationId);
         const readByTarget = (receipt: PackageProjectionReceiptV1) => receipt.attachmentId === command.targetAttachmentId || intents.some((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId && intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === command.targetAttachmentId));
-        if (projectionInPlace(installation.installationId).every(readByTarget)) return rejected(planId, "conflict", `${harnessName(command.targetAttachmentId)} has this Package already, in the folders it reads. Nothing changes.`);
+        const placed = projectionInPlace(installation.installationId);
+        if (placed.length > 0 && placed.every(readByTarget)) return rejected(planId, "conflict", `${harnessName(command.targetAttachmentId)} has this Package already, in the folders it reads. Nothing changes.`);
       }
       manifest = revision.manifest;
     }
