@@ -8,7 +8,7 @@ export interface HerdrProvenanceV1 {
 export interface WorkbenchUnavailableSnapshotV1 {
   readonly schema: "WorkbenchSnapshotV1";
   readonly status: "unavailable";
-  readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported" | "herdr_update_available" | "herdr_integration_unavailable";
+  readonly reason: "herdr_not_installed" | "herdr_incompatible" | "herdr_protocol_unsupported" | "herdr_update_available";
   readonly observedVersion?: string;
   readonly targetVersion?: string;
   readonly updateAvailable?: true;
@@ -58,11 +58,14 @@ export type WorkbenchUpdatePlanV1 = {
   readonly strategy: "direct_install" | "direct_handoff" | "homebrew" | "integration_repair";
   readonly provenance: HerdrProvenanceV1;
   readonly integration?: { readonly agentId: string; readonly attachmentGeneration: number; readonly configPathDigest: string };
+  /** Each file the plan changes, said for the owner before it runs. */
+  readonly changeSummary?: { readonly redactedChanges: readonly string[] };
   readonly command?: readonly string[];
 } | { readonly schema: "WorkbenchUpdatePlanV1"; readonly status: "unavailable"; readonly reason: string };
 export type WorkbenchUpdateResultV1 =
   | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "settled"; readonly version: string; readonly digest: string }
-  | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "pending" | "failed"; readonly reason: string };
+  /** `detail` says what changed before it stopped and what to do next. */
+  | { readonly schema: "WorkbenchUpdateResultV1"; readonly status: "pending" | "failed"; readonly reason: string; readonly detail?: string };
 /** One harness in a saved workspace and how many panes it runs in. */
 export interface WorkspaceHarnessV1 { readonly agentId: string; readonly count: number }
 /** A folder and the harnesses that open in it side by side, kept so the owner can resume it. */

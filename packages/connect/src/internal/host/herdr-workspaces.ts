@@ -2,11 +2,11 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { access, realpath, stat } from "node:fs/promises";
-import { homedir } from "node:os";
-import { basename, sep } from "node:path";
+import { basename } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { WorkspaceHarnessV1, WorkspaceListV1, WorkspaceOpenResultV1, WorkspacePaneOutcomeV1, WorkspaceV1 } from "../../contracts/workbench-types.js";
 import { listWorkspaceRecords, readWorkspaceRecord, removeWorkspaceRecord, renameWorkspaceRecord, saveWorkspaceRecord, type WorkspaceRecord } from "../persistence/workspace-store.js";
+import { shownPath } from "../agents/adapters/owned-file.js";
 import type { HerdrHost, HerdrRefusal, PreparedPane } from "./herdr-host.js";
 import { fillWorkspace, type WorkspaceSlot } from "./herdr-workspace.js";
 
@@ -24,16 +24,12 @@ export interface Workspaces {
   remove(workspaceId: string): Promise<WorkspaceListV1>;
 }
 
-const shortFolder = (path: string): string => {
-  const home = homedir();
-  return path === home ? "~" : path.startsWith(`${home}${sep}`) ? `~${path.slice(home.length)}` : path;
-};
 const folderPresent = async (path: string): Promise<boolean> => {
   try { return await realpath(path) === path && (await stat(path)).isDirectory() && (await access(path, constants.R_OK | constants.X_OK), true); }
   catch { return false; }
 };
 const view = async (record: WorkspaceRecord): Promise<WorkspaceV1> => ({
-  workspaceId: record.workspaceId, name: record.name, folder: shortFolder(record.folderPath),
+  workspaceId: record.workspaceId, name: record.name, folder: shownPath(record.folderPath),
   folderState: await folderPresent(record.folderPath) ? "present" : "missing", harnesses: record.harnesses, lastOpenedAt: record.lastOpenedAt,
 });
 /** A name is a short line of plain text. */
@@ -55,7 +51,7 @@ const refusal = (ordinal: number, agentId: string, refused: HerdrRefusal): Works
 };
 const FOLDER_GONE = "Connect cannot find that folder. It was moved or deleted, or Connect cannot read it. Choose the folder again.";
 /* A saved workspace names where its folder was, so the owner knows what to put back. */
-const savedFolderGone = (path: string): string => `Connect cannot find ${shortFolder(path)}. It was moved or deleted, or Connect cannot read it. Put the folder back there and open the workspace again, or remove the workspace from the list. Removing it leaves your files as they are.`;
+const savedFolderGone = (path: string): string => `Connect cannot find ${shownPath(path)}. It was moved or deleted, or Connect cannot read it. Put the folder back there and open the workspace again, or remove the workspace from the list. Removing it leaves your files as they are.`;
 
 export const createWorkspaces = (options: { readonly database: DatabaseSync; readonly herdr: HerdrHost }): Workspaces => {
   const { database, herdr } = options;
