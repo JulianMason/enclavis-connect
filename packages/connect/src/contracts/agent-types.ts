@@ -169,11 +169,15 @@ export interface ReadyAgentPlanV1 {
   readonly acquisition?: AgentAcquisitionPlanV1;
   /** Enabled Packages with a Skill that Connect writes to this harness once the attach applies, as part of the same approval. */
   readonly skillsToAdd?: readonly AgentPlanSkillV1[];
+  /** Enabled Packages whose copy Connect takes out of this harness once the detach applies, as part of the same approval. */
+  readonly skillsToRemove?: readonly AgentPlanSkillV1[];
 }
 /** An enabled Package an attach plan adds to the harness. */
 export interface AgentPlanSkillV1 { readonly packageId: string; readonly revision: number; readonly label: string }
 /** What happened to a Package the attach plan named: added with the copies written, or not added and why. */
 export type AgentAddedSkillV1 = AgentPlanSkillV1 & ({ readonly status: "added"; readonly written: readonly PackageCopyTargetV1[] } | { readonly status: "not_added"; readonly detail: string });
+/** What happened to a Package the detach plan named: its copy taken out, or left in place and why. */
+export type AgentRemovedSkillV1 = AgentPlanSkillV1 & ({ readonly status: "removed"; readonly removed: readonly PackageCopyTargetV1[] } | { readonly status: "not_removed"; readonly detail: string });
 export interface RejectedAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string }
 export interface ExpiredAgentPlanV1 { readonly schema: "AgentPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
 export type AgentPlanV1 = ReadyAgentPlanV1 | RejectedAgentPlanV1 | ExpiredAgentPlanV1;
@@ -250,5 +254,5 @@ export interface ExternalMcpConfigurationPendingAgentResultV1 {
  * The record is closed either way, and the owner is told which of the two it
  * was, so they know whether to open the file themselves.
  */
-export interface DetachedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "detached"; readonly planId: string; readonly planDigest: string; readonly releasedGeneration: number; readonly restoredStateDigest: string; readonly settingsLeftBehind?: true }
+export interface DetachedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "detached"; readonly planId: string; readonly planDigest: string; readonly releasedGeneration: number; readonly restoredStateDigest: string; readonly settingsLeftBehind?: true; readonly skillsRemoved?: readonly AgentRemovedSkillV1[] }
 export type AgentResultV1 = AppliedAgentResultV1 | RolledBackAgentResultV1 | DetachedAgentResultV1 | RejectedAgentResultV1 | AcquiredAgentResultV1 | UpdatedAgentResultV1 | VendorAcquisitionPendingAgentResultV1 | ExternalMcpConfigurationPendingAgentResultV1;

@@ -382,9 +382,11 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       };
       // With no copy in place, turning the Package on or off or taking it out changes no folder, so only its state changes.
       if (preparedProjections.length === 0 && (lifecycleCommand?.kind === "enable" || lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall")) return await finish();
-      if (preparedProjections.length === 0) throw new Error("Package projection has no prepared target");
+      // A change of harnesses may only take copies out, as a detach that takes the last copy does.
+      const onlyRemoves = preparedProjections.length === 0;
+      if (onlyRemoves && chosen === undefined) throw new Error("Package projection has no prepared target");
       prepared = preparedProjections[0];
-      preparedReceipt = prepared.receipt;
+      preparedReceipt = prepared?.receipt;
       additionalPrepared.push(...preparedProjections.slice(1).map((projection) => ({ plan: projection, desiredState })));
       // A prior copy in a folder this change does not write is taken out after the new copy lands, so a copy in an old or shared root moves to the folder the agent reads now.
       const folderKey = (receipt: Pick<PackageProjectionReceiptV1, "contributionId" | "canonicalTargetId">): string => `${receipt.contributionId}\u0000${receipt.canonicalTargetId}`;
@@ -406,12 +408,15 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           oldRemovalPlans.push(await prepareProjection({ kind: "remove_package_fragment", attachmentId: receipt.attachmentId, attachmentGeneration: receipt.attachmentGeneration, contributionId: receipt.contributionId, desiredState: "disabled", canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity }));
         }
       }
+      // Then its first removal is the copy the change is staged and settled under.
+      if (onlyRemoves) { prepared = oldRemovalPlans.shift(); preparedReceipt = prepared?.receipt; }
+      if (prepared === undefined) throw new Error("Package projection has no prepared target");
       options.database.exec("BEGIN IMMEDIATE");
       try {
         if (preparedReceipt === undefined) throw new Error("Package projection receipt disappeared");
         stagePackageProjectionReceipt(options.database, preparedReceipt, clock());
         if (prepared.intent === undefined) throw new Error("Package projection intent was not returned by AgentAccess");
-        upsertPackageProjectionIntent(options.database, { installationId, packageId: preparedReceipt.packageId, packageRevision: preparedReceipt.packageRevision, installationGeneration: preparedReceipt.installationGeneration, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, ownershipMarker: "enclavis-connect:package-projection:v1", desiredState: desiredState === "enabled" ? "present" : "absent", expectedDigest: preparedReceipt.afterDigest, inspectionState: "not_applied", ...prepared.intent }, clock());
+        upsertPackageProjectionIntent(options.database, { installationId, packageId: preparedReceipt.packageId, packageRevision: preparedReceipt.packageRevision, installationGeneration: preparedReceipt.installationGeneration, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId, ownershipMarker: "enclavis-connect:package-projection:v1", desiredState: desiredState === "enabled" && !onlyRemoves ? "present" : "absent", expectedDigest: preparedReceipt.afterDigest, inspectionState: "not_applied", ...prepared.intent }, clock());
         for (const extra of additionalPrepared) {
           const extraPlan = extra.plan;
           if (extraPlan.receipt === undefined || extraPlan.intent === undefined) throw new Error("Package projection receipt disappeared");
@@ -434,7 +439,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       if (preparedReceipt === undefined) throw new Error("Package projection receipt disappeared");
       const authorization = sealPackageAuthorization({ planDigest: prepared.planDigest, packageId: manifest.packageId, packageRevision: revision, installationGeneration: generation, installationId, targetId: preparedReceipt.attachmentId, contributionId: preparedReceipt.contributionId });
       const settled = await options.agentAccess.apply(prepared.planId, authorization);
-      const expectedStatus = desiredState === "disabled" ? "removed" : "applied";
+      const expectedStatus = desiredState === "disabled" || onlyRemoves ? "removed" : "applied";
       if (settled.status !== expectedStatus) unsettled(settled);
       changedOnDisk = true;
       options.database.exec("BEGIN IMMEDIATE");

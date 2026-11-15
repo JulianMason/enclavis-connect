@@ -163,7 +163,8 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       kept = targetChoice(options.database, command, choosing?.installationId, choosing === undefined ? [] : copiesInPlace(choosing.installationId));
       if (command.kind === "update" && kept?.length === 0) return rejected(planId, "conflict", "Connect manages no copy of this Package now, so the update has no harness to go to. Choose its harnesses, then update it.");
       // Every copy was let go before the Package was turned off, so turning it on writes none until the owner chooses a harness.
-      if (command.kind === "enable" && kept?.length === 0) projectionTargets = [];
+      // A detach that takes out the last copy chooses no harness the same way, and the Package stays on.
+      if ((command.kind === "enable" || command.kind === "set_targets") && kept?.length === 0) projectionTargets = [];
       else try {
         const targetSets = await Promise.all(projectableContributions.map(async (contribution) => {
           const targets = await options.agentAccess.packageProjectionTargets!(frozenManifest, contribution.contributionId);
@@ -198,7 +199,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
       }
     }
     const removedTargets = inPlace.filter((intent) => !writtenFolders.has(folderOf(intent)) && !moves.some((move) => move.attachmentId === intent.targetId && move.contributionId === intent.contributionId)).map(copyTarget);
-    const notes = [...projectionTargets?.length === 0 ? ["Connect manages no copy of this Package, so turning it on writes none. Choose its harnesses to give it a copy."] : [], ...skillAlsoSeenNotes(projectionTargets ?? []),...moves.map((move) => `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`), ...overwrites];
+    const notes = [...projectionTargets?.length === 0 ? [command.kind === "set_targets" ? "Connect keeps no copy of this Package for any harness after this. It stays on. Choose its harnesses to give it a copy." : "Connect manages no copy of this Package, so turning it on writes none. Choose its harnesses to give it a copy."] : [], ...skillAlsoSeenNotes(projectionTargets ?? []),...moves.map((move) => `Connect takes the copy out of ${move.from} and writes it to ${move.to}, the folder that harness reads now.`), ...overwrites];
     const plan: ReadyPackagePlanV1 = { ...planBase, ...projectionTargets === undefined ? {} : { projectionTargets }, ...notes.length === 0 ? {} : { notes }, ...moves.length === 0 ? {} : { moves }, ...removedTargets.length === 0 ? {} : { removedTargets } };
     pending.set(planId, plan);
     planStates.set(planId, madeAgainst);
