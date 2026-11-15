@@ -5,8 +5,8 @@ type Listener = (revision: number) => void;
 type Registry = { revision: number; queued: boolean; readonly listeners: Set<Listener> };
 
 /**
- * Tells a page when a Skill projection record changed, so it reads the new
- * truth then rather than asking again on a timer. Several writes in one turn of
+ * Tells a page when a Package state or Skill projection record changed, so it
+ * reads the new truth then rather than asking again on a timer. Several writes in one turn of
  * the event loop make one notice. A notice carries no content: the page reads
  * the product state as usual. The count starts again when the daemon starts,
  * so each start has its own name and a page that saw another start reads at once.

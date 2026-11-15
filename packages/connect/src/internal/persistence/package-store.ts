@@ -442,6 +442,7 @@ export const findPackageInstallationPredecessorTrust = (db: DatabaseSync, instal
 
 export const stagePackageInstallation = (db: DatabaseSync, row: Omit<PackageInstallationRowV1, "lifecycleState" | "currentRevision">, at: string): void => {
   db.prepare("INSERT INTO package_installations (installation_id, package_id, revision, generation, desired_state, lifecycle_state, current_revision, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'staged', NULL, ?, ?)").run(row.installationId, row.packageId, row.revision, row.generation, row.desiredState, at, at);
+  projectionChanged(db);
 };
 export const findPackageInstallation = (db: DatabaseSync, installationId: string): PackageInstallationRowV1 | undefined => {
   // SAFETY: the selected columns are the named RawInstallation domain row
@@ -459,6 +460,7 @@ export const listPackageInstallations = (db: DatabaseSync): readonly PackageInst
 
 /** A rollback names the state it returned to as the desired one too, in the same write; other callers keep the stored desire. */
 export const setPackageInstallationState = (db: DatabaseSync, installationId: string, state: PackageInstallationStateV1, currentRevision: number | undefined, at: string, desiredState?: PackageDesiredStateV1): void => {
+  projectionChanged(db);
   if (state !== "disabled") {
     db.prepare("UPDATE package_installations SET lifecycle_state = ?, current_revision = ?, desired_state = COALESCE(?, desired_state), updated_at = ? WHERE installation_id = ?").run(state, currentRevision ?? null, desiredState ?? null, at, installationId);
     if (state === "enabled" || state === "uninstalled") db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = (SELECT generation FROM package_installations WHERE installation_id = ?)").run(installationId, installationId);
@@ -480,6 +482,7 @@ export const deleteDisabledPackage = (db: DatabaseSync, installationId: string, 
   const roots = db.prepare("SELECT DISTINCT root_artifact_id FROM package_revisions WHERE package_id = ? AND root_artifact_id IS NOT NULL").all(packageId) as Array<{ root_artifact_id: string }>;
   const deleted = db.prepare("DELETE FROM package_installations WHERE installation_id = ? AND lifecycle_state = 'disabled'").run(installationId).changes;
   if (deleted !== 1) return false;
+  projectionChanged(db);
   const remaining = db.prepare("SELECT 1 FROM package_installations WHERE package_id = ? LIMIT 1").get(packageId);
   if (remaining !== undefined) return true;
   db.prepare("DELETE FROM package_revisions WHERE package_id = ?").run(packageId);
@@ -497,6 +500,7 @@ export const deleteDisabledPackage = (db: DatabaseSync, installationId: string, 
 /** Keep the old revision while native targets switch to a staged new revision. */
 export const markPackageInstallationUpdating = (db: DatabaseSync, installationId: string, at: string): void => {
   db.prepare("UPDATE package_installations SET lifecycle_state = 'updating', updated_at = ? WHERE installation_id = ?").run(at, installationId);
+  projectionChanged(db);
 };
 
 /** Roll an updating installation back to the revision recorded before the switch. */
@@ -519,6 +523,7 @@ export const settlePackageInstallationRollback = (db: DatabaseSync, installation
     }
     db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = ?").run(installationId, updateGeneration);
     db.exec("COMMIT");
+    projectionChanged(db);
   } catch (error) {
     db.exec("ROLLBACK");
     throw error;
@@ -547,6 +552,7 @@ export const restorePackageInstallationTransition = (db: DatabaseSync, input: {
 
 /** Stage a state transition without creating a second visible installation row. */
 export const stagePackageInstallationTransition = (db: DatabaseSync, installationId: string, generation: number, desiredState: PackageDesiredStateV1, at: string, nextRevision?: number, predecessorTrust?: PackageInstallationTrustV1): void => {
+  projectionChanged(db);
   if (nextRevision === undefined) {
     // A lifecycle retry must prove a fresh canonical trust declaration before
     // it can become eligible again. This clear and the following bind happen
