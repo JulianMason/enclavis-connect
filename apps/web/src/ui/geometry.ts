@@ -153,6 +153,13 @@ export const LAYOUTS: Layout[] = [ROWS];
    moving a node moves what it carries. */
 export const actTop = (seat: Seat): number => seat.top + seat.size + 48;
 
+/* How far each disc of a circle's marks rides over the one before it. The disc
+   is 26px on the face, sized in the stylesheet. At rest the stack laps by 8px,
+   which still clears the 17px glyph inside. Under the pointer the stack opens
+   to a 4px lap: far enough apart to count, close enough that the goo stays one
+   pill. */
+export const LAP = { rest: 8, open: 4 };
+
 export const SHADOW = {
   light: "0 1px 2px rgba(16,17,16,.07), 0 10px 28px rgba(16,17,16,.09)",
   dark: "0 14px 34px rgba(0,0,0,.55)",

@@ -1,14 +1,13 @@
 import { Liquid } from "liquid-gooey";
+import { useState } from "react";
 
 import { homeCount } from "../data/world";
 import { LENSES } from "../data/ways";
 import type { Action } from "../flows/lifecycle";
 import type { World } from "../data/types";
 import { BEAD, bead, type Box, coreY, cx, MORPH, NAV, type Layout } from "./geometry";
-import { markIn } from "./icons";
-
-import { hasReal, realLogo } from "./logos";
 import { ICONS } from "./icons";
+import { Cluster } from "./Cluster";
 import { faceOf, type Recency } from "./faces";
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuSeparator, MenuTrigger } from "./Menu";
 
@@ -61,6 +60,8 @@ export function Spine({
      to stop tracking shape, so a node arrives where it belongs instead of
      travelling there. */
   const morph = still ? { shape: false as const, bounce: 0, speed: 3 } : MORPH;
+  /* The circle under the pointer, whose folded marks open out. */
+  const [zoom, setZoom] = useState<string | null>(null);
 
   /* Before the mark is whole every structure node is a 9px bead inside the
      core, so the whole group reads as one circle. They fly out from it.
@@ -141,8 +142,8 @@ export function Spine({
               style={satStyle(i, active)}
               onClick={() => { if (active && !detail && !flow) onFold(); else onList(nav.key); }}
               onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}
-              onMouseEnter={() => setHover(nav.key)}
-              onMouseLeave={() => setHover(null)}
+              onMouseEnter={() => { setZoom(nav.key); setHover(nav.key); }}
+              onMouseLeave={() => { setZoom(null); setHover(null); }}
               title={`${nav.label} · ${count}`}
             >
               {/* In the spine the face falls to the icon alone, because the
@@ -155,21 +156,7 @@ export function Spine({
                   section when the set is empty. */}
               <span className="sat-face">
                 {face ? (
-                  <span className="sat-grid">
-                    {face.shown.map((item) => (
-                      /* Colour is the signal, and it says one thing: this is
-                         connected and approved. Anything found but not
-                         attached, or still waiting on your answer, keeps its
-                         shape and loses its colour. */
-                      <span
-                        className={`ava${item.warn ? " warn" : ""}${item.idle || item.warn ? " off-colour" : ""}`}
-                        key={item.name}
-                      >
-                        {hasReal(item.name) ? realLogo(item.name) : markIn(item)}
-                      </span>
-                    ))}
-                    {face.rest > 0 ? <span className="ava more"><span className="ava-text">+{face.rest}</span></span> : null}
-                  </span>
+                  <Cluster all={face.all} cap={face.cap} expanded={zoom === nav.key} shadow={shadow} still={still} />
                 ) : ICONS[nav.key]}
                 <span className="n num">{count}</span>
                 <span className="sat-word">{nav.label}</span>

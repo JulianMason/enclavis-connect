@@ -172,45 +172,56 @@
 .sat.more:hover { color: var(--ink); }
 
 /* ==================== marks on the face ====================
-   A set puts up to three of its things where the icon stands, in one row, at
-   the icon's height, then "+N" for the rest, so every circle keeps one stack.
-   A row reads left to right like everything else on the screen, where a
-   square of four asks to be read in two directions. */
-.sat-grid {
-  display: flex; align-items: center; justify-content: center;
-  gap: 8px; height: 26px;
+   A set puts up to three of its things where the icon stands, in one liquid
+   row at the icon's height, then "+N" for the rest, so every circle keeps one
+   stack. A row reads left to right like everything else on the screen, where
+   a square of four asks to be read in two directions. On the canvas the
+   circle lets the row out past its edge, so the pill can stretch open under
+   the pointer; in the spine it clips again. */
+.node.sat:not(.small) { overflow: visible; }
+.sat-goo { height: 26px; }
+/* Each disc is 26px, which is what the engine measures to build the pill, and
+   carries the mark at 17px, the size it is everywhere else in Connect. */
+.sat-goo .ava {
+  width: 26px; height: 26px; cursor: inherit;
+  transition:
+    width 0.34s var(--ease),
+    margin-left 0.34s var(--ease),
+    translate 0.24s var(--ease),
+    color 0.24s linear;
 }
-/* A mark on the face is drawn at 17px, the size it is everywhere else in
-   Connect. The box is the mark and nothing more, so the gap between two of
-   them is the gap you can see. */
-.sat-grid .ava { width: 17px; height: 17px; overflow: visible; cursor: inherit; }
+/* A folded mark keeps its place in the row at no width. A zero-width box
+   paints no goo and clips its own logo, so the pill closes over it cleanly.
+   Opacity would not work here: the engine cannot see it, and the blob would
+   stay behind with nothing in it. */
+.sat-goo .ava.off { width: 0; }
+/* A morph item is measured from its box, so the goo lifts with it. */
+.sat-goo .ava:hover { translate: 0 -4px; }
+.stage.still .sat-goo .ava { transition-duration: 0.01ms; }
 
 /* On the face the logo is the brand's own file, not a mask, so it keeps the
    colours it is recognised by. A brand that draws itself in black ships a
    white version for the dark theme, and the theme picks between them here so
    Auto follows the system with no re-render. */
-.sat-grid .real { width: 17px; height: 17px; object-fit: contain; }
-.sat-grid .real.night { display: none; }
-:root[data-theme="dark"] .sat-grid .real.day { display: none; }
-:root[data-theme="dark"] .sat-grid .real.night { display: block; }
+.sat-goo .real { width: 17px; height: 17px; object-fit: contain; }
+.sat-goo .real.night { display: none; }
+:root[data-theme="dark"] .sat-goo .real.day { display: none; }
+:root[data-theme="dark"] .sat-goo .real.night { display: block; }
 @media (prefers-color-scheme: dark) {
-  :root[data-theme="auto"] .sat-grid .real.day { display: none; }
-  :root[data-theme="auto"] .sat-grid .real.night { display: block; }
+  :root[data-theme="auto"] .sat-goo .real.day { display: none; }
+  :root[data-theme="auto"] .sat-goo .real.night { display: block; }
 }
-/* The rest of the set is a count in the same row, at the same height, so the
-   row reads as marks and then how many more. */
-.sat-grid .ava.more { width: auto; min-width: 17px; overflow: visible; }
 /* Colour on a face means one thing: connected and approved. A mark that was
    found but never attached, or that is still waiting on an answer, keeps its
    shape and loses its colour, so a glance at a circle is a glance at what is
    actually working. */
-.sat-grid .ava.off-colour { opacity: 0.45; }
-.sat-grid .ava.off-colour .real { filter: grayscale(1); }
+.sat-goo .ava.off-colour { opacity: 0.45; }
+.sat-goo .ava.off-colour .real { filter: grayscale(1); }
 
 /* The machine setting is answered separately from the scenario class. A rule
    that answers only one of them is a promise on paper: the scenario proves it
    in a screenshot while the person who set the preference still sees the
    travel. */
 @media (prefers-reduced-motion: reduce) {
-  .node { transition-duration: 0.01ms !important; }
+  .node, .sat-goo .ava { transition-duration: 0.01ms !important; }
 }

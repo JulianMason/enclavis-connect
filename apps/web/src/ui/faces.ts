@@ -48,15 +48,15 @@ export const recencyOf = (world: World, usage: UsageSnapshotV1 | undefined): Rec
   return rank;
 };
 
-/** What a circle wears: up to three marks and how many more there are, or
+/** What a circle wears: every mark of the set, the ones used last first, of
+ *  which the first three show at rest and the rest fold behind "+N"; or
  *  nothing, which means the icon of its section. A set with nothing in it
  *  wears the icon. Skills wear the icon unless a skill's package drew a mark. */
-export const faceOf = (world: World, key: SectionKey, recency: Recency): { readonly shown: readonly Thing[]; readonly rest: number } | undefined => {
+export const faceOf = (world: World, key: SectionKey, recency: Recency): { readonly all: readonly Thing[]; readonly cap: number } | undefined => {
   const all = homeMarks(world, key);
   if (all.length === 0) return undefined;
   if (key === "skills" && !all.some((item) => !!item.mark || !!item.logo)) return undefined;
   const order = (item: Thing) => recency.get(item.name) ?? Number.MAX_SAFE_INTEGER;
   const ordered = all.map((item, added) => ({ item, added })).sort((a, b) => order(a.item) - order(b.item) || a.added - b.added).map(({ item }) => item);
-  const shown = ordered.slice(0, FACE_MARKS).map((item) => item.mark || item.logo ? item : { ...item, icon: key });
-  return { shown, rest: all.length - shown.length };
+  return { all: ordered.map((item) => item.mark || item.logo ? item : { ...item, icon: key }), cap: Math.min(FACE_MARKS, all.length) };
 };
