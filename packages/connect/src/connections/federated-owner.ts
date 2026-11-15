@@ -5,9 +5,9 @@ export const createFederatedConnections = (local: Connections, enclavis: Connect
   const plans = new Map<string, "local" | "enclavis">();
   return {
     snapshot: (query: ConnectionQueryV1): Promise<ConnectionSnapshotV1> => query.authorityId === "enclavis" ? enclavis.snapshot(query) : local.snapshot({ authorityId: "local" }),
-    prepare: async (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => {
+    prepare: async (command: ConnectionCommandV1, session?: string): Promise<ConnectionPlanV1> => {
       const authority = command.authorityId === "enclavis" ? "enclavis" : "local";
-      const plan = await (authority === "enclavis" ? enclavis : local).prepare(command);
+      const plan = await (authority === "enclavis" ? enclavis : local).prepare(command, session);
       if (plan.status === "ready") plans.set(plan.planId, authority);
       return plan;
     },

@@ -39,6 +39,7 @@ import { rejectPendingForAttachmentRelease } from "../internal/persistence/invoc
 import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
+import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { findAgentAcquisition } from "./acquisition-registry.js";
 import type { VendorManagedAgentAcquisition } from "./acquisition-registry.js";
 import { attachmentCredentialBindingDigest, attachmentCredentialEffectDigest, attachmentCredentialLocator, credentialVerifierDigest, forgetAttachmentSecrets, issueAttachmentCredential, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
@@ -100,6 +101,7 @@ export const createLocalAgentAccess = ({
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
   const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) pending.delete(planId); };
+  const supersede = createPlanSupersede((planId) => pending.has(planId) || vendorAcquisitions.has(planId) || acquisition.pending(planId) !== undefined, (planId) => { pending.delete(planId); vendorAcquisitions.delete(planId); acquisition.cancel(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
   /**
@@ -289,7 +291,7 @@ export const createLocalAgentAccess = ({
 
     // SAFETY: implementation overloads are runtime-dispatched by the private
     // package brand before host commands enter this function.
-    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
+    prepare: (async (command: AgentCommandV1 | SealedPackageProjectionCommandV1, session?: string): Promise<AgentPlanV1 | SealedPackageProjectionPlanV1> => {
       if (isSealedPackageProjectionCommand(command)) return preparePackageProjection(command);
       await serialize(recoverStaged);
       // A legacy detached fragment is relevant only to the agent the owner is
@@ -299,6 +301,7 @@ export const createLocalAgentAccess = ({
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
+      supersede(session, [command.kind === "update" ? "agents.update" : "agents.attach", command.agentId], planId);
       if (command.kind === "acquire" || command.kind === "update") {
         const expiresAt = new Date(at.getTime() + planTimeToLiveMs).toISOString();
         const vendorRecord = findAgentAcquisition(command.agentId);

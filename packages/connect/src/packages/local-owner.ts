@@ -9,6 +9,7 @@ import type { OwnerConfirmationV1, PackageCommandV1, PackageConnectionRecipeCont
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, nextPackageRevision, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import type { Packages } from "./index.js";
+import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { normalizeSkillDirectory } from "./skill-normalizer.js";
 import { normalizePackageSourceCandidate } from "./package-source-candidate-normalizer.js";
 import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
@@ -88,6 +89,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
   const clock = options.now ?? now;
   const pending = new Map<string, ReadyPackagePlanV1>();
   const pendingSnapshots = new Map<string, readonly PackageProjectionSnapshotFileV1[]>();
+  const supersede = createPlanSupersede((planId) => { const plan = pending.get(planId); return plan !== undefined && Date.parse(plan.expiresAt) > Date.parse(clock()); }, (planId) => { const plan = pending.get(planId); if (plan !== undefined) pending.set(planId, { ...plan, expiresAt: new Date(0).toISOString() }); });
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
     schema: "PackageSnapshotV1",
     packages: listPackageInstallations(options.database).map((row): PackageSummaryV1 => {
@@ -128,8 +130,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     if (contribution === undefined) return undefined;
     return contribution;
   };
-  const prepare = async (command: PackageCommandV1): Promise<PackagePlanV1> => {
+  const prepare = async (command: PackageCommandV1, session?: string): Promise<PackagePlanV1> => {
     const planId = randomUUID();
+    supersede(session, ["packageId" in command ? command.packageId : null], planId);
     let manifest: PackageManifestV1;
     if (command.kind === "install") {
       try {

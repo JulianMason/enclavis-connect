@@ -9,6 +9,7 @@ import { copyDatabaseInto } from "../persistence/database-access.js";
 import { sendOutbound } from "../upstream/http-request.js";
 import { appUpdateConfig, type AppUpdateConfigV1 } from "./update-config.js";
 import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
+import { createPlanSupersede } from "../plan-supersede.js";
 
 const run = promisify(execFile);
 const bundleIdentifier = "com.enclavis.connect";
@@ -23,7 +24,8 @@ export type AppUpdatePlanV1 =
   | { readonly schema: "ConnectUpdatePlanV1"; readonly status: "ready"; readonly planId: string; readonly planDigest: string; readonly expiresAt: string; readonly fromVersion: string; readonly toVersion: string; readonly artifactSha256: string; readonly releaseMode: boolean; readonly checks: readonly string[] };
 export type AppUpdateResultV1 = { readonly schema: "ConnectUpdateResultV1"; readonly status: "applied" | "rolled_back" | "failed"; readonly message: string; readonly version?: string; readonly backup?: { readonly app: string; readonly database: string } };
 export interface AppUpdater {
-  prepare(): Promise<AppUpdatePlanV1>;
+  /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
+  prepare(session?: string): Promise<AppUpdatePlanV1>;
   apply(confirmation: { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }): Promise<AppUpdateResultV1>;
 }
 
@@ -95,6 +97,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
   const preparing = new Set<string>();
   let busy = false;
   const discard = (planId: string): void => { const held = plans.get(planId); plans.delete(planId); if (held !== undefined) rmSync(held.work, { recursive: true, force: true }); };
+  const supersede = createPlanSupersede((planId) => plans.has(planId), discard);
   const sweep = (): void => {
     for (const [planId, held] of plans) if (Date.parse(held.plan.expiresAt) <= Date.now()) discard(planId);
     if (!existsSync(root)) return;
@@ -107,7 +110,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     for (const dir of held.slice(backupsKept)) rmSync(dir, { recursive: true, force: true });
   };
   return {
-    prepare: async () => {
+    prepare: async (session) => {
       sweep();
       const configured = appUpdateConfig();
       if (configured.status !== "ready") return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: configured.reason };
@@ -115,6 +118,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       const installed = await bundleIdentity(config.installPath);
       if (installed?.identifier !== bundleIdentifier || !isVersion(installed.version)) return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: "Connect could not read the installed app's version." };
       const planId = randomUUID();
+      supersede(session, [], planId);
       const work = join(root, planId);
       mkdirSync(work, { recursive: true, mode: 0o700 });
       preparing.add(planId);

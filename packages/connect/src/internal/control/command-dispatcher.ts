@@ -82,24 +82,24 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * dispatcher so their capability surface cannot drift.
  */
 export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database }: DispatcherParts) => {
-  const execute = async (path: string, raw: string, source: CommandSource, internal = false): Promise<CommandResponse | undefined> => {
+  const execute = async (path: string, raw: string, source: CommandSource, internal = false, session?: string): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply"].includes(path)) return undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if (path === "/workbench/open" && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
-    if (path === "/workbench/update/prepare") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdatePrepare(herdr);
+    if (path === "/workbench/update/prepare") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdatePrepare(herdr, session);
     if (path === "/workbench/update/apply") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchUpdateApply(herdr, raw);
-    if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw);
+    if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw, session);
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
     if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw);
-    if (path === "/agents/prepare") return handleAgentPrepare(agents, raw);
+    if (path === "/agents/prepare") return handleAgentPrepare(agents, raw, session);
     if (path === "/agents/apply") { const result = await handleAgentApply(agents, raw, source); await registrationsChanged?.(); return result; }
-    if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw);
+    if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw, session);
     if (path === "/packages/apply") return packages === undefined ? unavailable("packages_unavailable") : handlePackageApply(packages, raw, source);
     if (path === "/package-sources/query") return packages === undefined ? unavailable("packages_unavailable") : handlePackageSourceSearch(packages, raw);
-    if (path === "/toolkits/prepare") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitPrepare(toolkits, raw);
+    if (path === "/toolkits/prepare") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitPrepare(toolkits, raw, session);
     if (path === "/toolkits/apply") return toolkits === undefined ? unavailable("toolkits_unavailable") : handleToolkitApply(toolkits, raw, source);
-    if (path === "/channels/prepare") return channels === undefined ? unavailable("channels_unavailable") : handleChannelPrepare(channels, raw);
+    if (path === "/channels/prepare") return channels === undefined ? unavailable("channels_unavailable") : handleChannelPrepare(channels, raw, session);
     if (path === "/channels/apply") return channels === undefined ? unavailable("channels_unavailable") : handleChannelApply(channels, raw, source);
     if (path === "/agent-imports/preview") return imports === undefined ? unavailable("imports_unavailable") : { status: 200, body: JSON.stringify(await imports.preview()) };
     if (path === "/agent-imports/apply") { if (imports === undefined) return unavailable("imports_unavailable"); const result = await imports.apply((JSON.parse(raw) as { itemIds: string[] }).itemIds, source); await registrationsChanged?.(); return { status: 200, body: JSON.stringify(result) }; }
@@ -139,7 +139,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/models/switch") return database === undefined ? unavailable("models_unavailable") : switchModels(database, JSON.parse(raw) as ModelSwitchV1, new Date().toISOString());
     if (path === "/network/query") return { status: 200, body: JSON.stringify(outboundProxyStatus()) };
     if (path === "/network/apply") { const setting = (JSON.parse(raw) as { setting: OutboundProxySettingV1 | null }).setting; return { status: 200, body: JSON.stringify(setOutboundProxySetting(setting ?? undefined)) }; }
-    if (path === "/update/prepare") return updater === undefined ? unavailable("updater_unavailable") : { status: 200, body: JSON.stringify(await updater.prepare()) };
+    if (path === "/update/prepare") return updater === undefined ? unavailable("updater_unavailable") : { status: 200, body: JSON.stringify(await updater.prepare(session)) };
     if (path === "/update/apply") { if (updater === undefined) return unavailable("updater_unavailable"); const { planId, planDigest, decision } = JSON.parse(raw) as { planId: string; planDigest: string; decision: "approve" | "deny" }; return { status: 200, body: JSON.stringify(await updater.apply({ planId, planDigest, decision })) }; }
     if (path === "/lifecycle") return lifecycle === undefined ? unavailable("lifecycle_unavailable") : lifecycle(raw);
     return undefined;
@@ -150,7 +150,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "Network" || owner === "Updater" && updater !== undefined || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true, caller?.kind === "browser-local-user" ? `browser:${caller.surfaceSessionId}` : "local-control"), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "Network" || owner === "Updater" && updater !== undefined || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
         if (owner === "ProductState" && productState) { const snapshot = await productState.get(); return { diagnostics: [], prerequisites: [{ owner, status: "ready" as const, generation: snapshot.generation }] }; }
         if (owner === "Connections") {
           const snapshot = await connections.snapshot({});

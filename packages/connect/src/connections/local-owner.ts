@@ -65,6 +65,7 @@ import { createCredentialRecovery, purgeTarget } from "./credential-recovery.js"
 import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
+import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
 
 /** Private hand-off from PackageExecutionHost to Connections. */
@@ -198,6 +199,7 @@ export const createLocalConnections = ({
   // memory on time even if the owner walks away, so the sweep is its own clock.
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
+  const supersede = createPlanSupersede((planId) => pending.has(planId), (planId) => { pending.delete(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
 
   /**
    * One writer at a time.
@@ -579,11 +581,12 @@ export const createLocalConnections = ({
       return snapshotOf(database, currentState(), pendingAuthorizations);
     },
 
-    prepare: async (command: ConnectionCommandV1): Promise<ConnectionPlanV1> => {
+    prepare: async (command: ConnectionCommandV1, session?: string): Promise<ConnectionPlanV1> => {
       await ensureRecovered();
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
       const planId = newId();
+      supersede(session, [command.kind, "connectionId" in command ? command.connectionId : null], planId);
       if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "add_agentcard" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody
