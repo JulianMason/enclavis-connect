@@ -26,6 +26,8 @@ const WAITING: Reason = { cause: "The harness is asking you something in its pan
 const PANE_FAILED: Reason = { cause: "The pane window could not make a pane for this harness.", fix: "Retry this harness." };
 const OUT_OF_TIME: Reason = { cause: "Connect stopped waiting before this harness could start.", fix: "Retry this harness." };
 const STALE: Reason = { cause: "This pane still runs the harness from before it was attached again.", fix: "Quit the harness in that pane, then retry." };
+/* The open as a whole says what to do; each pane only says it did not start. */
+const NO_WINDOW = { cause: "Not started, because the pane window did not open." } as const;
 const QUIT_BESIDE: Reason = { cause: "The harness quit while Connect added panes beside it, and it did not start again.", fix: "Its pane stays open with what it printed. Read it there, then retry this harness." };
 
 const failed = (slot: WorkspaceSlot, reason: Reason): SlotOutcome => ({ ordinal: slot.ordinal, agentId: slot.agentId, status: "failed", ...reason, next: "retry" });
@@ -54,7 +56,7 @@ const ratio = (share: number): string => String(Math.min(0.9, Math.max(0.1, shar
  * harness that died can leave its shell in terminal modes that garble the next
  * start typed into it.
  */
-export const fillWorkspace = async (folder: string, label: string, slots: readonly WorkspaceSlot[], prior: { readonly herdrWorkspace?: string; readonly panes: readonly WorkspacePaneRecord[] }): Promise<{ readonly herdrWorkspace?: string; readonly terminalPid?: number; readonly windowOpening?: true; readonly outcomes: readonly SlotOutcome[] }> => {
+export const fillWorkspace = async (folder: string, label: string, slots: readonly WorkspaceSlot[], prior: { readonly herdrWorkspace?: string; readonly panes: readonly WorkspacePaneRecord[] }): Promise<{ readonly herdrWorkspace?: string; readonly terminalPid?: number; readonly windowOpening?: true; readonly windowFailed?: true; readonly outcomes: readonly SlotOutcome[] }> => {
   if (slots.length === 0) return { outcomes: [] };
   const deadline = Date.now() + OPEN_DEADLINE_MS;
   const remaining = (): number => deadline - Date.now();
@@ -153,6 +155,14 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
   if (herdrWorkspace !== undefined && (targets.size > 0 || [...outcomes.values()].some((outcome) => outcome.pane !== undefined))) {
     try { await herdr(["workspace", "focus", herdrWorkspace]); } catch { /* The window still opens on the server's current tab. */ }
     window = await showVisibleHerdr(binaryPath, environment, fit);
+  }
+  /* No harness starts where the owner cannot see it. The shells this open
+     made go again: a tab it made is closed, and panes it added to a saved
+     tab are closed, so the tab is as the owner left it. */
+  if (window?.status === "failed" && herdrWorkspace !== undefined) {
+    if (prior.herdrWorkspace !== herdrWorkspace) await runHerdr(binaryPath, ["workspace", "close", herdrWorkspace], environment).catch(() => undefined);
+    else for (const made of targets.values()) await runHerdr(binaryPath, ["pane", "close", made], environment).catch(() => undefined);
+    return { ...(prior.herdrWorkspace === herdrWorkspace ? { herdrWorkspace } : {}), windowFailed: true, outcomes: slots.map((slot) => outcomes.get(slot.ordinal) ?? { ordinal: slot.ordinal, agentId: slot.agentId, status: "skipped", ...NO_WINDOW }) };
   }
 
   let lastChange = targets.size > 0 || grown ? Date.now() : 0;

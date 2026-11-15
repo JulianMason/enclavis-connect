@@ -13,7 +13,7 @@ const AGENT_START_TIMEOUT_MS = 30_000;
 const AGENT_START_PROCESS_TIMEOUT_MS = AGENT_START_TIMEOUT_MS + 5_000;
 export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string; readonly terminalPid?: number } | { readonly status: "unavailable"; readonly reason: "focus_failed" | string; readonly detail?: string } | { readonly status: "unsupported" | "unknown"; readonly reason: string; readonly cause?: string; readonly fix?: string };
 
-/** The label of the tab a single harness opens in; Connect made every tab that carries it. */
+/** The label of the tab a single harness opens in. A label proves nothing about who made a tab, so nothing is closed by it. */
 const SINGLE_OPEN_LABEL = "Enclavis Connect";
 
 export const recordsFrom = (value: unknown, key: string): readonly JsonRecord[] => {

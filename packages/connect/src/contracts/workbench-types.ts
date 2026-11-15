@@ -105,4 +105,5 @@ export interface WorkspacePaneOutcomeV1 {
 export type WorkspaceOpenResultV1 =
   /** `terminalPid` is the app showing the pane window when it was already open, so the window can bring it forward. */
   | { readonly schema: "WorkspaceOpenResultV1"; readonly status: "opened"; readonly workspace: WorkspaceV1; readonly panes: readonly WorkspacePaneOutcomeV1[]; readonly terminalPid?: number }
-  | { readonly schema: "WorkspaceOpenResultV1"; readonly status: "refused"; readonly message: string; readonly panes: readonly WorkspacePaneOutcomeV1[] };
+  /** `reason` with `cause` and `fix` names a refusal the owner can act on; "pane_window_failed": the window that shows the panes did not open, so no harness started. */
+  | { readonly schema: "WorkspaceOpenResultV1"; readonly status: "refused"; readonly message: string; readonly panes: readonly WorkspacePaneOutcomeV1[]; readonly reason?: "pane_window_failed"; readonly cause?: string; readonly fix?: string };

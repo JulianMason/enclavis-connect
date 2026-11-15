@@ -50,6 +50,8 @@ const refusal = (ordinal: number, agentId: string, refused: HerdrRefusal): Works
   if (refused.reason.startsWith("herdr_")) return { ordinal, agentId, status: "failed", cause: "The pane window is not ready on this Mac.", fix: "Install or repair it from Connect, then retry.", next: "retry" };
   return { ordinal, agentId, status: "failed", cause: "Connect could not get this harness ready for its pane.", fix: "Retry this harness.", next: "retry" };
 };
+/* The saved record stays as it was, so the next open finds the same tab. */
+const WINDOW_FAILED = { cause: "Terminal did not open the pane window, so Connect started no harness.", fix: "Check that Terminal opens on this Mac, then open the workspace again." } as const;
 const FOLDER_GONE = "Connect cannot find that folder. It was moved or deleted, or Connect cannot read it. Choose the folder again.";
 /* A saved workspace names where its folder was, so the owner knows what to put back. */
 const savedFolderGone = (path: string): string => `Connect cannot find ${shownPath(path)}. It was moved or deleted, or Connect cannot read it. Put the folder back there and open the workspace again, or remove the workspace from the list. Removing it leaves your files as they are.`;
@@ -79,6 +81,7 @@ export const createWorkspaces = (options: { readonly database: DatabaseSync; rea
     if (ready.length > 0) await closeDeadConnectTabs(ready[0].prepared.binaryPath, ready[0].prepared.environment, listWorkspaceRecords(database), prior.herdrWorkspace);
     const filled = await fillWorkspace(folder, name, ready, prior);
     const outcomes = [...refused, ...filled.outcomes.map(({ pane: _pane, ...outcome }) => outcome)].sort((a, b) => a.ordinal - b.ordinal);
+    if (filled.windowFailed) return { schema: "WorkspaceOpenResultV1", status: "refused", reason: "pane_window_failed", ...WINDOW_FAILED, message: `${WINDOW_FAILED.cause} ${WINDOW_FAILED.fix}`, panes: outcomes };
     if (filled.herdrWorkspace === undefined) return { schema: "WorkspaceOpenResultV1", status: "refused", message: "No harness in this workspace could start.", panes: outcomes };
     /* A skipped harness keeps its pane record, so the open after it is attached
        again uses the shell it left instead of adding a pane. */
