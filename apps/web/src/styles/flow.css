@@ -195,3 +195,14 @@
 
 .copy-line { display: flex; gap: 8px; align-items: center; }
 .copy-line input { flex: 1; min-width: 0; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+/* Between the press and the answer the button turns, so a commit that takes
+   seconds reads as work. Without motion, the verb on the button says it. */
+.cta[aria-busy="true"] { display: inline-flex; align-items: center; gap: 8px; opacity: 1; }
+.spin {
+  width: 12px; height: 12px; flex: none; border-radius: 50%;
+  border: 1.6px solid currentColor; border-right-color: transparent;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spin { animation: none; border-right-color: currentColor; opacity: 0.6; } }

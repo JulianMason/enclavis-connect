@@ -149,6 +149,26 @@ const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS 
   }
 };
 
+/* What the button says between the press and the answer, so a commit that
+   takes a few seconds reads as work and not as a press that did nothing. */
+const AGENT_WORKING = { attach: "Attaching…", attach_model: "Attaching…", detach: "Detaching…", update: "Updating…", repair: "Repairing…" } as const;
+const workingLabel = (intent: ProductIntent): string => {
+  switch (intent.kind) {
+    case "agent_action": return AGENT_WORKING[intent.command];
+    case "add_model": case "add_tool_source": return "Connecting…";
+    case "reauthorize": return "Opening your browser…";
+    case "disconnect": return "Removing…";
+    case "access_change": return "Saving…";
+    case "resume_approval": return "Approving…";
+    case "workbench_open": return "Opening…";
+    case "workbench_update": return intent.operation === "install" ? "Installing…" : intent.operation === "repair" ? "Repairing…" : "Updating…";
+    case "lifecycle": return { stop: "Stopping…", start: "Starting…", restart: "Restarting…" }[intent.action];
+    case "package_install": return "Installing…";
+    case "package_action": return { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…" }[intent.command];
+    default: return "Working…";
+  }
+};
+
 /* Giving an agent more reach is the one access change worth a second look,
    so it is said back in plain words before it is saved. Narrowing access is not. */
 const RANK: Record<Limit, number> = { read: 0, ask: 1, write: 2 };
@@ -180,6 +200,10 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   const [waiting, setWaiting] = useState<SignInWaiting | null>(() => waitingOf(intent));
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /* One press, one commit. The ref answers before React has painted the
+     disabled button, so a second press in the same frame starts nothing. */
+  const inFlight = useRef(false);
+  const [working, setWorking] = useState(false);
   const [authorityId, setAuthorityId] = useState<AuthorityId>(authorityOf(intent));
   const [provider, setProvider] = useState(intent.kind === "add_model" ? intent.provider ?? "" : "");
   const [endpoint, setEndpoint] = useState(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
@@ -386,7 +410,14 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     }
     return go();
   };
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid) void primary(); };
+  const once = (work: () => Promise<void> | void) => {
+    if (inFlight.current) return;
+    inFlight.current = true; setWorking(true);
+    void Promise.resolve(work()).finally(() => { inFlight.current = false; setWorking(false); });
+  };
+  const leave = () => { if (!inFlight.current) void close(); };
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid) once(primary); };
+  const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
   const note = (reason: string | undefined, text: string) => reason ? warn(reason) : say(text);
@@ -397,7 +428,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   if (intent.kind === "workspace") return <Sheet label={intentTitle(intent)} onClose={close}><Workspaces intent={intent} transport={transport} onSwitch={onSwitch} onDone={close} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
-  return <Sheet label={intentTitle(intent)} onClose={close}>
+  return <Sheet label={intentTitle(intent)} onClose={leave}>
     <div className="panel" aria-label={intentTitle(intent)}>
       <div className="body-top"><h3>{pending ? `Add ${pending.label}` : raised ? "Give more access" : intentTitle(intent)}</h3></div>
       {message ? warn(message) : null}
@@ -408,7 +439,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
       </section> : raised ? <section className="scroll">
         {say("After you save:")}
         <ul className="lines">{raised.map((line) => <li key={line}>{line}</li>)}</ul>
-        <div className="note-acts"><button className="cta" type="button" disabled={busy || going} onClick={() => void go()}>Give access</button><button className="pill" type="button" disabled={busy || going} onClick={() => setRaised(null)}>Back</button></div>
+        <div className="note-acts"><button className="cta" type="button" aria-busy={working} disabled={busy || going || working} onClick={() => once(go)}>{pressed("Give access")}</button><button className="pill" type="button" disabled={busy || going || working} onClick={() => setRaised(null)}>Back</button></div>
       </section> : <form className="scroll" onSubmit={submit}>
         {intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
           {intent.signIn ? select("cer-way", "How to connect", way, (value) => setWay(value as "plan" | "key"), [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "Use an API key"]]) : null}
@@ -459,9 +490,9 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}
         <div className="note-acts">
-          {unlisted ? null : <button className="cta" type="submit" disabled={busy || going || !valid}>{actLabel(intent, signIn?.profile)}</button>}
-          {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button> : null}
-          <button className="pill" type="button" disabled={busy || going} onClick={() => void close()}>{unlisted ? "Close" : "Cancel"}</button>
+          {unlisted ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(actLabel(intent, signIn?.profile))}</button>}
+          {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
+          <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted ? "Close" : "Cancel"}</button>
         </div>
       </form>}
     </div>
