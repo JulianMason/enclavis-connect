@@ -1,5 +1,5 @@
 import type { AgentAccess } from "../../agent-access/index.js";
-import type { AgentCommandV1 } from "../../contracts/types.js";
+import type { AgentCommandV1, AgentPlanV1, AgentResultV1 } from "../../contracts/types.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { CommandResponse } from "./connection-commands.js";
 
@@ -44,10 +44,11 @@ const parsed = (raw: string): unknown => {
   try { return JSON.parse(raw); } catch { return undefined; }
 };
 
-export const handleAgentPrepare = async (agents: AgentAccess, raw: string, session: string | undefined): Promise<CommandResponse> => {
+export const handleAgentPrepare = async (agents: AgentAccess, raw: string, session: string | undefined, extend?: (plan: AgentPlanV1) => Promise<AgentPlanV1>): Promise<CommandResponse> => {
   const command = parseAgentCommand(parsed(raw));
   if (command === undefined) return invalid("invalid_agent_command");
-  return json(200, await agents.prepare(command, session));
+  const plan = await agents.prepare(command, session);
+  return json(200, extend === undefined ? plan : await extend(plan));
 };
 
 /**
@@ -57,7 +58,7 @@ export const handleAgentPrepare = async (agents: AgentAccess, raw: string, sessi
  * approval names the exact change the owner was shown; if the plan behind that
  * identifier is not the plan on screen, AgentAccess refuses it.
  */
-export const handleAgentApply = async (agents: AgentAccess, raw: string, confirmationContext: string): Promise<CommandResponse> => {
+export const handleAgentApply = async (agents: AgentAccess, raw: string, confirmationContext: string, settle?: (planId: string, result: AgentResultV1, confirmationContext: string) => Promise<AgentResultV1>): Promise<CommandResponse> => {
   const value = parsed(raw);
   if (!record(value) || !text(value.planId) || !text(value.planDigest) || (value.decision !== "approve" && value.decision !== "deny")) return invalid("invalid_owner_confirmation");
   const confirmation = createOwnerConfirmation({
@@ -67,5 +68,6 @@ export const handleAgentApply = async (agents: AgentAccess, raw: string, confirm
     confirmationContext,
     confirmedAt: new Date().toISOString(),
   });
-  return json(200, await agents.apply(value.planId, confirmation));
+  const result = await agents.apply(value.planId, confirmation);
+  return json(200, settle === undefined ? result : await settle(value.planId, result, confirmationContext));
 };

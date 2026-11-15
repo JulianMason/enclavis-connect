@@ -33,6 +33,7 @@ import { EnclavisSigningOutError } from "../adapters/enclavis/account-session.js
 import { parseRoomWakeChange } from "../adapters/enclavis/room-wake-project.js";
 import type { AppUpdater } from "../update/app-updater.js";
 import { startInTerminal } from "../agents/terminal-start.js";
+import { createAttachSkills } from "./attach-skills.js";
 
 type CommandSource = "desktop-window" | "desktop-browser";
 type DispatcherParts = {
@@ -84,6 +85,7 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * dispatcher so their capability surface cannot drift.
  */
 export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database }: DispatcherParts) => {
+  const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
     if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply"].includes(path)) return undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
@@ -95,8 +97,8 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/connections/prepare") return handleConnectionPrepare(connections, raw, session);
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
     if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw, session);
-    if (path === "/agents/prepare") return handleAgentPrepare(agents, raw, session);
-    if (path === "/agents/apply") { const result = await handleAgentApply(agents, raw, source); await registrationsChanged?.(); return result; }
+    if (path === "/agents/prepare") return handleAgentPrepare(agents, raw, session, attachSkills?.plan);
+    if (path === "/agents/apply") { const result = await handleAgentApply(agents, raw, source, attachSkills?.applied); await registrationsChanged?.(); return result; }
     if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw, session);
     if (path === "/packages/apply") return packages === undefined ? unavailable("packages_unavailable") : handlePackageApply(packages, raw, source);
     if (path === "/package-sources/query") return packages === undefined ? unavailable("packages_unavailable") : handlePackageSourceSearch(packages, raw);
