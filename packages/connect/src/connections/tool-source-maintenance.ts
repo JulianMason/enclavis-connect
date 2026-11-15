@@ -41,11 +41,11 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
     const trace = (event: string, bytes = 0): void => console.error(JSON.stringify({ event, sourceId: source.connectionId, protocol: source.protocol, elapsedMs: Date.now() - startedAt, bytes }));
     trace("maintenance_start");
     let secret: string | undefined;
+    // A key Connect cannot read means nothing is sent, so the source and its last check stay as they were.
+    try { secret = await readConnectionSecret(credentials, source); } catch { return "not_checked"; }
+    if (needsConnectionSecret(source) && secret === undefined) return "not_checked";
     let discovered;
-    try {
-      secret = await readConnectionSecret(credentials, source);
-      discovered = !needsConnectionSecret(source) || secret !== undefined ? await protocols.discover(source.protocol, source.source, secret) : undefined;
-    } catch { discovered = undefined; }
+    try { discovered = await protocols.discover(source.protocol, source.source, secret); } catch { discovered = undefined; }
     const bytes = discovered?.tools.reduce((total, tool) => total + Buffer.byteLength(tool.operationKey) + Buffer.byteLength(tool.label) + Buffer.byteLength(tool.description) + Buffer.byteLength(tool.inputSchema) + Buffer.byteLength(tool.deliveryRecipe ?? "") + (tool.appResource?.bytes.byteLength ?? 0), 0) ?? 0;
     if (discovered !== undefined) trace("tool_snapshot_received", bytes);
     const stamp = now().toISOString();
@@ -53,7 +53,6 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
       || secret !== undefined && secret.length >= 8 && (JSON.stringify(discovered.tools).includes(secret) || discovered.tools.some((tool) => tool.appResource?.bytes.includes(Buffer.from(secret, "utf8"))))
       || discovered.tools.some((tool) => tool.appResource !== undefined && (artifacts === undefined || !isMcpAppDocument(tool.appResource.bytes, tool.appResource.mediaType)))) {
       markToolSourceUnavailable(database, source, stamp);
-      if (discovered === undefined && needsConnectionSecret(source) && secret === undefined) return "not_checked";
       recordConnectionCheck(database, source.connectionId, stamp);
       return "no_answer";
     }

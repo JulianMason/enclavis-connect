@@ -10,6 +10,7 @@ import { checkToolSource, startToolSourceMaintenance, type ConnectionCheckOutcom
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import type { ConnectionRecheckV1 } from "../contracts/types.js";
+import { checkKeychain } from "../internal/credentials/keychain-state.js";
 
 type ModelCheckParts = { readonly database: DatabaseSync; readonly credentials: CredentialStore; readonly oauth?: OAuthOperations; readonly probe: UpstreamProbe; readonly now: () => Date };
 
@@ -22,10 +23,14 @@ export const checkModelConnection = async ({ database, credentials, oauth, probe
   const checked = (outcome: ConnectionCheckOutcome): ConnectionCheckOutcome => { recordConnectionCheck(database, row.connectionId, now().toISOString()); return outcome; };
   if (isOAuthAccountLabel(row.accountLabel) && row.credentialLocator !== undefined) {
     if (oauth === undefined) return "not_checked";
-    if ((await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator } })).status === "unavailable") return checked("credential_rejected");
+    const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator } }).catch(() => undefined);
+    // Only a refresh the provider refused says the sign in is gone; a grant Connect could not read sent nothing.
+    if (maintained === undefined) return "not_checked";
+    if (maintained.status === "unavailable") return maintained.reason === "refresh_failed" || maintained.reason === "effect_unknown" ? checked("credential_rejected") : "not_checked";
   }
-  const { secret, accountId } = await readConnectionCredential(credentials, row);
-  if (row.credentialKind === "api_key" && secret === undefined) return "not_checked";
+  const credential = await readConnectionCredential(credentials, row).catch(() => undefined);
+  if (credential === undefined || row.credentialKind === "api_key" && credential.secret === undefined) return "not_checked";
+  const { secret, accountId } = credential;
   const listed = await probe.listModels(row.endpoint, secret, { credentialKind: row.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile });
   if (listed === "credential_rejected") return checked("credential_rejected");
   if (listed === undefined || listed.length === 0 || secret !== undefined && secret.length >= 8 && JSON.stringify(listed).includes(secret)) return checked("no_answer");
@@ -41,17 +46,28 @@ export const recheckConnection = async (parts: ModelCheckParts & ToolCheckParts,
   const model = listModelConnections(parts.database).find((row) => row.connectionId === connectionId);
   const tool = model === undefined ? listToolConnections(parts.database).find((row) => row.connectionId === connectionId) : undefined;
   if (model === undefined && tool === undefined) return undefined;
+  const on = model !== undefined ? model.enabled && model.lifecycleState === "connected" : tool!.enabled && (tool!.lifecycleState === "connected" || tool!.lifecycleState === "verification_required");
   let outcome: ConnectionCheckOutcome = "not_checked";
   try {
-    if (model?.enabled === true && model.lifecycleState === "connected") outcome = await checkModelConnection(parts, model);
-    else if (tool?.enabled === true && (tool.lifecycleState === "connected" || tool.lifecycleState === "verification_required")) outcome = await checkToolSource(parts, tool);
+    if (model !== undefined && on) outcome = await checkModelConnection(parts, model);
+    else if (tool !== undefined && on) outcome = await checkToolSource(parts, tool);
   } catch {
     outcome = "no_answer";
     recordConnectionCheck(parts.database, connectionId, parts.now().toISOString());
   }
   projectionChanged(parts.database);
   const lastChecked = connectionChecks(parts.database).get(connectionId);
-  return { schema: "ConnectionRecheckV1", connectionId, outcome, ...(lastChecked === undefined ? {} : { lastChecked }) };
+  const notChecked = outcome === "not_checked" ? await whyNotChecked((model ?? tool)!.label, on) : {};
+  return { schema: "ConnectionRecheckV1", connectionId, outcome, ...(lastChecked === undefined ? {} : { lastChecked }), ...notChecked };
+};
+
+const whyNotChecked = async (label: string, on: boolean): Promise<Pick<ConnectionRecheckV1, "reason" | "cause" | "fix">> => {
+  if (!on) return { reason: "connection_off", cause: `${label} is off or not set up yet, so Connect did not ask it.`, fix: `Turn ${label} on in Connections. Then check again.` };
+  const keychain = await checkKeychain();
+  if (keychain === "locked") return { reason: "keychain_locked", cause: `The keychain is locked, so Connect could not read the key for ${label} and did not ask it.`, fix: "Unlock the keychain, for example by logging in to this Mac again. Then check again." };
+  if (keychain === "missing") return { reason: "keychain_missing", cause: `This Mac user has no default keychain, so Connect could not read the key for ${label} and did not ask it.`, fix: "Set a default keychain in Keychain Access. Then check again." };
+  if (keychain === "unchecked") return { reason: "keychain_unchecked", cause: `Connect could not check the keychain, so it did not read the key for ${label} and did not ask it.`, fix: "Check again in a moment." };
+  return { reason: "credential_unreadable", cause: `Connect could not read the key or sign in it holds for ${label}, so it did not ask it.`, fix: `Check again. If it stays like this, sign in to ${label} again or add its key again in Connections.` };
 };
 
 /** Rereads what each connected model upstream serves, so a model the provider adds or retires shows up without the owner removing and adding it again. */

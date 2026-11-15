@@ -425,8 +425,10 @@ export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendin
 
 /** What one check of a connection's upstream found. not_checked means Connect had nothing to ask with, or the connection is off, and asked nobody. */
 export type ConnectionCheckOutcomeV1 = "answered" | "no_answer" | "credential_rejected" | "not_checked";
-/** The answer to an owner's recheck. lastChecked is when Connect last asked this connection's upstream, absent when it never has. */
-export interface ConnectionRecheckV1 { readonly schema: "ConnectionRecheckV1"; readonly connectionId: string; readonly outcome: ConnectionCheckOutcomeV1; readonly lastChecked?: string }
+/** Why a recheck asked nobody. */
+export type ConnectionNotCheckedReasonV1 = "keychain_locked" | "keychain_missing" | "keychain_unchecked" | "credential_unreadable" | "connection_off";
+/** The answer to an owner's recheck. lastChecked is when Connect last asked this connection's upstream, absent when it never has. A not_checked answer names why, with words the owner can act on, and changes neither lastChecked nor the connection. */
+export interface ConnectionRecheckV1 { readonly schema: "ConnectionRecheckV1"; readonly connectionId: string; readonly outcome: ConnectionCheckOutcomeV1; readonly lastChecked?: string; readonly reason?: ConnectionNotCheckedReasonV1; readonly cause?: string; readonly fix?: string }
 
 export interface AvailableResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "available"; readonly address: ResourceAddressV1; readonly label: string; readonly description: string; readonly inputSchema: Readonly<Record<string, unknown>>; readonly outputSchema: Readonly<Record<string, unknown>> }
 export interface MissingResourceDescriptionV1 { readonly schema: "ResourceDescriptionV1"; readonly status: "not_found"; readonly address: ResourceAddressV1; readonly reason: "unknown_address" | "stale_revision" }
