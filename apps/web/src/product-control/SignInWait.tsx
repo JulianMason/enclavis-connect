@@ -8,13 +8,15 @@ import type { ControlTransport } from "./types";
 
 /** A plan sign in that went to the browser. The plan stays here so Connect can finish it. */
 export type SignInWaiting = { readonly actionId: "connections.add" | "connections.reauthorize"; readonly planId: string; readonly planDigest: string; readonly label: string; readonly connectionId?: string };
-type Stage = { readonly at: "waiting" | "finishing" | "connected" | "ended" } | { readonly at: "failed"; readonly message: string };
-type Answer = { readonly status?: unknown; readonly reason?: unknown; readonly authorizationUrl?: unknown };
+type Stage = { readonly at: "waiting" | "finishing" | "connected" | "ended" } | { readonly at: "failed"; readonly message: string; readonly replan: boolean };
+type Answer = { readonly status?: unknown; readonly reason?: unknown; readonly detail?: unknown; readonly authorizationUrl?: unknown };
+/* A plan that ran out, one a newer sign in replaced, or one Connect no longer holds changed nothing, so only a new plan goes on. */
+const REPLAN = ["plan_expired", "generation_conflict", "invalid_confirmation"];
 
 /* A new connection is finished when its row says the browser sign in worked. A
    sign in again has no row of its own, so it asks the plan itself on a beat;
    that answer only reads and opens nothing. */
-export function SignInWait({ title, waiting, connections, transport, refresh, onDone }: { title: string; waiting: SignInWaiting; connections: ConnectionSnapshotV1 | undefined; transport: ControlTransport; refresh: () => Promise<void>; onDone: () => void }) {
+export function SignInWait({ title, waiting, connections, transport, refresh, onDone, onPlanAgain }: { title: string; waiting: SignInWaiting; connections: ConnectionSnapshotV1 | undefined; transport: ControlTransport; refresh: () => Promise<void>; onDone: () => void; onPlanAgain: () => unknown }) {
   const [stage, setStage] = useState<Stage>({ at: "waiting" });
   const { working: busy, once } = useOnce();
   const adding = waiting.actionId === "connections.add";
@@ -26,11 +28,11 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
   const label = entry?.label ?? model?.label ?? waiting.label;
 
   const commit = (decision: "approve" | "deny") => transport.action<Answer>({ schema: "connect.control.v1", actionId: waiting.actionId, operation: "commit", input: { planId: waiting.planId, planDigest: waiting.planDigest, decision } });
-  const failed = (reason: unknown) => setStage({ at: "failed", message: reason instanceof Error ? reason.message : plain(typeof reason === "string" ? reason : "apply_failed") });
+  const failed = (reason: unknown, detail?: unknown) => setStage({ at: "failed", message: reason instanceof Error ? reason.message : typeof detail === "string" ? detail : plain(typeof reason === "string" ? reason : "apply_failed"), replan: !adding && REPLAN.includes(String(reason)) });
   const answered = async (answer: Answer): Promise<boolean> => {
     if (answer.status === "authorization_pending") return false;
     await refresh();
-    if (answer.status === "applied") setStage({ at: "connected" }); else failed(answer.reason);
+    if (answer.status === "applied") setStage({ at: "connected" }); else failed(answer.reason, answer.detail);
     return true;
   };
   const finish = async () => {
@@ -83,7 +85,7 @@ export function SignInWait({ title, waiting, connections, transport, refresh, on
     if (stage.at === "failed") return <>
       <WarnNote role="alert">{stage.message}</WarnNote>
       <div className="note-acts">
-        {adding ? button("Try again", finish, "cta") : null}
+        {adding ? button("Try again", finish, "cta") : stage.replan ? button("Plan again", onPlanAgain, "cta") : null}
         {adding ? button("Remove", cancel) : button("Close", onDone)}
       </div>
     </>;
