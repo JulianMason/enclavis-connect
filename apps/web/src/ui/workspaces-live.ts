@@ -56,3 +56,11 @@ export const showTerminal = async (pid: number): Promise<boolean | undefined> =>
   try { return await invoke("connect_show_terminal", { pid }) === true; }
   catch { return false; }
 };
+
+/** Shows a saved workspace's folder in Finder. The host looks the folder up itself. */
+export const revealWorkspaceFolder = async (workspaceId: string): Promise<void> => {
+  const invoke = hostInvoke();
+  if (typeof invoke !== "function") return;
+  try { await invoke("connect_reveal_workspace_folder", { workspaceId }); }
+  catch (error) { throw new Error(typeof error === "string" && error.includes(" ") ? error : "Finder could not show that folder. It may have moved."); }
+};

@@ -27,6 +27,12 @@ export const revealFolder = async (projectId: string): Promise<void> => {
   catch (error) { throw new Error(said(error, "Finder could not show that folder. It may have moved. Choose Change to link it again.")); }
 };
 
+/** Shows the folder a harness reads Skills from in Finder. The host looks the folder up itself. */
+export const revealSkillFolder = async (agentId: string): Promise<void> => {
+  try { await invoke()?.("connect_reveal_skill_folder", { agentId }); }
+  catch (error) { throw new Error(said(error, "Finder could not show that folder. It may have moved.")); }
+};
+
 const SIGNED_IN = new Set(["ready", "reauth_required", "unavailable"]);
 const POLL_MS = 5_000;
 

@@ -6,7 +6,8 @@ import { Checkbox } from "../ui/Checkbox";
 import { ICONS, markIn } from "../ui/icons";
 import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
-import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, showTerminal, workspacesChanged } from "../ui/workspaces-live";
+import { onDesktop } from "../ui/account-live";
+import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, revealWorkspaceFolder, showTerminal, workspacesChanged } from "../ui/workspaces-live";
 import type { ProductIntent, WorkspaceHarness } from "./Ceremony";
 import type { ControlTransport } from "./types";
 
@@ -169,6 +170,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
               {missing || editing ? null : <>
                 <button className="pill" type="button" disabled={busy} onClick={() => resume(workspace)}>Open</button>
                 <button className="pill" type="button" disabled={busy} onClick={() => setRenaming({ workspaceId: workspace.workspaceId, name: workspace.name })}>Rename</button>
+                {onDesktop() ? <button className="pill" type="button" aria-label={`Show ${workspace.name} in Finder`} onClick={() => { setMessage(null); revealWorkspaceFolder(workspace.workspaceId).catch((error: unknown) => setMessage(said(error))); }}>Show in Finder</button> : null}
               </>}
               {editing ? null : <button className="pill" type="button" disabled={busy} aria-label={`Remove ${workspace.name} from this list. The folder stays as it is.`} title="Remove from this list. The folder stays as it is." onClick={() => once(() => remove(workspace.workspaceId))}>Remove</button>}
             </span>

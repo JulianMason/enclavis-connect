@@ -29,6 +29,7 @@ import { Face } from "./Cluster";
 import { Authority } from "./Authority";
 import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
+import { SkillFolders } from "./SkillFolders";
 import type { UsageQuery } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
@@ -305,6 +306,7 @@ export function ThingPanel({
           </button>
         </div>
       ) : null}
+      {section.key === "skills" && thing.packageControl?.harnesses ? <SkillFolders harnesses={thing.packageControl.harnesses} /> : null}
       {section.key === "connections" && thing.control && onConnectionIntent ? (
         <div className="thing-do">
           {thing.control.signsInAgain ? <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
