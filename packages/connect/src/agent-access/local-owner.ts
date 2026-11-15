@@ -51,7 +51,7 @@ import { createAttachmentResults } from "./attachment-results.js";
 import { createAgentSummaries } from "./agent-summaries.js";
 import { createAgentPlanner } from "./agent-plan.js";
 import { wakeCurrentCertifiedAgent } from "./channel-wake.js";
-import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, externalMcpMarker, externalMcpScopedPath, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 /**
  * The one attachment transition.
  * Every supported agent goes through exactly this path: find the binary and the
@@ -465,6 +465,7 @@ export const createLocalAgentAccess = ({
             pending.delete(planId);
             if (plan.command.kind === "detach") {
               if (live === undefined) return rejectedResult(planId, "generation_conflict");
+              const keychainBlocked = await keychainRefusal(planId, externalMcpDisplayName, true); if (keychainBlocked !== undefined) return keychainBlocked;
               rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
               releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
               externalHandshakeStages.delete(live.attachmentId);
@@ -540,17 +541,19 @@ export const createLocalAgentAccess = ({
 
           if (plan.command.kind === "detach") {
             if (live === undefined) return rejectedResult(planId, "generation_conflict");
+            // The pass is removed with the lines, so a keychain that cannot remove it stops the detach before anything changes.
+            const keychainBlocked = await keychainRefusal(planId, installation.displayName, credentials !== undefined); if (keychainBlocked !== undefined) return keychainBlocked;
             try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
             catch (error) { const failed = failedApply(planId, installation.displayName, error); refused.set(planId, failed); return failed; }
             rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
             releaseAttachment(database, live.attachmentId, { model: live.modelCanary, tool: live.toolCanary }, at.toISOString());
             attachmentCredentials.delete(live.agentId);
-            await forgetAttachmentSecrets(credentials, live);
             // The file is back, so the passes that file was for end here. An
             // agent already running would otherwise keep reaching this daemon
             // on a pass issued while it was attached, which is not what the
             // owner asked for when they detached it.
             grants.revokeFor(plan.command.agentId);
+            await forgetAttachmentSecrets(credentials, live);
             const after = await adapter.readSource(installation);
             // Read off the file that is there now, not off what was planned. A
             // detach that could not take Connect's lines out says so, so the
@@ -617,15 +620,16 @@ export const createLocalAgentAccess = ({
           const releaseStaged = async (canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }): Promise<void> => {
             rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
             releaseAttachment(database, row.attachmentId, canaries, at.toISOString());
-            await forgetAttachmentSecrets(credentials, row);
             // A tools upgrade keeps the preceding managed configuration, so its
             // proven predecessor can become live again. A failed repair does so
             // only when its restored bytes still carry that projection; owner
             // drift has no Connect fragment and must remain detached.
             const restoredSource = await adapter.readSource(installation);
             if (plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin())) reinstateSupersededAttachment(database, row, at.toISOString());
-            await rehydrateAttachmentCredentials();
             grants.revokeFor(plan.command.agentId);
+            await rehydrateAttachmentCredentials();
+            // Last, so a keychain that refuses cannot stop the steps above. The released row keeps the secret's name for credentials prune.
+            await forgetAttachmentSecrets(credentials, row);
           };
 
           // Keep the staged row as the recovery record before touching Keychain.

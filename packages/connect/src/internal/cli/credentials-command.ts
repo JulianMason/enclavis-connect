@@ -40,10 +40,13 @@ const referencedLocators = (path: string): { readonly kept: ReadonlySet<string>;
     const locator = text(row.credential_locator);
     if (locator !== undefined && baseName.test(locator) && row.lifecycle_state !== "disconnected") required.add(locator);
   }
-  for (const row of all("attachments")) {
+  // A released row names a secret its detach could not delete. Only a row a staged attempt may still reinstate keeps it.
+  const attachments = all("attachments");
+  const reinstatable = new Set(attachments.filter((row) => row.lifecycle_state === "staging").map((row) => text(row.predecessor_attachment_id)));
+  for (const row of attachments) {
     const attachmentId = text(row.attachment_id);
     const generation = whole(row.generation);
-    if (attachmentId === undefined || generation === undefined) continue;
+    if (attachmentId === undefined || generation === undefined || (row.lifecycle_state === "detached" && !reinstatable.has(attachmentId))) continue;
     kept.add(attachmentCredentialLocator(attachmentId, generation).account);
   }
   for (const row of all("oauth_operations")) {
