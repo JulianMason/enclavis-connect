@@ -621,7 +621,7 @@ export const createLocalConnections = ({
         change: outcome.change,
       });
       const proposed = outcome.command;
-      supersede(session, "connectionId" in proposed ? [proposed.kind, proposed.connectionId] : proposed.kind === "add_model" ? [proposed.kind, proposed.provider, proposed.endpoint] : proposed.kind === "add_tool_source" ? [proposed.kind, proposed.protocol, proposed.source] : proposed.kind === "add_agentcard" ? [proposed.kind] : command.kind === "configure_model_route" && command.routeId !== undefined ? [proposed.kind, command.routeId] : undefined, planId);
+      supersede(session, "connectionId" in proposed ? [proposed.kind, proposed.connectionId] : proposed.kind === "add_model" ? [proposed.kind, proposed.provider, proposed.endpoint] : proposed.kind === "add_tool_source" ? [proposed.kind, proposed.protocol, proposed.source] : proposed.kind === "add_agentcard" ? [proposed.kind] : [proposed.kind, proposed.modelId], planId);
       return {
         schema: "ConnectionPlanV1",
         planId,
