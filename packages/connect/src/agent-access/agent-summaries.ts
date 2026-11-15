@@ -150,6 +150,7 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
       const skillLeaf = installation === undefined ? undefined : nativeSkillsLeaves.find((candidate) => candidate.agentId === adapter.agentId)?.leaf(installation, nativeProjectionHome(adapter.agentId, installation.configPath));
       if (skillLeaf !== undefined) summary = { ...summary, skillRoot: shownPath(skillLeaf.discoveryRoot) };
+      if (installation !== undefined) summary = { ...summary, readsSkills: skillLeaf !== undefined };
       agents.push(summary);
     }
     const external = findLiveAttachment(database, externalMcpAgentId);
@@ -178,6 +179,7 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       modelAttached: false,
       toolsAttached: externalAttached,
       attachmentMode: "mcp_only",
+      readsSkills: false,
       ...(external?.toolkitId === undefined ? {} : { toolkitId: external.toolkitId }),
       ...(external?.lifecycleState === "staging" ? { configurationPending: true as const, needsRepair: true } : {}),
       ...(externalNeedsRepair ? { needsRepair: true } : {}),

@@ -67,6 +67,8 @@ export interface AgentSummaryV1 {
   readonly skillProjections?: readonly AgentSkillProjectionV1[];
   /** The folder Connect writes this harness's Skills in, with the home part shown as "~". Present for a supported harness Connect can write Skills for. */
   readonly skillRoot?: string;
+  /** True when Connect can write Skills for the installed version of this harness. Absent while Connect does not know the version yet. */
+  readonly readsSkills?: boolean;
   readonly generation: number;
   /** Last allocated generation, retained after a rollback or detach. */
   readonly lastGeneration: number;
