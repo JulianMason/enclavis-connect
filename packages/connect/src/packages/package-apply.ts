@@ -357,6 +357,25 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           preparedProjections.push(await prepareProjection({ kind: "remove_package_fragment", attachmentId: receipt.attachmentId, attachmentGeneration: receipt.attachmentGeneration, contributionId: receipt.contributionId, desiredState: "disabled", canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity }));
         }
       }
+      // Host publication is part of the lifecycle transition: the Package
+      // operation cannot report success while the private host still serves
+      // the prior candidate or has not registered the new one.
+      const finish = async (): Promise<PackageResultV1> => {
+        await syncExecutionHost();
+        options.database.exec("BEGIN IMMEDIATE");
+        try {
+          setPackageInstallationState(options.database, installationId, lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, revision, clock());
+          options.database.exec("COMMIT");
+        } catch {
+          options.database.exec("ROLLBACK");
+          // Once copies changed, the row cannot go back to what it said before: the owner recovers it.
+          throw new PackageProjectionRefusal(`Connect could not save the result of this change to ${manifest.label}.`);
+        }
+        const copies = settledCopies(listPackageProjectionIntents(options.database, installationId).filter((intent) => intent.installationGeneration === generation), (intent) => intent.desiredState === "present");
+        return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...plan.notes === undefined ? {} : { notes: plan.notes }, ...copies };
+      };
+      // With no copy in place, turning the Package on or off or taking it out changes no folder, so only its state changes.
+      if (preparedProjections.length === 0 && (lifecycleCommand?.kind === "enable" || lifecycleCommand?.kind === "disable" || lifecycleCommand?.kind === "uninstall")) return await finish();
       if (preparedProjections.length === 0) throw new Error("Package projection has no prepared target");
       prepared = preparedProjections[0];
       preparedReceipt = prepared.receipt;
@@ -450,22 +469,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         } catch (error) { options.database.exec("ROLLBACK"); throw error; }
         }
       }
-      // Host publication is part of the lifecycle transition: the Package
-      // operation cannot report success while the private host still serves
-      // the prior candidate or has not registered the new one.
-      await syncExecutionHost();
-      options.database.exec("BEGIN IMMEDIATE");
-      try {
-        const lifecycleState = lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState === "enabled" ? "enabled" : settled.status === "removed" ? "disabled" : "disabled";
-        setPackageInstallationState(options.database, installationId, lifecycleState, revision, clock());
-        options.database.exec("COMMIT");
-      } catch {
-        options.database.exec("ROLLBACK");
-        // Copies changed already, so the row cannot go back to what it said before: the owner recovers it.
-        throw new PackageProjectionRefusal(`Connect could not save the result of this change to ${manifest.label}.`);
-      }
-      const copies = settledCopies(listPackageProjectionIntents(options.database, installationId).filter((intent) => intent.installationGeneration === generation), (intent) => intent.desiredState === "present");
-      return { schema: "PackageResultV1", status: "applied", planId, packageId: manifest.packageId, revision, installationId, lifecycleState: lifecycleCommand?.kind === "uninstall" ? "uninstalled" : desiredState, ...plan.notes === undefined ? {} : { notes: plan.notes }, ...copies };
+      return await finish();
     } catch (error) {
       const cause = error instanceof PackageProjectionRefusal ? error.message : `Connect could not finish this change to ${manifest.label}. Restart Connect, then try again.`;
       const failed = (detail = cause): PackageResultV1 => applyFailed(planId, detail);

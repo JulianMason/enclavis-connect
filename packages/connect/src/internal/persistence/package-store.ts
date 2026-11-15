@@ -612,9 +612,8 @@ export const findPackageTargetChoice = (db: DatabaseSync, installationId: string
   if (!Array.isArray(agentIds) || !agentIds.every((agentId) => typeof agentId === "string")) throw new Error("Stored Package target choice is invalid");
   return agentIds;
 };
-/** Keeps the harnesses, or forgets the choice when there are none, so an empty choice reads as a first enable. */
+/** Keeps the harnesses. An empty choice is kept too: every copy was let go, so turning the Package on writes none. */
 export const recordPackageTargetChoice = (db: DatabaseSync, installationId: string, agentIds: readonly string[], at: string): void => {
-  if (agentIds.length === 0) { db.prepare("DELETE FROM package_target_choices WHERE installation_id = ?").run(installationId); return; }
   db.prepare("INSERT INTO package_target_choices (installation_id, agent_ids_json, updated_at) VALUES (?, ?, ?) ON CONFLICT (installation_id) DO UPDATE SET agent_ids_json = excluded.agent_ids_json, updated_at = excluded.updated_at").run(installationId, JSON.stringify([...new Set(agentIds)].sort()), at);
 };
 /** Connect stops managing one copy: its intent and receipt go, and the folder is the owner's. */
