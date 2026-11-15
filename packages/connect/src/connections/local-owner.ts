@@ -66,6 +66,7 @@ import { createCredentialRecovery, purgeTarget } from "./credential-recovery.js"
 import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
 import { markExecutableIntegrationsUnavailable } from "../internal/persistence/tool-connection-store.js";
+import { createExpiringMap } from "../internal/expiring-map.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
 import { findModelRouteByPlan, insertModelRouteGeneration, type ModelRouteGenerationRow, nextModelRouteGeneration, writeDefaultModelRoute } from "../internal/persistence/model-route-store.js";
@@ -178,7 +179,9 @@ export const createLocalConnections = ({
   now = () => new Date(),
   newId = randomUUID,
 }: LocalConnectionsOptions): Connections & { readonly modelTargetEligibility: ModelTargetEligibilityOwnerV1 } => {
-  const reauthorizationStarted = new Set<string>();
+  // The sign in each reauthorize plan started or took up, so its outcome answers the plan that waited on it,
+  // even once the plan is closed. Kept a while and only so many, like the answers of closed plans.
+  const reauthorizations = createExpiringMap<string>(30 * 60_000, 512);
   const maintenanceParts = { database, credentials, oauth, probe, protocols: protocolRegistry, artifacts, now };
   if (sourceRefreshMs !== undefined) startConnectionMaintenance(maintenanceParts, sourceRefreshMs);
   const oauthRedirectFor = (profile: OAuthSubscriptionProfile): string => profile === "codex_subscription" ? "http://localhost:1455/auth/callback" : profile === "claude_subscription" ? "http://localhost:54545/callback" : oauthRedirectUri ?? "";
@@ -198,11 +201,15 @@ export const createLocalConnections = ({
 
   // The records a change leaves answer first, so a lost response is answered with the accepted outcome across a restart.
   const plans = createPlanLifecycle<PendingPlan | StagedSignIn, ConnectionResultV1, OwnerConfirmationV1>({ failed: (planId) => rejectedResult(planId, "apply_failed"), durable: (planId, planDigest) => settledResult(planId, planDigest) });
-  const closeExpired = (planId: string): ConnectionResultV1 => { const answer = rejectedResult(planId, "plan_expired"); plans.close(planId, answer); return answer; };
+  const reauthorized = (planId: string, planDigest: string): ConnectionResultV1 => { const state = currentState(); return { schema: "ConnectionResultV1", status: "applied", planId, planDigest, currentGeneration: authorityRevision(state), currentStateDigest: authorityDigest(state) }; };
+  // A plan replaced or expired while its sign in ran is answered by that sign in, so one that went through is never told it expired.
+  const closeExpired = (planId: string): ConnectionResultV1 => {
+    const answer = rejectedResult(planId, "plan_expired");
+    plans.close(planId, async (ask) => { const operationId = reauthorizations.get(planId); return operationId !== undefined && oauth !== undefined && (await oauth.status(operationId)).status === "succeeded" ? reauthorized(planId, ask.planDigest) : answer; });
+    return answer;
+  };
   const dropExpired = (atMs: number, wallMs: number): void => {
     for (const [planId, plan] of plans.plans()) if (expired(plan, atMs, wallMs)) closeExpired(planId);
-    // A started reauthorization is only looked up for an open plan, so its mark goes with the plan.
-    for (const planId of reauthorizationStarted) if (!plans.isOpen(planId)) reauthorizationStarted.delete(planId);
   };
   // Nothing calling in is what expires a plan. The key a plan holds must leave
   // memory on time even if the owner walks away, so the sweep is its own clock.
@@ -681,7 +688,7 @@ export const createLocalConnections = ({
         // authority change.
         const resumed = "staged" in open || open.resumed === true || (open.change.kind === "add" && open.change.oauth !== undefined
           && (findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId))?.lifecycleState === "staging");
-        if (!resumed && expired(open, elapsedMs(), at.getTime())) return closeExpired(planId);
+        if (!resumed && expired(open, elapsedMs(), at.getTime())) { const answer = closeExpired(planId); return await plans.answered(planId, confirmation) ?? answer; }
         // An approval carries the instant it was made. One from before the plan
         // existed, or from after it died, did not come from this interaction. A
         // confirmation that does not match in full leaves the plan open.
@@ -711,21 +718,20 @@ export const createLocalConnections = ({
             if (existing.status === "authorization_pending") {
               const challenge = await oauth.challengeForConnection(change.connectionId);
               if (challenge === undefined) return rejectedResult(planId, "apply_failed");
+              reauthorizations.set(planId, challenge.operationId);
               return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
             }
-            if (existing.status === "succeeded" && reauthorizationStarted.delete(planId)) {
-              return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(state), currentStateDigest: authorityDigest(state) };
-            }
+            if (existing.status === "succeeded" && reauthorizations.get(planId) === existing.operationId) { reauthorizations.delete(planId); return reauthorized(planId, plan.planDigest); }
             try { await prepareOAuthCallback?.(plan.change.profile); } catch (error) {
               if (error instanceof Error) return rejectedResult(planId, "apply_failed");
               throw error;
             }
             try {
               const challenge = await oauth.begin({ connectionId: plan.change.connectionId, provider: plan.change.provider, subscriptionProfile: plan.change.profile, authorizationEndpoint: definition.authorizationEndpoint, tokenEndpoint: definition.tokenEndpoint, clientId: definition.publicClientId, scopes: definition.scopes, authorizationParameters: definition.authorizationParameters, redirectUri: oauthRedirectFor(plan.change.profile), grantLocator: { kind: "oauth_grant", account: plan.change.locator } });
-              reauthorizationStarted.add(planId);
+              reauthorizations.set(planId, challenge.operationId);
               return plans.wait({ schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt });
             } catch (error) {
-              reauthorizationStarted.delete(planId);
+              reauthorizations.delete(planId);
               if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(plan.change.profile).catch(() => undefined);
               if (error instanceof Error) return rejectedResult(planId, "apply_failed");
               throw error;
