@@ -61,6 +61,13 @@ const pluginRuntimeSources = (): { readonly bytes: string; readonly manifest: st
   const directory = process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
   return directory === undefined ? undefined : { bytes: readFileSync(join(directory, pluginRuntimeFile), "utf8"), manifest: readFileSync(join(directory, pluginRuntimeManifestFile), "utf8") };
 };
+/* The packaged app carries the runtime sealed inside it. A daemon run from
+   source has none unless it is pointed at the files the package step writes. */
+const pluginRuntimeMissing = (): string => isSea()
+  ? "the OpenCode plugin runtime sealed into this Connect app did not pass its checks; install Connect again"
+  : process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR === undefined
+    ? "this Connect daemon runs from source and carries no OpenCode plugin runtime; set ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR to the artifacts folder that scripts/package-daemon.mjs writes, then start the daemon again"
+    : "ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR does not hold an OpenCode plugin runtime this build accepts; point it at the artifacts folder that scripts/package-daemon.mjs writes for this source";
 export const materializeOpenCodePluginRuntime = (directory: string): boolean => {
   try {
     const source = pluginRuntimeSources();
@@ -350,7 +357,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       if (canaryPlugin === undefined) return { ran: false, detail: "the OpenCode credential plugin could not be prepared" };
       const configHome = join(agentHome, ".config", "opencode");
       mkdirSync(join(configHome, "plugins"), { recursive: true, mode: 0o700 });
-      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, detail: "the sealed OpenCode plugin runtime is unavailable" };
+      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, detail: pluginRuntimeMissing() };
       writeFileSync(join(configHome, "plugins", "enclavis-connect.js"), canaryPlugin, { mode: 0o600 });
       return await new Promise((resolve) => {
         let done = false;
