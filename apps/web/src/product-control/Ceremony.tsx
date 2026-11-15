@@ -19,6 +19,7 @@ import { plain, planRefusal, rolledBack } from "./plain";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
 import { skillsGot, skillsToGet } from "./attach-skills";
+import { restartWords } from "./running-harness";
 import { partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
 
 type AuthorityId = "local" | "enclavis";
@@ -339,9 +340,12 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     /* Letting go of copies can stop part way; the copies still managed can be let go of again from the page. */
     const partly = partlyReleased(result);
     if (partly !== null) { setDone(partly); return; }
-    /* An attach that gave Skills says where each went before the sheet closes. */
-    const gave = outcome.kind === "success" && intent.kind === "agent_action" ? skillsGot(intent.label, intent.agentId, result) : [];
-    if (gave.length) { setDone({ say: "Done. Its Skills:", lines: gave }); return; }
+    /* An attach that gave Skills says where each went, and a change that gave a running harness a new pass says to restart it, before the sheet closes. */
+    if (outcome.kind === "success" && intent.kind === "agent_action") {
+      const skills = skillsGot(intent.label, intent.agentId, result);
+      const restart = restartWords(intent.label, result);
+      if (skills.length || restart !== undefined) { setDone({ say: ["Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
+    }
     if (outcome.kind === "success") { await close(); return; }
     const again = outcome.kind === "failure" && ["plan_expired", "generation_conflict"].includes(String(record(result)?.reason));
     setReplan(again);
