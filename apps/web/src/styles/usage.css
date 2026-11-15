@@ -8,7 +8,15 @@
 .scroll {
   flex: 1; min-height: 0; overflow: auto; padding-right: 4px; margin-right: -4px;
   margin-top: -12px; padding-top: 12px;
-  mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
+  mask-image: linear-gradient(to bottom, transparent calc(var(--fade-under, 12px) - 32px), #000 var(--fade-under, 12px));
+}
+/* Once the page moves, the fade grows deep enough to swallow a line cut in
+   half by the edge, and its top is fully clear, so no trace of a cut number
+   shows under the row above it. At rest it is the gap again. */
+@property --fade-under { syntax: "<length>"; inherits: false; initial-value: 12px; }
+@keyframes fade-under { to { --fade-under: 56px; } }
+@supports (animation-timeline: scroll()) {
+  .scroll { animation: fade-under linear both; animation-timeline: scroll(self); animation-range: 0 44px; }
 }
 .scroll .rows, .scroll .fields { flex: none; overflow: visible; }
 /* The window tabs keep the scroll fade below them, so a list scrolled up dissolves in a gap of its own instead of under the tabs. */
