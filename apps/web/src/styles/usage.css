@@ -11,6 +11,8 @@
   mask-image: linear-gradient(to bottom, transparent 0, #000 12px);
 }
 .scroll .rows, .scroll .fields { flex: none; overflow: visible; }
+/* The window tabs keep the scroll fade below them, so a list scrolled up dissolves in a gap of its own instead of under the tabs. */
+.tabs.window { margin-bottom: 20px; }
 
 /* A quiet label is enough to part one kind of number from another. */
 .a-head {

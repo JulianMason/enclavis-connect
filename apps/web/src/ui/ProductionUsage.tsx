@@ -189,7 +189,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, 
   const totals = report?.totals;
   return <div className="panel" key="usage">
     <div className="body-top"><h3>Usage</h3>{range !== null && onExport && onQuery ? <span><button className="add quiet" type="button" disabled={exportState === "Saving…"} onClick={() => void exportReport("csv")}>Export CSV</button><button className="add quiet" type="button" disabled={exportState === "Saving…"} onClick={() => void exportReport("json")}>Export JSON</button></span> : null}</div>
-    <div className="tabs" role="tablist" aria-label="Usage window">
+    <div className="tabs window" role="tablist" aria-label="Usage window">
       {WINDOWS.map(([item, label]) => <button key={item} type="button" role="tab" aria-selected={key === item} className={`tab${key === item ? " on" : ""}`} onClick={() => setKey(item)}>{label}</button>)}
       <button type="button" role="tab" aria-selected={key === "custom"} className={`tab${key === "custom" ? " on" : ""}`} onClick={() => setKey("custom")}>Custom</button>
     </div>
