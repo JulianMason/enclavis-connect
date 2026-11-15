@@ -504,7 +504,7 @@ export const markPackageInstallationUpdating = (db: DatabaseSync, installationId
 };
 
 /** Roll an updating installation back to the revision recorded before the switch. */
-export const settlePackageInstallationRollback = (db: DatabaseSync, installationId: string, state: "enabled" | "disabled", at: string, updateGeneration: number, desiredState: PackageDesiredStateV1 = state): void => {
+export const settlePackageInstallationRollback = (db: DatabaseSync, installationId: string, state: "enabled" | "disabled", at: string, updateGeneration: number, desiredState: PackageDesiredStateV1 = state, targetChoice?: { readonly agentIds: readonly string[] | undefined }): void => {
   db.exec("BEGIN IMMEDIATE");
   try {
     // SAFETY: this fixed SELECT names only the installation identity columns;
@@ -522,6 +522,7 @@ export const settlePackageInstallationRollback = (db: DatabaseSync, installation
       if (rebound !== 1) throw new Error("Package predecessor trust could not be rebound");
     }
     db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = ?").run(installationId, updateGeneration);
+    if (targetChoice !== undefined) restorePackageTargetChoice(db, installationId, targetChoice.agentIds, at);
     db.exec("COMMIT");
     projectionChanged(db);
   } catch (error) {
@@ -615,6 +616,11 @@ export const findPackageTargetChoice = (db: DatabaseSync, installationId: string
 /** Keeps the harnesses. An empty choice is kept too: every copy was let go, so turning the Package on writes none. */
 export const recordPackageTargetChoice = (db: DatabaseSync, installationId: string, agentIds: readonly string[], at: string): void => {
   db.prepare("INSERT INTO package_target_choices (installation_id, agent_ids_json, updated_at) VALUES (?, ?, ?) ON CONFLICT (installation_id) DO UPDATE SET agent_ids_json = excluded.agent_ids_json, updated_at = excluded.updated_at").run(installationId, JSON.stringify([...new Set(agentIds)].sort()), at);
+};
+/** Puts back the choice a change found, and no choice when it found none. */
+export const restorePackageTargetChoice = (db: DatabaseSync, installationId: string, agentIds: readonly string[] | undefined, at: string): void => {
+  if (agentIds === undefined) db.prepare("DELETE FROM package_target_choices WHERE installation_id = ?").run(installationId);
+  else recordPackageTargetChoice(db, installationId, agentIds, at);
 };
 /** Connect stops managing one copy: its intent and receipt go, and the folder is the owner's. */
 export const deletePackageProjectionTarget = (db: DatabaseSync, key: { readonly installationId: string; readonly targetId: string; readonly contributionId: string; readonly canonicalTargetId: string }): void => {

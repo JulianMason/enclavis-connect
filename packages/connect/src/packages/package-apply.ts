@@ -7,7 +7,7 @@ import type { PackageInstallationRowV1, PackageProjectionIntentV1 } from "../int
 import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
-import { deletePackageProjectionTarget, findPackageTargetChoice, recordPackageTargetChoice, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
+import { deletePackageProjectionTarget, findPackageTargetChoice, recordPackageTargetChoice, restorePackageTargetChoice, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
 import { canonicalProjectionTargets, chosenAgents, copyTarget, digest, heldAgents, heldFor, keptTargets, packageNotes, resolveSource, settledCopies, targetChoice } from "./package-plan.js";
 import type { PackageOwnerContext, PackagePlanRecord } from "./local-owner.js";
 
@@ -230,6 +230,11 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       }
     }
+    // A change that does not land puts back the target choice it found, less the harnesses of any copy it let go.
+    const priorChoice = existing === undefined ? undefined : findPackageTargetChoice(options.database, existing.installationId);
+    const priorCopies = existing === undefined ? [] : copiesInPlace(existing.installationId);
+    let letGone: readonly PackageProjectionIntentV1[] = [];
+    const restoredChoice = (): { readonly agentIds: readonly string[] | undefined } => ({ agentIds: letGone.length === 0 ? priorChoice : (priorChoice ?? heldAgents(priorCopies)).filter((agentId) => !heldAgents(letGone).includes(agentId)) });
     // Artifact metadata and the revision/trust rows share one transaction. If
     // any authority check or insert fails, rollback removes the metadata and
     // reconcile removes any content-addressed bytes written by put().
@@ -291,16 +296,18 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     /** Puts the row back as it was before this change: its state, its wish and its trust. A first install has nothing before it. */
     const restorePredecessor = (): void => {
       if (existing === undefined) { setPackageInstallationState(options.database, installationId, "failed", revision, clock()); return; }
-      if (isUpdatingTransition) { settlePackageInstallationRollback(options.database, installationId, existing.desiredState === "enabled" ? "enabled" : "disabled", clock(), generation, existing.desiredState); return; }
+      if (isUpdatingTransition) { settlePackageInstallationRollback(options.database, installationId, existing.desiredState === "enabled" ? "enabled" : "disabled", clock(), generation, existing.desiredState, restoredChoice()); return; }
       options.database.exec("BEGIN IMMEDIATE");
       try {
         setPackageInstallationState(options.database, installationId, existing.lifecycleState, existing.currentRevision, clock(), existing.desiredState);
+        restorePackageTargetChoice(options.database, installationId, restoredChoice().agentIds, clock());
         if (existingTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, existingTrust, clock())) throw new Error("Package predecessor trust could not be bound again");
         options.database.exec("COMMIT");
       } catch (error) { options.database.exec("ROLLBACK"); throw error; }
     };
     // The edited copies are let go once the change is recorded and before any other copy is taken out. If one stays, the row goes back.
     const notLetGo = existing === undefined ? undefined : letGo(planId, existing, leftInPlace, `turn off ${manifest.label} again`);
+    letGone = notLetGo === undefined ? leftInPlace : notLetGo.status === "partially_applied" ? leftInPlace.slice(0, notLetGo.released.length) : [];
     if (notLetGo !== undefined) {
       try { restorePredecessor(); } catch { /* start finds the staged row and settles it */ }
       return notLetGo;
