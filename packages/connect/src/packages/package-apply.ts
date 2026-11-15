@@ -49,8 +49,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== plan.planId || confirmation.planDigest !== plan.planDigest) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
     if (expired) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
-    // A plan describes the installation and the copies it saw. Another change since, from any session, makes it stale.
-    if (plan.command.kind !== "install" && stateOf(plan.command.packageId) !== madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
+    // A plan describes the installation and the copies it saw. Another change since, from any session, or an edit to a copy, makes it stale.
+    if (plan.command.kind !== "install" && await stateOf(plan.command.packageId) !== madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
     if (plan.command.kind === "recover") {
       const recoveryCommand = plan.command;
       const choice = confirmation.recoveryChoice;

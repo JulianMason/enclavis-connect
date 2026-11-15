@@ -79,7 +79,7 @@ export const createPackagePrepare = (ctx: PackageOwnerContext) => {
     const holdNewest = supersede.claim();
     const planId = randomUUID();
     // Read before anything else, so a change that lands while this plan is made still makes it stale.
-    const madeAgainst = command.kind === "install" ? undefined : stateOf(command.packageId);
+    const madeAgainst = command.kind === "install" ? undefined : await stateOf(command.packageId);
     let manifest: PackageManifestV1;
     if (command.kind === "install") {
       try {

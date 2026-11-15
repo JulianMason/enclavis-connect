@@ -324,7 +324,7 @@ describe("C2 Package and native projection foundation", () => {
       effects.set("skill-third", effectFor("skill-third"));
       const updated = await packages.apply(update.planId, createOwnerConfirmation({ planId: update.planId, planDigest: update.planDigest, decision: "approve", confirmationContext: "multi-skill-update", confirmedAt: "2026-08-22T12:00:02.000Z" }));
       expect(updated).toMatchObject({ status: "applied", lifecycleState: "enabled", revision: 2 });
-      expect(preparedCommands.slice(initialPreparedCommandCount).map((command) => `${command.kind}:${command.contributionId}`).sort()).toEqual(["install_package_fragment:skill-first", "install_package_fragment:skill-third", "remove_package_fragment:skill-second"].sort());
+      expect(preparedCommands.slice(initialPreparedCommandCount).map((command) => `${command.kind}:${command.contributionId}`).sort()).toEqual(["inspect_package_fragment:skill-first", "inspect_package_fragment:skill-first", "inspect_package_fragment:skill-second", "inspect_package_fragment:skill-second", "install_package_fragment:skill-first", "install_package_fragment:skill-third", "remove_package_fragment:skill-second"].sort());
       if (updated.status !== "applied") throw new Error("expected updated multi-Skill Package");
       expect(listPackageProjectionReceipts(owner.database, updated.installationId).map((receipt) => [receipt.contributionId, receipt.status]).sort()).toEqual([["skill-first", "applied"], ["skill-second", "removed"], ["skill-third", "applied"]]);
       expect(listPackageProjectionIntents(owner.database, updated.installationId).map((intent) => [intent.contributionId, intent.desiredState]).sort()).toEqual([["skill-first", "present"], ["skill-second", "absent"], ["skill-third", "present"]]);

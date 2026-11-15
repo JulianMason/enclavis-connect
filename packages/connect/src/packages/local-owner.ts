@@ -35,7 +35,7 @@ export interface PackageOwnerContext {
   /** The state each open plan was made against, by plan id. */
   readonly planStates: Map<string, string | undefined>;
   /** A digest of a Package's installation generation and the copies Connect has in place for it. A plan applies only while it is unchanged. */
-  readonly stateOf: (packageId: string) => string | undefined;
+  readonly stateOf: (packageId: string) => Promise<string | undefined>;
 }
 const now = (): string => new Date().toISOString();
 const sourcePublisher = (source: PackageManifestV1["source"]): string | undefined => {
@@ -114,10 +114,12 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;
   };
-  const stateOf = (packageId: string): string | undefined => {
+  // What a plan was made against: the installation and each copy in place, with whether the owner has edited it, looked at now.
+  const stateOf = async (packageId: string): Promise<string | undefined> => {
     const installation = listPackageInstallations(options.database).find((row) => row.packageId === packageId && row.lifecycleState !== "uninstalled");
     if (installation === undefined) return undefined;
-    const copies = copiesInPlace(installation.installationId).map((intent) => [intent.targetId, intent.contributionId, intent.canonicalTarget.canonicalTargetId, intent.packageRevision, intent.installationGeneration].join("\u0000")).sort();
+    if (installation.lifecycleState === "enabled" || installation.lifecycleState === "disabled") await reinspect(installation);
+    const copies = copiesInPlace(installation.installationId).map((intent) => [intent.targetId, intent.contributionId, intent.canonicalTarget.canonicalTargetId, intent.packageRevision, intent.installationGeneration, intent.inspectionState].join("\u0000")).sort();
     return createHash("sha256").update(JSON.stringify([installation.installationId, installation.generation, installation.revision, copies])).digest("hex");
   };
   const ctx: PackageOwnerContext = { options, clock, pending, pendingSnapshots, closedPlans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, planStates, stateOf };
