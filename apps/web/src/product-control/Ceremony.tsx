@@ -280,6 +280,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   };
   /* A change that writes into the owner's own files shows its lines before they choose it. */
   const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair") || readersChange(intent);
+  /* A plan Connect refused to make has nothing to approve, so the button makes it again. */
+  const refused = previewed && planned === null && message !== null;
   const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
     const plan = await prepare();
     if (plan === undefined) return;
@@ -558,7 +560,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked || spent ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
           <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent ? "Close" : "Cancel"}</button>
         </div>

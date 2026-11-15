@@ -148,7 +148,7 @@ export const LINK_WHY: Record<LinkState, string> = {
   "Ready": "Signed in, checked, and its actions are known",
   "Setup required": "Added, but it still needs a way in before anything can use it",
   "Found on this Mac": "Running here already. Nobody has connected it yet",
-  "Needs attention": "It stopped working. Nothing is using it until you look",
+  "Needs attention": "Connect could not reach it, so no harness can use it for now. Check that it is running and online. Connect tries it again every five minutes",
   "Unsupported": "Connect has no way into this one yet",
 };
 

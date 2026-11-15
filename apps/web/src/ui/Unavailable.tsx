@@ -37,7 +37,7 @@ const ACTION: Readonly<Record<string, Said>> = {
   app_damaged: { what: "Part of the Connect app is missing.", todo: "Install Connect again. Then quit and reopen it.", code: "CONNECT_APP_DAMAGED", acts: ["relaunch"] },
 };
 
-const UNKNOWN: Said = { what: "Connect is unavailable. The cause is unknown.", todo: "Try again. If this stays, open the log.", code: "CONNECT_UNKNOWN", acts: ["retry", "log"] };
+const UNKNOWN: Said = { what: "This window cannot reach the Connect service, and it cannot tell why.", todo: "Try again. If it does not come back, open the log to see what stopped it.", code: "CONNECT_UNKNOWN", acts: ["retry", "log"] };
 const CHECKING: Said = { what: "Connect is not answering.", todo: "This window checks why.", wait: true };
 
 const browserSaid = (failure: ServiceFailure): Said => failure.code === "unreachable" || failure.code === "timeout"
