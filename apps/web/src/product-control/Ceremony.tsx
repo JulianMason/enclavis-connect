@@ -9,6 +9,7 @@ import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
+import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
 import { Workspaces } from "./Workspaces";
@@ -193,7 +194,7 @@ const PACKAGE_SAY: Record<"install" | "update" | "enable" | "disable" | "recover
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
-export function Ceremony({ intent, transport, connections, refresh, onClose, onLifecycle, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void; onSwitch?: (intent: ProductIntent) => void }) {
+export function Ceremony({ intent, transport, connections, keychain, refresh, onClose, onLifecycle, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; keychain?: KeychainSaid | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void; onSwitch?: (intent: ProductIntent) => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [raised, setRaised] = useState<string[] | null>(null);
   const [going, setGoing] = useState(false);
@@ -327,6 +328,11 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   /* A harness change with no lines to show cannot be confirmed: the owner
      would approve writes they were never shown. */
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
+  /* Each of these may save a sign in or a key, so each says why the keychain
+     cannot take one where the owner would act, and a missing or locked one
+     leaves nothing to press but Close. */
+  const keychainSay = keychain && (intent.kind === "add_model" || intent.kind === "add_tool_source" || intent.kind === "reauthorize") && !("unavailableReason" in intent && intent.unavailableReason) ? keychain : undefined;
+  const blocked = keychainSay?.blocks === true;
   const valid = intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async (): Promise<Pending | undefined> => {
     if (!draft) return undefined;
@@ -416,7 +422,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     void Promise.resolve(work()).finally(() => { inFlight.current = false; setWorking(false); });
   };
   const leave = () => { if (!inFlight.current) void close(); };
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid) once(primary); };
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked) once(primary); };
   const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
@@ -441,7 +447,8 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
         <ul className="lines">{raised.map((line) => <li key={line}>{line}</li>)}</ul>
         <div className="note-acts"><button className="cta" type="button" aria-busy={working} disabled={busy || going || working} onClick={() => once(go)}>{pressed("Give access")}</button><button className="pill" type="button" disabled={busy || going || working} onClick={() => setRaised(null)}>Back</button></div>
       </section> : <form className="scroll" onSubmit={submit}>
-        {intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
+        {keychainSay ? <WarnNote role="status"><strong>{keychainSay.what}</strong> {keychainSay.todo}<span className="unavailable-code">{keychainSay.code}</span></WarnNote> : null}
+        {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
           {intent.signIn ? select("cer-way", "How to connect", way, (value) => setWay(value as "plan" | "key"), [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "Use an API key"]]) : null}
           {signIn ? say(`Connect opens ${new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
             <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
@@ -485,14 +492,14 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           : intent.kind === "finish_sign_in" ? null
           : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your harnesses can use it once it is on.`)
           : note(intent.unavailableReason, PACKAGE_SAY[intent.command](intent.label))}
-        {(intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>
+        {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
           {select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]])}
           <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}
         <div className="note-acts">
-          {unlisted ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
-          <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted ? "Close" : "Cancel"}</button>
+          <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked ? "Close" : "Cancel"}</button>
         </div>
       </form>}
     </div>

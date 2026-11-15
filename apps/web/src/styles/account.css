@@ -119,3 +119,4 @@
 .rows .row-say p.acct-fell { display: flex; align-items: flex-start; gap: 6px; color: var(--warn); white-space: normal; }
 .rows .acct-fell-mark { display: flex; flex: none; }
 .rows .acct-fell .icon { flex: none; width: 12px; height: 12px; margin-top: 2px; }
+.acct-note .unavailable-code { display: block; }
