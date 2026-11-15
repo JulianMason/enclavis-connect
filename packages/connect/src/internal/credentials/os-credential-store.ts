@@ -181,6 +181,18 @@ const splitForSecurityPrompt = (secret: string): readonly string[] => {
   return chunks;
 };
 
+/**
+ * Whether an item is kept under this service and account, Connect's or another
+ * program's. It reads item attributes only, so it never asks for keychain
+ * access and never sees a value.
+ */
+export const itemPresent = async (service: string, account: string): Promise<boolean> => {
+  const outcome = await runSecurity(["find-generic-password", "-a", account, "-s", service]);
+  if (outcome.code === 0) return true;
+  if (outcome.code === 44) return false;
+  throw new Error("the macOS credential store could not say whether the credential is stored");
+};
+
 export const createOsCredentialStore = (): CredentialStore => {
   const writeOne = async (locator: CredentialLocator, secret: string): Promise<void> => {
     const written = await writeSecurityPassword(locator, secret);
@@ -254,12 +266,7 @@ export const createOsCredentialStore = (): CredentialStore => {
       return secret;
     }
   },
-  present: async (locator) => {
-    const outcome = await runSecurity(["find-generic-password", "-a", locator.account, "-s", serviceName]);
-    if (outcome.code === 0) return true;
-    if (outcome.code === 44) return false;
-    throw new Error("the macOS credential store could not say whether the credential is stored");
-  },
+  present: async (locator) => itemPresent(serviceName, locator.account),
   remove: async (locator) => {
     const stored = await readOne(locator);
     const manifest = stored === undefined ? undefined : decodeManifest(stored);

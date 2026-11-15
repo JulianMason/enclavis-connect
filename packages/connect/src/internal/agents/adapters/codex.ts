@@ -1,8 +1,11 @@
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import type { AgentRepairNeedV1 } from "../../../contracts/types.js";
 import { requireUsableKeychain } from "../../credentials/keychain-state.js";
+import { itemPresent } from "../../credentials/os-credential-store.js";
 import { AgentApplyError, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type ConnectLeftoversV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalV1, type ManagedRemovalOptionsV1, type SettingsClashV1 } from "../agent-adapter.js";
 import { ask, atLeast, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
@@ -262,10 +265,37 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     replaceOwnedFile(installation.configPath, bytes, expected);
     if (!writesHelper(bytes)) return;
     const printed = await ask(installation.binaryPath, ["mcp", "logout", ownName], 10_000, { ...probeEnvironment(), CODEX_HOME: home });
+    keychainSeen = undefined;
     const cleared = printed !== undefined && new RegExp(`^Removed OAuth credentials for '${ownName}'\\.$`, "m").test(printed);
     console.error(JSON.stringify({ event: "agent_earlier_login_checked", agentId, cleared }));
     if (cleared || (printed !== undefined && new RegExp(`^No OAuth credentials stored for '${ownName}'\\.$`, "m").test(printed))) return;
     throw new AgentApplyError(`Codex did not say whether it cleared the earlier Connect sign in it kept, so Connect did not finish. Run codex mcp logout ${ownName} in a terminal to see why, then try again.`);
+  };
+
+  // Codex keeps a tool server's sign in under `<name>|<hash of its address>`,
+  // in the keychain item "Codex MCP Credentials" or in `.credentials.json`
+  // (rmcp-client oauth.rs, 0.166.0), and sends it ahead of the helper. Only the
+  // name is looked up, never the sign in. Every status read asks, so a keychain
+  // answer is kept a short while; a keychain Connect cannot use gives none.
+  const loginKey = (url: string): string => `${ownName}|${createHash("sha256").update(JSON.stringify({ type: "http", url, headers: {} })).digest("hex").slice(0, 16)}`;
+  let keychainSeen: { readonly key: string; readonly held: boolean; readonly at: number } | undefined;
+  const heldToolLogin = async (_installation: AgentInstallationV1, source: string | undefined): Promise<AgentRepairNeedV1 | undefined> => {
+    const quoted = source === undefined ? undefined : tomlValueAt(source, `mcp_servers.${ownName}.url`);
+    let url: unknown;
+    try { url = quoted === undefined ? undefined : JSON.parse(quoted); } catch { url = undefined; }
+    if (typeof url !== "string") return undefined;
+    const key = loginKey(url);
+    let held: boolean;
+    try { held = Object.hasOwn(JSON.parse(readFileSync(join(home, ".credentials.json"), "utf8")) as object, key); } catch { held = false; }
+    if (!held && process.platform === "darwin") {
+      if (keychainSeen?.key !== key || Date.now() - keychainSeen.at > 30_000) {
+        const found = await itemPresent("Codex MCP Credentials", key).catch(() => undefined);
+        if (found === undefined) return undefined;
+        keychainSeen = { key, held: found, at: Date.now() };
+      }
+      held = keychainSeen.held;
+    }
+    return held ? { reason: "stale_tool_login", cause: "Codex keeps an earlier sign in for Connect's tools. Codex sends it instead of the pass Connect gives it, so Connect's tools fail in Codex.", fix: "Choose Repair. Connect clears that sign in, then checks the tools again." } : undefined;
   };
 
   /**
@@ -401,5 +431,5 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
     return [...providerModeArguments, ...supplied];
   };
 
-  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, launchArguments, runCanary };
+  return { agentId, displayName, opensKeychain: true, attachmentCredentialLeaf, pane: { opens: true, kind: "codex" }, detect, readSource, compileManagedFragment, settingsClash, removeManagedFragment, leftovers, holdsOwnFragment, holdsOwnBody, applyManagedFragment, restoreManagedFragment: async (installation, bytes, expected) => replaceOwnedFile(installation.configPath, bytes, expected), holdsConnect, migrateLegacyHelper, restoreLeansOnClearedLogin: holdsEarlierOAuthToolTable, clearsEarlierLogin, heldToolLogin, launchArguments, runCanary };
 };

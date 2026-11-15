@@ -443,6 +443,8 @@ export interface AgentSummaryV1 {
   readonly configurationPending?: true;
   /** The durable row exists, but its current configuration no longer reaches Connect. */
   readonly needsRepair?: boolean;
+  /** What Connect found that needs Repair and what Repair does, when it can say. */
+  readonly repair?: AgentRepairNeedV1;
   /** Present for an attached agent; false means an explicit model-only attachment can be upgraded with tools. */
   readonly toolsAttached?: boolean;
   /** The active Toolkit selected for the current attachment. */
@@ -457,6 +459,7 @@ export interface AgentSummaryV1 {
   /** Last allocated generation, retained after a rollback or detach. */
   readonly lastGeneration: number;
 }
+export interface AgentRepairNeedV1 { readonly reason: "stale_tool_login"; readonly cause: string; readonly fix: string }
 export type AgentSkillProjectionStateV1 = "pending" | "present" | "withdrawn" | "edited" | "failed" | "recovery_required";
 export interface AgentSkillProjectionV1 {
   readonly packageId: string;

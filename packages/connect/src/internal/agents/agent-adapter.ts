@@ -1,4 +1,4 @@
-import type { CanaryStopV1, ResourceAddressV1 } from "../../contracts/types.js";
+import type { AgentRepairNeedV1, CanaryStopV1, ResourceAddressV1 } from "../../contracts/types.js";
 
 /** Static identity metadata used by side-effect-free callers such as the CLI. */
 export const AGENT_METADATA = [
@@ -425,6 +425,13 @@ export interface AgentAdapter {
    * kept from an earlier Connect. Nothing when the apply clears none.
    */
   clearsEarlierLogin?(bytes: string | undefined): string | undefined;
+  /**
+   * A sign in the agent keeps for Connect's tools and sends ahead of Connect's
+   * own pass, so the tools fail until Repair clears it. Reads only where such a
+   * sign in is kept, never the sign in. Nothing when none is found or when
+   * Connect cannot look without a keychain dialog.
+   */
+  heldToolLogin?(installation: AgentInstallationV1, source: string | undefined): Promise<AgentRepairNeedV1 | undefined>;
   /**
    * Agent-specific arguments Connect must add when it starts this agent.
    *

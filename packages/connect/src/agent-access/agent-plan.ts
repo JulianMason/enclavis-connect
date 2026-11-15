@@ -252,7 +252,8 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       // can explicitly repair it when the current deterministic projection no
       // longer matches the exact bytes Connect recorded as its own.
       const current = adapter.compileManagedFragment(installation, kept.bytes, { ...surface, credentialLeaf: credentialLeafFor(live!.generation) }, live!.generation);
-      if (current === undefined || sourceDigest(current.bytes) === expectedSourceDigest) return { reason: "conflict" };
+      // Lines that already match still need writing again when the agent keeps a sign in that Repair must clear.
+      if (current === undefined || (sourceDigest(current.bytes) === expectedSourceDigest && await adapter.heldToolLogin?.(installation, source) === undefined)) return { reason: "conflict" };
       repairBaseline = kept;
       restoreAfterApply = kept;
       fragment = adapter.compileManagedFragment(installation, kept.bytes, plannedSurface, live!.generation);
