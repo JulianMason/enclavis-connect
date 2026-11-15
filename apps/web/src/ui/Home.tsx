@@ -8,6 +8,7 @@ import { ICONS } from "./icons";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./Menu";
 import { useWorkspaces } from "./workspaces-live";
 import { WorkspaceMarks } from "../product-control/Workspaces";
+import { FolderPath } from "./FolderPath";
 
 /* ==================== everything on Home but the goo ====================
    The four circles are liquid and live in the spine, because they morph into
@@ -179,10 +180,10 @@ export function Home({
                   </MenuTrigger>
                   <MenuContent side="bottom" align="end" className="bench-menu">
                     {saved.slice(0, 5).map((workspace) => (
-                      <MenuItem key={workspace.workspaceId} onSelect={() => onWorkspace("resume", workspace.workspaceId)}>
+                      <MenuItem key={workspace.workspaceId} className="bench-saved" onSelect={() => onWorkspace("resume", workspace.workspaceId)}>
                         <span className="bench-what">
                           <span className="bench-name">{workspace.name}</span>
-                          <span className={workspace.folderState === "missing" ? "bench-gone" : "bench-where"}>{workspace.folderState === "missing" ? "Folder not found" : workspace.folder}</span>
+                          {workspace.folderState === "missing" ? <span className="bench-gone">Folder not found</span> : <FolderPath path={workspace.folder} className="bench-where" />}
                         </span>
                         <WorkspaceMarks harnesses={workspace.harnesses} thingOf={thingOf} />
                       </MenuItem>

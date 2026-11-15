@@ -8,6 +8,7 @@ import { plain, refusalSays } from "./plain";
 import { operationName, plainToolNames } from "./tool-words";
 import { PLACES } from "../data/places";
 import { dayName } from "../data/say";
+import { homeForm } from "../ui/FolderPath";
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
 import type { Self } from "../data/connect";
@@ -43,14 +44,13 @@ const addressText = (source: string): string => {
 };
 /* Where a package came from, said the way a person would find it again. A
    folder on this Mac is its path with the home folder written as ~, and a
-   remote source is its host and path. Neither keeps the address scheme.
-   Every home on a Mac is a named folder under Users, and Shared is no one's. */
+   remote source is its host and path. Neither keeps the address scheme. */
 const sourceText = (locator: string): string => {
   let address: URL;
   try { address = new URL(locator); } catch { return addressText(locator); }
   if (address.protocol !== "file:") return `${address.host}${address.pathname === "/" ? "" : address.pathname.replace(/\/$/, "")}`;
   const path = decodeURIComponent(address.pathname).replace(/\/$/, "");
-  return /^\/Users\/(?!Shared(\/|$))[^/]+/.test(path) ? path.replace(/^\/Users\/[^/]+/, "~") : path;
+  return homeForm(path);
 };
 const PACKAGE_STATES: Record<string, string> = { enabled: "Ready", disabled: "Off", installing: "Installing", updating: "Updating", recovery_required: "Needs attention", failed: "Needs attention", uninstalled: "Removed" };
 const packageState = (state: string): string => PACKAGE_STATES[state] ?? plain(state).replace(/\.$/, "");

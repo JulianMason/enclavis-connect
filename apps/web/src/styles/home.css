@@ -218,9 +218,19 @@
 }
 .bench-more:hover, .bench-more[data-state="open"] { color: var(--ink); border-color: var(--ink3); }
 .bench-more .icon { width: 17px; height: 17px; }
-.bench-menu { min-width: 280px; max-width: 380px; }
+/* The saved workspaces share one track for their harness marks, so the marks
+   start on one edge whatever each row holds. The other rows span both tracks.
+   The menu list is named twice so this grid wins over its own flex column. */
+.menu-list.bench-menu { min-width: 280px; max-width: 380px; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.bench-menu > * { grid-column: 1 / -1; }
 .bench-menu .menu-item { gap: 12px; }
+.bench-menu .bench-saved { display: grid; grid-template-columns: subgrid; }
+.bench-saved .ws-marks { justify-self: start; }
 .bench-what { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
-.bench-name, .bench-where, .bench-gone { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bench-name, .bench-gone { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long path gives up its middle first, so the folder name at its end stays. */
+.mid-cut { display: flex; min-width: 0; white-space: nowrap; }
+.mid-head { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.mid-tail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bench-where, .bench-gone { font-size: 11px; color: var(--ink3); }
 .bench-gone { color: var(--warn); }
