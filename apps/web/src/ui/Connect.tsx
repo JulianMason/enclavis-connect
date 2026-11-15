@@ -569,6 +569,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onUsage={openUsage} start={start} onConnectionIntent={connectionControl}
             onAgentAction={agentControl} onAccessIntent={accessIntent}
             onPackageAction={packageAction}
+            onPackageIntent={readOnly ? onProductIntent : undefined}
             onSwitch={onModelSwitch}
             usageSnapshot={usageSnapshot} onUsageQuery={onUsageQuery}
             onWorkbench={readOnly ? openWorkbench : undefined}
@@ -734,6 +735,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               start={start} onConnectionIntent={connectionControl}
               onAgentAction={agentControl} onAccessIntent={accessIntent}
               onPackageAction={packageAction}
+              onPackageIntent={readOnly ? onProductIntent : undefined}
               onSwitch={onModelSwitch}
               usageSnapshot={usageSnapshot} onUsageQuery={onUsageQuery}
               onWorkbench={readOnly ? openWorkbench : undefined}

@@ -85,12 +85,23 @@ export const settleEdit = (thing: Thing, harness: PackageHarness, keep: boolean)
   const all = control.harnesses ?? [];
   const base = { kind: "package_action", packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source, desiredState: control.desiredState, harnesses: all, target: harness.agentId } as const;
   if (keep) return { intent: { ...base, command: "release_copy" } };
+  if (!harness.attached) return { why: `Connect writes its copy only for an attached harness. Attach ${harness.name}, then try again.` };
   if (control.lifecycleState !== "enabled") return { why: control.trouble ?? `Connect writes its copy back only while ${base.label} is on. Turn it on first.` };
-  return { intent: { ...base, command: "set_targets", agentIds: all.filter((other) => other.copy !== "none").map((other) => other.agentId) } };
+  /* A copy a detach left is not one of the harness's copies now, so the harness is named on its own. */
+  return { intent: { ...base, command: "set_targets", agentIds: [...new Set([...all.filter((other) => other.copy !== "none").map((other) => other.agentId), harness.agentId])] } };
 };
 
-/** A copy the owner edited, being written over: the harness had it and keeps it, and its copy is the edited one. */
-const replacing = (intent: PackageIntent): boolean => intent.command === "set_targets" && intent.target !== undefined && intent.agentIds?.includes(intent.target) === true && intent.harnesses?.some((harness) => harness.agentId === intent.target && harness.edited === true && harness.copy === "has") === true;
+/** What an edited copy a detach left on disk is now: on a detached harness it waits there, and on a harness attached again it is the older copy that harness reads. */
+export const keptSay = (harness: PackageHarness, label?: string): string => {
+  const of = label === undefined ? "" : ` of ${label}`;
+  const where = listed([...harness.kept ?? []]);
+  return harness.attached
+    ? `${harness.name}'s copy${of} in ${where} is one you changed before ${harness.name} was attached again. ${harness.name} reads your edit, and Connect will not update it until you choose.`
+    : `${harness.name} is detached. Connect left its copy${of} in ${where} on disk because you changed it, and still manages it.`;
+};
+
+/** A copy the owner edited, being written over: the harness had it and keeps it, or a detach left it, and its copy is the edited one. */
+const replacing = (intent: PackageIntent): boolean => intent.command === "set_targets" && intent.target !== undefined && intent.agentIds?.includes(intent.target) === true && intent.harnesses?.some((harness) => harness.agentId === intent.target && ((harness.edited === true && harness.copy === "has") || (harness.kept?.length ?? 0) > 0)) === true;
 
 /** The title of a change to who has a copy, said for the harness the owner pressed. */
 export const targetsTitle = (intent: PackageIntent): string => {

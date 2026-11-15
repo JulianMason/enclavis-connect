@@ -6,7 +6,7 @@ import { agentAttached, onThisMac, ownedByConnect } from "../data/agent-state";
 import { PLACES } from "../data/places";
 import { canTurn, keyName, keyNote, keyWord, TURNS } from "../data/ways-in";
 import { kinWord, packageKin } from "../data/skill-state";
-import { leaveWord } from "../data/world";
+import { leaveWord, listOf } from "../data/world";
 
 import { addKeyFlow, nameKeyFlow, usePlanFlow } from "../flows/add-model";
 import { agentDeed, detachFlow, uninstallFlow } from "../flows/agent-manage";
@@ -30,6 +30,8 @@ import { Authority } from "./Authority";
 import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
 import { SkillFolders } from "./SkillFolders";
+import { KeptCopies } from "./KeptCopies";
+import type { ProductIntent } from "../product-control/Ceremony";
 import type { UsageQuery } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
@@ -176,7 +178,7 @@ export function ThingPanel({
   world, section, thing, trail, shadow, deep, setDeep, mood, skillMood, limited,
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
-  onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onSwitch, usageSnapshot, onUsageQuery,
+  onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onPackageIntent, onSwitch, usageSnapshot, onUsageQuery,
 }: {
   world: World;
   section: { key: SectionKey; label: string };
@@ -210,6 +212,8 @@ export function ThingPanel({
   onAccessIntent?: (access: AccessControl) => void;
   onWorkbench?: (thing: Thing) => void;
   onPackageAction?: (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => void;
+  /** Production settles an edited copy a detach left on disk through the plan that says what changes. */
+  onPackageIntent?: (intent: ProductIntent) => void;
   onSwitch?: (changes: ModelSwitch[]) => Promise<void>;
   usageSnapshot?: UsageSnapshotV1;
   onUsageQuery?: UsageQuery;
@@ -307,6 +311,7 @@ export function ThingPanel({
         </div>
       ) : null}
       {section.key === "skills" && thing.packageControl?.harnesses ? <SkillFolders harnesses={thing.packageControl.harnesses} /> : null}
+      {section.key === "skills" && onPackageIntent ? <KeptCopies rows={[thing]} onIntent={onPackageIntent} /> : null}
       {section.key === "connections" && thing.control && onConnectionIntent ? (
         <div className="thing-do">
           {thing.control.signsInAgain ? <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
@@ -331,6 +336,7 @@ export function ThingPanel({
           ? <StartInTerminal agentId={thing.agentControl.agentId} name={thing.name} cause={thing.agentControl.paneRefusal.cause} />
           : <p className="thing-pane-note">Not in the Harness Orchestration Pane. {thing.agentControl.paneRefusal.cause} {thing.agentControl.paneRefusal.fix}</p>
       ) : null}
+      {section.key === "agents" && thing.agentControl && onPackageIntent ? <KeptCopies rows={listOf(world, "skills")} agentId={thing.agentControl.agentId} onIntent={onPackageIntent} /> : null}
       {section.key === "models" && onSwitch ? <ModelSwitchRow thing={thing} onSwitch={onSwitch} /> : null}
       <div className="scroll">
         <dl className="fields">

@@ -353,14 +353,15 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
 
 type PackageItem = ControlStatusV1["product"]["packages"]["packages"][number];
 type AgentItem = ControlStatusV1["product"]["agentAccess"]["agents"][number];
-/** Every harness that holds a copy from this package or is attached, with what its receipts say it holds.
+/** Every harness that holds a copy from this package, keeps an edited one a detach left, or is attached, with what its receipts say it holds.
  *  Whether a harness reads Skills is Connect's word for its installed version, absent while Connect does not know it. */
 const harnessesOf = (item: PackageItem, agents: readonly AgentItem[]): PackageHarness[] => agents.flatMap((agent) => {
   const mine = (agent.skillProjections ?? []).filter((projection) => projection.packageId === item.packageId);
+  const kept = [...new Set((agent.keptSkillCopies ?? []).filter((copy) => copy.packageId === item.packageId).map((copy) => copy.folder))];
   const copy = mine.some((projection) => projection.managedCopyState === "present" || projection.managedCopyState === "edited") ? "has" as const
     : mine.some((projection) => projection.managedCopyState === "pending" || projection.managedCopyState === "failed") ? "unsettled" as const : "none" as const;
   const also = [...new Set(mine.flatMap((projection) => (projection.alsoSeenBy ?? []).map((reader) => reader.displayName)))];
-  return copy !== "none" || agent.attached ? [{ agentId: agent.agentId, name: agent.displayName, generation: agent.generation, copy, ...(mine.some((projection) => projection.managedCopyState === "edited") ? { edited: true as const } : {}), ...(agent.readsSkills === undefined ? {} : { readsSkills: agent.readsSkills }), ...(agent.skillRoot === undefined ? {} : { skillRoot: agent.skillRoot }), ...(also.length ? { alsoSeenBy: also } : {}) }] : [];
+  return copy !== "none" || agent.attached || kept.length ? [{ agentId: agent.agentId, name: agent.displayName, generation: agent.generation, attached: agent.attached, copy, ...(mine.some((projection) => projection.managedCopyState === "edited") ? { edited: true as const } : {}), ...(agent.readsSkills === undefined ? {} : { readsSkills: agent.readsSkills }), ...(agent.skillRoot === undefined ? {} : { skillRoot: agent.skillRoot }), ...(also.length ? { alsoSeenBy: also } : {}), ...(kept.length ? { kept } : {}) }] : [];
 });
 const packageControlOf = (item: PackageItem, agents: readonly AgentItem[], trouble: string | undefined): NonNullable<Thing["packageControl"]> => ({ packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label, ...(trouble === undefined ? {} : { trouble }), harnesses: harnessesOf(item, agents) });
 /** The harnesses whose folder holds a copy from this package now, by receipt. */
@@ -405,6 +406,8 @@ const packageSkillRows = (item: PackageItem, agents: readonly AgentItem[]): Thin
     .filter((projection) => projection.packageId === item.packageId && projection.packageRevision === item.revision && projection.contributionId === entry.contributionId)
     .map((projection) => ({ agent: agent.displayName, projection })));
   const copies = projections.map(({ agent, projection }): Copy => ({ agent, state: copyState(projection.managedCopyState) }));
+  /* An edited copy a detach left on disk is not one of the harness's copies now, but Connect still manages it. */
+  const kept = agents.flatMap((agent) => (agent.keptSkillCopies ?? []).filter((copy) => copy.packageId === item.packageId && copy.contributionId === entry.contributionId).map((copy) => [agent.displayName, `Kept on disk with your edit, in ${copy.folder}`] as Field));
   const copiesNeedAttention = copies.some((copy) => copy.state === "edited" || copy.state === "failed");
   const holders = holdersOf(item, agents, entry.contributionId);
   const on = packageOn(item.lifecycleState, holders);
@@ -432,6 +435,7 @@ const packageSkillRows = (item: PackageItem, agents: readonly AgentItem[]): Thin
       ["Files", entry.files.length === 1 ? "1 file" : `${entry.files.length} files`],
       ["Harnesses using it", projections.length === 0 ? "No attached harness can use skills yet" : usingLine(copies)],
       ...copies.map((copy) => [copy.agent, copyLine(copy)] as Field),
+      ...kept,
     ),
   };
 });
