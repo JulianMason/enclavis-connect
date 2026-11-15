@@ -7,6 +7,7 @@ mod room_folder;
 mod skill_import;
 mod workspace_folder;
 mod service_state;
+mod terminal_window;
 
 use std::io::{ErrorKind, Read, Write};
 #[cfg(unix)]
@@ -650,7 +651,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, terminal_window::connect_show_terminal, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

@@ -8,6 +8,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
+import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
 import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
@@ -219,10 +220,12 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [accessLimitChoice, setAccessLimitChoice] = useState<Limit | "mixed">("ask");
   const [continuation, setContinuation] = useState<Record<string, unknown> | null>(null);
   const [planned, setPlanned] = useState<Planned | null>(null);
+  /* The harness opened, but macOS kept its Terminal from coming forward. */
+  const [inTerminal, setInTerminal] = useState(false);
   const shown = useRef<Pending | null>(null);
 
   useEffect(() => {
-    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent));
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false);
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -400,7 +403,10 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     }
     if (intent.kind === "workbench_open") {
       const result = await run("workbench.open", "commit", { agentKind: agentId });
-      await refresh(); await settle(result); return;
+      await refresh();
+      const pid = record(result)?.terminalPid;
+      if (typeof pid === "number" && disposition(result).kind === "success" && await showTerminal(pid) === false) { setInTerminal(true); return; }
+      await settle(result); return;
     }
     if (intent.kind === "lifecycle") {
       const result = await run("product.lifecycle", "commit", { action: intent.action });
@@ -444,7 +450,10 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       <div className="body-top"><h3>{pending ? `Add ${pending.label}` : raised ? "Give more access" : intentTitle(intent)}</h3></div>
       {message ? warn(message) : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
-      {pending ? <section className="scroll">
+      {inTerminal ? <section className="scroll">
+        {say("The harness is open in Terminal.")}
+        <div className="note-acts"><button className="pill" type="button" onClick={leave}>Close</button></div>
+      </section> : pending ? <section className="scroll">
         {say(`${pending.label} comes from the folder you chose. Once you add it, your harnesses can use it.`)}
         <div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide(pending, "approve")}>Add {pending.label}</button><button className="pill" type="button" disabled={busy} onClick={() => void decide(pending, "deny")}>Cancel</button></div>
       </section> : raised ? <section className="scroll">

@@ -5,7 +5,7 @@ import type { Thing } from "../data/types";
 import { Checkbox } from "../ui/Checkbox";
 import { ICONS, markIn } from "../ui/icons";
 import { WarnNote } from "../ui/Note";
-import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, workspacesChanged } from "../ui/workspaces-live";
+import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, showTerminal, workspacesChanged } from "../ui/workspaces-live";
 import type { ProductIntent, WorkspaceHarness } from "./Ceremony";
 import type { ControlTransport } from "./types";
 
@@ -14,8 +14,9 @@ const PANE_BOUND = 16;
 const UNKNOWN = "A harness Connect no longer finds";
 
 type WorkspaceIntent = Extract<ProductIntent, { kind: "workspace" }>;
-type Result = { readonly result: WorkspaceOpenResultV1; readonly title: string; readonly workspaceId?: string; readonly back: "new" | "all" };
-type View = { readonly kind: "new" } | { readonly kind: "all" } | { readonly kind: "opening"; readonly title: string } | ({ readonly kind: "result" } & Result);
+type Result = { readonly result: WorkspaceOpenResultV1; readonly title: string; readonly workspaceId?: string; readonly back: "new" | "all"; readonly inTerminal: boolean };
+/* "terminal": every pane is open but macOS kept Terminal from coming forward. */
+type View = { readonly kind: "new" } | { readonly kind: "all" } | { readonly kind: "opening" | "terminal"; readonly title: string } | ({ readonly kind: "result" } & Result);
 
 /** A name is one short line of plain text, the same rule the daemon keeps. */
 const nameOk = (value: string): boolean => { const name = value.replace(/\s+/g, " ").trim(); return name.length >= 1 && name.length <= 120 && !/\p{Cc}/u.test(name); };
@@ -59,9 +60,11 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
       /* The folder handle is spent whatever the answer, so it is chosen again. */
       if ("folderHandle" in input) setFolder(null);
       workspacesChanged();
-      if (result.status === "opened" && result.panes.every(settled)) { onDone(); return; }
+      /* The pane window is already in a Terminal, which is brought forward in place of opening another. */
+      const shown = result.status === "opened" && result.terminalPid !== undefined ? await showTerminal(result.terminalPid) : undefined;
+      if (result.status === "opened" && result.panes.every(settled)) { if (shown === false) setView({ kind: "terminal", title: result.workspace.name }); else onDone(); return; }
       const workspaceId = result.status === "opened" ? result.workspace.workspaceId : typeof input.workspaceId === "string" ? input.workspaceId : undefined;
-      setView({ kind: "result", result, title: result.status === "opened" ? result.workspace.name : title, back, ...(workspaceId ? { workspaceId } : {}) });
+      setView({ kind: "result", result, title: result.status === "opened" ? result.workspace.name : title, back, inTerminal: shown === false, ...(workspaceId ? { workspaceId } : {}) });
     } catch (error) { setMessage(said(error)); setView({ kind: back }); }
     finally { setBusy(false); }
   };
@@ -115,8 +118,10 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
     {message ? <WarnNote>{message}</WarnNote> : null}
     {view.kind === "opening" ? <section className="scroll"><p className="ask"><span>Opening the harnesses side by side in one window.</span></p></section>
 
+      : view.kind === "terminal" ? <section className="scroll"><p className="ask">The workspace is open in Terminal.</p>{acts(close)}</section>
+
       : view.kind === "result" ? <section className="scroll">
-        {view.result.status === "refused" ? <WarnNote>{view.result.message}</WarnNote> : <p className="ask">The harnesses that started are open. The rest are listed with what to do.</p>}
+        {view.result.status === "refused" ? <WarnNote>{view.result.message}</WarnNote> : <p className="ask">The harnesses that started are open{view.inTerminal ? " in Terminal" : ""}. The rest are listed with what to do.</p>}
         <ul className="rows ws-panes">{paneRows(view.result.panes, (agentId) => harnessOf(agentId)?.label ?? UNKNOWN).map(({ pane, label }) => {
           const harness = harnessOf(pane.agentId);
           return <li key={pane.ordinal} className={`ws-pane ${pane.status}`}>
