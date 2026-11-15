@@ -24,7 +24,7 @@ export const packageTrouble = (lifecycle: Lifecycle, desired: "enabled" | "disab
   const maybe = unsettled.length ? ` ${listed([...unsettled])} may still have its copy.` : "";
   if (lifecycle === "recovery_required") return `A change stopped part way.${holders.length ? ` ${who} still ${has} its copy.` : ""}${maybe} Select Recover to finish it or put it back.`;
   if (lifecycle === "failed") return desired === "disabled"
-    ? `Turning it off did not finish. ${holders.length ? `${who} still ${has} its copy.` : maybe ? maybe.trim() : "No harness has it."} Turn it on to make it whole, then turn it off again.`
+    ? `Turning it off did not finish. ${holders.length ? `${who} still ${has} its copy.` : maybe ? maybe.trim() : "No harness has it."} Select Turn it on to put it back as it was.`
     : `Turning it on did not finish. ${holders.length ? `Only ${who} ${has} its copy.` : "No harness has it yet."} Turn it on to try again.`;
   if (lifecycle === "disabled" && holders.length > 0) return `It is off, but ${who} still ${has} its copy. Select Take it out to remove ${holders.length === 1 ? "the copy" : "every copy"}.`;
   return undefined;
