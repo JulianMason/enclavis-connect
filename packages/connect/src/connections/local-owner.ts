@@ -539,24 +539,32 @@ export const createLocalConnections = ({
   /** Persists one catalogue choice under the same reviewed connection plan. */
   const selectConnectionModel = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "select_model" }>, at: Date): Promise<ConnectionResultV1> => {
     verifyDatabaseIdentity();
-    const revision = nextAuthorityRevision(database);
-    selectModelConnection(database, {
-      connectionId: change.connectionId,
-      generation: change.generation,
-      currentRevision: change.revision,
-      revision,
-      modelKey: change.modelKey,
-      planId: plan.planId,
-      planDigest: plan.planDigest,
-    }, at.toISOString());
-    writeDefaultModelRoute(database, {
-      connectionId: change.connectionId,
-      connectionGeneration: change.generation,
-      modelKey: change.modelKey,
-      revision,
-      planId: plan.planId,
-      planDigest: plan.planDigest,
-    }, at.toISOString());
+    // The model and the default route move in one write, under a revision taken inside it, or neither does.
+    database.exec("BEGIN IMMEDIATE");
+    try {
+      const revision = nextAuthorityRevision(database);
+      selectModelConnection(database, {
+        connectionId: change.connectionId,
+        generation: change.generation,
+        currentRevision: change.revision,
+        revision,
+        modelKey: change.modelKey,
+        planId: plan.planId,
+        planDigest: plan.planDigest,
+      }, at.toISOString());
+      writeDefaultModelRoute(database, {
+        connectionId: change.connectionId,
+        connectionGeneration: change.generation,
+        modelKey: change.modelKey,
+        revision,
+        planId: plan.planId,
+        planDigest: plan.planDigest,
+      }, at.toISOString());
+      database.exec("COMMIT");
+    } catch (error) {
+      try { database.exec("ROLLBACK"); } catch { /* no transaction remains to roll back */ }
+      throw error;
+    }
     const applied = currentState();
     return {
       schema: "ConnectionResultV1",
@@ -570,12 +578,14 @@ export const createLocalConnections = ({
 
   const configureModelRoute = async (plan: PendingPlan, change: Extract<PlannedChange, { readonly kind: "model_route" }>, state: AuthorityState, at: Date): Promise<ConnectionResultV1> => {
     verifyDatabaseIdentity();
-    const revision = nextAuthorityRevision(database);
-    const route: ModelRouteGenerationRow = { schema: "ModelRouteV1", routeId: change.routeId, generation: change.generation, revision, label: change.label, modelId: change.modelId, targets: change.targets, policy: change.policy, lifecycleState: "active", planId: plan.planId, planDigest: plan.planDigest };
     // A plan from another session may have given this model a route after this plan was made, so the rule is checked again with the write.
+    // The revision is taken inside the write, so a refused or failed write stamps nothing.
     database.exec("BEGIN IMMEDIATE");
+    let revision: number;
     try {
       if (nextModelRouteGeneration(database, change.routeId, change.modelId) !== change.generation) { database.exec("ROLLBACK"); return rejectedResult(plan.planId, "generation_conflict"); }
+      revision = nextAuthorityRevision(database);
+      const route: ModelRouteGenerationRow = { schema: "ModelRouteV1", routeId: change.routeId, generation: change.generation, revision, label: change.label, modelId: change.modelId, targets: change.targets, policy: change.policy, lifecycleState: "active", planId: plan.planId, planDigest: plan.planDigest };
       insertModelRouteGeneration(database, route, at.toISOString());
       database.exec("COMMIT");
     } catch (error) {

@@ -1,4 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
+import { nextAuthorityRevision } from "./authority-revision.js";
 import type { ConnectionFactV1, ConnectionIdentityProjectionV1, ConnectionModelDetailProjectionV1, ConnectionModelSummaryV1, ConnectionHealthV1, ModelEligibilityProjectionV1, ModelWireProfile, OAuthSubscriptionProfile, ResourceSummaryV1 } from "../../contracts/types.js";
 import { isOAuthSubscriptionProfile } from "../credentials/oauth-profile.js";
 import { parseModelWireProfile } from "../agents/model-wire-profile.js";
@@ -339,9 +340,10 @@ export const replaceCatalogueModels = (db: DatabaseSync, connectionId: string, m
 };
 
 /** Replaces one connected upstream's list and its revision atomically, never as a prefix. */
-export const publishRefreshedModelCatalogue = (db: DatabaseSync, row: Pick<ModelConnectionRow, "connectionId" | "generation" | "revision">, models: readonly CatalogueModelRow[], revision: number, at: string): void => {
+export const publishRefreshedModelCatalogue = (db: DatabaseSync, row: Pick<ModelConnectionRow, "connectionId" | "generation" | "revision">, models: readonly CatalogueModelRow[], at: string): void => {
   db.exec("BEGIN IMMEDIATE");
   try {
+    const revision = nextAuthorityRevision(db);
     replaceCatalogueModels(db, row.connectionId, models, at);
     const changed = db.prepare("UPDATE model_connections SET revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state = 'connected' AND enabled = 1").run(revision, at, row.connectionId, row.generation, row.revision).changes;
     if (changed !== 1) throw new Error("connectd model connection changed during maintenance");

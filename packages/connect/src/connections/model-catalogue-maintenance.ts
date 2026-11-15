@@ -3,7 +3,6 @@ import { readConnectionCredential } from "../internal/credentials/connection-sec
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
-import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { connectionChecks, listCatalogueModelsForConnection, listModelConnections, publishRefreshedModelCatalogue, recordConnectionCheck, type ModelConnectionRow } from "../internal/persistence/model-connection-store.js";
 import type { UpstreamProbe } from "../internal/upstream/model-probe.js";
 import { checkAlone, checkRunning, checkToolSource, startToolSourceMaintenance, type ConnectionCheckOutcome, type ToolCheckParts } from "./tool-source-maintenance.js";
@@ -38,7 +37,7 @@ export const checkModelConnection = async ({ database, credentials, oauth, probe
   if (row.modelKey !== undefined && !listed.includes(row.modelKey)) return checked("answered");
   const served = [...new Set(listed)].sort();
   const current = listCatalogueModelsForConnection(database, row.connectionId, row.generation).map((model) => model.operationKey).sort();
-  if (JSON.stringify(current) !== JSON.stringify(served)) publishRefreshedModelCatalogue(database, row, served.map((id) => ({ connectionId: row.connectionId, connectionGeneration: row.generation, operationKey: id, label: id.slice(0, 128), description: `served by ${row.label}`.slice(0, 2048) })), nextAuthorityRevision(database), now().toISOString());
+  if (JSON.stringify(current) !== JSON.stringify(served)) publishRefreshedModelCatalogue(database, row, served.map((id) => ({ connectionId: row.connectionId, connectionGeneration: row.generation, operationKey: id, label: id.slice(0, 128), description: `served by ${row.label}`.slice(0, 2048) })), now().toISOString());
   return checked("answered");
 };
 

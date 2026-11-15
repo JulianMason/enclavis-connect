@@ -2,7 +2,6 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { nextAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { listCatalogueTools, listToolConnections, markToolSourceUnavailable, publishRefreshedToolSource, restoreToolSource, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import { recordConnectionCheck } from "../internal/persistence/model-connection-store.js";
 import type { ProtocolRegistry } from "../internal/protocols/registry.js";
@@ -83,7 +82,7 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
       inputSchema: tool.inputSchema,
       deliveryRecipe: tool.deliveryRecipe,
       appArtifactId: tool.appResource === undefined ? undefined : storeMcpAppBundle(artifacts!, tool.appResource.bytes, tool.appResource.mediaType, `${source.label}: ${tool.label}`, stamp),
-    })), nextAuthorityRevision(database), stamp);
+    })), stamp);
     trace("tool_snapshot_applied", bytes);
     recordConnectionCheck(database, source.connectionId, stamp);
     return "answered";

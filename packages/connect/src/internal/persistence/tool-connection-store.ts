@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import { nextAuthorityRevision } from "./authority-revision.js";
 import type { ConnectionHealthV1, ResourceSummaryV1, ToolProtocolV1, ToolSourceDetailProjectionV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
 import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
 import { canaryCandidateDigest, classifyCanaryTool, type CanaryToolCandidate } from "../../agent-access/canary-tool.js";
@@ -282,9 +283,10 @@ export const restoreToolSource = (db: DatabaseSync, row: Pick<ToolConnectionRow,
 };
 
 /** Replaces one source catalogue and its revision atomically, never as a prefix. */
-export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConnectionRow, "connectionId" | "generation" | "revision">, tools: readonly Omit<CatalogueToolRow, "connectionId" | "connectionGeneration">[], revision: number, at: string): void => {
+export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConnectionRow, "connectionId" | "generation" | "revision">, tools: readonly Omit<CatalogueToolRow, "connectionId" | "connectionGeneration">[], at: string): void => {
   db.exec("BEGIN IMMEDIATE");
   try {
+    const revision = nextAuthorityRevision(db);
     replaceCatalogueTools(db, row.connectionId, tools.map((tool) => ({ ...tool, connectionId: row.connectionId, connectionGeneration: row.generation })), at, revision);
     const changed = db.prepare("UPDATE tool_connections SET lifecycle_state = 'connected', revision = ?, updated_at = ? WHERE connection_id = ? AND generation = ? AND revision = ? AND lifecycle_state IN ('connected', 'verification_required')").run(revision, at, row.connectionId, row.generation, row.revision).changes;
     if (changed !== 1) throw new Error("connectd source changed during maintenance");
