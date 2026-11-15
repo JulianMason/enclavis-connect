@@ -1,3 +1,4 @@
+import { toolCallName } from "../../contracts/operation-label.js";
 import type { ToolCallLogEntryV1, ToolCallLogV1 } from "../../contracts/tool-call-types.js";
 import { requestControl } from "../control/control-client.js";
 
@@ -12,8 +13,7 @@ const approvalWords: Record<NonNullable<ToolCallLogEntryV1["approval"]>["status"
 
 const line = (entry: ToolCallLogEntryV1): string => {
   const at = entry.occurredAt.replace("T", " ").slice(0, 19);
-  const tool = entry.tool.kind === "code" ? "run code" : entry.tool.operationKey;
-  const parts = [at, entry.agent.label, tool, entry.account?.label ?? "no account", outcomeWords[entry.outcome]];
+  const parts = [at, entry.agent.label, toolCallName(entry.tool), entry.account?.label ?? "no account", outcomeWords[entry.outcome]];
   if (entry.durationMs !== undefined) parts.push(`${entry.durationMs} ms`);
   if (entry.approval !== undefined) parts.push(approvalWords[entry.approval.status]);
   if (entry.failure !== undefined) parts.push(entry.failure.message);
