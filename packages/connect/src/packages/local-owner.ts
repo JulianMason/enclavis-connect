@@ -22,6 +22,7 @@ export interface PackageOwnerContext {
   readonly pending: Map<string, ReadyPackagePlanV1>;
   readonly pendingSnapshots: Map<string, readonly PackageProjectionSnapshotFileV1[]>;
   readonly closedPlans: ReturnType<typeof createPlanTombstones<true>>;
+  readonly closePlan: (planId: string) => void;
   readonly dropExpired: () => void;
   readonly supersede: ReturnType<typeof createPlanSupersede>;
   readonly inspectIntent: (installation: PackageInstallationRowV1, intent: PackageProjectionIntentV1, receipt: PackageProjectionReceiptV1, projectionRevision: NonNullable<ReturnType<typeof findPackageRevision>>) => ReturnType<AgentAccess["prepare"]>;
@@ -106,7 +107,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;
   };
-  const ctx: PackageOwnerContext = { options, clock, pending, pendingSnapshots, closedPlans, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration };
+  const ctx: PackageOwnerContext = { options, clock, pending, pendingSnapshots, closedPlans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration };
   const prepare = createPackagePrepare(ctx);
   const apply = createPackageApply(ctx);
   const snapshot = async (): Promise<PackageSnapshotV1> => ({

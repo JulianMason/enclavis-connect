@@ -196,14 +196,15 @@ export const createLocalConnections = ({
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean =>
     plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
 
+  const closeExpired = (planId: string): ConnectionResultV1 => { pending.delete(planId); const answer = rejectedResult(planId, "plan_expired"); refused.set(planId, answer); return answer; };
   const dropExpired = (atMs: number, wallMs: number): void => {
-    for (const [planId, plan] of pending) if (expired(plan, atMs, wallMs)) { pending.delete(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); }
+    for (const [planId, plan] of pending) if (expired(plan, atMs, wallMs)) closeExpired(planId);
   };
   // Nothing calling in is what expires a plan. The key a plan holds must leave
   // memory on time even if the owner walks away, so the sweep is its own clock.
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
-  const supersede = createPlanSupersede((planId) => pending.has(planId), (planId) => { pending.delete(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
+  const supersede = createPlanSupersede((planId) => pending.has(planId), closeExpired);
 
   /**
    * One writer at a time.
@@ -693,7 +694,7 @@ export const createLocalConnections = ({
         const stagedOAuth = plan.change.kind === "add" && plan.change.oauth !== undefined
           && (findModelConnectionByPlan(database, planId) ?? findToolConnectionByPlan(database, planId))?.lifecycleState === "staging";
         resumed ||= stagedOAuth;
-        if (!resumed && expired(plan, elapsedMs(), at.getTime())) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
+        if (!resumed && expired(plan, elapsedMs(), at.getTime())) return closeExpired(planId);
         if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
         // An approval carries the instant it was made. One from before the plan
         // existed, or from after it died, did not come from this interaction.

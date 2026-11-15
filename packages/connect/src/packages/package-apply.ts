@@ -35,16 +35,18 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
 
 /** Applies a Package plan the owner confirmed: records the change, writes or removes each copy through AgentAccess, and settles or recovers it. */
 export const createPackageApply = (ctx: PackageOwnerContext) => {
-  const { options, clock, pending, pendingSnapshots, closedPlans, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration } = ctx;
+  const { options, clock, pending, pendingSnapshots, closedPlans, closePlan, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration } = ctx;
   return async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
     const plan = pending.get(planId);
     if (plan === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: closedPlans.get(planId) === true && validateOwnerConfirmation(confirmation) && confirmation.planId === planId ? "plan_expired" : "invalid_confirmation" };
-    pending.delete(planId);
     const pendingSnapshot = pendingSnapshots.get(planId);
-    pendingSnapshots.delete(planId);
+    // An expired plan closes with its tombstone, so a retry of the same confirmation is told it expired.
+    const expired = Date.parse(plan.expiresAt) <= Date.parse(clock());
+    if (expired) closePlan(planId);
+    else { pending.delete(planId); pendingSnapshots.delete(planId); }
     if (!validateOwnerConfirmation(confirmation) || confirmation.planId !== plan.planId || confirmation.planDigest !== plan.planDigest) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (confirmation.decision !== "approve") return { schema: "PackageResultV1", status: "rejected", planId, reason: "owner_denied" };
-    if (Date.parse(plan.expiresAt) <= Date.parse(clock())) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
+    if (expired) return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired" };
     if (plan.command.kind === "recover") {
       const recoveryCommand = plan.command;
       const choice = confirmation.recoveryChoice;

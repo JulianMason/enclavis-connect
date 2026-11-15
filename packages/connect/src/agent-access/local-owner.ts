@@ -100,8 +100,9 @@ export const createLocalAgentAccess = ({
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
   // An expired plan of any kind leaves memory and only its answer stays a while, so a late confirmation is told it expired.
-  const dropExpired = (atMs: number, wallMs: number): void => { const close = (planId: string): void => refused.set(planId, rejectedResult(planId, "plan_expired")); for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) { pending.delete(planId); close(planId); } for (const planId of acquisitions.expire(wallMs)) close(planId); };
-  const supersede = createPlanSupersede((planId) => pending.has(planId) || acquisitions.has(planId), (planId) => { pending.delete(planId); acquisitions.withdraw(planId); refused.set(planId, rejectedResult(planId, "plan_expired")); });
+  const closeExpired = (planId: string): AgentResultV1 => { pending.delete(planId); const answer = rejectedResult(planId, "plan_expired"); refused.set(planId, answer); return answer; };
+  const dropExpired = (atMs: number, wallMs: number): void => { for (const [planId, plan] of pending) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) closeExpired(planId); for (const planId of acquisitions.expire(wallMs)) closeExpired(planId); };
+  const supersede = createPlanSupersede((planId) => pending.has(planId) || acquisitions.has(planId), (planId) => { acquisitions.withdraw(planId); closeExpired(planId); });
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
   sweep.unref();
   /**
@@ -370,7 +371,7 @@ export const createLocalAgentAccess = ({
           // this long can no longer finish inside the window the owner is
           // waiting on, and connectd will not touch an agent's file after the
           // owner has been told their answer was lost.
-          if (expired(plan, arrivedMs, arrivedAt.getTime()) || elapsedMs() - arrivedMs > startWaitBudgetMs) { pending.delete(planId); return rejectedResult(planId, "plan_expired"); }
+          if (expired(plan, arrivedMs, arrivedAt.getTime()) || elapsedMs() - arrivedMs > startWaitBudgetMs) return closeExpired(planId);
           if (confirmation.planDigest !== plan.planDigest) return rejectedResult(planId, "invalid_confirmation");
           const confirmedAtMs = Date.parse(confirmation.confirmedAt);
           if (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");

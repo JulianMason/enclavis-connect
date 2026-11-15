@@ -70,13 +70,15 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, refuse }:
     };
   };
 
+  /** An expired plan leaves an answer behind, so a retry of the same confirmation is told it expired. */
+  const closeExpired = (planId: string): AgentResultV1 => { const answer = rejectedResult(planId, "plan_expired"); refuse(planId, answer); return answer; };
   /** Answers a confirmed acquisition plan, or undefined when the plan is not one. */
   const apply = async (planId: string, confirmation: OwnerConfirmationV1, at: Date): Promise<AgentResultV1 | undefined> => {
     const acquired = acquisition.settled(planId, confirmation.planDigest);
     if (acquired !== undefined) return acquired;
     const vendorAcquisition = vendor.get(planId);
     if (vendorAcquisition !== undefined) {
-      if (!Number.isFinite(vendorAcquisition.expiresAtMs) || vendorAcquisition.expiresAtMs <= at.getTime()) { vendor.delete(planId); return rejectedResult(planId, "plan_expired"); }
+      if (!Number.isFinite(vendorAcquisition.expiresAtMs) || vendorAcquisition.expiresAtMs <= at.getTime()) { vendor.delete(planId); return closeExpired(planId); }
       if (confirmation.planDigest !== vendorAcquisition.planDigest) return rejectedResult(planId, "invalid_confirmation");
       if (confirmation.decision === "deny") { vendor.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refuse(planId, denied); return denied; }
       const current = findLiveAttachment(database, vendorAcquisition.record.agentId);
@@ -97,7 +99,7 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, refuse }:
     }
     const acquisitionPending = acquisition.pending(planId);
     if (acquisitionPending === undefined) return undefined;
-    if (!Number.isFinite(acquisitionPending.expiresAtMs) || acquisitionPending.expiresAtMs <= at.getTime()) { acquisition.cancel(planId); return rejectedResult(planId, "plan_expired"); }
+    if (!Number.isFinite(acquisitionPending.expiresAtMs) || acquisitionPending.expiresAtMs <= at.getTime()) { acquisition.cancel(planId); return closeExpired(planId); }
     if (confirmation.planDigest !== acquisitionPending.planDigest) { acquisition.cancel(planId); return rejectedResult(planId, "invalid_confirmation"); }
     const confirmedAtMs = Date.parse(confirmation.confirmedAt);
     if (!Number.isFinite(confirmedAtMs) || confirmedAtMs > acquisitionPending.expiresAtMs + confirmationSkewMs) { acquisition.cancel(planId); return rejectedResult(planId, "invalid_confirmation"); }
