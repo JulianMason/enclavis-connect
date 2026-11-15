@@ -64,7 +64,7 @@ export const onPath = (name: string, searchPath: string, isolated = process.env.
 };
 
 /** Runs a command and gives back what it printed, or nothing when it would not run. */
-export const ask = (binaryPath: string, args: readonly string[], budgetMs: number, environment?: NodeJS.ProcessEnv): Promise<string | undefined> =>
+export const ask = (binaryPath: string, args: readonly string[], budgetMs: number, environment?: NodeJS.ProcessEnv, limit = 4096): Promise<string | undefined> =>
   new Promise((resolve) => {
     let printed = "";
     let done = false;
@@ -72,8 +72,8 @@ export const ask = (binaryPath: string, args: readonly string[], budgetMs: numbe
     const child = spawn(binaryPath, [...args], { stdio: ["ignore", "pipe", "pipe"], ...(environment === undefined ? {} : { env: environment }) });
     const clock = setTimeout(() => { child.kill("SIGKILL"); finish(undefined); }, budgetMs);
     clock.unref();
-    child.stdout.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });
-    child.stderr.on("data", (chunk: Buffer) => { if (printed.length < 4096) printed += chunk.toString("utf8"); });
+    child.stdout.on("data", (chunk: Buffer) => { if (printed.length < limit) printed += chunk.toString("utf8"); });
+    child.stderr.on("data", (chunk: Buffer) => { if (printed.length < limit) printed += chunk.toString("utf8"); });
     child.on("error", () => finish(undefined));
     child.on("close", (code) => finish(code === 0 ? printed : undefined));
   });

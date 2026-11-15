@@ -405,6 +405,11 @@ export interface AgentAdapter {
    */
   restoreLeansOnClearedLogin?(restoreBytes: string | undefined): boolean;
   /**
+   * The plan line saying that applying `bytes` over `current` clears a sign in
+   * the agent kept from an earlier Connect. Nothing when there is none to clear.
+   */
+  clearsEarlierLogin?(installation: AgentInstallationV1, current: string | undefined, bytes: string | undefined): Promise<string | undefined>;
+  /**
    * Agent-specific arguments Connect must add when it starts this agent.
    *
    * Most agents select Connect exclusively from their managed configuration.
