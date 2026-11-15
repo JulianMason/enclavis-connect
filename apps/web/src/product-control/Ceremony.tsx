@@ -622,7 +622,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan ? intent.kind === "agent_action" && intent.command === "detach" ? `Detach ${intent.label} again` : "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
           <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent ? "Close" : "Cancel"}</button>
         </div>
