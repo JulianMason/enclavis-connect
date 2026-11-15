@@ -304,7 +304,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
     ...(source.detail?.operations.length && source.detail.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval")
       ? [["Actions", source.detail.operations.map(operationName).join(", "), "Manage"] as Field]
       : [["Actions", source.detail === undefined ? UNKNOWN : source.detail.operations.length === 0 ? "None found yet" : source.detail.operations.map(operationName).join(", ")] as Field]),
-    ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : access.targets.every((target) => target.selected) ? "Every attached harness" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} agents`, "Change"] as Field] : []),
+    ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : access.targets.every((target) => target.selected) ? "Every attached harness" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} harnesses`, "Change"] as Field] : []),
     ...(source.hostedProvider ? [["Provider", "AgentCard"] as Field, ["Setup", "Finish setup to use it"] as Field] : []),
   ),
 });

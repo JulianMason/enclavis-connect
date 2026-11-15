@@ -110,7 +110,7 @@ const RESULT: Record<string, (house: string) => { title: string; lines: string[]
     title: `${house} refused to drop the pass`,
     lines: [
       LOCAL,
-      `${house} answered, and the answer was no. Connect will not ask again on its own, because a request a provider has already refused is not made truer by repeating it.`,
+      `${house} answered, and the answer was no. Connect will not ask again on its own. Asking again does not change a refusal.`,
       `Finish it on ${house}'s own connected apps page. That page holds the pass now, and it is the only place that can drop it.`,
     ],
   }),

@@ -218,7 +218,7 @@ const heldNote = (w: any, mail: string, row: Thing): FlowStep => ({
   title: `${w.name} is already connected as ${mail}`,
   lines: [
     `You connected it ${row.link?.checked ?? "earlier"}, and it is ${String(row.state).toLowerCase()}.`,
-    "Signing in again would make a second row saying the same thing, and nothing would be able to tell you which of them a harness had used.",
+    "Signing in again adds a second row that says the same thing. You could not tell which one a harness used.",
     "Its permissions, its harness access and its label are all on the connection you already have.",
   ],
   cta: "Open it",
