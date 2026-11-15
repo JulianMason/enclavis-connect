@@ -11,7 +11,7 @@ import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import type { GrantRegister } from "../internal/agents/grants.js";
 import type { CanaryOutcomeV1 } from "../internal/persistence/attachment-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { keychainState, KeychainUnavailableError, requireUsableKeychain } from "../internal/credentials/keychain-state.js";
+import { type KeychainState, KeychainUnavailableError, requireUsableKeychain } from "../internal/credentials/keychain-state.js";
 
 const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
 
@@ -202,8 +202,7 @@ const keptForRepair = (planId: string, displayName: string): AgentResultV1 =>
   rejectedResult(planId, "apply_failed", `${displayName} could not finish its check, and the earlier Connect sign in it kept may already be cleared. Connect kept the new setup, because the old one cannot sign in now. Repair ${displayName} to check it again.`);
 
 /** An apply stopped before it wrote anything, because the keychain it uses would make macOS raise a dialog. */
-const keychainRefused = (planId: string, displayName: string): AgentResultV1 => {
-  const state = keychainState();
+const keychainRefused = (planId: string, displayName: string, state: KeychainState): AgentResultV1 => {
   const [cause, fix] = state === "missing" ? ["this Mac user has no default keychain", "Open Keychain Access and make a keychain the default."]
     : state === "locked" ? ["your keychain is locked", "Unlock it in Keychain Access."]
       : ["Connect could not check your keychain", "Restart Connect."];
@@ -213,12 +212,13 @@ const keychainRefused = (planId: string, displayName: string): AgentResultV1 => 
 /** The keychain answer when an apply that uses the keychain cannot use it now; nothing when it can or when the apply does not use it. */
 const keychainRefusal = async (planId: string, displayName: string, usesKeychain: boolean): Promise<AgentResultV1 | undefined> => {
   if (!usesKeychain) return undefined;
-  try { await requireUsableKeychain(); return undefined; } catch { return keychainRefused(planId, displayName); }
+  try { await requireUsableKeychain(); return undefined; }
+  catch (error) { return keychainRefused(planId, displayName, error instanceof KeychainUnavailableError ? error.state : "unchecked"); }
 };
 
 /** A failed apply: the keychain answer when the keychain stopped it, otherwise the plain failure. */
 const failedApply = (planId: string, displayName: string, error: unknown): AgentResultV1 =>
-  error instanceof KeychainUnavailableError ? keychainRefused(planId, displayName) : rejectedResult(planId, "apply_failed");
+  error instanceof KeychainUnavailableError ? keychainRefused(planId, displayName, error.state) : rejectedResult(planId, "apply_failed");
 
 export {
   binaryIdentity,

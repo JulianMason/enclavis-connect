@@ -58,7 +58,7 @@ export const currentKeychain = async (): Promise<KeychainState> =>
   last !== undefined && last.state === "ready" && Date.now() - last.at <= shownForMs ? last.state : await checkKeychain();
 
 export class KeychainUnavailableError extends Error {
-  constructor(state: Exclude<KeychainState, "ready">) {
+  constructor(readonly state: Exclude<KeychainState, "ready">) {
     super(state === "missing" ? "the macOS credential store is unavailable because this Mac user has no default keychain"
       : state === "locked" ? "the macOS credential store is unavailable because the keychain is locked"
         : "the macOS credential store is unavailable because Connect could not check the keychain");
