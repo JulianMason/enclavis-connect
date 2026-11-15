@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentResultV1 } from "../../contracts/types.js";
 import type { AttachmentRow } from "./attachment-store.js";
+import { projectionChanged } from "./projection-changes.js";
 
 /** The managed state an attachment holds, as a repair found it or as it writes it. */
 export type ManagedRecord = Pick<AttachmentRow, "managedDigest" | "managedEffectDigest" | "restoreDigest" | "restoreBytes">;
@@ -53,9 +54,13 @@ export const markAttachmentRepairAttempted = (db: DatabaseSync, planId: string):
   db.prepare("UPDATE attachment_repairs SET attempted = 1 WHERE plan_id = ? AND state = 'staged'").run(planId);
 };
 
-/** Ends a staged repair with its answer. Only a staged repair moves, so a settled answer never changes. */
+/**
+ * Ends a staged repair with its answer. Only a staged repair moves, so a settled answer never changes.
+ * Whether the harness needs repair follows from the answer, so clients that wait for a change are told.
+ */
 export const settleAttachmentRepair = (db: DatabaseSync, planId: string, state: "settled" | "repair_required", result: AgentResultV1, at: string): void => {
-  db.prepare("UPDATE attachment_repairs SET state = ?, result_json = ?, settled_at = ? WHERE plan_id = ? AND state = 'staged'").run(state, JSON.stringify(result), at, planId);
+  const { changes } = db.prepare("UPDATE attachment_repairs SET state = ?, result_json = ?, settled_at = ? WHERE plan_id = ? AND state = 'staged'").run(state, JSON.stringify(result), at, planId);
+  if (Number(changes) > 0) projectionChanged(db);
 };
 
 export const findAttachmentRepair = (db: DatabaseSync, planId: string): AttachmentRepairRow | undefined => {
