@@ -352,12 +352,12 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const agentHome = join(directory, "home");
     mkdirSync(agentHome, { mode: 0o700 });
     try {
-      if (!await initializeOpenCodeCanaryProject(directory, deadlineMs)) return { ran: false, detail: "the temporary OpenCode project could not be prepared" };
+      if (!await initializeOpenCodeCanaryProject(directory, deadlineMs)) return { ran: false, stop: "setup_failed", detail: "the temporary OpenCode project could not be prepared" };
       const canaryPlugin = pluginBytes(request.surface);
-      if (canaryPlugin === undefined) return { ran: false, detail: "the OpenCode credential plugin could not be prepared" };
+      if (canaryPlugin === undefined) return { ran: false, stop: "setup_failed", detail: "the OpenCode credential plugin could not be prepared" };
       const configHome = join(agentHome, ".config", "opencode");
       mkdirSync(join(configHome, "plugins"), { recursive: true, mode: 0o700 });
-      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, detail: pluginRuntimeMissing() };
+      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, stop: "runtime_missing", detail: pluginRuntimeMissing() };
       writeFileSync(join(configHome, "plugins", "enclavis-connect.js"), canaryPlugin, { mode: 0o600 });
       return await new Promise((resolve) => {
         let done = false;
@@ -395,7 +395,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
           // Keep diagnostics useful without retaining an unbounded process log.
           if (stderr.length < 64 * 1024) stderr += chunk.toString("utf8").slice(0, 64 * 1024 - stderr.length);
         });
-        child.on("error", () => finish({ ran: false, detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
+        child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
         child.on("close", (code, signal) => {
           if (timedOut) return finish({ ran: false, detail: timeoutDetail(stdout, stderr, request.grantToken, elapsedMs(), code, signal) });
           if (code !== 0) return finish({ ran: false, detail: failureDetail(`the harness exited with code ${String(code ?? -1)}`, stderr, request.grantToken) });

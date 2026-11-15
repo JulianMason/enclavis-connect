@@ -538,7 +538,7 @@ export const createClaudeAdapter = (options: ClaudeAdapterOptions = {}): AgentAd
         child.stderr?.on("data", (chunk: Buffer) => { if (diagnostic.length < 512) diagnostic += chunk.toString("utf8"); });
         const clock = setTimeout(() => { child.kill("SIGKILL"); finish({ ran: false, detail: "the harness did not finish in the time allowed" }); }, request.budgetMs);
         clock.unref();
-        child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+        child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
         child.on("close", (code) => {
           const suffix = diagnostic.trim().replaceAll(/Bearer\s+\S+/gi, "Bearer <redacted>").slice(0, 512);
           const output = reply.trim().replaceAll(/Bearer\s+\S+/gi, "Bearer <redacted>").slice(0, 512);

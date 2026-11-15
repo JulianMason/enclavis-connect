@@ -155,7 +155,7 @@ export const createHermesAdapter = (options: HermesAdapterOptions = {}): AgentAd
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => { if (stdout.length < 64 * 1024) stdout += chunk.toString("utf8").slice(0, 64 * 1024 - stdout.length); });
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-    child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+    child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
     child.on("close", (code) => {
       const stderrDiagnostic = diagnostic(stderr, request.grantToken);
       const stdoutDiagnostic = diagnostic(stdout, request.grantToken);

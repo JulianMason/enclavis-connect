@@ -583,7 +583,9 @@ export type ConnectionResultV1 = AppliedConnectionResultV1 | AuthorizationPendin
  * pretend a tool canary ran: its tool surface is explicitly not configured. */
 export interface AgentVerificationV1 { readonly modelCanary: "pass" | "not_configured"; readonly mcpToolCanary: "pass" | "not_configured"; readonly attachmentMode?: "model_and_tools" | "model_only" | "mcp_only" }
 export interface AppliedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "applied"; readonly planId: string; readonly planDigest: string; readonly currentGeneration: number; readonly verification: AgentVerificationV1 }
-export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string; readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }> }
+/** What stopped a check before the harness could call Connect, so the model or tool was never called. */
+export type CanaryStopV1 = "runtime_missing" | "setup_failed" | "harness_wont_start";
+export interface RolledBackAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rolled_back"; readonly planId: string; readonly planDigest: string; readonly reason: "model_canary_failed" | "mcp_canary_failed" | "both_canaries_failed"; readonly restoredStateDigest: string; readonly canaryDetail?: Readonly<{ readonly model?: string; readonly tool?: string }>; readonly canaryStop?: Readonly<{ readonly model?: CanaryStopV1; readonly tool?: CanaryStopV1 }> }
 export interface RejectedAgentResultV1 { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: ResultRejectReasonV1; /** What was found, in words the owner can act on. */ readonly detail?: string }
 export interface AcquiredAgentResultV1 {
   readonly schema: "AgentResultV1";

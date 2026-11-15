@@ -119,7 +119,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         inherited: process.env,
         piExtensionPath: bridgePath(),
       });
-      if (environment === undefined) return { ran: false, detail: "the harness launch environment was refused" };
+      if (environment === undefined) return { ran: false, stop: "setup_failed", detail: "the harness launch environment was refused" };
       return await new Promise((resolve) => {
         let done = false;
         const finish = (value: CanaryReportV1): void => { if (!done) { done = true; clearTimeout(timer); resolve(value); } };
@@ -153,7 +153,7 @@ export const createPiAdapter = (options: PiAdapterOptions = {}): AgentAdapter =>
         };
         const timer = setTimeout(() => { child.kill("SIGKILL"); finish(failed("the harness did not finish in the time allowed")); }, request.budgetMs);
         timer.unref();
-        child.on("error", () => finish(failed("the harness would not start")));
+        child.on("error", () => finish({ ...failed("the harness would not start"), stop: "harness_wont_start" }));
         child.on("close", (code) => finish(code === 0 ? completed() : failed(`the harness exited with code ${String(code ?? -1)}`)));
       });
   };

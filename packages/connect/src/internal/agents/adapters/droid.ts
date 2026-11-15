@@ -142,7 +142,7 @@ const runDroidToolCanary = async (request: CanaryRequestV1, prompt: string): Pro
     }
   });
   child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
-  child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+  child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
   child.on("close", (code) => { if (!completed) { const output = detail(); finish({ ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); } });
   write({ jsonrpc: "2.0", factoryApiVersion: "1.0.0", factoryProtocolVersion: protocol, type: "request", id: "initialize", method: "droid.initialize_session", params: { machineId: "enclavis-connect", cwd, modelId: `custom:${ownName.replaceAll(" ", "-")}-0`, autonomyLevel: "high", mcpServers: request.surface.toolUrl === undefined ? [] : [{ type: "http", name: ownServer, url: request.surface.toolUrl, headers: [{ name: "Authorization", value: `Bearer ${request.grantToken}` }], oauth: false }] } });
 });
@@ -230,7 +230,7 @@ export const createDroidAdapter = (options: DroidAdapterOptions = {}): AgentAdap
     child.stderr.on("data", (chunk: Buffer) => { if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length); });
     const detail = (): string => [canaryError(stderr, request.grantToken), canaryError(stdout, request.grantToken)].filter((value) => value.length > 0).join("; ");
     const timer = setTimeout(() => { child.kill("SIGKILL"); const output = detail(); finish({ ran: false, detail: `the harness did not finish in the time allowed${output.length === 0 ? "" : `: ${output}`}` }); }, request.budgetMs); timer.unref();
-    child.on("error", () => finish({ ran: false, detail: "the harness would not start" }));
+    child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: "the harness would not start" }));
     child.on("close", (code) => { const output = detail(); finish(code === 0 ? { ran: true, detail: "the harness ran and finished" } : { ran: false, detail: `the harness exited with code ${String(code ?? -1)}${output.length === 0 ? "" : `: ${output}`}` }); });
     });
   };

@@ -292,12 +292,12 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       writeFileSync(join(codexHome, "config.toml"), readFileSync(request.installation.configPath), { mode: 0o600 });
     } catch {
       rmSync(workDir, { recursive: true, force: true });
-      return { ran: false, detail: "the harness configuration could not be staged for the canary" };
+      return { ran: false, stop: "setup_failed", detail: "the harness configuration could not be staged for the canary" };
     }
     try {
-      const exec = (effort: readonly string[], budgetMs: number) => new Promise<{ ran: boolean; detail: string; turnedDown?: boolean }>((resolve) => {
+      const exec = (effort: readonly string[], budgetMs: number) => new Promise<CanaryReportV1 & { readonly turnedDown?: boolean }>((resolve) => {
         let done = false;
-        const finish = (value: { ran: boolean; detail: string; turnedDown?: boolean }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
+        const finish = (value: CanaryReportV1 & { readonly turnedDown?: boolean }): void => { if (!done) { done = true; clearTimeout(clock); resolve(value); } };
         let stderr = "";
         const prompt = kind === "tool" && request.surface.toolInvocation !== undefined
           ? `Use the attached Enclavis Connect MCP tool named invoke now with these exact JSON arguments: ${JSON.stringify(toolCanaryArguments(request))}. Do not merely describe it. After it returns, reply with the single word ok.`
@@ -314,7 +314,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
         child.stderr.on("data", (chunk: Buffer | string) => {
           if (stderr.length < 4_096) stderr += chunk.toString("utf8").slice(0, 4_096 - stderr.length);
         });
-        child.on("error", () => finish({ ran: false, detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
+        child.on("error", () => finish({ ran: false, stop: "harness_wont_start", detail: failureDetail("the harness would not start", stderr, request.grantToken) }));
         // The canary's result is still decided by what connectd witnessed. Its
         // bounded stderr is only a redacted diagnosis when the probe fails.
         child.on("close", (code) => finish({ ran: true, detail: failureDetail(`the harness ran and finished with code ${String(code ?? -1)}`, stderr, request.grantToken), turnedDown: code !== 0 && /unexpected status (400|422)\b/.test(stderr) }));
@@ -326,7 +326,7 @@ export const createCodexAdapter = (options: CodexAdapterOptions = {}): AgentAdap
       const first = await exec(canaryEffortArguments, request.budgetMs);
       const took = Date.now() - started;
       const printed = first.turnedDown === true && request.budgetMs - took >= took ? await exec([], request.budgetMs - took) : first;
-      return { ran: printed.ran, detail: printed.detail };
+      return { ran: printed.ran, detail: printed.detail, ...(printed.stop === undefined ? {} : { stop: printed.stop }) };
     } finally {
       rmSync(workDir, { recursive: true, force: true });
     }
