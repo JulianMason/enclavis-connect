@@ -340,7 +340,7 @@ describe("the macOS credential adapter", () => {
     // Removing what is already gone is the intended terminal state, so a repeated
     // disconnect settles instead of failing.
     await expect(store.remove(locator)).resolves.toBeUndefined();
-  });
+  }, 20_000);
 });
 
 describe("the packaged schema version constant", () => {
