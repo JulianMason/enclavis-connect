@@ -456,13 +456,14 @@ export const listPackageInstallations = (db: DatabaseSync): readonly PackageInst
   return rows.map((row) => installationFrom(installationRow(row)));
 };
 
-export const setPackageInstallationState = (db: DatabaseSync, installationId: string, state: PackageInstallationStateV1, currentRevision: number | undefined, at: string): void => {
+/** A rollback names the state it returned to as the desired one too, in the same write; other callers keep the stored desire. */
+export const setPackageInstallationState = (db: DatabaseSync, installationId: string, state: PackageInstallationStateV1, currentRevision: number | undefined, at: string, desiredState?: PackageDesiredStateV1): void => {
   if (state !== "disabled") {
-    db.prepare("UPDATE package_installations SET lifecycle_state = ?, current_revision = ?, updated_at = ? WHERE installation_id = ?").run(state, currentRevision ?? null, at, installationId);
+    db.prepare("UPDATE package_installations SET lifecycle_state = ?, current_revision = ?, desired_state = COALESCE(?, desired_state), updated_at = ? WHERE installation_id = ?").run(state, currentRevision ?? null, desiredState ?? null, at, installationId);
     if (state === "enabled" || state === "uninstalled") db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = (SELECT generation FROM package_installations WHERE installation_id = ?)").run(installationId, installationId);
     return;
   }
-  db.prepare("UPDATE package_installations SET lifecycle_state = 'disabled', current_revision = ?, trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ?").run(currentRevision ?? null, at, installationId);
+  db.prepare("UPDATE package_installations SET lifecycle_state = 'disabled', current_revision = ?, desired_state = COALESCE(?, desired_state), trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ?").run(currentRevision ?? null, desiredState ?? null, at, installationId);
   db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = (SELECT generation FROM package_installations WHERE installation_id = ?)").run(installationId, installationId);
 };
 

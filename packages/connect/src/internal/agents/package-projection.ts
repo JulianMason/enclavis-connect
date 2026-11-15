@@ -479,7 +479,10 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       const nativeFiles = beforeFiles.filter((file) => file.path !== ownershipMarkerName);
       if (marker === undefined || marker.canonicalTarget.canonicalTargetId !== canonicalTarget.canonicalTargetId || marker.desiredDigest !== digestFiles(expectedFiles) || digestFiles(nativeFiles) !== digestFiles(expectedFiles)) throw new Error("Codex native Skill projection is not the managed Package contribution");
       const receipt = { packageId: manifest.packageId, packageRevision: manifest.revision, installationGeneration, installationId, attachmentId: options.installation.agentId, attachmentGeneration: options.attachmentGeneration, contributionId: contribution.contributionId, beforeDigest, afterDigest: digestFiles([]), rollbackDigest: beforeDigest };
-      return { operation: "remove", receipt, files: [], beforeFiles, targetRoot, canonicalTarget, intent: marker };
+      // The removal records what it takes away, marker included, so undoing it
+      // puts back these exact bytes rather than replaying the install's undo.
+      const rollback = rollbackArtifactFromFiles(beforeFiles, "present");
+      return { operation: "remove", receipt, files: [], beforeFiles, targetRoot, canonicalTarget, intent: { ...marker, preimageDigest: beforeDigest, preimageState: "present", rollbackReference: rollback.reference, rollbackArtifact: rollback } };
     },
     apply: async (prepared) => {
       if (prepared.canonicalTarget !== undefined) verifyCanonicalProjectionTarget(prepared.targetRoot, prepared.canonicalTarget);
