@@ -48,7 +48,11 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
     if (sourceDigest(current) === row.restoreDigest) return { source: current };
     let bytesToRestore = row.restoreBytes;
     if (sourceDigest(current) !== row.managedDigest) {
-      if (!adapter.holdsOwnFragment(current)) return "changed";
+      // A file with neither Connect's marks nor settings shaped like Connect's
+      // holds nothing of this attempt. It is the owner's as it stands, so it
+      // counts as put back and keeps its bytes. One whose marks are gone but
+      // whose settings stay is still not Connect's to edit.
+      if (!adapter.holdsOwnFragment(current)) return adapter.holdsOwnBody(current) ? "changed" : { source: current };
       // Whether the owner had this file before Connect wrote in it is recorded
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so this tells it, exactly as a detach does.
