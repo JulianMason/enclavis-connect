@@ -12,7 +12,7 @@ export interface ProductProjectionRuntime {
   readonly version: string;
   readonly runtimeIdentity: () => RuntimeIdentityBindingV1;
   readonly database: { readonly path: string; readonly schemaVersion: number };
-  readonly credentialStore: () => { readonly available: boolean; readonly reason?: CredentialStoreReasonV1 };
+  readonly credentialStore: () => Promise<{ readonly available: boolean; readonly reason?: CredentialStoreReasonV1 }>;
   readonly supportId?: string;
 }
 
@@ -22,16 +22,15 @@ const defaultRuntime = (): ProductProjectionRuntime => ({
   version: "unknown",
   runtimeIdentity: () => ({ status: "unavailable", reason: "unconfigured" }),
   database: { path: "unavailable", schemaVersion: 0 },
-  credentialStore: () => ({ available: false }),
+  credentialStore: async () => ({ available: false }),
 });
 
 const supportId = (runtime: ProductProjectionRuntime): string => runtime.supportId ?? `CNCT-${createHash("sha256").update(runtime.database.path).digest("hex").slice(0, 12).toUpperCase()}`;
 
-const daemonDiagnostics = (runtime: ProductProjectionRuntime, connections: ProductProjectionV1["connections"], hosted: ProductProjectionV1["enclavisConnections"], agents: ProductProjectionV1["agentAccess"]): ProductDaemonDiagnosticsV1 => {
+const daemonDiagnostics = (runtime: ProductProjectionRuntime, store: Awaited<ReturnType<ProductProjectionRuntime["credentialStore"]>>, connections: ProductProjectionV1["connections"], hosted: ProductProjectionV1["enclavisConnections"], agents: ProductProjectionV1["agentAccess"]): ProductDaemonDiagnosticsV1 => {
   const models = connections.models.length + hosted.models.length;
   const connectionRows = [...connections.toolSources, ...hosted.toolSources];
   const healthyConnections = connectionRows.filter((row) => row.enabled && row.detail?.health !== "verification_required" && row.detail?.health !== "disconnected").length;
-  const store = runtime.credentialStore();
   return {
     startedAt: runtime.startedAt,
     processId: runtime.processId,
@@ -122,7 +121,7 @@ export const createProductProjection = (control: ProductControlQuery, runtime: P
     // an agent the owner attached.
     const anyAttached = agentSnapshot.agents.some((agent) => agent.attached);
     const isEmpty = connectionSnapshot.status === "empty" && enclavisAccount.state === "signed_out" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached && channels.status === "empty";
-    const daemon = daemonDiagnostics(runtime, connectionSnapshot, enclavisConnections, agentSnapshot);
+    const daemon = daemonDiagnostics(runtime, await runtime.credentialStore(), connectionSnapshot, enclavisConnections, agentSnapshot);
     return {
       schema: "ProductProjectionV1",
       daemon: isDegraded ? { status: "degraded", mode: "degraded", socketTransport: "unix-domain", reason: "stale_projection", diagnostics: daemon } : { status: "healthy", mode: isEmpty ? "empty" : "active", socketTransport: "unix-domain", diagnostics: daemon },

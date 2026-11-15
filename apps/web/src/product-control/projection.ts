@@ -10,7 +10,7 @@ import { dayName } from "../data/say";
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
 import type { Self } from "../data/connect";
-import { copyLine, writtenLine } from "../data/skill-state";
+import { copyLine, usingLine } from "../data/skill-state";
 import type { Copy } from "../data/skill-state";
 import type { AccessControl, AccessTarget, Attend, Field, Limit, Stage, Thing, World } from "../data/types";
 
@@ -304,7 +304,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
     ...(source.detail?.operations.length && source.detail.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval")
       ? [["Actions", source.detail.operations.map(operationName).join(", "), "Manage"] as Field]
       : [["Actions", source.detail === undefined ? UNKNOWN : source.detail.operations.length === 0 ? "None found yet" : source.detail.operations.map(operationName).join(", ")] as Field]),
-    ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : access.targets.every((target) => target.selected) ? "Every attached harness" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} agents`, "Change"] as Field] : []),
+    ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : access.targets.every((target) => target.selected) ? "Every attached harness" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} harnesses`, "Change"] as Field] : []),
     ...(source.hostedProvider ? [["Provider", "AgentCard"] as Field, ["Setup", "Finish setup to use it"] as Field] : []),
   ),
 });
@@ -394,7 +394,7 @@ const packageSkillRows = (
       ...(item.license ? [["Licence", item.license] as Field] : []),
       ["Needs", (item.requiredConnections ?? []).map((requirement) => requirement.label).join(", ") || "Nothing else"],
       ["Files", entry.files.length === 1 ? "1 file" : `${entry.files.length} files`],
-      ["Harnesses using it", projections.length === 0 ? "No attached harness can use skills yet" : writtenLine(copies)],
+      ["Harnesses using it", projections.length === 0 ? "No attached harness can use skills yet" : usingLine(copies)],
       ...copies.map((copy) => [copy.agent, copyLine(copy)] as Field),
     ),
   };
@@ -409,7 +409,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
   else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
-  if (keychain) items.push({ id: "keychain", title: keychain.what, body: keychain.todo, level: keychain.blocks ? "Blocked" : "Degraded", self: true, detail: keychain.code, ...(keychain.blocks ? { act: "Restart", controlAction: "restart_connect" as const } : { act: "Open", to: { open: "diagnostics" } }) });
+  if (keychain) items.push({ id: "keychain", title: keychain.what, body: keychain.todo, level: keychain.blocks ? "Blocked" : "Degraded", self: true, detail: keychain.code, ...(keychain.blocks ? { act: "Try again", controlAction: "check_keychain" as const } : { act: "Open", to: { open: "diagnostics" } }) });
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", plain(product.connections.degradation), "Degraded", "connections");
   const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
   if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");

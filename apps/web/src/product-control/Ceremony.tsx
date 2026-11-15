@@ -8,6 +8,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
+import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
 import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
@@ -219,10 +220,12 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [accessLimitChoice, setAccessLimitChoice] = useState<Limit | "mixed">("ask");
   const [continuation, setContinuation] = useState<Record<string, unknown> | null>(null);
   const [planned, setPlanned] = useState<Planned | null>(null);
+  /* The harness opened, but macOS kept its Terminal from coming forward. */
+  const [inTerminal, setInTerminal] = useState(false);
   const shown = useRef<Pending | null>(null);
 
   useEffect(() => {
-    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent));
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false);
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -329,10 +332,15 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
      would approve writes they were never shown. */
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
   /* Each of these may save a sign in or a key, so each says why the keychain
-     cannot take one where the owner would act, and a missing or locked one
-     leaves nothing to press but Close. */
+     cannot take one where the owner would act. A missing or locked one leaves
+     only Try again and Close. Connect looks at the keychain again when the
+     sheet opens and on Try again, so an owner who has just unlocked it goes on
+     without a restart. */
   const keychainSay = keychain && (intent.kind === "add_model" || intent.kind === "add_tool_source" || intent.kind === "reauthorize") && !("unavailableReason" in intent && intent.unavailableReason) ? keychain : undefined;
   const blocked = keychainSay?.blocks === true;
+  const [checking, setChecking] = useState(false);
+  const checkKeychain = () => { setChecking(true); void refresh().finally(() => setChecking(false)); };
+  useEffect(() => { if (blocked) checkKeychain(); }, [intent]);
   const valid = intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async (): Promise<Pending | undefined> => {
     if (!draft) return undefined;
@@ -395,7 +403,10 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     }
     if (intent.kind === "workbench_open") {
       const result = await run("workbench.open", "commit", { agentKind: agentId });
-      await refresh(); await settle(result); return;
+      await refresh();
+      const pid = record(result)?.terminalPid;
+      if (typeof pid === "number" && disposition(result).kind === "success" && await showTerminal(pid) === false) { setInTerminal(true); return; }
+      await settle(result); return;
     }
     if (intent.kind === "lifecycle") {
       const result = await run("product.lifecycle", "commit", { action: intent.action });
@@ -439,7 +450,10 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       <div className="body-top"><h3>{pending ? `Add ${pending.label}` : raised ? "Give more access" : intentTitle(intent)}</h3></div>
       {message ? warn(message) : null}
       {continuation ? handoff(continuation).map(([id, text, value]) => <Box key={id} id={id} label={text}><span className="copy-line"><input id={id} readOnly value={value} onFocus={(event) => event.target.select()} /><button className="pill" type="button" onClick={() => void navigator.clipboard.writeText(value)}>Copy</button></span></Box>) : null}
-      {pending ? <section className="scroll">
+      {inTerminal ? <section className="scroll">
+        {say("The harness is open in Terminal.")}
+        <div className="note-acts"><button className="pill" type="button" onClick={leave}>Close</button></div>
+      </section> : pending ? <section className="scroll">
         {say(`${pending.label} comes from the folder you chose. Once you add it, your harnesses can use it.`)}
         <div className="note-acts"><button className="cta" type="button" disabled={busy} onClick={() => void decide(pending, "approve")}>Add {pending.label}</button><button className="pill" type="button" disabled={busy} onClick={() => void decide(pending, "deny")}>Cancel</button></div>
       </section> : raised ? <section className="scroll">
@@ -497,6 +511,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}
         <div className="note-acts">
+          {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
           {unlisted || blocked ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
           <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked ? "Close" : "Cancel"}</button>

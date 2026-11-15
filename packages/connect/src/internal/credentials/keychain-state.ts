@@ -22,11 +22,10 @@ const program = [
 // errSecNoDefaultKeychain, and errSecNoSuchKeychain for a default whose file is gone.
 const missingErrors = new Set(["-25307", "-25294"]);
 const unlockedBit = 1;
-// A burst of commands for one credential shares one check; a lock after it is caught by the next burst.
-const freshForMs = 1_500;
-// The status line can lag a lock by a few seconds without spawning a check on every poll.
+// A usable keychain is shown as usable for this long, so a lock reaches the status line within it.
 const shownForMs = 10_000;
 
+/* What the status line last saw. Only the status line reads it. */
 let last: { readonly state: KeychainState; readonly at: number } | undefined;
 let checking: Promise<KeychainState> | undefined;
 
@@ -37,21 +36,26 @@ const stateOf = (said: string): KeychainState => {
   return error !== null && missingErrors.has(error[1]) ? "missing" : "unchecked";
 };
 
-/** Checks the default keychain now. Checks already under way are shared. */
-export const checkKeychain = (): Promise<KeychainState> => checking ??= new Promise<KeychainState>((resolve) => {
-  execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", program], { timeout: 10_000, encoding: "utf8" }, (_error, stdout) => {
-    const state = stateOf(String(stdout ?? "").trim());
-    last = { state, at: Date.now() };
-    checking = undefined;
-    resolve(state);
-  });
+/** One check of the default keychain, started now and shared with nobody. */
+const probe = (): Promise<KeychainState> => new Promise<KeychainState>((resolve) => {
+  execFile("/usr/bin/osascript", ["-l", "JavaScript", "-e", program], { timeout: 10_000, encoding: "utf8" }, (_error, stdout) => resolve(stateOf(String(stdout ?? "").trim())));
 });
 
-/** The last answer, checked again in the background when it is old. Undefined until the first check ends. */
-export const keychainState = (): KeychainState | undefined => {
-  if (last === undefined || Date.now() - last.at > shownForMs) void checkKeychain();
-  return last?.state;
-};
+/** Checks the default keychain for the status line. Status checks already under way are shared. */
+export const checkKeychain = (): Promise<KeychainState> => checking ??= probe().then((state) => {
+  last = { state, at: Date.now() };
+  checking = undefined;
+  return state;
+});
+
+/**
+ * The keychain's state for the status line. A usable answer is kept for a
+ * while; any other answer is checked again on every read, so an owner who
+ * unlocks or creates the keychain sees it work on the next look, with no
+ * restart.
+ */
+export const currentKeychain = async (): Promise<KeychainState> =>
+  last !== undefined && last.state === "ready" && Date.now() - last.at <= shownForMs ? last.state : await checkKeychain();
 
 export class KeychainUnavailableError extends Error {
   constructor(state: Exclude<KeychainState, "ready">) {
@@ -61,8 +65,13 @@ export class KeychainUnavailableError extends Error {
   }
 }
 
-/** Resolves when a `security` command cannot raise a dialog; otherwise throws without running one. */
+/**
+ * Resolves when a `security` command cannot raise a dialog; otherwise throws
+ * without running one. Called before every command, each time with its own
+ * check: no earlier answer, and no status line check, stands in for it.
+ */
 export const requireUsableKeychain = async (): Promise<void> => {
-  const state = last !== undefined && Date.now() - last.at <= freshForMs ? last.state : await checkKeychain();
+  // Remaining race: a lock that lands between this check and the spawn that follows it.
+  const state = await probe();
   if (state !== "ready") throw new KeychainUnavailableError(state);
 };

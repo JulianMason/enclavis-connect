@@ -438,7 +438,7 @@ export const packRemoveFlow = (world: World, thing: Thing): Flow => {
           ? [`The access it gave ${listed([...new Set(goes.map((p) => p.agent))])} to ${listed(lost)} is withdrawn.`]
           : [`It gave ${listed(who) || "your harnesses"} nothing that is still only its to take back, so no access is withdrawn.`]),
         ...(stays.length
-          ? [`Access to the same accounts that you granted yourself, or that another package still needs, is not this package's to take and stays exactly as it is.`]
+          ? [`Access you granted yourself, or that another package still needs, stays as it is.`]
           : []),
         `Your ${reads === "nothing" ? "connections" : reads} stay connected, with their passes, their permissions and their labels.`,
         `${listed(who) || "Your harnesses"} ${who.length === 1 ? "stays" : "stay"} attached, and ${who.length === 1 ? "keeps" : "keep"} everything ${who.length === 1 ? "it" : "they"} had before this package arrived.`,

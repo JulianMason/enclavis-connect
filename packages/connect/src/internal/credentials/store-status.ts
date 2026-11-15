@@ -1,5 +1,5 @@
 import type { CredentialStoreReasonV1 } from "../../contracts/types.js";
-import { checkKeychain, keychainState, KeychainUnavailableError } from "./keychain-state.js";
+import { checkKeychain, currentKeychain, KeychainUnavailableError } from "./keychain-state.js";
 import type { CredentialStore } from "./os-credential-store.js";
 
 export interface CredentialStoreStatus {
@@ -36,10 +36,10 @@ export const watchCredentialStore = (store: CredentialStore): CredentialStore =>
   };
 };
 
-/** The keychain's state, then the last real read or write. Unavailable with no reason until the first check ends. */
-export const inspectCredentialStore = (): CredentialStoreStatus => {
-  const state = keychainState();
-  const reason = state === undefined ? undefined : state !== "ready" ? reasons[state] : refused ? "store_refused" : undefined;
+/** The keychain's state, then the last real read or write. */
+export const inspectCredentialStore = async (): Promise<CredentialStoreStatus> => {
+  const state = await currentKeychain();
+  const reason = state !== "ready" ? reasons[state] : refused ? "store_refused" : undefined;
   const available = state === "ready" && !refused;
   return { mode: "os-credential-store", available, ...(reason === undefined ? {} : { reason }), secretMaterialRead: false };
 };

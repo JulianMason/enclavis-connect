@@ -99,7 +99,7 @@ const AGENT_TROUBLE: Record<string, Attend> = {
   old: {
     id: "cursor-old",
     title: "The Cursor CLI on this Mac is too old to drive",
-    body: "Cursor's own installer put it there and the version it left cannot take the config Connect writes, so it would get no models and no tools.",
+    body: "Cursor's own installer put it there. That version cannot read the config Connect writes, so it would get no models and no tools.",
     level: "Degraded",
     act: "Look again",
     to: { open: "agents", detail: "Cursor CLI" },

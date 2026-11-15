@@ -1,4 +1,3 @@
-import { onThisMac } from "./agent-state";
 import { boundTo, forNeed, gapField, gapOf } from "./needs";
 import type { Gap } from "./needs";
 import type { Thing, World } from "./types";
@@ -58,6 +57,15 @@ export const copyLine = (c: Copy): string => {
 export const writtenLine = (copies: Copy[]): string => {
   const ok = copies.filter((c) => c.state === "written").length;
   return `${ok} of ${copies.length} ${copies.length === 1 ? "harness" : "harnesses"}`;
+};
+
+/** The harnesses that hold a copy of the skill in their folder, counted and
+ *  named. An edited copy is still the one the harness reads. */
+export const usingLine = (copies: Copy[]): string => {
+  const names = copies.filter((c) => c.state === "written" || c.state === "edited").map((c) => c.agent);
+  if (!names.length) return "None yet";
+  const listed = names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `${names.length} ${names.length === 1 ? "harness" : "harnesses"}: ${listed}`;
 };
 
 /** Every agent that holds a copy, named. The row says "and three others"
@@ -138,18 +146,12 @@ export const packageKin = (world: World, thing: Thing): Thing[] => {
 /** "both skills" or "all 3 skills", for words that change a whole package. */
 export const kinWord = (count: number): string => count === 2 ? "both skills" : `all ${count} skills`;
 
-/* Pi and OpenCode both read the one shared skills folder in the home folder,
-   so a copy written for either of them is read by the other as well. */
-const SHARED_SKILL_FOLDER: readonly string[] = ["pi", "opencode"];
-
 /** The harnesses these skills go to: each one Connect wrote or is writing a
- *  copy for, and the partner on this Mac that shares its folder. */
+ *  copy for. Connect reports a copy for every attached harness that reads a
+ *  shared folder, so the page never guesses who shares one. */
 export const goesTo = (world: World, rows: readonly Thing[]): Thing[] => {
   const named = new Set(rows.flatMap((row) => (row.copies ?? []).filter((copy) => copy.state !== "withdrawn").map((copy) => copy.agent)));
-  const agents = listOf(world, "agents");
-  const sharing = (agent: Thing) => SHARED_SKILL_FOLDER.includes(agent.agentControl?.agentId ?? "");
-  const shared = agents.some((agent) => named.has(agent.name) && sharing(agent));
-  return agents.filter((agent) => named.has(agent.name) || (shared && sharing(agent) && onThisMac(agent)));
+  return listOf(world, "agents").filter((agent) => named.has(agent.name));
 };
 
 /** Every change to a skill goes through one door, and the door rewrites the

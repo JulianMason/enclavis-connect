@@ -5,13 +5,13 @@ import { realpath } from "node:fs/promises";
 import type { AgentAttachmentLeafV1 as HerdrAttachmentLeaf } from "../../agent-access/index.js";
 import type { AgentPaneV1 } from "../agents/agent-adapter.js";
 import { COMMAND_TIMEOUT_MS, commandEnvironment, commandErrorCode, execFileAsync, HerdrCommandError, isRecord, type JsonRecord, responseError, responseErrorCode, responseResult, runHerdr, text } from "./herdr-command.js";
-import { launchVisibleHerdr, type ServerReadiness } from "./herdr-server.js";
+import { showVisibleHerdr, type ServerReadiness } from "./herdr-server.js";
 
 /** A harness whose adapter says it opens in the pane, and how. */
 export type PaneHarness = Extract<AgentPaneV1, { readonly opens: true }>;
 const AGENT_START_TIMEOUT_MS = 30_000;
 const AGENT_START_PROCESS_TIMEOUT_MS = AGENT_START_TIMEOUT_MS + 5_000;
-export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string } | { readonly status: "unavailable"; readonly reason: "focus_failed" | string } | { readonly status: "unsupported" | "unknown"; readonly reason: string; readonly cause?: string; readonly fix?: string };
+export type HerdrOpenOutcome = { readonly status: "focused" | "started" | "resumed" | "fresh_start"; readonly paneId: string; readonly terminalPid?: number } | { readonly status: "unavailable"; readonly reason: "focus_failed" | string; readonly detail?: string } | { readonly status: "unsupported" | "unknown"; readonly reason: string; readonly cause?: string; readonly fix?: string };
 
 export const recordsFrom = (value: unknown, key: string): readonly JsonRecord[] => {
   const result = responseResult(value);
@@ -242,7 +242,7 @@ export const openInPane = async (binaryPath: string, folder: string, harness: Pa
       if (generation === "stale") return { status: "unavailable", reason: "attachment_generation_stale" };
       if (generation === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
       const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, harness, leaf, environment, sessionCandidate.id);
-      return reconciled === "live" ? { status: readiness === "started" ? "resumed" : "focused", paneId: target } : reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" } : { status: "unknown", reason: reconciled };
+      return reconciled === "live" ? { status: readiness === "started" ? "resumed" : "focused", paneId: target } : unshown(reconciled);
     }
     if (state === "live") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
     if (state === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
@@ -253,7 +253,7 @@ export const openInPane = async (binaryPath: string, folder: string, harness: Pa
       const agent = startedAgent(resumed);
       if (!isRecord(agent) || agent.agent !== harness.kind || agent.pane_id !== target || !paneHasCurrentAttachmentGeneration(agent, leaf)) return { status: "unknown", reason: "open_outcome_unknown" };
       const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, harness, leaf, environment, sessionCandidate.id);
-      return reconciled === "live" ? { status: "resumed", paneId: target } : reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" } : { status: "unknown", reason: reconciled };
+      return reconciled === "live" ? { status: "resumed", paneId: target } : unshown(reconciled);
     } catch { return { status: "unknown", reason: "open_outcome_unknown" }; }
   }
   const existing = matchingPanes.filter((pane) => paneAgent(pane) === harness.kind);
@@ -267,7 +267,7 @@ export const openInPane = async (binaryPath: string, folder: string, harness: Pa
       if (generation === "stale") return { status: "unavailable", reason: "attachment_generation_stale" };
       if (generation === "unknown") return { status: "unknown", reason: "agent_or_herdr_version_drift" };
       const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, harness, leaf, environment);
-      return reconciled === "live" ? { status: "focused", paneId: target } : reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" } : { status: "unknown", reason: reconciled };
+      return reconciled === "live" ? { status: "focused", paneId: target } : unshown(reconciled);
     }
     return { status: "unavailable", reason: "native_session_absent" };
   }
@@ -291,7 +291,7 @@ export const openInPane = async (binaryPath: string, folder: string, harness: Pa
     const agent = await startFreshAgent(binaryPath, target, folder, harness, name, leaf.argv.slice(1), environment);
     if (!isRecord(agent) || agent.agent !== harness.kind || agent.pane_id !== target || !paneHasCurrentAttachmentGeneration(agent, leaf)) return { status: "unknown", reason: "open_outcome_unknown" };
     const reconciled = await focusAndReconcileWithRetry(binaryPath, target, folder, harness, leaf, environment);
-    return reconciled === "live" ? { status: "fresh_start", paneId: target } : reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" } : { status: "unknown", reason: reconciled };
+    return reconciled === "live" ? { status: "fresh_start", paneId: target } : unshown(reconciled);
   } catch (error) {
     if (error instanceof HerdrCommandError && error.stdout) {
       try { const response = JSON.parse(error.stdout) as unknown; if (responseErrorCode(response) === "protocol_mismatch") return { status: "unavailable", reason: "herdr_protocol_unsupported" }; if (responseError(response)?.includes("ambiguous") === true) return { status: "unavailable", reason: "workspace_or_pane_ambiguous" }; } catch { /* bounded fallback */ }
@@ -314,9 +314,16 @@ const reconcilePane = async (binaryPath: string, target: string, folder: string,
   } catch { return "unknown"; }
 };
 
-const focusVisibleSurface = async (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<"live" | "focus_failed"> =>
-  await launchVisibleHerdr(binaryPath, environment) ? "live" : "focus_failed";
-type FocusReconciliation = "live" | "focus_failed" | "open_outcome_unknown";
+const focusVisibleSurface = async (binaryPath: string, environment: Readonly<Record<string, string>>): Promise<"live" | "focus_failed" | "window_opening"> => {
+  const window = await showVisibleHerdr(binaryPath, environment);
+  return window.status === "shown" || window.status === "launched" ? "live" : window.status === "opening" ? "window_opening" : "focus_failed";
+};
+type FocusReconciliation = "live" | "focus_failed" | "window_opening" | "open_outcome_unknown";
+/** What an open says when its pane is ready but the window could not show it. */
+const unshown = (reconciled: Exclude<FocusReconciliation, "live">): HerdrOpenOutcome =>
+  reconciled === "focus_failed" ? { status: "unavailable", reason: "focus_failed" }
+    : reconciled === "window_opening" ? { status: "unavailable", reason: "pane_window_opening", detail: "Wait a few seconds, then open it again." }
+      : { status: "unknown", reason: reconciled };
 const focusAndReconcile = async (binaryPath: string, target: string, folder: string, harness: PaneHarness, leaf: HerdrAttachmentLeaf, environment: Readonly<Record<string, string>>, sessionId?: string): Promise<FocusReconciliation> => {
   try {
     const current = responseResult(await runHerdr(binaryPath, ["pane", "get", target], environment))?.pane;
