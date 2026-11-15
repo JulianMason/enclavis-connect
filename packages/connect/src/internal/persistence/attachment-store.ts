@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { defaultToolkitId, type CanaryStopV1 } from "../../contracts/types.js";
 import { rejectPendingForAttachmentRelease } from "./invocation-store.js";
+import { projectionChanged } from "./projection-changes.js";
 
 /**
  * The typed reader and writer for `attachments`.
@@ -12,6 +13,9 @@ import { rejectPendingForAttachmentRelease } from "./invocation-store.js";
  *
  * The row never says attached until both canaries have passed. Until then it
  * says staging, which means a change is in progress and may still be undone.
+ *
+ * Every write tells a waiting page, because attach, detach, repair and their
+ * outcomes change what the Agents page shows.
  */
 export type AttachmentStateV1 = "staging" | "attached" | "detached";
 /** `skipped` means the owner approved a model-only generation.  It is not a
@@ -210,6 +214,7 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
     row.credentialModelKey ?? null,
     row.credentialToolKey ?? null,
   );
+  projectionChanged(db);
 };
 
 /** Replace a vendor-pending continuation with the exact detected attachment.
@@ -220,6 +225,7 @@ export const replaceVendorPendingAttachment = (db: DatabaseSync, row: Attachment
     row.binaryPath, row.binaryVersion, row.configPath, row.sourceDigest, row.managedDigest, row.restoreDigest, row.restoreBytes ?? null, row.modelCanary, row.toolCanary, row.planId, row.planDigest, at, row.toolkitId, row.verifierDigest ?? absentDigest, row.deliveryMode ?? "managed_credential_file", row.managedEffectDigest ?? absentDigest, row.credentialBindingDigest ?? absentDigest, row.credentialModelKey ?? null, row.credentialToolKey ?? null, row.attachmentId,
   ).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not resume the vendor acquisition continuation");
+  projectionChanged(db);
 };
 
 /**
@@ -236,6 +242,7 @@ const storedFailure = (failure: AttachmentApplyFailure): string => JSON.stringif
 export const recordAttachmentCanaries = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, { stop = {}, detail = {}, failure }: { readonly stop?: AttachmentRow["canaryStop"]; readonly detail?: AttachmentRow["canaryDetail"]; readonly failure?: AttachmentApplyFailure } = {}): void => {
   const clipped = Object.fromEntries(Object.entries(detail).map(([kind, text]) => [kind, text.slice(0, canaryDetailLimit)]));
   db.prepare("UPDATE attachments SET model_canary = ?, tool_canary = ?, canary_stop = ?, canary_detail = ?, apply_failure = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(canaries.model, canaries.tool, Object.keys(stop).length === 0 ? null : JSON.stringify(stop), Object.keys(clipped).length === 0 ? null : JSON.stringify(clipped), failure === undefined ? null : storedFailure(failure), at, attachmentId);
+  projectionChanged(db);
 };
 
 /**
@@ -245,6 +252,7 @@ export const recordAttachmentCanaries = (db: DatabaseSync, attachmentId: string,
  */
 export const recordAttachmentLeftChanged = (db: DatabaseSync, attachmentId: string, copies: readonly string[], at: string): void => {
   db.prepare("UPDATE attachments SET kept_copies = ?, left_changed_at = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(copies.length === 0 ? null : JSON.stringify(copies), at, at, attachmentId);
+  projectionChanged(db);
 };
 
 /**
@@ -273,14 +281,18 @@ export const supersedeAttachment = (db: DatabaseSync, previous: AttachmentRow, r
 /** Records the bytes a reconciled attachment now holds, only while the row is
  * still attached at the generation and digest it was read with. Its generation
  * and credential are unchanged. */
-export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, managedDigest: string, managedEffectDigest: string | undefined, at: string): boolean =>
-  Number(db.prepare("UPDATE attachments SET managed_digest = ?, managed_effect_digest = COALESCE(?, managed_effect_digest), updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND managed_digest = ?").run(managedDigest, managedEffectDigest ?? null, at, row.attachmentId, row.generation, row.managedDigest).changes) === 1;
+export const rewriteAttachedManaged = (db: DatabaseSync, row: AttachmentRow, managedDigest: string, managedEffectDigest: string | undefined, at: string): boolean => {
+  const changed = Number(db.prepare("UPDATE attachments SET managed_digest = ?, managed_effect_digest = COALESCE(?, managed_effect_digest), updated_at = ? WHERE attachment_id = ? AND generation = ? AND lifecycle_state = 'attached' AND managed_digest = ?").run(managedDigest, managedEffectDigest ?? null, at, row.attachmentId, row.generation, row.managedDigest).changes) === 1;
+  if (changed) projectionChanged(db);
+  return changed;
+};
 
 /** Turns a staged change into an attachment. A model-only generation carries
  * `skipped`; it never represents that value as a passed tool canary. */
 export const settleStagedAttachment = (db: DatabaseSync, attachmentId: string, model: "pass" | "skipped", tool: "pass" | "skipped", restore: Pick<AttachmentRow, "restoreDigest" | "restoreBytes">, at: string): void => {
   const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'attached', restore_digest = ?, restore_bytes = ?, model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(restore.restoreDigest, restore.restoreBytes ?? null, model, tool, at, attachmentId).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not settle the staged attachment");
+  projectionChanged(db);
 };
 
 /**
@@ -299,7 +311,9 @@ export const reinstateSupersededAttachment = (db: DatabaseSync, staged: Attachme
   const changes = db.prepare(
     "UPDATE attachments SET lifecycle_state = 'attached', updated_at = ? WHERE attachment_id = ? AND agent_id = ? AND lifecycle_state = 'detached' AND model_canary IN ('pass', 'skipped') AND tool_canary IN ('pass', 'skipped') AND 'pass' IN (model_canary, tool_canary)",
   ).run(at, predecessorAttachmentId, staged.agentId).changes;
-  return Number(changes) === 1;
+  if (Number(changes) !== 1) return false;
+  projectionChanged(db);
+  return true;
 };
 
 /**
@@ -312,6 +326,7 @@ export const reinstateSupersededAttachment = (db: DatabaseSync, staged: Attachme
 export const releaseAttachment = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string): void => {
   const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'detached', model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state <> 'detached'").run(canaries.model, canaries.tool, at, attachmentId).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not release the attachment");
+  projectionChanged(db);
 };
 
 /**

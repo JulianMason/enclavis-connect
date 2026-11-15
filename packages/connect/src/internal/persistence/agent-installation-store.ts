@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ConnectManagedAgentAcquisitionPlanV1 } from "../../contracts/types.js";
 import { isSafeArchiveExecutablePath } from "../../agent-access/acquisition-registry.js";
+import { projectionChanged } from "./projection-changes.js";
 
 export type AgentAcquisitionReceiptV1 = ConnectManagedAgentAcquisitionPlanV1 & {
   readonly installationId: string;
@@ -117,11 +118,14 @@ export const lastAgentInstallationGeneration = (database: DatabaseSync, agentId:
 /** Durable acquisition receipt; the installer remains owned by AgentAccess. */
 export const stageAgentInstallation = (database: DatabaseSync, receipt: AgentInstallationReceipt, at: string): void => {
   database.prepare("INSERT INTO agent_installations (installation_id, agent_id, generation, lifecycle_state, source_manifest, publisher, version, artifact_sha256, ownership_marker, receipt_json, recovery_state, removal_state, created_at, updated_at) VALUES (?, ?, ?, 'staged', ?, ?, ?, ?, ?, ?, 'required', 'not_requested', ?, ?)").run(receipt.installationId, receipt.agentId, receipt.generation, receipt.sourceManifest, receipt.publisher, receipt.version, receipt.artifactSha256, receipt.ownershipMarker, JSON.stringify(receipt.receipt), at, at);
+  // A harness Connect is fetching or has fetched shows on the Agents page.
+  projectionChanged(database);
 };
 
 export const settleAgentInstallation = (database: DatabaseSync, installationId: string, state: "installed" | "failed", error: string | undefined, at: string): void => {
   const changed = database.prepare("UPDATE agent_installations SET lifecycle_state = ?, recovery_state = ?, last_error = ?, updated_at = ? WHERE installation_id = ? AND lifecycle_state = 'staged'").run(state, state === "installed" ? "complete" : "required", error ?? null, at, installationId).changes;
   if (changed !== 1) throw new Error("harness installation receipt is not staged");
+  projectionChanged(database);
 };
 
 /** Stages a replacement while retaining the current receipt as the recovery owner. */
@@ -144,5 +148,6 @@ export const settleAgentUpdate = (database: DatabaseSync, installationId: string
     const predecessor = database.prepare("UPDATE agent_installations SET lifecycle_state = ?, recovery_state = ?, last_error = ?, updated_at = ? WHERE installation_id = ? AND lifecycle_state = 'update_pending'").run(state === "installed" ? "removed" : "installed", state === "installed" ? "complete" : "required", error ?? null, at, previousInstallationId).changes;
     if (predecessor !== 1) throw new Error("harness update predecessor is not pending");
     database.exec("COMMIT");
+    projectionChanged(database);
   } catch (error) { database.exec("ROLLBACK"); throw error; }
 };

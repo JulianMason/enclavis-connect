@@ -3,6 +3,7 @@ import type { CredentialStore } from "../internal/credentials/os-credential-stor
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import { liveAttachments, rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { attachmentCredentialEffectDigest, packagedHelperCommand, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { binaryIdentity, sourceDigest } from "./agent-access-primitives.js";
 
@@ -22,6 +23,16 @@ type Discovery =
   | { readonly status: "ready"; readonly installation: AgentInstallationV1 | undefined; readonly binaryIdentity: string | undefined }
   | { readonly status: "failed" };
 const discoveries = new Map<string, Discovery>();
+const settledAnswers = new Map<string, string>();
+// A settled answer the page has not seen (a harness found, gone, or able to read Skills) tells a waiting page.
+// The same answer again does not, so a page whose read starts a probe is not woken by its own read.
+const settle = (agentId: string, settled: Exclude<Discovery, { status: "pending" }>): void => {
+  discoveries.set(agentId, settled);
+  const answer = JSON.stringify(settled);
+  if (settledAnswers.get(agentId) === answer) return;
+  settledAnswers.set(agentId, answer);
+  projectionChanged(database);
+};
 
 /** Start one probe per agent and retain its last settled answer for reads. */
 const discover = (adapter: AgentAdapter): Promise<void> => {
@@ -31,8 +42,8 @@ const discover = (adapter: AgentAdapter): Promise<void> => {
   const work = new Promise<void>((resolve) => { finish = resolve; });
   discoveries.set(adapter.agentId, { status: "pending", work });
   void adapter.detect().then(
-    (installation) => discoveries.set(adapter.agentId, { status: "ready", installation, binaryIdentity: installation === undefined ? undefined : binaryIdentity(installation.binaryPath) }),
-    () => discoveries.set(adapter.agentId, { status: "failed" }),
+    (installation) => settle(adapter.agentId, { status: "ready", installation, binaryIdentity: installation === undefined ? undefined : binaryIdentity(installation.binaryPath) }),
+    () => settle(adapter.agentId, { status: "failed" }),
   ).finally(finish);
   return work;
 };
