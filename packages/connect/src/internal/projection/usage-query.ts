@@ -32,6 +32,14 @@ const invocationSpanMs = 86_400_000;
 /* One reading of a figure inside an attempt: a number at or above zero, or nothing. */
 const attemptNumber = (path: string): string => `CASE WHEN json_type(attempt.value, '${path}') IN ('integer', 'real') AND attempt.value ->> '${path}' >= 0 THEN attempt.value ->> '${path}' END`;
 const attemptMillis = (from: string, to: string): string => `CASE WHEN json_type(attempt.value, '${to}') = 'text' THEN nullif(max(-1, CAST(round((julianday(attempt.value ->> '${to}') - julianday(attempt.value ->> '${from}')) * 86400000) AS INTEGER)), -1) END`;
+/* Why an attempt did not answer: its own recorded failure; for the last attempt of
+   an older row, the invocation's failure or effect reason; else its terminal class. */
+const attemptFailure = (part: "reason" | "message", failed: string, unknown: string, otherwise: string): string => `CASE
+      WHEN json_type(attempt.value, '$.failure.${part}') = 'text' THEN attempt.value ->> '$.failure.${part}'
+      WHEN attempt.value ->> '$.status' <> 'settled' OR attempt.value ->> '$.terminalClass' = 'success' THEN NULL
+      WHEN CAST(attempt.key AS INTEGER) = json_array_length(model_row.attempts) - 1 AND model_row.lifecycle_state = 'failed' THEN model_row.${failed}
+      WHEN CAST(attempt.key AS INTEGER) = json_array_length(model_row.attempts) - 1 AND model_row.lifecycle_state = 'effect_unknown' THEN ${unknown.startsWith("'") ? unknown : `model_row.${unknown}`}
+      ELSE ${otherwise} END`;
 const harnessOf = (row: string): string => `coalesce(attachment.agent_id, CASE WHEN ${row}.attachment_id LIKE 'grant:%' THEN substr(${row}.attachment_id, 7) WHEN ${row}.attachment_id = 'local-agent' THEN 'local' END, ${row}.attachment_id)`;
 
 /* Every model attempt and every tool call in the window, as one row each.
@@ -55,7 +63,9 @@ model_use AS (
     ${attemptNumber("$.usage.inputTokens")} AS input_tokens, ${attemptNumber("$.usage.outputTokens")} AS output_tokens,
     coalesce(${attemptNumber("$.usage.totalTokens")}, CASE WHEN ${attemptNumber("$.usage.inputTokens")} IS NOT NULL OR ${attemptNumber("$.usage.outputTokens")} IS NOT NULL THEN coalesce(${attemptNumber("$.usage.inputTokens")}, 0) + coalesce(${attemptNumber("$.usage.outputTokens")}, 0) END) AS total_tokens,
     ${attemptNumber("$.usage.cacheReadTokens")} AS cache_read_tokens, ${attemptNumber("$.usage.cacheWriteTokens")} AS cache_write_tokens, ${attemptNumber("$.usage.reasoningTokens")} AS reasoning_tokens, ${attemptNumber("$.usage.costUsd")} AS cost_usd,
-    ${attemptMillis("$.admittedAt", "$.settledAt")} AS reply_ms, ${attemptMillis("$.admittedAt", "$.outputStartedAt")} AS first_reply_ms
+    ${attemptMillis("$.admittedAt", "$.settledAt")} AS reply_ms, ${attemptMillis("$.admittedAt", "$.outputStartedAt")} AS first_reply_ms,
+    ${attemptFailure("reason", "failure_reason", "effect_reason", "attempt.value ->> '$.terminalClass'")} AS failure_reason,
+    ${attemptFailure("message", "failure_message", "'Connect does not know whether this call finished.'", "'The model did not answer.'")} AS failure_message
   FROM model_row, json_each(model_row.attempts) AS attempt
   LEFT JOIN attachments AS attachment ON attachment.attachment_id = model_row.attachment_id
   LEFT JOIN model_connections AS model_connection ON model_connection.connection_id = attempt.value ->> '$.connectionId'
@@ -75,7 +85,9 @@ tool_use AS (
     tool_connection.package_id AS skill, package.manifest_json ->> '$.label' AS skill_label, tool_connection.label AS connection_label,
     NULL AS input_tokens, NULL AS output_tokens, NULL AS total_tokens, NULL AS cache_read_tokens, NULL AS cache_write_tokens, NULL AS reasoning_tokens, NULL AS cost_usd,
     CASE WHEN tool_row.lifecycle_state IN ('succeeded', 'failed', 'effect_unknown') THEN nullif(max(-1, CAST(round((julianday(tool_row.updated_at) - julianday(tool_row.created_at)) * 86400000) AS INTEGER)), -1) END AS reply_ms,
-    NULL AS first_reply_ms
+    NULL AS first_reply_ms,
+    CASE WHEN tool_row.lifecycle_state = 'failed' THEN tool_row.failure_reason WHEN tool_row.lifecycle_state = 'effect_unknown' THEN tool_row.effect_reason END AS failure_reason,
+    CASE WHEN tool_row.lifecycle_state = 'failed' THEN tool_row.failure_message WHEN tool_row.lifecycle_state = 'effect_unknown' THEN 'Connect does not know whether this call finished.' END AS failure_message
   FROM tool_row
   LEFT JOIN attachments AS attachment ON attachment.attachment_id = tool_row.attachment_id
   LEFT JOIN tool_connections AS tool_connection ON tool_connection.connection_id = tool_row.address ->> '$.connectionId'
@@ -86,8 +98,8 @@ tool_use AS (
 const filtered = (filters: UsageFiltersV1): string => usageDimensions
   .filter((dimension) => filters[dimension] !== undefined)
   .map((dimension) => ` AND ${dimension} IN (SELECT value FROM json_each(:filter_${dimension}))`).join("");
-const picked = (filters: UsageFiltersV1): string => `WITH ${uses},
-picked AS MATERIALIZED (SELECT * FROM (SELECT * FROM model_use UNION ALL SELECT * FROM tool_use) WHERE occurred_at >= :from AND occurred_at < :to${filtered(filters)})`;
+const picked = (filters: UsageFiltersV1, failedOnly: boolean): string => `WITH ${uses},
+picked AS MATERIALIZED (SELECT * FROM (SELECT * FROM model_use UNION ALL SELECT * FROM tool_use) WHERE occurred_at >= :from AND occurred_at < :to${filtered(filters)}${failedOnly ? " AND failure_reason IS NOT NULL" : ""})`;
 
 /** The calls each dimension names: a model or provider only model calls, a tool or skill only tool calls. */
 const reaches: Record<UsageDimensionV1, string> = { provider: " AND kind = 'model'", model: " AND kind = 'model'", tool: " AND kind = 'tool'", skill: " AND kind = 'tool'", harness: "", connection: "" };
@@ -97,7 +109,7 @@ const reaches: Record<UsageDimensionV1, string> = { provider: " AND kind = 'mode
    remainder row, so the groups still add up to the calls they cover. The
    middle and slowest times are ranked in SQL: the call at rank ceil(n/2) and
    the call at rank ceil(n * 19/20), written in whole numbers. */
-const groupStatement = (dimension: UsageDimensionV1, filters: UsageFiltersV1): string => `${picked(filters)},
+const groupStatement = (dimension: UsageDimensionV1, filters: UsageFiltersV1, failedOnly: boolean): string => `${picked(filters, failedOnly)},
 kept AS (SELECT ${dimension} AS member FROM picked WHERE ${dimension} IS NOT NULL${reaches[dimension]} GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT :groups),
 scoped AS (
   SELECT 1 AS whole, 0 AS other, NULL AS grouped, NULL AS member, picked.* FROM picked
@@ -134,15 +146,15 @@ ORDER BY totals.whole DESC, totals.other, totals.model_calls + totals.tool_calls
 /* Model and tool calls together, newest first: the calls still running and
    the latest calls, read from one pass over the window. */
 const callColumns = `kind, invocation_id, attachment_id, route_id, route_generation, attempt, occurred_at, lifecycle, terminal_class, connection, generation, model, tool, connection_label,
-  input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, reply_ms, first_reply_ms`;
+  input_tokens, output_tokens, total_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens, cost_usd, reply_ms, first_reply_ms, failure_reason, failure_message`;
 const newest = "ORDER BY occurred_at DESC, invocation_id, attempt DESC";
-const callStatement = (filters: UsageFiltersV1): string => `${picked(filters)}
+const callStatement = (filters: UsageFiltersV1, failedOnly: boolean): string => `${picked(filters, failedOnly)}
 SELECT * FROM (SELECT 1 AS running, ${callColumns} FROM picked WHERE lifecycle = 'in_flight' ${newest} LIMIT :running)
 UNION ALL SELECT * FROM (SELECT 0, ${callColumns} FROM picked ${newest} LIMIT :limit)`;
 
 type Figure = number | null;
 type GroupRow = { readonly whole: number; readonly other: number; readonly grouped: string | null; readonly members: number; readonly model_calls: number; readonly tool_calls: number; readonly succeeded: number; readonly failed: number; readonly effect_unknown: number; readonly running: number; readonly input_tokens: Figure; readonly input_reported: number; readonly output_tokens: Figure; readonly output_reported: number; readonly total_tokens: Figure; readonly total_reported: number; readonly cache_read_tokens: Figure; readonly cache_read_reported: number; readonly reasoning_tokens: Figure; readonly reasoning_reported: number; readonly cost_usd: Figure; readonly cost_reported: number; readonly connection_label: string | null; readonly skill_label: string | null; readonly a_connection: string | null; readonly first_reply_typical: Figure; readonly first_reply_slowest: Figure; readonly reply_typical: Figure; readonly reply_slowest: Figure; readonly tool_typical: Figure; readonly tool_slowest: Figure };
-type CallRow = { readonly running: number; readonly kind: "model" | "tool"; readonly invocation_id: string; readonly attachment_id: string; readonly route_id: string | null; readonly route_generation: number | null; readonly attempt: number; readonly occurred_at: string; readonly lifecycle: UsageCallV1["lifecycle"]; readonly terminal_class: UsageModelCallV1["terminalClass"] | null; readonly connection: string | null; readonly generation: number | null; readonly model: string | null; readonly tool: string | null; readonly connection_label: string | null; readonly input_tokens: Figure; readonly output_tokens: Figure; readonly total_tokens: Figure; readonly cache_read_tokens: Figure; readonly cache_write_tokens: Figure; readonly reasoning_tokens: Figure; readonly cost_usd: Figure; readonly reply_ms: Figure; readonly first_reply_ms: Figure };
+type CallRow = { readonly running: number; readonly kind: "model" | "tool"; readonly invocation_id: string; readonly attachment_id: string; readonly route_id: string | null; readonly route_generation: number | null; readonly attempt: number; readonly occurred_at: string; readonly lifecycle: UsageCallV1["lifecycle"]; readonly terminal_class: UsageModelCallV1["terminalClass"] | null; readonly connection: string | null; readonly generation: number | null; readonly model: string | null; readonly tool: string | null; readonly connection_label: string | null; readonly input_tokens: Figure; readonly output_tokens: Figure; readonly total_tokens: Figure; readonly cache_read_tokens: Figure; readonly cache_write_tokens: Figure; readonly reasoning_tokens: Figure; readonly cost_usd: Figure; readonly reply_ms: Figure; readonly first_reply_ms: Figure; readonly failure_reason: string | null; readonly failure_message: string | null };
 
 const reported = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "provider_reported" };
 const measured = (value: Figure): UsageAmountV1 => value === null ? { provenance: "unavailable" } : { value, provenance: "measured" };
@@ -194,11 +206,11 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     cachedInputTokens: summed(row.cache_read_tokens, row.cache_read_reported), reasoningTokens: summed(row.reasoning_tokens, row.reasoning_reported), costUsd: summed(row.cost_usd, row.cost_reported),
     firstReplyMs: timing(row.first_reply_typical, row.first_reply_slowest), replyMs: timing(row.reply_typical, row.reply_slowest), toolMs: timing(row.tool_typical, row.tool_slowest),
   });
-  const rows = database.prepare(groupStatement(query.groupBy, filters)).all({ ...parameters, groups: usageGroupsMaximum }) as GroupRow[];
+  const rows = database.prepare(groupStatement(query.groupBy, filters, query.failed === true)).all({ ...parameters, groups: usageGroupsMaximum }) as GroupRow[];
   const whole = rows.find((row) => row.whole === 1);
   const agentLabel = agentLabelResolver(database, context.agents);
   const call = (row: CallRow): UsageCallV1 => {
-    const base = { invocationId: row.invocation_id, attempt: row.attempt, occurredAt: row.occurred_at, agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) }, lifecycle: row.lifecycle, latencyMs: measured(row.reply_ms) };
+    const base = { invocationId: row.invocation_id, attempt: row.attempt, occurredAt: row.occurred_at, agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) }, lifecycle: row.lifecycle, latencyMs: measured(row.reply_ms), ...(row.failure_reason === null ? {} : { failure: { reason: row.failure_reason, message: row.failure_message ?? "The call did not answer." } }) };
     const connection = row.connection === null ? undefined : { connectionId: row.connection, ...(row.generation === null ? {} : { generation: Number(row.generation) }), label: connectionLabel(row.connection, row.connection_label) };
     if (row.kind === "tool") return { kind: "tool", ...base, tool: { operationKey: row.tool ?? "", label: row.tool === null ? "Tool" : toolNames.get(row.tool) ?? toolName(row.tool) }, ...(connection === undefined ? {} : { connection }) };
     return {
@@ -209,7 +221,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
       costUsd: reported(row.cost_usd), timeToFirstTokenMs: measured(row.first_reply_ms),
     };
   };
-  const callRows = database.prepare(callStatement(filters)).all({ ...parameters, running: runningMaximum, limit: Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum) }) as CallRow[];
+  const callRows = database.prepare(callStatement(filters, query.failed === true)).all({ ...parameters, running: runningMaximum, limit: Math.min(Math.max(query.calls ?? usageCallsDefault, 1), usageCallsMaximum) }) as CallRow[];
   const empty: GroupRow = { whole: 1, other: 0, grouped: null, members: 0, model_calls: 0, tool_calls: 0, succeeded: 0, failed: 0, effect_unknown: 0, running: 0, input_tokens: null, input_reported: 0, output_tokens: null, output_reported: 0, total_tokens: null, total_reported: 0, cache_read_tokens: null, cache_read_reported: 0, reasoning_tokens: null, reasoning_reported: 0, cost_usd: null, cost_reported: 0, connection_label: null, skill_label: null, a_connection: null, first_reply_typical: null, first_reply_slowest: null, reply_typical: null, reply_slowest: null, tool_typical: null, tool_slowest: null };
   return {
     schema: "UsageReportV1", from: window.from, to: window.to, groupBy: query.groupBy, filters,

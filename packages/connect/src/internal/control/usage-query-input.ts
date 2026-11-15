@@ -10,10 +10,11 @@ const isDimension = (value: string): value is UsageDimensionV1 => (usageDimensio
  *  dimension, bounded filters and a bounded number of recent calls. */
 export const parseUsageQuery = (input: unknown): UsageQueryV1 | undefined => {
   const item = parseWireValue(input);
-  if (!isWireObject(item) || !Object.keys(item).every((key) => ["from", "to", "groupBy", "filters", "calls"].includes(key))) return undefined;
+  if (!isWireObject(item) || !Object.keys(item).every((key) => ["from", "to", "groupBy", "filters", "calls", "failed"].includes(key))) return undefined;
   if (!isWireText(item.from) || !isWireText(item.to) || !isWireText(item.groupBy) || !isDimension(item.groupBy)) return undefined;
   const window = usageWindow(item.from, item.to);
   if (window === undefined) return undefined;
+  if (item.failed !== undefined && typeof item.failed !== "boolean") return undefined;
   if (item.calls !== undefined && !(Number.isSafeInteger(item.calls) && Number(item.calls) >= 1 && Number(item.calls) <= usageCallsMaximum)) return undefined;
   const filters: Partial<Record<UsageDimensionV1, readonly string[]>> = {};
   if (item.filters !== undefined) {
@@ -23,5 +24,5 @@ export const parseUsageQuery = (input: unknown): UsageQueryV1 | undefined => {
       filters[dimension] = keys as readonly string[];
     }
   }
-  return { from: window.from, to: window.to, groupBy: item.groupBy, ...(Object.keys(filters).length === 0 ? {} : { filters }), ...(item.calls === undefined ? {} : { calls: Number(item.calls) }) };
+  return { from: window.from, to: window.to, groupBy: item.groupBy, ...(Object.keys(filters).length === 0 ? {} : { filters }), ...(item.calls === undefined ? {} : { calls: Number(item.calls) }), ...(item.failed === true ? { failed: true } : {}) };
 };

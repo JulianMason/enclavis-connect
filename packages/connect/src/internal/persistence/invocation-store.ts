@@ -54,6 +54,8 @@ export interface ModelAttemptFactV1 {
   readonly providerStatus?: number;
   readonly providerRetryAfterMs?: number;
   readonly providerNoEffect?: ProviderNoEffectFactV1;
+  /** Why a settled attempt did not answer, in the words the owner reads. */
+  readonly failure?: ModelAttemptFailureV1;
   readonly affinityDigest?: string;
   readonly affinityExpiresAt?: string;
 }
@@ -64,12 +66,13 @@ export interface ProviderNoEffectFactV1 {
   readonly code: string;
   readonly source: "structured_error_code";
 }
+export interface ModelAttemptFailureV1 { readonly reason: string; readonly message: string }
 export interface ModelUsageV1 { readonly inputTokens?: number; readonly outputTokens?: number; readonly totalTokens?: number; readonly cacheReadTokens?: number; readonly cacheWriteTokens?: number; readonly reasoningTokens?: number; readonly costUsd?: number }
 export type ModelAdmissionResult =
   | Exclude<BeginInvocation, { readonly status: "accepted" }>
   | { readonly status: "accepted"; readonly invocationId: string; readonly route: ModelRouteGenerationRow; readonly target: ModelRouteTargetV1 }
   | { readonly status: "refused"; readonly reason: "stale_route" | "target_unavailable" };
-export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly providerStatus?: number; readonly providerRetryAfterMs?: number; readonly providerNoEffect?: ProviderNoEffectFactV1; readonly effectReason?: "provider_timeout" | "connection_lost" | "process_crash"; readonly failureMessage?: string }
+export interface ModelAttemptSettlement { readonly outputStarted: boolean; readonly terminalClass: "success" | "provider_refusal" | "provider_failure" | "local_failure" | "partial_stream" | "effect_unknown"; readonly result?: { readonly canonicalJson: string; readonly mediaType: "application/json" }; readonly artifact?: InvocationArtifactOutputV1; readonly providerRequestId?: string; readonly usage?: ModelUsageV1; readonly providerStatus?: number; readonly providerRetryAfterMs?: number; readonly providerNoEffect?: ProviderNoEffectFactV1; readonly effectReason?: "provider_timeout" | "connection_lost" | "process_crash"; readonly failureMessage?: string; readonly failure?: ModelAttemptFailureV1 }
 export type BeginInvocation = { readonly status: "accepted"; readonly invocationId: string } | { readonly status: "replay"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "conflict"; readonly invocationId: string };
 export interface ApprovalRequest { readonly continuationId: string; readonly continuationDigest: string; readonly prompt: string }
 export type ApprovalState = { readonly status: "approved" } | { readonly status: "pending"; readonly continuation: InvocationContinuationV1 } | { readonly status: "settled"; readonly outcome: InvocationOutcomeV1 } | { readonly status: "invalid" };
@@ -178,6 +181,9 @@ const parseProviderNoEffect = (value: WireValue): ProviderNoEffectFactV1 | undef
   return dialect === undefined ? undefined : { schema: "ProviderNoEffectEvidenceV1", provider: value.provider, dialect, code: value.code, source: "structured_error_code" };
 };
 
+const parseAttemptFailure = (value: WireValue): ModelAttemptFailureV1 | undefined =>
+  isWireObject(value) && isWireText(value.reason) && /^[a-z_]{1,64}$/.test(value.reason) && isWireText(value.message) && value.message.length > 0 && value.message.length <= 2048 && Object.keys(value).length === 2 ? { reason: value.reason, message: value.message } : undefined;
+
 const parseTerminalClass = (value: WireValue | undefined): ModelAttemptFactV1["terminalClass"] | undefined => value === undefined ? undefined : value === "success" || value === "provider_refusal" || value === "provider_failure" || value === "local_failure" || value === "partial_stream" || value === "effect_unknown" ? value : undefined;
 
 const canonicalUtc = (value: WireValue | undefined): value is string => isWireText(value) && value.length === 24 && value.endsWith("Z") && new Date(value).toISOString() === value;
@@ -197,6 +203,8 @@ const modelAttempts = (serialized: string, invocationId: string): readonly Model
       if (value.usage !== undefined && usage === undefined) throw new Error("invalid model usage");
       const providerNoEffect = value.providerNoEffect === undefined ? undefined : parseProviderNoEffect(value.providerNoEffect);
       if (value.providerNoEffect !== undefined && providerNoEffect === undefined) throw new Error("invalid provider no-effect fact");
+      const failure = value.failure === undefined ? undefined : parseAttemptFailure(value.failure);
+      if (value.failure !== undefined && (failure === undefined || status !== "settled")) throw new Error("invalid model attempt failure");
       const providerStatus = value.providerStatus;
       if (providerStatus !== undefined && (!isWireNumber(providerStatus) || !Number.isSafeInteger(providerStatus) || providerStatus < 100 || providerStatus > 599)) throw new Error("invalid provider status");
       const providerRetryAfterMs = value.providerRetryAfterMs;
@@ -223,6 +231,7 @@ const modelAttempts = (serialized: string, invocationId: string): readonly Model
       if (isWireNumber(providerStatus)) result.providerStatus = providerStatus;
       if (isWireNumber(providerRetryAfterMs)) result.providerRetryAfterMs = providerRetryAfterMs;
       if (providerNoEffect !== undefined) result.providerNoEffect = providerNoEffect;
+      if (failure !== undefined) result.failure = failure;
       if (affinityDigest !== undefined) result.affinityDigest = affinityDigest;
       if (affinityExpiresAt !== undefined) result.affinityExpiresAt = affinityExpiresAt;
       return result;
@@ -248,7 +257,7 @@ const requireLeaseAttempts = (value: Pick<InvocationRow, "invocation_id" | "mode
   if (attempts === undefined) throw new Error("connectd found invalid lease model attempt history");
   return attempts;
 };
-const settleAttemptFact = (attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect">): ModelAttemptFactV1 => {
+const settleAttemptFact = (attempt: ModelAttemptFactV1, at: string, terminalClass: ModelAttemptFactV1["terminalClass"], settlement?: Partial<Pick<ModelAttemptSettlement, "outputStarted">> & Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect" | "failure">): ModelAttemptFactV1 => {
   const settled: MutableModelAttemptFact = { ...attempt, status: "settled", settledAt: at, terminalClass, outputStarted: attempt.outputStarted || settlement?.outputStarted === true };
   if (settled.outputStarted && settled.outputStartedAt === undefined) settled.outputStartedAt = at;
   if (settlement?.providerRequestId !== undefined) settled.providerRequestId = settlement.providerRequestId;
@@ -256,6 +265,7 @@ const settleAttemptFact = (attempt: ModelAttemptFactV1, at: string, terminalClas
   if (settlement?.providerStatus !== undefined) settled.providerStatus = settlement.providerStatus;
   if (settlement?.providerRetryAfterMs !== undefined) settled.providerRetryAfterMs = settlement.providerRetryAfterMs;
   if (settlement?.providerNoEffect !== undefined) settled.providerNoEffect = settlement.providerNoEffect;
+  if (settlement?.failure !== undefined) settled.failure = settlement.failure;
   return settled;
 };
 
@@ -308,7 +318,7 @@ export const markModelOutputStarted = (db: DatabaseSync, invocationId: string, e
 };
 
 /** Reserves the next distinct target only after a proved no-effect result. */
-export const retryModelInvocation = (db: DatabaseSync, invocationId: string, expectedAttemptId: string, at: string, settlement: (Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect"> & Partial<Pick<ModelAttemptSettlement, "terminalClass">>) | undefined, isEligible: (target: ModelRouteTargetV1, at: string) => boolean): ModelAdmissionResult => {
+export const retryModelInvocation = (db: DatabaseSync, invocationId: string, expectedAttemptId: string, at: string, settlement: (Pick<ModelAttemptSettlement, "providerRequestId" | "usage" | "providerStatus" | "providerRetryAfterMs" | "providerNoEffect" | "failure"> & Partial<Pick<ModelAttemptSettlement, "terminalClass">>) | undefined, isEligible: (target: ModelRouteTargetV1, at: string) => boolean): ModelAdmissionResult => {
   db.exec("BEGIN IMMEDIATE");
   try {
     const existing = row(db, invocationId);

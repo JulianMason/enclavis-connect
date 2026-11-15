@@ -13,6 +13,9 @@ interface UsageCallBaseV1 {
   readonly agent: { readonly attachmentId: string; readonly label: string };
   readonly lifecycle: "in_flight" | "succeeded" | "failed" | "effect_unknown";
   readonly latencyMs: UsageAmountV1;
+  /** Why the call did not answer, as on a tool call log entry. A model reason
+   *  such as "unsupported_model_dialect" names the attempt's own cause. */
+  readonly failure?: { readonly reason: string; readonly message: string };
 }
 /** A redacted physical model attempt. Input, request and provider correlation ids stay in the invocation ledger. */
 export interface UsageModelCallV1 extends UsageCallBaseV1 {
@@ -36,7 +39,8 @@ export type UsageCallV1 = UsageModelCallV1 | UsageToolCallV1;
 export type UsageDimensionV1 = "provider" | "model" | "harness" | "connection" | "skill" | "tool";
 /** Each dimension keeps the calls whose key is one of the listed keys. */
 export type UsageFiltersV1 = Partial<Readonly<Record<UsageDimensionV1, readonly string[]>>>;
-export interface UsageQueryV1 { readonly from: string; readonly to: string; readonly groupBy: UsageDimensionV1; readonly filters?: UsageFiltersV1; readonly calls?: number }
+/** `failed` keeps only the calls that carry a failure, in the totals, groups and calls alike. */
+export interface UsageQueryV1 { readonly from: string; readonly to: string; readonly groupBy: UsageDimensionV1; readonly filters?: UsageFiltersV1; readonly calls?: number; readonly failed?: boolean }
 /** The middle call and the call slower than nineteen in twenty. */
 export interface UsageTimingV1 { readonly typical: UsageAmountV1; readonly slowest: UsageAmountV1 }
 /** One group of calls. A model or provider group counts model calls only, a

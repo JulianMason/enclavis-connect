@@ -56,6 +56,7 @@ interface PhysicalSettlementDraft {
   providerRetryAfterMs?: number;
   providerNoEffect?: ModelAttemptSettlement["providerNoEffect"];
   failureMessage?: string;
+  failure?: ModelAttemptSettlement["failure"];
 }
 interface EmittedModelOutput {
   started: boolean;
@@ -88,12 +89,27 @@ const retryableCode = (evidence: ProviderNoEffectEvidenceV1 | undefined, status:
     || evidence.provider === "Claude" && ((status === 429 && evidence.code === "rate_limit_error") || (status === 529 && evidence.code === "overloaded_error")) && evidence.dialect === "anthropic_messages";
 };
 
+/** Why one attempt did not answer: the provider's refusal, the cause Connect knew
+ *  before it sent nothing, or that Connect cannot tell whether the call finished. */
+const notSentReasons: Record<Extract<ModelPhysicalResultV1, { readonly outcome: "proved_not_dispatched" }>["reason"], string> = {
+  cancelled_before_send: "cancelled", authority_changed_before_send: "authority_changed", target_stale_before_send: "target_stale", credential_unavailable_before_send: "credential_unavailable",
+  unsafe_endpoint_before_send: "unsafe_endpoint", unsupported_dialect_before_send: "unsupported_model_dialect", transport_not_sent: "not_sent",
+};
+const attemptFailure = (value: ModelPhysicalResultV1): ModelAttemptSettlement["failure"] => {
+  if (value.outcome === "proved_not_dispatched") return { reason: notSentReasons[value.reason], message: value.message?.slice(0, 2048) || "Connect did not send this call." };
+  if (value.outcome === "provider_rejected") return { reason: "provider_rejected", message: value.message?.slice(0, 2048) || `The provider refused this call with status ${value.status}.` };
+  if (value.outcome === "effect_unknown") return { reason: value.reason, message: "Connect does not know whether this call finished." };
+  return undefined;
+};
+
 const resultFor = (value: ModelPhysicalResultV1, observedOutputStarted = false): ModelAttemptSettlement => {
   const result: PhysicalSettlementDraft = {
     outputStarted: observedOutputStarted || (value.outcome === "effect_unknown" && value.outputStarted),
     terminalClass: value.outcome === "completed" ? "success" : value.outcome === "provider_rejected" ? "provider_failure" : value.outcome === "effect_unknown" ? "effect_unknown" : "local_failure",
   };
   if (value.outcome === "effect_unknown") result.effectReason = value.reason;
+  const failure = attemptFailure(value);
+  if (failure !== undefined) result.failure = failure;
   if ((value.outcome === "proved_not_dispatched" || value.outcome === "provider_rejected") && value.message !== undefined) result.failureMessage = value.message;
   if ("providerRequestId" in value && value.providerRequestId !== undefined) result.providerRequestId = value.providerRequestId;
   if ("usage" in value && value.usage !== undefined) result.usage = value.usage;
@@ -214,11 +230,11 @@ export const createModelDelivery = ({ database, artifacts, eligibility }: { read
             try { eligibility.fence(current.connectionId, current.connectionGeneration, "cooldown", new Date(Date.parse(retryAt) + restMs).toISOString(), retryAt); }
             catch { return settleModelInvocation(database, admission.invocationId, attempt.attemptId, resultFor(physical), retryAt, artifacts); }
           }
-          const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { providerStatus: physical.status, providerRetryAfterMs: physical.retryAfterMs, providerNoEffect: physical.noEffectEvidence, providerRequestId: physical.providerRequestId, usage: physical.usage }, isEligible);
+          const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, retryAt, { providerStatus: physical.status, providerRetryAfterMs: physical.retryAfterMs, providerNoEffect: physical.noEffectEvidence, providerRequestId: physical.providerRequestId, usage: physical.usage, failure: attemptFailure(physical) }, isEligible);
           if (next.status === "accepted") { current = next.target; continue; }
         }
         if (physical.outcome === "proved_not_dispatched" && physical.reason === "transport_not_sent" && !currentModelAttempt(database, admission.invocationId)?.outputStarted) {
-          const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, new Date().toISOString(), { terminalClass: "local_failure" }, isEligible);
+          const next = retryModelInvocation(database, admission.invocationId, attempt.attemptId, new Date().toISOString(), { terminalClass: "local_failure", failure: attemptFailure(physical) }, isEligible);
           if (next.status === "accepted") { current = next.target; continue; }
         }
         const observedOutputStarted = currentModelAttempt(database, admission.invocationId)?.outputStarted === true;
