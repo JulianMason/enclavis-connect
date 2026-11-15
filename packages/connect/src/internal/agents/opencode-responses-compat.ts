@@ -209,6 +209,14 @@ export const responsesToChat = (asked: WireObject): WireObject => {
   // execution policy for Connect; it is the caller's wire-level request to the
   // upstream, and dropping it can silently serialize a valid multi-tool turn.
   if (isWireBoolean(asked.parallel_tool_calls)) converted.parallel_tool_calls = asked.parallel_tool_calls;
+  // The answer format and the sampling the harness asked for go in their Chat fields. A Gemini or
+  // Messages target reads them from there, and leaves out the reasoning effort it has no field for.
+  const format = isWireObject(asked.text) ? asked.text.format : undefined;
+  if (isWireObject(format) && format.type === "json_schema" && isWireObject(format.schema)) converted.response_format = { type: "json_schema", json_schema: { name: isWireText(format.name) ? format.name : "answer", schema: format.schema, ...(isWireBoolean(format.strict) ? { strict: format.strict } : {}) } };
+  else if (isWireObject(format) && format.type === "json_object") converted.response_format = { type: "json_object" };
+  if (isWireNumber(asked.temperature)) converted.temperature = asked.temperature;
+  if (isWireNumber(asked.top_p)) converted.top_p = asked.top_p;
+  if (isWireObject(asked.reasoning) && isWireText(asked.reasoning.effort)) converted.reasoning_effort = asked.reasoning.effort;
   return converted;
 };
 
