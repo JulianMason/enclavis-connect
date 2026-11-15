@@ -33,7 +33,12 @@ export const skillsGot = (name: string, agentId: string, result: unknown): strin
 /** The Skills the plan takes out of this harness, one line each. */
 export const skillsToLose = (name: string, plan: unknown): string[] => {
   const skills = record(plan).skillsToRemove;
-  return Array.isArray(skills) ? skills.map((skill) => `${name} loses ${labelOf(record(skill))}, a Skill you have on.`) : [];
+  return Array.isArray(skills) ? skills.map((entry) => {
+    const skill = record(entry);
+    /* A harness that read the Skill from this one's folder gets its own copy first, so it keeps the Skill. */
+    const keepers = Array.isArray(skill.keptBy) ? skill.keptBy.flatMap((reader) => typeof record(reader).displayName === "string" ? [String(record(reader).displayName)] : []) : [];
+    return `${name} loses ${labelOf(skill)}, a Skill you have on.${keepers.length ? ` ${listed(keepers)} ${keepers.length === 1 ? "keeps" : "keep"} it in ${keepers.length === 1 ? "its" : "their"} own folder.` : ""}`;
+  }) : [];
 };
 
 /** Where each Skill came out of, or Connect's reason it left one in place. */

@@ -192,6 +192,8 @@
    side. One button on a screen whose point is that something else has to
    happen first is an explanation with no door out of it. */
 .note-acts { display: flex; align-items: center; gap: 10px; }
+/* A row of ways out above the sheet's own actions keeps the same gap between rows as between buttons. */
+.note-acts + .note-acts { margin-top: 10px; }
 /* Every way out in a dialog stands as tall as the one action, with or
    without it beside them, so each sheet's buttons read as one choice. */
 .note-acts > .pill { height: 40px; padding: 0 18px; border-radius: 20px; font-size: 12.5px; }

@@ -102,6 +102,14 @@ export const settleInstead = (intent: PackageIntent, harness: PackageHarness, ke
   return { ...base, command: "set_targets", target: harness.agentId, agentIds: [...new Set([...holderIds(intent), harness.agentId])], thenRemove: true };
 };
 
+/** Attached harnesses that only read a copy this change takes out, so they lose the Skill too unless the owner chooses them as well. */
+export const losingReaders = (intent: PackageIntent, plan: unknown): PackageHarness[] => {
+  if (intent.command !== "set_targets") return [];
+  const removed = record(plan).removedTargets;
+  const ids = new Set(Array.isArray(removed) ? removed.flatMap((target) => { const readers = record(target).alsoSeenBy; return Array.isArray(readers) ? readers.map((reader) => record(reader).agentId) : []; }) : []);
+  return (intent.harnesses ?? []).filter((harness) => ids.has(harness.agentId) && harness.attached && harness.readsSkills !== false && !intent.agentIds?.includes(harness.agentId));
+};
+
 /** The harnesses whose edited copy Connect named in the plan's own notes, so the choices sit with the copies that stop a removal. */
 export const heldBack = (intent: PackageIntent, plan: unknown): PackageHarness[] => {
   const notes = planNotes(plan).join(" ");

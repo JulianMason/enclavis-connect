@@ -22,7 +22,7 @@ import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
 import { heardRepair } from "./repair-said";
 import { restartWords } from "./running-harness";
-import { heldBack, partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
+import { heldBack, losingReaders, partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
 
 type AuthorityId = "local" | "enclavis";
 type Decision = "approve" | "deny";
@@ -595,6 +595,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
           : <>
             {note(intent.unavailableReason, intent.command === "set_targets" || intent.command === "release_copy" ? targetsSay(intent) : takesOut(intent) ? `Connect takes the copies of ${intent.label} out of your harnesses' folders. It stays installed and off.` : PACKAGE_SAY[intent.command](intent.label))}
             {readerLines}
+            {/* A harness that only reads a copy this takes out can be chosen as well here, before the owner approves. */}
+            {planned && onSwitch && !spent ? losingReaders(intent, planned.plan).map((reader) => <div key={reader.agentId} className="note-acts"><button className="pill" type="button" onClick={() => onSwitch({ ...intent, agentIds: [...(intent.agentIds ?? []), reader.agentId] })}>{`Choose ${reader.name} as well`}</button></div>) : null}
             {intent.command === "uninstall" && planned ? <UninstallHeld intent={intent} plan={planned.plan} onSwitch={onSwitch} /> : null}
             {recovering && !intent.unavailableReason && !spent ? select("cer-recovery", "What should Connect do?", recovery, (value) => setRecovery(value as typeof recovery), [
               ["complete_original_generation", intent.desiredState === "disabled" ? "Finish turning it off" : intent.desiredState === "enabled" ? "Finish turning it on" : "Finish the change"],
