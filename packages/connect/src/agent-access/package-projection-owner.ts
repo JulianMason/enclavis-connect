@@ -17,7 +17,7 @@ import {
   type SealedPackageProjectionCommandV1,
   type SealedPackageProjectionPlanV1,
 } from "../internal/agents/package-projection.js";
-import { createClaudeNativeEngineExtensionLeaf, createClaudeNativeSkillsLeaf, createCodexNativeSkillsLeaf, createDroidNativeSkillsLeaf, createGrokNativeSkillsLeaf, createHermesNativeSkillsLeaf, createKiloNativeSkillsLeaf, createKimiNativeSkillsLeaf, createOpenCodeNativeSkillsLeaf, createPiNativeSkillsLeaf } from "../internal/agents/native-skills.js";
+import { createClaudeNativeEngineExtensionLeaf, nativeSkillsLeaves } from "../internal/agents/native-skills.js";
 import { digest, nativeProjectionHome } from "./agent-access-primitives.js";
 
 interface PackageProjectionOwnerOptions {
@@ -51,17 +51,7 @@ const findPackageProjectionEffect = async (manifest: PackageManifestV1, existing
   const requestedContribution = manifest.contributions.find((entry) => entry.contributionId === requestedContributionId);
   const extensionRequested = requestedContribution?.kind === "engine_extension";
   let refusal = "Connect found no attached agent that can read this Skill. Attach one, then try again.";
-  for (const candidate of [
-    { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
-    { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
-    { agentId: "pi", leaf: createPiNativeSkillsLeaf },
-    { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
-    { agentId: "hermes", leaf: createHermesNativeSkillsLeaf },
-    { agentId: "grok-build", leaf: createGrokNativeSkillsLeaf },
-    { agentId: "kimi-code", leaf: createKimiNativeSkillsLeaf },
-    { agentId: "kilo-code", leaf: createKiloNativeSkillsLeaf },
-    { agentId: "droid", leaf: createDroidNativeSkillsLeaf },
-  ] as const) {
+  for (const candidate of nativeSkillsLeaves) {
     if (requestedAttachmentId !== undefined && candidate.agentId !== requestedAttachmentId) continue;
     const adapter = byId.get(candidate.agentId);
     if (adapter === undefined) continue;
@@ -100,17 +90,7 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
   const targets = new Map<string, { attachmentId: string; attachmentGeneration: number; consumerAttachmentGenerations: { attachmentId: string; generation: number }[]; root: string }>();
   // Every installed harness that reads Skills, attached or not, with the other roots it reads.
   const readers: { readonly agentId: string; readonly displayName: string; readonly roots: readonly string[] }[] = [];
-  for (const candidate of [
-    { agentId: "codex", leaf: createCodexNativeSkillsLeaf },
-    { agentId: "claude-code", leaf: createClaudeNativeSkillsLeaf },
-    { agentId: "pi", leaf: createPiNativeSkillsLeaf },
-    { agentId: "opencode", leaf: createOpenCodeNativeSkillsLeaf },
-    { agentId: "hermes", leaf: createHermesNativeSkillsLeaf },
-    { agentId: "grok-build", leaf: createGrokNativeSkillsLeaf },
-    { agentId: "kimi-code", leaf: createKimiNativeSkillsLeaf },
-    { agentId: "kilo-code", leaf: createKiloNativeSkillsLeaf },
-    { agentId: "droid", leaf: createDroidNativeSkillsLeaf },
-  ] as const) {
+  for (const candidate of nativeSkillsLeaves) {
     const adapter = byId.get(candidate.agentId);
     if (adapter === undefined) continue;
     let installation: AgentInstallationV1 | undefined;

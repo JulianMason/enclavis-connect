@@ -65,6 +65,8 @@ export interface AgentSummaryV1 {
   /** AgentAccess-owned native Skill projections. Package bytes and manifest
    *  truth remain with Packages; these rows contain only target receipts. */
   readonly skillProjections?: readonly AgentSkillProjectionV1[];
+  /** The folder Connect writes this harness's Skills in, with the home part shown as "~". Present for a supported harness Connect can write Skills for. */
+  readonly skillRoot?: string;
   readonly generation: number;
   /** Last allocated generation, retained after a rollback or detach. */
   readonly lastGeneration: number;

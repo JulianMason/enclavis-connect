@@ -2,12 +2,15 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentQueryV1, AgentRepairNeedV1, AgentSkillProjectionV1, AgentSummaryV1 } from "../contracts/types.js";
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
 import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
+import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../internal/agents/external-mcp-client.js";
+import { nativeSkillsLeaves } from "../internal/agents/native-skills.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import { findLiveAttachment, lastAttachmentGeneration, liveAttachments } from "../internal/persistence/attachment-store.js";
 import { listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
 import { compareVersions } from "../internal/update/update-verify.js";
+import { nativeProjectionHome } from "./agent-access-primitives.js";
 import { findAgentAcquisition, findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease } from "./acquisition-registry.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 
@@ -143,6 +146,8 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       if (attached) summary = { ...summary, modelAttached: row?.modelCanary === "pass", toolsAttached: row?.toolCanary === "pass", attachmentMode: row?.modelCanary === "skipped" ? "mcp_only" : row?.toolCanary === "skipped" ? "model_only" : "model_and_tools" };
       const projectedSkills = skillProjections.get(adapter.agentId);
       if (projectedSkills !== undefined && projectedSkills.length > 0) summary = { ...summary, skillProjections: Object.freeze(projectedSkills) };
+      const skillLeaf = installation === undefined ? undefined : nativeSkillsLeaves.find((candidate) => candidate.agentId === adapter.agentId)?.leaf(installation, nativeProjectionHome(adapter.agentId, installation.configPath));
+      if (skillLeaf !== undefined) summary = { ...summary, skillRoot: shownPath(skillLeaf.discoveryRoot) };
       agents.push(summary);
     }
     const external = findLiveAttachment(database, externalMcpAgentId);
