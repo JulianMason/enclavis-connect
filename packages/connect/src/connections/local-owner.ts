@@ -196,7 +196,9 @@ export const createLocalConnections = ({
   const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean =>
     plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
 
-  const closeExpired = (planId: string): ConnectionResultV1 => { pending.delete(planId); const answer = rejectedResult(planId, "plan_expired"); refused.set(planId, answer); return answer; };
+  /** Ends a plan with its answer, so the same confirmation is told it again rather than applied later. */
+  const end = (planId: string, answer: ConnectionResultV1): ConnectionResultV1 => { pending.delete(planId); refused.set(planId, answer); return answer; };
+  const closeExpired = (planId: string): ConnectionResultV1 => end(planId, rejectedResult(planId, "plan_expired"));
   const dropExpired = (atMs: number, wallMs: number): void => {
     for (const [planId, plan] of pending) if (expired(plan, atMs, wallMs)) closeExpired(planId);
     // A started reauthorization is only looked up for an open plan, so its mark goes with the plan.
@@ -366,7 +368,7 @@ export const createLocalConnections = ({
     const locator = change.credentialKind === "api_key" ? credentialLocator(connectionId, change.oauth === undefined ? "api_key" : "oauth_grant", generation) : undefined;
     const stamp = at.toISOString();
     const subscriptionProfile = change.oauth === undefined ? "generic_oauth" as const : normalizeOAuthSubscriptionProfile(change.oauth.subscriptionProfile);
-    if (subscriptionProfile === undefined) return rejectedResult(planId, "apply_failed"); if (change.oauth !== undefined && holdsSubscription(database, currentState(), subscriptionProfile)) return rejectedResult(planId, "generation_conflict");
+    if (subscriptionProfile === undefined) return end(planId, rejectedResult(planId, "apply_failed")); if (change.oauth !== undefined && holdsSubscription(database, currentState(), subscriptionProfile)) return end(planId, rejectedResult(planId, "generation_conflict"));
     const revision = nextAuthorityRevision(database);
     const write = connectionWrite(change.draft, {
       database,
@@ -391,7 +393,7 @@ export const createLocalConnections = ({
     if (change.oauth !== undefined) {
       if (oauth === undefined || oauthRedirectFor(subscriptionProfile).length === 0 || locator === undefined) {
         write.discard();
-        return rejectedResult(planId, "apply_failed");
+        return end(planId, rejectedResult(planId, "apply_failed"));
       }
       try {
         await prepareOAuthCallback?.(subscriptionProfile);
@@ -412,7 +414,7 @@ export const createLocalConnections = ({
       } catch {
         if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(subscriptionProfile).catch(() => undefined);
         try { write.discard(); } catch { /* staging recovery owns a failed cleanup */ }
-        return rejectedResult(planId, "apply_failed");
+        return end(planId, rejectedResult(planId, "apply_failed"));
       }
     }
     let failure: ResultRejectReasonV1 | undefined = "verification_failed";
@@ -465,10 +467,7 @@ export const createLocalConnections = ({
         if (locator !== undefined) await credentials.remove(locator);
         write.discard();
       } catch { /* the staging row is the durable retry */ }
-      pending.delete(planId);
-      const failed = rejectedResult(planId, failure, detail);
-      refused.set(planId, failed);
-      return failed;
+      return end(planId, rejectedResult(planId, failure, detail));
     }
     pending.delete(planId);
 
@@ -571,7 +570,7 @@ export const createLocalConnections = ({
     // A plan from another session may have given this model a route after this plan was made, so the rule is checked again with the write.
     database.exec("BEGIN IMMEDIATE");
     try {
-      if (nextModelRouteGeneration(database, change.routeId, change.modelId) !== change.generation) { database.exec("ROLLBACK"); return rejectedResult(plan.planId, "generation_conflict"); }
+      if (nextModelRouteGeneration(database, change.routeId, change.modelId) !== change.generation) { database.exec("ROLLBACK"); return end(plan.planId, rejectedResult(plan.planId, "generation_conflict")); }
       insertModelRouteGeneration(database, route, at.toISOString());
       database.exec("COMMIT");
     } catch (error) {
@@ -704,30 +703,30 @@ export const createLocalConnections = ({
         if (!resumed && (!Number.isFinite(confirmedAtMs) || confirmedAtMs < plan.issuedAtMs - confirmationSkewMs || confirmedAtMs > plan.expiresAtMs + confirmationSkewMs)) return rejectedResult(planId, "invalid_confirmation");
         if (confirmation.decision === "deny") {
           if (resumed) return rejectedResult(planId, "invalid_confirmation");
-          pending.delete(planId); const denied = rejectedResult(planId, "owner_denied"); refused.set(planId, denied); return denied;
+          return end(planId, rejectedResult(planId, "owner_denied"));
         }
 
         const state = currentState();
-        if (!resumed && plan.change.kind !== "reauthorize" && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
+        if (!resumed && plan.change.kind !== "reauthorize" && (authorityDigest(state) !== plan.expectedSourceDigest || authorityRevision(state) !== plan.expectedRevision)) return end(planId, rejectedResult(planId, "generation_conflict"));
 
         if (plan.change.kind === "reauthorize") {
           const change = plan.change;
           const target = state.models.find((row) => row.connectionId === change.connectionId);
-          if (target === undefined || target.generation !== change.generation || target.revision !== change.revision || target.provider !== change.provider || target.subscriptionProfile !== change.profile || target.credentialLocator !== change.locator) { pending.delete(planId); return rejectedResult(planId, "generation_conflict"); }
-          if (oauth === undefined) return rejectedResult(planId, "apply_failed");
+          if (target === undefined || target.generation !== change.generation || target.revision !== change.revision || target.provider !== change.provider || target.subscriptionProfile !== change.profile || target.credentialLocator !== change.locator) return end(planId, rejectedResult(planId, "generation_conflict"));
+          if (oauth === undefined) return end(planId, rejectedResult(planId, "apply_failed"));
           const definition = oauthSubscriptionDefinition(plan.change.profile);
-          if (definition === undefined) return rejectedResult(planId, "apply_failed");
+          if (definition === undefined) return end(planId, rejectedResult(planId, "apply_failed"));
           const existing = await oauth.statusForConnection(change.connectionId);
           if (existing.status === "authorization_pending") {
             const challenge = await oauth.challengeForConnection(change.connectionId);
-            if (challenge === undefined) return rejectedResult(planId, "apply_failed");
+            if (challenge === undefined) return end(planId, rejectedResult(planId, "apply_failed"));
             return { schema: "ConnectionResultV1", status: "authorization_pending", planId, planDigest: plan.planDigest, operationId: challenge.operationId, authorizationUrl: challenge.authorizationUrl, expiresAt: challenge.expiresAt };
           }
           if (existing.status === "succeeded" && reauthorizationStarted.has(planId)) {
             return { schema: "ConnectionResultV1", status: "applied", planId, planDigest: plan.planDigest, currentGeneration: authorityRevision(state), currentStateDigest: authorityDigest(state) };
           }
           try { await prepareOAuthCallback?.(plan.change.profile); } catch (error) {
-            if (error instanceof Error) return rejectedResult(planId, "apply_failed");
+            if (error instanceof Error) return end(planId, rejectedResult(planId, "apply_failed"));
             throw error;
           }
           try {
@@ -737,7 +736,7 @@ export const createLocalConnections = ({
           } catch (error) {
             reauthorizationStarted.delete(planId);
             if (releaseOAuthCallback !== undefined) await releaseOAuthCallback(plan.change.profile).catch(() => undefined);
-            if (error instanceof Error) return rejectedResult(planId, "apply_failed");
+            if (error instanceof Error) return end(planId, rejectedResult(planId, "apply_failed"));
             throw error;
           }
         }
