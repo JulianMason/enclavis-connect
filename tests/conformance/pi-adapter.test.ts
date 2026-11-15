@@ -39,7 +39,7 @@ describe("the Pi configuration Connect writes", () => {
       const adapter = createPiAdapter({ searchPath: directory, agentDir: directory });
       expect((await adapter.detect())?.supported).toBe(true);
       const compiled = adapter.compileManagedFragment(installation(join(directory, "models.json")), undefined, { ...surface, toolUrl: "http://127.0.0.1:43121/mcp" });
-      expect(compiled?.redactedChanges).toContain("Connect's Pi launcher adds its shipped local tool extension; it speaks only to Connect's authenticated localhost MCP surface.");
+      expect(compiled?.redactedChanges).toContain("When Connect starts Pi, it adds Connect's tools. They talk only to Connect on this Mac.");
     } finally { rmSync(directory, { recursive: true, force: true }); }
   });
 

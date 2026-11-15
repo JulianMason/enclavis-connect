@@ -44,6 +44,9 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     ...connections.flatMap((snapshot) => snapshot.toolSources.map((item) => [item.connectionId, item.label] as const)),
     ...(database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const),
   ]);
+  const toolLabels = new Map(connections.flatMap((snapshot) => snapshot.toolSources.flatMap((item) => (item.detail?.operations ?? [])
+    .filter((operation) => operation.label !== operation.operationKey)
+    .map((operation) => [`${item.connectionId}\u0000${operation.operationKey}`, operation.label] as const))));
   const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, parent_invocation_id, created_at, updated_at
     FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
@@ -56,12 +59,13 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     const address = JSON.parse(row.resource_address) as Address;
     const code = address.schema === "ConductorAddressV1";
     const operationKey = code ? "execute" : typeof address.operationKey === "string" ? address.operationKey : "unknown";
+    const connectionId = typeof address.connectionId === "string" ? address.connectionId : undefined;
+    const label = code || connectionId === undefined ? undefined : toolLabels.get(`${connectionId}\u0000${operationKey}`);
     const outcome = outcomeOf(row.lifecycle_state);
     if (query.failed === true && outcome !== "failed" && outcome !== "effect_unknown") continue;
-    if (wanted !== undefined && wanted.length > 0 && !operationKey.toLowerCase().includes(wanted) && !words(operationKey).includes(wanted) && !(code && "run code".includes(wanted))) continue;
+    if (wanted !== undefined && wanted.length > 0 && !operationKey.toLowerCase().includes(wanted) && !words(operationKey).includes(wanted) && !(label?.toLowerCase().includes(wanted)) && !(code && "run code".includes(wanted))) continue;
     matched += 1;
     if (matched <= offset || entries.length >= limit) continue;
-    const connectionId = typeof address.connectionId === "string" ? address.connectionId : undefined;
     const approval = approvalOf(row);
     const durationMs = duration(row);
     entries.push({
@@ -69,7 +73,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       occurredAt: row.created_at,
       ...(terminal.has(row.lifecycle_state) ? { settledAt: row.updated_at } : {}),
       agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) },
-      tool: { kind: code ? "code" : "tool", operationKey },
+      tool: { kind: code ? "code" : "tool", operationKey, ...(label === undefined ? {} : { label }) },
       ...(connectionId === undefined ? {} : { account: { connectionId, label: accountLabels.get(connectionId) ?? "Removed account" } }),
       outcome,
       ...(row.failure_reason === null || row.failure_message === null ? {} : { failure: { reason: row.failure_reason, message: row.failure_message } }),

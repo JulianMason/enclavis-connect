@@ -9,7 +9,15 @@
  */
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname } from "node:path";
+
+/** The plan line that names the files an attachment changes, with the home folder written as ~, and says how to undo it. */
+export const whereAndUndo = (agent: string, ...paths: readonly string[]): string => {
+  const home = homedir();
+  const shown = paths.map((path) => path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path);
+  return `Connect makes these changes in ${shown.join(" and ")}. To undo them, detach ${agent}. Connect then takes out only what it added.`;
+};
 
 /** The bytes at this path now, or nothing when there is no file. */
 export const readOwnedFile = (path: string): string | undefined => (existsSync(path) ? readFileSync(path, "utf8") : undefined);

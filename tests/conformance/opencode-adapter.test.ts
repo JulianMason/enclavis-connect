@@ -231,8 +231,8 @@ describe("the OpenCode configuration Connect writes", () => {
     expect(configOf(compiled?.bytes)).toContain('"url": "http://127.0.0.1:43121/mcp"');
     expect(configOf(compiled?.bytes)).toContain('"Keep me"');
     expect(configOf(compiled?.bytes)).toContain('"https://example.test/mcp"');
-    expect(compiled?.redactedChanges).toContain("Replaces Connect's stale model provider fragment.");
-    expect(compiled?.redactedChanges).toContain("Replaces Connect's stale MCP fragment.");
+    expect(compiled?.redactedChanges).toContain("Replaces Connect's older model provider lines.");
+    expect(compiled?.redactedChanges).toContain("Replaces Connect's older tool server lines.");
   });
 
   it("removes only owned MCP state for model-only attachments and rejects foreign same-name MCP", () => {

@@ -9,7 +9,7 @@ import { connectTokenEnvName, toolCanaryArguments, type AgentAdapter, type Agent
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
 
 const agentId = "opencode";
@@ -61,6 +61,13 @@ const pluginRuntimeSources = (): { readonly bytes: string; readonly manifest: st
   const directory = process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR;
   return directory === undefined ? undefined : { bytes: readFileSync(join(directory, pluginRuntimeFile), "utf8"), manifest: readFileSync(join(directory, pluginRuntimeManifestFile), "utf8") };
 };
+/* The packaged app carries the runtime sealed inside it. A daemon run from
+   source has none unless it is pointed at the files the package step writes. */
+const pluginRuntimeMissing = (): string => isSea()
+  ? "the OpenCode plugin runtime sealed into this Connect app did not pass its checks; install Connect again"
+  : process.env.ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR === undefined
+    ? "this Connect daemon runs from source and carries no OpenCode plugin runtime; set ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR to the artifacts folder that scripts/package-daemon.mjs writes, then start the daemon again"
+    : "ENCLAVIS_CONNECT_OPENCODE_PLUGIN_RUNTIME_DIR does not hold an OpenCode plugin runtime this build accepts; point it at the artifacts folder that scripts/package-daemon.mjs writes for this source";
 export const materializeOpenCodePluginRuntime = (directory: string): boolean => {
   try {
     const source = pluginRuntimeSources();
@@ -264,7 +271,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const next: Record<string, unknown> = { ...held, ...(held.$schema === undefined ? { $schema: schema } : {}), provider: { ...providers, [ownName]: { name: "Enclavis Connect", npm: providerPackage, options: { baseURL: `${surface.modelOrigin}/v1` }, models: Object.fromEntries(modelKeysOf(surface).map((key) => [key, { name: key }])) } } };
     if (Object.keys(nextMcp).length === 0) { if (mcpIsOwned) delete next.mcp; }
     else next.mcp = nextMcp;
-    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models or --model. Each time OpenCode starts it reads which models are on in Connect, so a model you switch on or off later follows.", ...(held.model === undefined ? [] : ["Leaves your own model line as it is."]), ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's stale model provider fragment."] : []), ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them.", ...(mcpIsOwned ? ["Removes Connect's managed MCP fragment for this model-only attachment."] : [])] : ["Adds one remote MCP server called enclavis-connect on this machine.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's stale MCP fragment."] : [])]), "Installs one local OpenCode plugin that retrieves the current Connect credential only in memory."] };
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin })!, redactedChanges: ["Adds Connect as a model provider with every model you have on in Connect. Pick one with /models. OpenCode checks Connect each time it starts, so models you turn on or off later follow.", ...(held.model === undefined ? [] : ["Your own model line stays as it is."]), ...(providerIsOwned && !providerIsCurrent ? ["Replaces Connect's older model provider lines."] : []), ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later.", ...(mcpIsOwned ? ["Takes out Connect's older tool server, because this attachment uses models only."] : [])] : ["Adds Connect's tools as a tool server named enclavis-connect.", ...(mcpIsOwned && !mcpIsCurrent ? ["Replaces Connect's older tool server lines."] : [])]), "Adds a small plugin that gets OpenCode's pass from Connect. The pass is never saved to a file.", whereAndUndo(displayName, installation.configPath, pluginPathFor(installation))] };
   };
   const settingsClash = (installation: AgentInstallationV1, source: string | undefined): SettingsClashV1 | undefined => {
     const prior = sourceFrom(source);
@@ -350,7 +357,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
       if (canaryPlugin === undefined) return { ran: false, detail: "the OpenCode credential plugin could not be prepared" };
       const configHome = join(agentHome, ".config", "opencode");
       mkdirSync(join(configHome, "plugins"), { recursive: true, mode: 0o700 });
-      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, detail: "the sealed OpenCode plugin runtime is unavailable" };
+      if (!materializeOpenCodePluginRuntime(configHome)) return { ran: false, detail: pluginRuntimeMissing() };
       writeFileSync(join(configHome, "plugins", "enclavis-connect.js"), canaryPlugin, { mode: 0o600 });
       return await new Promise((resolve) => {
         let done = false;

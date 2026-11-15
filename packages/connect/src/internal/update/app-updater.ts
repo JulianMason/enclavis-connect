@@ -7,7 +7,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { copyDatabaseInto } from "../persistence/database-access.js";
 import { sendOutbound } from "../upstream/http-request.js";
-import { appUpdateConfig, updateTransportAllowed, type AppUpdateConfigV1 } from "./update-config.js";
+import { appUpdateConfig, updateTransportAllowed, type AppUpdateConfigV1, type AppUpdateReasonV1 } from "./update-config.js";
 import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
 import { createPlanSupersede } from "../plan-supersede.js";
 
@@ -19,18 +19,19 @@ const backupsKept = 3;
 /** Servers other than the update list's own that an update may come from. None today: a release puts its download beside its list. */
 const downloadHosts: readonly string[] = [];
 
+/** `reason` is the sentence to show. `reasonCode` names the cause when a window words it for itself. */
 export type AppUpdatePlanV1 =
-  | { readonly schema: "ConnectUpdatePlanV1"; readonly status: "unavailable" | "current"; readonly reason: string; readonly installedVersion?: string }
+  | { readonly schema: "ConnectUpdatePlanV1"; readonly status: "unavailable" | "current"; readonly reason: string; readonly reasonCode?: AppUpdateReasonV1; readonly installedVersion?: string }
   | { readonly schema: "ConnectUpdatePlanV1"; readonly status: "ready"; readonly planId: string; readonly planDigest: string; readonly expiresAt: string; readonly fromVersion: string; readonly toVersion: string; readonly artifactSha256: string; readonly releaseMode: boolean; readonly checks: readonly string[] };
-export type AppUpdateResultV1 = { readonly schema: "ConnectUpdateResultV1"; readonly status: "applied" | "rolled_back" | "failed"; readonly message: string; readonly version?: string; readonly backup?: { readonly app: string; readonly database: string } };
+export type AppUpdateResultV1 = { readonly schema: "ConnectUpdateResultV1"; readonly status: "applied" | "rolled_back" | "failed"; readonly message: string; readonly reason?: AppUpdateReasonV1; readonly version?: string; readonly backup?: { readonly app: string; readonly database: string } };
 export interface AppUpdater {
   /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
   prepare(session?: string): Promise<AppUpdatePlanV1>;
   apply(confirmation: { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }): Promise<AppUpdateResultV1>;
 }
 
-class UpdateRefusal extends Error {}
-const refuse = (message: string): never => { throw new UpdateRefusal(message); };
+class UpdateRefusal extends Error { constructor(message: string, readonly reasonCode?: AppUpdateReasonV1) { super(message); } }
+const refuse = (message: string, reasonCode?: AppUpdateReasonV1): never => { throw new UpdateRefusal(message, reasonCode); };
 const result = (status: AppUpdateResultV1["status"], message: string, extra: Partial<AppUpdateResultV1> = {}): AppUpdateResultV1 => ({ schema: "ConnectUpdateResultV1", status, message, ...extra });
 
 const parseManifest = (body: string): { version: string; url: string; signature: string; sha256: string } => {
@@ -114,7 +115,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       const holdNewest = supersede.claim();
       sweep();
       const configured = appUpdateConfig();
-      if (configured.status !== "ready") return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: configured.reason };
+      if (configured.status !== "ready") return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: configured.reason, ...(configured.reasonCode === undefined ? {} : { reasonCode: configured.reasonCode }) };
       const { config } = configured;
       const installed = await bundleIdentity(config.installPath);
       if (installed?.identifier !== bundleIdentifier || !isVersion(installed.version)) return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: "Connect could not read the installed app's version." };
@@ -130,7 +131,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         if (compareVersions(manifest.version, installed.version) <= 0) { rmSync(work, { recursive: true, force: true }); return { schema: "ConnectUpdatePlanV1", status: "current", reason: "Connect is up to date.", installedVersion: installed.version }; }
         let artifactUrl: URL;
         try { artifactUrl = new URL(manifest.url); } catch { return refuse("The update list points to an address that is not valid."); }
-        if (!updateTransportAllowed(artifactUrl, config.releaseMode)) refuse("The update must be downloaded over HTTPS.");
+        if (!updateTransportAllowed(artifactUrl, config.releaseMode)) refuse("The update must be downloaded over HTTPS.", "download_insecure");
         if (artifactUrl.host !== new URL(config.manifestUrl).host && !downloadHosts.includes(artifactUrl.host)) refuse(`The update list points to a download on ${artifactUrl.hostname}, a server Connect does not get updates from, so Connect did not download it. Check for updates again later. If this happens again, install the newest Connect from the Enclavis website.`);
         const dmg = join(work, "update.dmg");
         const digests = await download(manifest.url, dmg);
@@ -149,15 +150,15 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         return plan;
       } catch (error) {
         rmSync(work, { recursive: true, force: true });
-        return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: error instanceof UpdateRefusal ? error.message : "Connect could not check for an update.", installedVersion: installed.version };
+        return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: error instanceof UpdateRefusal ? error.message : "Connect could not check for an update.", ...(error instanceof UpdateRefusal && error.reasonCode !== undefined ? { reasonCode: error.reasonCode } : {}), installedVersion: installed.version };
       } finally { preparing.delete(planId); }
     },
     apply: async (confirmation) => {
       sweep();
       const held = plans.get(confirmation.planId);
-      if (held === undefined && supersede.withdrew(confirmation.planId)) return result("failed", "This change waited too long. Start it again.");
+      if (held === undefined && supersede.withdrew(confirmation.planId)) return result("failed", "A newer update check replaced this one. Nothing changed.", { reason: "plan_withdrawn" });
       if (held === undefined || held.plan.planDigest !== confirmation.planDigest) return result("failed", "This update plan has expired or changed. Check for updates again.");
-      if (confirmation.decision === "deny") { discard(confirmation.planId); return result("failed", "You declined the update. Nothing changed."); }
+      if (confirmation.decision === "deny") { discard(confirmation.planId); return result("failed", "You declined the update. Nothing changed.", { reason: "owner_denied" }); }
       if (busy) return result("failed", "An update is already being applied.");
       busy = true;
       const { plan, config, work, staged } = held;

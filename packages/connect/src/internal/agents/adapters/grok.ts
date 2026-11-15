@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { paneRefusedForEnvironmentPass, connectModelKeys, connectTokenEnvName, namedModel, toolCanaryArguments, type AgentAdapter, type AgentInstallationV1, type CanaryKindV1, type CanaryReportV1, type CanaryRequestV1, type ConnectSurfaceV1, type ManagedFragmentV1, type ManagedRemovalOptionsV1, type ManagedRemovalV1 } from "../agent-adapter.js";
 import { atLeast, ask, onPath, probeEnvironment, provedWindow, versionOf } from "./agent-binary.js";
 import { addressOnThisMachine } from "./local-address.js";
-import { readOwnedFile, replaceOwnedFile } from "./owned-file.js";
+import { readOwnedFile, replaceOwnedFile, whereAndUndo } from "./owned-file.js";
 import { holdsTomlFragment, stripTomlFragment, tomlString, tomlTables, tomlUrlAtOrigin, tomlUrlOnThisMachine, tomlValueAt, writeTomlFragment } from "./toml-fragment.js";
 
 const agentId = "grok-build";
@@ -134,9 +134,10 @@ export const createGrokAdapter = (options: GrokAdapterOptions = {}): AgentAdapte
     return {
       bytes,
       redactedChanges: [
-        "Adds Grok Build custom models for every model you have on in Connect, pointed at Connect on this machine. Pick one with /model.",
-        ...(surface.toolUrl === undefined ? ["Leaves tools unconfigured until you explicitly add them."] : ["Adds one authenticated local MCP server called enclavis-connect."]),
-        "Holds no upstream key; Grok reads the short-lived Connect pass from its launch environment.",
+        "Adds every model you have on in Connect to Grok Build. Pick one with /model.",
+        ...(surface.toolUrl === undefined ? ["Adds no tools. You can add them later."] : ["Adds Connect's tools as a tool server named enclavis-connect."]),
+        "No key or password is written to the file. Grok Build gets a short lived pass when it starts.",
+        whereAndUndo(displayName, installation.configPath),
       ],
     };
   };
