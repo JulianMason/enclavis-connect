@@ -4,6 +4,7 @@ import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent
 import type { CanaryWitness } from "../internal/agents/canary-witness.js";
 import { liveAttachments, rewriteAttachedManaged, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
+import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
 import { attachmentCredentialEffectDigest, packagedHelperCommand, readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { requireUsableKeychain } from "../internal/credentials/keychain-state.js";
 import { binaryIdentity, sourceDigest } from "./agent-access-primitives.js";
@@ -90,11 +91,13 @@ const cachedAttachmentCredential = async (agentId: string, generation: number): 
   try {
     const held = cached !== undefined && cached.attachmentId === row.attachmentId && cached.generation === row.generation && cached.verifierDigest === row.verifierDigest && cached.managedDigest === row.managedDigest;
     // A pass dropped while the file did not hold Connect, say mid save, comes
-    // back from the store as soon as it does again, with no restart.
-    if ((held || row.lifecycleState === "attached") && await attestedAttachment(row) !== undefined && (held || await remember(row, "request"))) {
+    // back from the store as soon as it does again, with no restart. So does a
+    // pass stopped because a repair ended with a file nobody checked, once a
+    // later repair settles.
+    if ((row.lifecycleState === "attached" ? attachmentUsable(database, row) : held) && await attestedAttachment(row) !== undefined && (held || await remember(row, "request"))) {
       const current = liveAttachments(database).find((candidate) => candidate.attachmentId === row.attachmentId && candidate.generation === row.generation && candidate.verifierDigest === row.verifierDigest && (candidate.lifecycleState === "staging" || candidate.lifecycleState === "attached"));
       const secret = attachmentCredentials.get(agentId)?.secret;
-      if (secret !== undefined && (current?.lifecycleState === "attached" || current?.lifecycleState === "staging" && witness.isWatched(secret))) return secret;
+      if (secret !== undefined && ((current !== undefined && attachmentUsable(database, current)) || (current?.lifecycleState === "staging" && witness.isWatched(secret)))) return secret;
       // A staged helper can race its canary window opening or closing. It is
       // not a stale binding, so retain it for the watched request.
       if (current?.lifecycleState === "staging") return undefined;
@@ -155,7 +158,7 @@ const rehydrateAttachmentCredentials = async (): Promise<void> => {
     try {
       if (await attestedAttachment(listed) === undefined && !await reconcileAttachment(listed).catch(() => false)) continue;
       const row = liveAttachments(database).find((candidate) => candidate.attachmentId === listed.attachmentId && candidate.lifecycleState === "attached");
-      if (row === undefined || await attestedAttachment(row) === undefined) continue;
+      if (row === undefined || !attachmentUsable(database, row) || await attestedAttachment(row) === undefined) continue;
       await remember(row, "startup");
     } catch { console.error(JSON.stringify({ event: "attachment_credential_unavailable", agentId: listed.agentId, generation: listed.generation, stage: "startup" })); }
   }

@@ -6,6 +6,8 @@ import { listCatalogueModels, listModelConnections } from "../persistence/model-
 import { readDefaultModelRoute } from "../persistence/model-route-store.js"; import { modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
+import { attachmentRepairRequired } from "../persistence/attachment-repair-store.js";
+import { agentDisplayName } from "./agent-adapter.js";
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
 import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
@@ -261,7 +263,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       // the canary witness watches it, so the current-route probe must not
       // veto the canary before the agent can prove that route.
       if (attachment?.lifecycleState === "attached" && !(await isAgentCurrent(attachment.agentId))) {
-        send(response, 401, failure("This attachment no longer reaches the current Connect endpoint.", "invalid_grant"));
+        const repairFirst = attachmentRepairRequired(database, attachment.attachmentId, attachment.generation);
+        send(response, 401, failure(repairFirst ? `Repair ${agentDisplayName(attachment.agentId) ?? "this harness"} in Connect.` : "This attachment no longer reaches the current Connect endpoint.", "invalid_grant"));
         return;
       }
       if (attachment !== undefined && isExternalMcpAttachment(attachment)) {
@@ -275,7 +278,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       }
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
           ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
-        : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) };
+        : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 120_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) && !attachmentRepairRequired(database, attachment.attachmentId, attachment.generation) };
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
         const body = JSON.stringify(failure("This request carried no live Connect grant.", "invalid_grant"));

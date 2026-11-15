@@ -66,6 +66,22 @@ export const findAttachmentRepair = (db: DatabaseSync, planId: string): Attachme
 export const stagedAttachmentRepairs = (db: DatabaseSync): readonly AttachmentRepairRow[] =>
   (db.prepare(`SELECT ${columns} FROM attachment_repairs WHERE state = 'staged' ORDER BY rowid`).all() as RawRepair[]).map(toRow);
 
-/** Whether the last repair of this attachment, at this generation, ended with a file nobody checked. A later repair that settles clears it. */
+/**
+ * Whether the last repair of this attachment, at this generation, ended with a
+ * file nobody checked. A later repair clears it once it starts, so its own
+ * checks can use the pass, and ends it again if it also ends that way.
+ */
 export const attachmentRepairRequired = (db: DatabaseSync, attachmentId: string, generation: number): boolean =>
-  (db.prepare("SELECT state FROM attachment_repairs WHERE attachment_id = ? AND generation = ? AND state <> 'staged' ORDER BY rowid DESC LIMIT 1").get(attachmentId, generation) as { state: string } | undefined)?.state === "repair_required";
+  (db.prepare("SELECT state FROM attachment_repairs WHERE attachment_id = ? AND generation = ? ORDER BY rowid DESC LIMIT 1").get(attachmentId, generation) as { state: string } | undefined)?.state === "repair_required";
+
+/**
+ * Whether an attachment may be used: attached, its checks passed or were not
+ * needed, and no repair at its generation ended with a file nobody checked.
+ * Every pass delivery, launch and attached status asks this one question.
+ */
+export const attachmentUsable = (db: DatabaseSync, row: Pick<AttachmentRow, "attachmentId" | "generation" | "lifecycleState" | "modelCanary" | "toolCanary">): boolean =>
+  row.lifecycleState === "attached"
+  && (row.modelCanary === "pass" || row.toolCanary === "pass")
+  && (row.modelCanary === "pass" || row.modelCanary === "skipped")
+  && (row.toolCanary === "pass" || row.toolCanary === "skipped")
+  && !attachmentRepairRequired(db, row.attachmentId, row.generation);

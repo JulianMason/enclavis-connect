@@ -38,6 +38,7 @@ import { afterPassChanged, createRepairInPlace } from "./running-harness.js";
 import { isSealedPackageAuthorization, isSealedPackageProjectionCommand, type PackageProjectionReceiptV1, type SealedPackageProjectionCommandV1, type SealedPackageProjectionPlanV1 } from "../internal/agents/package-projection.js";
 import { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import { dataDirectory } from "../internal/persistence/owner-database.js";
+import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
 import { createAcquisitionPlans, type HeldAgentPlan } from "./acquisition-plans.js";
@@ -214,9 +215,8 @@ export const createLocalAgentAccess = ({
     attachmentLeaf: attachmentLeaf = async (agentId: string, cwd?: string, supplied: readonly string[] = []): Promise<import("./index.js").AgentAttachmentLeafV1 | undefined> => {
       const adapter = byId.get(agentId);
       const row = findLiveAttachment(database, agentId);
-      if (adapter === undefined || row?.lifecycleState !== "attached"
-        || row.modelCanary !== "pass"
-        || (row.toolCanary !== "pass" && row.toolCanary !== "skipped")) return undefined;
+      // A launch needs the model check itself, not only a usable attachment.
+      if (adapter === undefined || row === undefined || !attachmentUsable(database, row) || row.modelCanary !== "pass") return undefined;
       try {
         const installation = await adapter.detect();
         if (installation === undefined || !installation.supported
@@ -234,9 +234,8 @@ export const createLocalAgentAccess = ({
         const current = findLiveAttachment(database, agentId);
         if (current?.attachmentId !== row.attachmentId
           || current.generation !== row.generation
-          || current.lifecycleState !== "attached"
-          || current.modelCanary !== "pass"
-          || (current.toolCanary !== "pass" && current.toolCanary !== "skipped")) return undefined;
+          || !attachmentUsable(database, current)
+          || current.modelCanary !== "pass") return undefined;
         const executablePath = canonicalExecutablePath(installation.binaryPath);
         if (executablePath === undefined) return undefined;
         const launchLeaf = { attachmentGeneration: row.generation, installationVersion: installation.binaryVersion, executablePath, configPath: installation.configPath, argv: [executablePath, ...argv], cwd: cwd ?? homedir(), ...(adapter.attachmentCredentialLeaf === undefined ? { connectTokenEnvironment: true as const } : { credentialHelper: true as const }) };
@@ -256,7 +255,7 @@ export const createLocalAgentAccess = ({
     isAttached: async (agentId: string): Promise<boolean> => {
       if (agentId === externalMcpAgentId) return externalMcp.isAttached();
       const row = findLiveAttachment(database, agentId);
-      if (row?.lifecycleState !== "attached" || (row.modelCanary !== "pass" && row.toolCanary !== "pass") || (row.modelCanary !== "pass" && row.modelCanary !== "skipped") || (row.toolCanary !== "pass" && row.toolCanary !== "skipped")) return false;
+      if (row === undefined || !attachmentUsable(database, row)) return false;
       const adapter = byId.get(agentId);
       if (adapter === undefined) return false;
       if (adapter.attachmentCredentialLeaf !== undefined) return await cachedAttachmentCredential(agentId, row.generation) !== undefined;

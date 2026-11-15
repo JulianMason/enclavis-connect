@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { PackageManifestV1, PackageSkillReaderV1 } from "../contracts/types.js";
 import type { AgentAdapter, AgentInstallationV1 } from "../internal/agents/agent-adapter.js";
 import { findLiveAttachment } from "../internal/persistence/attachment-store.js";
+import { attachmentUsable } from "../internal/persistence/attachment-repair-store.js";
 import {
   createNativeSkillsPackageProjectionEffect,
   canonicalProjectionTarget,
@@ -61,8 +62,9 @@ const findPackageProjectionEffect = async (manifest: PackageManifestV1, existing
     try { installation = await adapter.detect(); } catch { installation = undefined; }
     if (installation === undefined || !installation.supported) { refusal = `Connect cannot find a version of ${adapter.displayName} it supports on this Mac. Install it again, then try again.`; continue; }
     const live = findLiveAttachment(database, candidate.agentId);
-    const attached = live !== undefined && live.lifecycleState === "attached" ? live : undefined;
-    if (attached === undefined && !existingCopy) { refusal = `${adapter.displayName} is not attached to Connect. Attach it, then try again.`; continue; }
+    // A copy already there can still be removed from a harness that needs repair; a new one waits for the repair.
+    const attached = live !== undefined && attachmentUsable(database, live) ? live : undefined;
+    if (attached === undefined && !existingCopy) { refusal = live?.lifecycleState === "attached" ? `${adapter.displayName} needs repair. Repair ${adapter.displayName} in Connect, then try again.` : `${adapter.displayName} is not attached to Connect. Attach it, then try again.`; continue; }
     if (attached !== undefined && !existingCopy && requestedAttachmentGeneration !== undefined && attached.generation !== requestedAttachmentGeneration) { refusal = `${adapter.displayName} was attached again while Connect planned this change. Try again.`; continue; }
     if (attached !== undefined && (attached.binaryPath !== installation.binaryPath || attached.binaryVersion !== installation.binaryVersion || attached.configPath !== installation.configPath)) { refusal = `${adapter.displayName} changed since it was attached. Repair ${adapter.displayName}, then try again.`; continue; }
     const home = nativeProjectionHome(candidate.agentId, installation.configPath);
@@ -102,7 +104,7 @@ const packageProjectionTargets = async (manifest: PackageManifestV1, contributio
     const skillLeaf = candidate.leaf(installation, home);
     if (skillLeaf !== undefined) readers.push({ agentId: candidate.agentId, displayName: adapter.displayName, roots: skillLeaf.alsoReads.map(realRoot) });
     const live = findLiveAttachment(database, candidate.agentId);
-    if (live === undefined || live.lifecycleState !== "attached" || live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
+    if (live === undefined || !attachmentUsable(database, live) || live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) continue;
     const leaf = extensionRequested ? candidate.agentId === "claude-code" ? createClaudeNativeEngineExtensionLeaf(installation, home) : undefined : skillLeaf;
     if (leaf === undefined) continue;
     try {
@@ -133,6 +135,7 @@ const packageTargetRefusal = async (agentId: string): Promise<string> => {
   if (installation === undefined || !installation.supported) return `Connect cannot find a version of ${adapter.displayName} it supports on this Mac. Install it again, then try again.`;
   const live = findLiveAttachment(database, agentId);
   if (live === undefined || live.lifecycleState !== "attached") return `${adapter.displayName} is not attached to Connect. Attach it, then try again.`;
+  if (!attachmentUsable(database, live)) return `${adapter.displayName} needs repair. Repair ${adapter.displayName} in Connect, then try again.`;
   if (live.binaryPath !== installation.binaryPath || live.binaryVersion !== installation.binaryVersion || live.configPath !== installation.configPath) return `${adapter.displayName} changed since it was attached. Repair ${adapter.displayName}, then try again.`;
   return `Connect knows no Skills folder that ${adapter.displayName} ${installation.binaryVersion} reads with its settings at ${shownPath(installation.configPath)}, so it cannot add this Package to it. Choose another harness.`;
 };
