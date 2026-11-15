@@ -109,7 +109,10 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, refuse }:
     const confirmedAtMs = Date.parse(confirmation.confirmedAt);
     if (!Number.isFinite(confirmedAtMs) || confirmedAtMs > acquisitionPending.expiresAtMs + confirmationSkewMs) return rejectedResult(planId, "invalid_confirmation");
     if (confirmation.decision === "deny") { acquisition.cancel(planId); const denied = rejectedResult(planId, "owner_denied"); refuse(planId, denied); return denied; }
-    return await acquisition.apply(planId, confirmation.planDigest);
+    const result = await acquisition.apply(planId, confirmation.planDigest);
+    // A failure before the installation row exists leaves nothing durable to answer from, so the answer is kept for the same confirmation.
+    if (result.status === "rejected" && acquisition.settled(planId, confirmation.planDigest) === undefined) refuse(planId, result);
+    return result;
   };
 
   return { has, withdraw, expire, prepare, apply };
