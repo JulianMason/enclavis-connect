@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
-import type { PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1 } from "../contracts/types.js";
+import type { PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1, PackageResultV1 } from "../contracts/types.js";
 import { findPackageRevision, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
@@ -17,7 +17,8 @@ import { createPackageApply } from "./package-apply.js";
 
 export interface PackageOwnerOptions { readonly database: DatabaseSync; readonly agentAccess: AgentAccess; readonly artifacts?: ArtifactStore; readonly now?: () => string; readonly executionHost?: Pick<PackageExecutionHostV1, "sync"> & Partial<Pick<PackageExecutionHostV1, "rehydrate">> }
 /** What the plan and apply halves of the Package owner share: its records, its pending plans and how it reads a copy. */
-type ClosedPackagePlan = { readonly packageId?: string; readonly madeAgainst?: string };
+/** A closed plan: what it was made against, and once a confirmation reached it, the answer that confirmation got. */
+type ClosedPackagePlan = { readonly packageId?: string; readonly madeAgainst?: string; readonly answered?: { readonly planDigest: string; readonly result: PackageResultV1 } };
 export interface PackageOwnerContext {
   readonly options: PackageOwnerOptions;
   readonly clock: () => string;

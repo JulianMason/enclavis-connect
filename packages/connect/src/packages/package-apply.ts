@@ -41,6 +41,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     if (plan === undefined) {
       const closed = closedPlans.get(planId);
       if (closed === undefined || !validateOwnerConfirmation(confirmation) || confirmation.planId !== planId) return { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
+      // A plan a confirmation already reached answers the same confirmation the same way.
+      if (closed.answered !== undefined) return closed.answered.planDigest === confirmation.planDigest ? closed.answered.result : { schema: "PackageResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
       // A plan closed by a newer one, from this window or another, is told first that its Package changed since, if it did.
       if (confirmation.decision === "approve" && closed.packageId !== undefined && await stateOf(closed.packageId) !== closed.madeAgainst) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       return { schema: "PackageResultV1", status: "rejected", planId, reason: "plan_expired", ...supersede.withdrew(planId) ? { detail: "A newer plan for this Package replaced this one, so nothing changed. Plan again." } : {} };
@@ -515,7 +517,15 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
   // One change at a time, so the state a plan is checked against stays the state it applies to.
   let queue: Promise<unknown> = Promise.resolve();
   return (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
-    const run = queue.then(() => applyOne(planId, confirmation));
+    const run = queue.then(async () => {
+      const plan = pending.get(planId);
+      const result = await applyOne(planId, confirmation);
+      // Every answer to a confirmed plan is its last, and is kept a while for the same confirmation.
+      if (plan !== undefined && validateOwnerConfirmation(confirmation) && confirmation.planId === planId && confirmation.planDigest === plan.planDigest) {
+        closedPlans.set(planId, { ...closedPlans.get(planId), answered: { planDigest: plan.planDigest, result } });
+      }
+      return result;
+    });
     queue = run.catch(() => undefined);
     return run;
   };
