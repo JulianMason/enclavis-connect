@@ -151,7 +151,7 @@ export const createRepairInPlace = ({ database, credentials, modelOrigin, runCan
     // attachment that was already working, or the harness needs repair.
     const loginCleared = touched && adapter.restoreLeansOnClearedLogin?.(source) === true;
     const failed = (): AgentResultV1 => {
-      if (!wrote) return rejectedResult(planId, "apply_failed", `Connect could not write ${name}'s settings, so it left them as they were. Try again.`);
+      if (!wrote) return rejectedResult(planId, "apply_failed", `Connect could not write ${name}'s settings, so ${name}'s settings stay as they were. Try again.`);
       // Both checks passed, so no check failed: the file or its record stopped the repair.
       if (passed) return held ? rejectedResult(planId, "apply_failed", `Connect could not record the new setup for ${name}, so it put the settings back as they were. Try again.`)
         : rejectedResult(planId, "generation_conflict", `${shownPath(installation.configPath)} no longer held Connect's lines after the checks passed, so ${name}'s settings stay as they were before this repair. Repair ${name} again.`);

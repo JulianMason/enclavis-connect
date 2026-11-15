@@ -167,7 +167,7 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     if (settled === undefined) return planDigest;
     if (planDigest !== settled.planDigest) return { schema: "AgentResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (held !== undefined && decision === "approve" && JSON.stringify(await skillsOf(held.direction, held.agentId)) !== JSON.stringify(held.skills)) {
-      return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict", detail: held.direction === "add" ? "The Packages this harness would be given changed after this plan was made. Plan the attach again to see them." : "The Packages this harness holds changed after this plan was made. Plan the detach again to see them." };
+      return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict", detail: held.direction === "add" ? "The Packages this harness would be given changed after this plan was made. Plan the attach again to see them." : "The Packages this harness holds, or the harnesses that read them from its folder, changed after this plan was made. Plan the detach again to see them." };
     }
     if (held !== undefined && decision === "approve") {
       shown.set(planId, { ...held, applying: true, untilMs: Date.now() + applyingMs });
