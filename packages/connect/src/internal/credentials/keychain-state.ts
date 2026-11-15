@@ -24,7 +24,7 @@ const missingErrors = new Set(["-25307", "-25294"]);
 const unlockedBit = 1;
 // A burst of commands for one credential shares one check; a lock after it is caught by the next burst.
 const freshForMs = 1_500;
-// The status line can lag a lock by a few seconds without spawning a check on every poll.
+// A usable keychain is shown as usable for this long, so a lock reaches the status line within it.
 const shownForMs = 10_000;
 
 let last: { readonly state: KeychainState; readonly at: number } | undefined;
@@ -47,11 +47,14 @@ export const checkKeychain = (): Promise<KeychainState> => checking ??= new Prom
   });
 });
 
-/** The last answer, checked again in the background when it is old. Undefined until the first check ends. */
-export const keychainState = (): KeychainState | undefined => {
-  if (last === undefined || Date.now() - last.at > shownForMs) void checkKeychain();
-  return last?.state;
-};
+/**
+ * The keychain's state for the status line. A usable answer is kept for a
+ * while; any other answer is checked again on every read, so an owner who
+ * unlocks or creates the keychain sees it work on the next look, with no
+ * restart.
+ */
+export const currentKeychain = async (): Promise<KeychainState> =>
+  last !== undefined && last.state === "ready" && Date.now() - last.at <= shownForMs ? last.state : await checkKeychain();
 
 export class KeychainUnavailableError extends Error {
   constructor(state: Exclude<KeychainState, "ready">) {

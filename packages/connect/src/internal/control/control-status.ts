@@ -27,7 +27,7 @@ export const createControlStatus = async (
     schema: "ControlStatusV1",
     product,
     database: { owner: "connectd", schemaVersion: database.schemaVersion },
-    credentialStore: inspectCredentialStore(),
+    credentialStore: await inspectCredentialStore(),
     browser: { origin: browser.origin, transport: "authenticated-same-origin" },
     runtimeIdentity: browser.runtimeIdentity(),
     agent: { modelOrigin: agent.origin, transport: "loopback-grant" },

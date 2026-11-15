@@ -15,34 +15,34 @@ const WAIT_LIMIT_MS = 60_000;
 const ACT_WORDS: Record<Act, string> = { retry: "Try again", start: "Start the service", restart: "Restart the service", log: "Open the log", relaunch: "Quit and reopen" };
 
 const WAITING: Readonly<Record<string, Said>> = {
-  starting: { what: "The Connect service is starting.", todo: "Wait. This window shows Connect when the service is ready.", code: "CONNECT-SVC-START", wait: true },
-  crashed: { what: "The Connect service stopped because of an error.", todo: "Wait. The service starts again on its own in a few seconds.", code: "CONNECT-SVC-CRASH", wait: true },
-  answering: { what: "The Connect service answers.", todo: "Wait. This window loads Connect on its own.", code: "CONNECT-APP-LOAD", wait: true },
+  starting: { what: "The Connect service is starting.", todo: "Wait. This window shows Connect when the service is ready.", code: "CONNECT_SVC_START", wait: true },
+  crashed: { what: "The Connect service stopped because of an error.", todo: "Wait. The service starts again on its own in a few seconds.", code: "CONNECT_SVC_CRASH", wait: true },
+  answering: { what: "The Connect service answers.", todo: "Wait. This window loads Connect on its own.", code: "CONNECT_APP_LOAD", wait: true },
 };
 
 const LATE: Readonly<Record<string, Said>> = {
-  starting: { what: "The Connect service did not finish starting in one minute.", todo: "Restart the service.", code: "CONNECT-SVC-SLOW", acts: ["restart"] },
-  crashed: { what: "The Connect service stops each time it starts.", todo: "Open the log to see the error. Then restart the service.", code: "CONNECT-SVC-CRASH-LOOP", acts: ["restart", "log"] },
-  answering: { what: "The Connect service runs, but this window cannot read it.", todo: "Quit Connect and open it again.", code: "CONNECT-APP-WINDOW", acts: ["relaunch"] },
+  starting: { what: "The Connect service did not finish starting in one minute.", todo: "Restart the service.", code: "CONNECT_SVC_SLOW", acts: ["restart"] },
+  crashed: { what: "The Connect service stops each time it starts.", todo: "Open the log to see the error. Then restart the service.", code: "CONNECT_SVC_CRASH_LOOP", acts: ["restart", "log"] },
+  answering: { what: "The Connect service runs, but this window cannot read it.", todo: "Quit Connect and open it again.", code: "CONNECT_APP_WINDOW", acts: ["relaunch"] },
 };
 
 const ACTION: Readonly<Record<string, Said>> = {
-  stopped: { what: "The Connect service is not running.", todo: "Start the service.", code: "CONNECT-SVC-STOPPED", acts: ["start"] },
-  not_answering: { what: "The Connect service runs, but it does not answer.", todo: "Restart the service.", code: "CONNECT-SVC-HUNG", acts: ["restart"] },
-  socket_refused: { what: "The Connect service refuses the connection from this window.", todo: "Restart the service.", code: "CONNECT-SOCKET-REFUSED", acts: ["restart"] },
-  version_mismatch: { what: "The Connect service is from a different version of Connect.", todo: "Restart the service to use the version of this app.", code: "CONNECT-SVC-VERSION", acts: ["restart"] },
-  keychain_failed: { what: "The Connect service could not open its keys in the macOS keychain.", todo: "Unlock your keychain, or let Connect use it. Then restart the service.", code: "CONNECT-KEYCHAIN", acts: ["restart", "log"] },
-  data_unreadable: { what: "The Connect service cannot read its data folder.", todo: "Your user must be able to read and change the Enclavis Connect folder in Application Support. Fix the access. Then restart the service.", code: "CONNECT-DATA-ACCESS", acts: ["restart"] },
-  start_failed: { what: "The Connect service tried to start and then stopped.", todo: "Open the log to see the error. Then restart the service.", code: "CONNECT-SVC-START-FAILED", acts: ["restart", "log"] },
-  app_damaged: { what: "Part of the Connect app is missing.", todo: "Install Connect again. Then quit and reopen it.", code: "CONNECT-APP-DAMAGED", acts: ["relaunch"] },
+  stopped: { what: "The Connect service is not running.", todo: "Start the service.", code: "CONNECT_SVC_STOPPED", acts: ["start"] },
+  not_answering: { what: "The Connect service runs, but it does not answer.", todo: "Restart the service.", code: "CONNECT_SVC_HUNG", acts: ["restart"] },
+  socket_refused: { what: "The Connect service refuses the connection from this window.", todo: "Restart the service.", code: "CONNECT_SOCKET_REFUSED", acts: ["restart"] },
+  version_mismatch: { what: "The Connect service is from a different version of Connect.", todo: "Restart the service to use the version of this app.", code: "CONNECT_SVC_VERSION", acts: ["restart"] },
+  keychain_failed: { what: "The Connect service could not open its keys in the macOS keychain.", todo: "Unlock your keychain, or let Connect use it. Then restart the service.", code: "CONNECT_KEYCHAIN", acts: ["restart", "log"] },
+  data_unreadable: { what: "The Connect service cannot read its data folder.", todo: "Your user must be able to read and change the Enclavis Connect folder in Application Support. Fix the access. Then restart the service.", code: "CONNECT_DATA_ACCESS", acts: ["restart"] },
+  start_failed: { what: "The Connect service tried to start and then stopped.", todo: "Open the log to see the error. Then restart the service.", code: "CONNECT_SVC_START_FAILED", acts: ["restart", "log"] },
+  app_damaged: { what: "Part of the Connect app is missing.", todo: "Install Connect again. Then quit and reopen it.", code: "CONNECT_APP_DAMAGED", acts: ["relaunch"] },
 };
 
-const UNKNOWN: Said = { what: "Connect is unavailable. The cause is unknown.", todo: "Try again. If this stays, open the log.", code: "CONNECT-UNKNOWN", acts: ["retry", "log"] };
+const UNKNOWN: Said = { what: "Connect is unavailable. The cause is unknown.", todo: "Try again. If this stays, open the log.", code: "CONNECT_UNKNOWN", acts: ["retry", "log"] };
 const CHECKING: Said = { what: "Connect is not answering.", todo: "This window checks why.", wait: true };
 
 const browserSaid = (failure: ServiceFailure): Said => failure.code === "unreachable" || failure.code === "timeout"
-  ? { what: "This page lost its link to the Connect service.", todo: "Make sure Connect is open on this Mac. This page asks again on its own.", code: "CONNECT-WEB-LOST", acts: ["retry"] }
-  : { what: "Connect did not load in this page.", todo: failure.message, code: "CONNECT-WEB-ERROR", acts: ["retry"] };
+  ? { what: "This page lost its link to the Connect service.", todo: "Make sure Connect is open on this Mac. This page asks again on its own.", code: "CONNECT_WEB_LOST", acts: ["retry"] }
+  : { what: "Connect did not load in this page.", todo: failure.message, code: "CONNECT_WEB_ERROR", acts: ["retry"] };
 
 /* The window cannot reach the service. It says why, what to do, and a short
    code to quote. The raw detail is in the service log, not here. */
