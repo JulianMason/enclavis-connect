@@ -554,7 +554,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   // The copies an attach kept of the owner's files, so a refused rollback still says where they are after a restart.
   { version: 67, statements: ["ALTER TABLE attachments ADD COLUMN kept_copies TEXT CHECK (kept_copies IS NULL OR (json_valid(kept_copies) AND json_type(kept_copies) = 'array'))"] },
   // What stopped a rolled back attach test before the model was called, so a replayed answer says the same as the live one.
-  { version: 68, statements: ["ALTER TABLE attachments ADD COLUMN canary_stop TEXT CHECK (canary_stop IS NULL OR (length(canary_stop) <= 128 AND json_valid(canary_stop) AND json_type(canary_stop) = 'object'))"] },
+  { version: 68, statements: ["ALTER TABLE attachments ADD COLUMN canary_stop TEXT CHECK (canary_stop IS NULL OR (length(canary_stop) <= 128 AND json_valid(canary_stop) AND json_type(canary_stop) = 'object'))", "ALTER TABLE attachments ADD COLUMN canary_detail TEXT CHECK (canary_detail IS NULL OR (length(canary_detail) <= 262144 AND json_valid(canary_detail) AND json_type(canary_detail) = 'object'))"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

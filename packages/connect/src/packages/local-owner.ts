@@ -254,7 +254,7 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
     const removedTarget = intents.some((intent) => intent.installationGeneration === installation.generation && intent.desiredState === "absent");
     const lifecycleState = updatingGeneration || removedTarget ? "enabled" : "disabled";
     if (updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
-    else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
+    else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;
   };
   const apply = async (planId: string, confirmation: OwnerConfirmationV1): Promise<PackageResultV1> => {
@@ -274,7 +274,9 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       if (installation === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
       const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
       if (revision === undefined) return { schema: "PackageResultV1", status: "rejected", planId, reason: "generation_conflict" };
-      const intents = listPackageProjectionIntents(options.database, installation.installationId);
+      // Only the change that stopped is undone. A target an earlier generation
+      // already removed keeps its old intent, and it is not this change's to touch.
+      const intents = listPackageProjectionIntents(options.database, installation.installationId).filter((intent) => intent.installationGeneration === installation.generation);
       const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
       const settle = (receipt: PackageProjectionReceiptV1, status: PackageProjectionReceiptV1["status"]): void => {
         const terminal = { ...receipt, status, receiptDigest: digest(JSON.stringify({ ...receipt, status })) };
@@ -300,10 +302,16 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
             continue;
           }
           const desiredState = choice === "rollback_original_generation" ? (intent.preimageState === "absent" ? "disabled" : "enabled") : intent.desiredState === "present" ? "enabled" : "disabled";
-          const projectionCommand = sealPackageProjectionCommand({ kind: desiredState === "disabled" ? "remove_package_fragment" : "install_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), rollbackArtifact: choice === "rollback_original_generation" ? intent.rollbackArtifact : undefined, desiredState, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId: intent.effectIdentity });
+          // Undoing a removal writes back the exact bytes that removal recorded.
+          // That restore is a new effect, so it is held to the recorded bytes and
+          // target rather than to the identity of the install it removed.
+          const restoresRemoval = choice === "rollback_original_generation" && intent.desiredState === "absent" && desiredState === "enabled";
+          const projectionIntentId = restoresRemoval ? undefined : intent.effectIdentity;
+          const projectionCommand = sealPackageProjectionCommand({ kind: desiredState === "disabled" ? "remove_package_fragment" : "install_package_fragment", packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationId: installation.installationId, installationGeneration: installation.generation, attachmentId: intent.targetId, attachmentGeneration: receipt.attachmentGeneration, contributionId: intent.contributionId, manifest: projectionRevision.manifest, snapshotFiles: listPackageRevisionFiles(options.database, projectionRevision.manifest.packageId, projectionRevision.manifest.revision, intent.contributionId), rollbackArtifact: choice === "rollback_original_generation" ? intent.rollbackArtifact : undefined, desiredState, canonicalProjectionTarget: intent.canonicalTarget, consumerAttachmentGenerations: intent.consumerAttachmentGenerations, projectionIntentId });
           const prepared = await options.agentAccess.prepare(projectionCommand);
           if (prepared.status !== "ready") throw new Error("recovery projection preparation failed");
-          const authorization = sealPackageAuthorization({ planDigest: prepared.planDigest, packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationGeneration: installation.generation, installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, projectionIntentId: intent.effectIdentity });
+          if (restoresRemoval && (prepared.receipt?.afterDigest !== intent.preimageDigest || prepared.intent?.canonicalTarget.canonicalTargetId !== intent.canonicalTarget.canonicalTargetId)) throw new Error("recovery restore does not match the removed bytes");
+          const authorization = sealPackageAuthorization({ planDigest: prepared.planDigest, packageId: projectionRevision.manifest.packageId, packageRevision: projectionRevision.manifest.revision, installationGeneration: installation.generation, installationId: installation.installationId, targetId: intent.targetId, contributionId: intent.contributionId, projectionIntentId });
           const settled = await options.agentAccess.apply(prepared.planId, authorization);
           if (choice === "rollback_original_generation") settle(settled, "rolled_back");
           else if (settled.status !== "applied" && settled.status !== "removed") throw new Error("recovery projection did not settle");
@@ -654,7 +662,8 @@ export const createLocalPackages = (options: { readonly database: DatabaseSync; 
       const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
       if (revision === undefined) continue;
       const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
-      const intents = listPackageProjectionIntents(options.database, installation.installationId);
+      // An earlier generation's settled target is not part of the change this row records.
+      const intents = listPackageProjectionIntents(options.database, installation.installationId).filter((intent) => intent.installationGeneration === installation.generation);
       const hasExecutable = revision.manifest.contributions.some((entry) => entry.kind === "executable_integration");
       // A process can stop after durable staging but before host publication.
       // Executable-only transitions have no AgentAccess receipt to inspect, so

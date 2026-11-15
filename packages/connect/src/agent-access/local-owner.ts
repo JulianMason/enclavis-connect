@@ -65,7 +65,7 @@ import { externalMcpAgentId, externalMcpDeliveryMode, externalMcpDisplayName, ex
  * An adapter supplies format and version knowledge. It never decides any of
  * this.
  */
-import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, rollbackReason, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
+import { binaryIdentity, changedWhileChecking, keepCopy, keptForRepair, canaryDiagnosticDetail, canonicalExecutablePath, confirmationSkewMs, defaultCanaryBudgetMs, digest, discoveryReadBudgetMs, elapsedMs, failedApply, keychainRefusal, longestWaitBeforeStartMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, sweepIntervalMs, within, type LocalAgentAccess, type LocalAgentAccessOptions, type PendingPlan } from "./agent-access-primitives.js";
 export type { LocalAgentAccess, LocalAgentAccessOptions } from "./agent-access-primitives.js";
 export const createLocalAgentAccess = ({
   database,
@@ -754,7 +754,7 @@ export const createLocalAgentAccess = ({
           // recorded before the file is touched, so a daemon that dies here still
           // finds the truth. The generation is spent either way: it is never
           // handed out again, so a stale file can always be told from a live one.
-          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), canaryStop);
+          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), { stop: canaryStop, detail: canaryDetail });
           let restored: Awaited<ReturnType<typeof restore>> = "changed";
           try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
           if (restored === "changed") {
@@ -774,7 +774,8 @@ export const createLocalAgentAccess = ({
             refused.set(planId, changed);
             return changed;
           }
-          return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest, ...(Object.keys(canaryDetail).length === 0 ? {} : { canaryDetail }), ...(Object.keys(canaryStop).length === 0 ? {} : { canaryStop }) };
+          // The released record is the answer, so a replay says what this reply says.
+          return settledResult(planId, plan.planDigest) ?? rejectedResult(planId, "apply_failed");
         });
       } finally {
         if (!keepBackup) for (const copy of kept) rmSync(copy, { force: true });
