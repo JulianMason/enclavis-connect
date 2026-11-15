@@ -143,9 +143,12 @@ describe("bounded observer and owned-process I/O", () => {
     const marker = join(root, "deadline.txt");
     const leaf = spawnOwnedChild(process.execPath, ["-e", "setInterval(() => {}, 1_000)"], { stdio: "ignore", label: "deadline disposable leaf" });
     const wrapper = spawnOwnedChild(process.execPath, ["-e", "const fs=require('node:fs'); const leaf=Number(process.argv[1]); const marker=process.argv[2]; fs.appendFileSync(marker,'READY\\n'); process.on('SIGTERM',()=>{fs.appendFileSync(marker,'DISPOSER_STARTED\\n'); setTimeout(function waitForLeaf(){try{process.kill(-leaf,0);setTimeout(waitForLeaf,10)}catch{fs.appendFileSync(marker,'DISPOSER_FINISHED\\n');process.exit(0)}},1500); try{process.kill(-leaf,'SIGTERM')}catch{}}); setInterval(()=>{},1000)", String(leaf.pid), marker], { stdio: "ignore", label: "deadline disposable wrapper" });
+    await new Promise<void>((resolve) => {
+      const wait = () => existsSync(marker) ? resolve() : void setTimeout(wait, 10);
+      wait();
+    });
     const scope = createLifecycleScope({ label: "deadline disposable wrapper", deadlineMs: absoluteDeadline(undefined, 100, "deadline disposable wrapper"), cleanupMs: 2_000 });
     try {
-      await new Promise<void>((resolve) => wrapper.once("spawn", () => resolve()));
       scope.register("deadline disposable leaf group", () => terminateOwnedChild(leaf, { label: "deadline disposable leaf", gracefulMs: 500, hardMs: 500 }));
       scope.register("deadline disposable wrapper", () => terminateOwnedChild(wrapper, { label: "deadline disposable wrapper", gracefulMs: 2_000, hardMs: 500 }));
       const outcome = await new Promise<Awaited<ReturnType<typeof scope.terminal>>>((resolve) => {
