@@ -251,7 +251,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const importSkillFolder = () => onProductIntent?.(desktop ? { kind: "skill_import" } : { kind: "skill_import", unavailableReason: inApp("This page cannot import a Skill folder, because a web page cannot open folders on this Mac.") });
   const packageAction = (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => {
     const control = thing.packageControl;
-    if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source, desiredState: control.desiredState });
+    if (readOnly && control) onProductIntent?.({ kind: "package_action", command, packageId: control.packageId, revision: control.revision, label: control.label ?? thing.name, license: control.license, source: control.source, desiredState: control.desiredState, harnesses: control.harnesses });
   };
   const addPlace = (o: Option) => {
     if (readOnly) { onProductIntent?.(modelIntent(o)); return; }

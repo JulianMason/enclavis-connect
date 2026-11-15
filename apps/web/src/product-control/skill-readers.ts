@@ -21,6 +21,18 @@ const gettersOf = (intent: PackageIntent, plan: unknown): string[] => {
   const ids = Array.isArray(targets) ? targets.flatMap((target: { consumerAttachmentGenerations?: { attachmentId?: unknown }[] }) => (target.consumerAttachmentGenerations ?? []).map((consumer) => consumer.attachmentId)) : [];
   return [...new Set(ids.flatMap((id) => { const name = typeof id === "string" ? nameOf(intent, id) : undefined; return name === undefined ? [] : [name]; }))];
 };
+/** Harnesses that read a folder the plan writes without a copy of their own, by name. */
+const readersOf = (plan: unknown, getters: readonly string[]): string[] => {
+  const targets = (plan as { projectionTargets?: unknown } | undefined)?.projectionTargets;
+  const names = Array.isArray(targets) ? targets.flatMap((target: { alsoSeenBy?: unknown }) => Array.isArray(target.alsoSeenBy) ? target.alsoSeenBy.map((reader: { displayName?: unknown }) => reader.displayName) : []) : [];
+  return [...new Set(names.filter((name): name is string => typeof name === "string" && !getters.includes(name)))];
+};
+/** Connect's own lines about shared folders, or the same thing said from the folders it froze when it sent none. */
+const sharedLines = (notes: string[], plan: unknown, getters: readonly string[]): string[] => {
+  if (notes.length) return notes;
+  const readers = readersOf(plan, getters);
+  return readers.length ? [`${listed(readers)} also ${verb(readers, "sees", "see")} this Skill.`] : [];
+};
 const holdersOf = (intent: PackageIntent): string[] => (intent.harnesses ?? []).filter((harness) => harness.copy !== "none").map((harness) => harness.name);
 const verb = (names: readonly string[], one: string, many: string): string => names.length === 1 ? one : many;
 
@@ -55,11 +67,11 @@ export const seesBefore = (intent: PackageIntent, plan: unknown): string[] => {
   const getters = gettersOf(intent, plan);
   if (intent.command === "retarget") {
     const losing = holders.filter((name) => !getters.includes(name));
-    return [`${listed(getters)} ${verb(getters, "keeps", "keep")} it.`, ...(losing.length ? [`${listed(losing)} ${verb(losing, "loses", "lose")} it.`] : []), ...notes];
+    return [`${listed(getters)} ${verb(getters, "keeps", "keep")} it.`, ...(losing.length ? [`${listed(losing)} ${verb(losing, "loses", "lose")} it.`] : []), ...sharedLines(notes, plan, getters)];
   }
   if (!getters.length) return ["No attached harness reads Skills yet, so none gets it. Attach one, then turn it on again."];
   const asked = nameOf(intent, intent.target);
-  return [`${listed(getters)} ${verb(getters, "gets", "get")} it.`, ...(asked && getters.length > 1 ? [`Connect turns it on for every attached harness that reads Skills, not only ${asked}.`] : []), ...notes];
+  return [`${listed(getters)} ${verb(getters, "gets", "get")} it.`, ...(asked && getters.length > 1 ? [`Connect turns it on for every attached harness that reads Skills, not only ${asked}.`] : []), ...sharedLines(notes, plan, getters)];
 };
 
 /** Who sees the Skill now that Connect applied the plan, with Connect's own lines about shared folders. */
@@ -67,6 +79,7 @@ export const seesAfter = (intent: PackageIntent, plan: unknown, result: unknown)
   const notes = strings((result as { notes?: unknown } | undefined)?.notes);
   if (intent.command === "disable") return ["No harness has it now."];
   const getters = gettersOf(intent, plan);
-  if (!getters.length) return notes;
-  return [intent.command === "retarget" ? `Only ${listed(getters)} ${verb(getters, "has", "have")} it now.` : `${listed(getters)} ${verb(getters, "has", "have")} it now.`, ...notes];
+  const shared = sharedLines(notes, plan, getters);
+  if (!getters.length) return shared;
+  return [intent.command === "retarget" ? `Only ${listed(getters)} ${verb(getters, "has", "have")} it now.` : `${listed(getters)} ${verb(getters, "has", "have")} it now.`, ...shared];
 };
