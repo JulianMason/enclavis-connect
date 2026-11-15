@@ -22,7 +22,7 @@ import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
 import { heardRepair } from "./repair-said";
 import { restartWords } from "./running-harness";
-import { partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
+import { heldBack, partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
 
 type AuthorityId = "local" | "enclavis";
 type Decision = "approve" | "deny";
@@ -296,6 +296,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const previewed = intent.kind === "agent_action" || (intent.kind === "workbench_update" && intent.operation === "repair") || (intent.kind === "package_action" && intent.command === "uninstall") || readersChange(intent);
   /* A plan Connect refused to make has nothing to approve, so the button makes it again. */
   const refused = previewed && planned === null && message !== null;
+  /* A removal an edited copy holds back cannot go ahead, so its sheet offers only the ways out. */
+  const held = intent.kind === "package_action" && intent.command === "uninstall" && planned !== null && onSwitch !== undefined && heldBack(intent, planned.plan).length > 0;
   const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
     const plan = await prepare();
     if (plan === undefined) return;
@@ -600,7 +602,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
           <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent ? "Close" : "Cancel"}</button>
         </div>
