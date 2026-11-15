@@ -4,7 +4,7 @@ import type { GrantRegister } from "../internal/agents/grants.js";
 import { attachmentCredentialLocator } from "../internal/agents/attachment-credentials.js";
 import { isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
-import { detachedAttachments, findLiveAttachment, reinstateSupersededAttachment, releaseAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
+import { detachedAttachments, findLiveAttachment, releaseAttachment, releaseStagedAttachment, stagedAttachments, type AttachmentRow } from "../internal/persistence/attachment-store.js";
 import { rejectPendingForAttachmentRelease } from "../internal/persistence/invocation-store.js";
 import type { createAgentAcquisitionManager } from "./acquisition-installer.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
@@ -37,10 +37,13 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
    * agent has added harmless metadata after Connect wrote its fragment: the
    * owner change is preserved and the marked Connect block still comes out.
    * A file with no mark of Connect's remains untouched.
+   *
+   * A restored file comes back with the bytes it was verified to hold, so the
+   * caller decides what follows without reading the file again.
    */
-  const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<"restored" | "changed"> => {
+  const restore = async (adapter: AgentAdapter, installation: AgentInstallationV1, row: AttachmentRow): Promise<{ readonly source: string | undefined } | "changed"> => {
     const current = await adapter.readSource(installation);
-    if (sourceDigest(current) === row.restoreDigest) return "restored";
+    if (sourceDigest(current) === row.restoreDigest) return { source: current };
     // An agent that has cleared its earlier sign in cannot use those lines again.
     if (adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) return "changed";
     let bytesToRestore = row.restoreBytes;
@@ -68,7 +71,8 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
     // by somebody else in the moment since. It is theirs now, and the record
     // stays open: a file Connect cannot return to the owner or its verified
     // fragment-only removal is not a file Connect decides about.
-    return sourceDigest(await adapter.readSource(installation)) === sourceDigest(bytesToRestore) ? "restored" : "changed";
+    const after = await adapter.readSource(installation);
+    return sourceDigest(after) === sourceDigest(bytesToRestore) ? { source: after } : "changed";
   };
   /**
    * Finishes what a stopped daemon left half done.
@@ -95,10 +99,7 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         // released like a failed attach and a proven earlier generation returns.
         if (isExternalMcpAttachment(row)) {
           if (credentials !== undefined && !await credentials.present(attachmentCredentialLocator(row.attachmentId, row.generation))) {
-            const at = now().toISOString();
-            rejectPendingForAttachmentRelease(database, row.attachmentId, at);
-            releaseAttachment(database, row.attachmentId, { model: "skipped", tool: "fail" }, at);
-            reinstateSupersededAttachment(database, row, at);
+            releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, now().toISOString(), true);
           }
           continue;
         }
@@ -118,7 +119,7 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         };
         // Only a file actually put back ends the record. Anything else stays
         // staged, so the owner still sees the change and can detach it.
-        if (await restore(adapter, staged, row) === "restored") {
+        if (await restore(adapter, staged, row) !== "changed") {
           rejectPendingForAttachmentRelease(database, row.attachmentId, now().toISOString());
           releaseAttachment(database, row.attachmentId, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString());
           grants.revokeFor(row.agentId);

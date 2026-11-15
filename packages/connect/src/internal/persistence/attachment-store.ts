@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
-import { defaultToolkitId } from "../../contracts/types.js";
+import { defaultToolkitId, type CanaryStopV1 } from "../../contracts/types.js";
+import { rejectPendingForAttachmentRelease } from "./invocation-store.js";
 
 /**
  * The typed reader and writer for `attachments`.
@@ -46,6 +47,8 @@ export interface AttachmentRow {
   readonly credentialToolKey?: "invoke";
   /** The copies of the owner's files this attempt kept, recorded when its rollback could not put the file back. */
   readonly keptCopies?: readonly string[];
+  /** What stopped a failed attach test before the model was called, recorded with its canaries. */
+  readonly canaryStop?: Readonly<{ readonly model?: CanaryStopV1; readonly tool?: CanaryStopV1 }>;
 }
 
 interface RawRow {
@@ -73,7 +76,13 @@ interface RawRow {
   readonly credential_model_key?: string | null;
   readonly credential_tool_key?: "invoke" | null;
   readonly kept_copies?: string | null;
+  readonly canary_stop?: string | null;
 }
+
+// A row with no attachment pass stores zeros in its NOT NULL digest columns. They read back as no pass, so
+// no caller mistakes them for one and asks the keychain for a secret that was never stored.
+const absentDigest = "0".repeat(64);
+const recordedDigest = (value: string | undefined): string | undefined => value === absentDigest ? undefined : value;
 
 const toRow = (raw: RawRow): AttachmentRow => ({
   attachmentId: raw.attachment_id,
@@ -92,17 +101,18 @@ const toRow = (raw: RawRow): AttachmentRow => ({
   toolCanary: raw.tool_canary as CanaryOutcomeV1,
   planId: raw.plan_id,
   planDigest: raw.plan_digest,
-  verifierDigest: raw.verifier_digest,
+  verifierDigest: recordedDigest(raw.verifier_digest),
   deliveryMode: raw.delivery_mode,
-  managedEffectDigest: raw.managed_effect_digest,
-  credentialBindingDigest: raw.credential_binding_digest,
+  managedEffectDigest: recordedDigest(raw.managed_effect_digest),
+  credentialBindingDigest: recordedDigest(raw.credential_binding_digest),
   predecessorAttachmentId: raw.predecessor_attachment_id ?? undefined,
   credentialModelKey: raw.credential_model_key ?? undefined,
   credentialToolKey: raw.credential_tool_key ?? undefined,
   keptCopies: raw.kept_copies == null ? undefined : JSON.parse(raw.kept_copies) as string[],
+  canaryStop: raw.canary_stop == null ? undefined : JSON.parse(raw.canary_stop) as AttachmentRow["canaryStop"],
 });
 
-const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key, kept_copies";
+const columns = "attachment_id, agent_id, generation, lifecycle_state, binary_path, binary_version, config_path, source_digest, managed_digest, restore_digest, restore_bytes, model_canary, tool_canary, plan_id, plan_digest, toolkit_id, verifier_digest, delivery_mode, managed_effect_digest, credential_binding_digest, predecessor_attachment_id, credential_model_key, credential_tool_key, kept_copies, canary_stop";
 
 /** Every attachment that still holds an agent's configuration, staged or settled. */
 export const liveAttachments = (db: DatabaseSync): readonly AttachmentRow[] =>
@@ -177,10 +187,10 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
     at,
     at,
     row.toolkitId || defaultToolkitId,
-    row.verifierDigest ?? "0".repeat(64),
+    row.verifierDigest ?? absentDigest,
     row.deliveryMode ?? "managed_credential_file",
-    row.managedEffectDigest ?? "0".repeat(64),
-    row.credentialBindingDigest ?? "0".repeat(64),
+    row.managedEffectDigest ?? absentDigest,
+    row.credentialBindingDigest ?? absentDigest,
     row.predecessorAttachmentId ?? null,
     row.credentialModelKey ?? null,
     row.credentialToolKey ?? null,
@@ -192,7 +202,7 @@ export const insertStagedAttachment = (db: DatabaseSync, row: AttachmentRow, at:
  * second attachment attempt after the user returns from the official journey. */
 export const replaceVendorPendingAttachment = (db: DatabaseSync, row: AttachmentRow, at: string): void => {
   const changes = db.prepare("UPDATE attachments SET binary_path = ?, binary_version = ?, config_path = ?, source_digest = ?, managed_digest = ?, restore_digest = ?, restore_bytes = ?, model_canary = ?, tool_canary = ?, plan_id = ?, plan_digest = ?, updated_at = ?, toolkit_id = ?, verifier_digest = ?, delivery_mode = ?, managed_effect_digest = ?, credential_binding_digest = ?, credential_model_key = ?, credential_tool_key = ? WHERE attachment_id = ? AND lifecycle_state = 'staging' AND binary_path LIKE 'vendor-acquisition:%'").run(
-    row.binaryPath, row.binaryVersion, row.configPath, row.sourceDigest, row.managedDigest, row.restoreDigest, row.restoreBytes ?? null, row.modelCanary, row.toolCanary, row.planId, row.planDigest, at, row.toolkitId, row.verifierDigest ?? "0".repeat(64), row.deliveryMode ?? "managed_credential_file", row.managedEffectDigest ?? "0".repeat(64), row.credentialBindingDigest ?? "0".repeat(64), row.credentialModelKey ?? null, row.credentialToolKey ?? null, row.attachmentId,
+    row.binaryPath, row.binaryVersion, row.configPath, row.sourceDigest, row.managedDigest, row.restoreDigest, row.restoreBytes ?? null, row.modelCanary, row.toolCanary, row.planId, row.planDigest, at, row.toolkitId, row.verifierDigest ?? absentDigest, row.deliveryMode ?? "managed_credential_file", row.managedEffectDigest ?? absentDigest, row.credentialBindingDigest ?? absentDigest, row.credentialModelKey ?? null, row.credentialToolKey ?? null, row.attachmentId,
   ).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not resume the vendor acquisition continuation");
 };
@@ -204,8 +214,8 @@ export const replaceVendorPendingAttachment = (db: DatabaseSync, row: Attachment
  * The row stays staging, which is the truth: Connect's fragment may still be in
  * a file it does not own, and this row is the only record of how to remove it.
  */
-export const recordAttachmentCanaries = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string): void => {
-  db.prepare("UPDATE attachments SET model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(canaries.model, canaries.tool, at, attachmentId);
+export const recordAttachmentCanaries = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, stop: AttachmentRow["canaryStop"] = {}): void => {
+  db.prepare("UPDATE attachments SET model_canary = ?, tool_canary = ?, canary_stop = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(canaries.model, canaries.tool, Object.keys(stop).length === 0 ? null : JSON.stringify(stop), at, attachmentId);
 };
 
 /** Records where the owner's files from before are kept, so the open record can say so across a restart. */
@@ -278,4 +288,21 @@ export const reinstateSupersededAttachment = (db: DatabaseSync, staged: Attachme
 export const releaseAttachment = (db: DatabaseSync, attachmentId: string, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string): void => {
   const changes = db.prepare("UPDATE attachments SET lifecycle_state = 'detached', model_canary = ?, tool_canary = ?, updated_at = ? WHERE attachment_id = ? AND lifecycle_state <> 'detached'").run(canaries.model, canaries.tool, at, attachmentId).changes;
   if (Number(changes) !== 1) throw new Error("connectd could not release the attachment");
+};
+
+/**
+ * Ends a staged attempt and brings back the proven attachment it replaced in
+ * one transaction, so no failure between the two can leave the agent with
+ * neither. `reinstate` says whether the file on disk still carries that
+ * attachment's lines.
+ */
+export const releaseStagedAttachment = (db: DatabaseSync, staged: AttachmentRow, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, reinstate: boolean): boolean => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    rejectPendingForAttachmentRelease(db, staged.attachmentId, at);
+    releaseAttachment(db, staged.attachmentId, canaries, at);
+    const reinstated = reinstate && reinstateSupersededAttachment(db, staged, at);
+    db.exec("COMMIT");
+    return reinstated;
+  } catch (error) { try { db.exec("ROLLBACK"); } catch { /* the failed statement already ended it */ } throw error; }
 };

@@ -488,6 +488,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 65, tables: [...currentTablesWithModelAttemptFormat.map((table) => table.name === "channel_deliveries" ? { ...table, columns: channelDeliveryColumnsWithRouting } : table), { name: "connect_installation", columns: ["singleton", "installation_identity"] }, { name: "models_switched_off", columns: ["connection_id", "operation_key", "switched_at"] }, { name: "provider_limit_readings", columns: ["connection_id", "generation", "read_at", "windows_json"] }], indexes: [...currentIndexesWithChannelFanout, { name: "invocations_usage", table: "invocations", columns: ["model_attempt_format", "created_at"], unique: false, where: undefined }], triggers: currentPackageTrustTriggersWithPredecessor },
   v66Expectation,
   { ...v66Expectation, version: 67, tables: v66Expectation.tables.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "kept_copies"] } : table) },
+  { ...v66Expectation, version: 68, tables: v66Expectation.tables.map((table) => table.name === "attachments" ? { ...table, columns: [...table.columns, "kept_copies", "canary_stop"] } : table) },
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

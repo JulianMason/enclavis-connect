@@ -14,7 +14,7 @@ import type {
   AgentSnapshotV1,
   OwnerConfirmationV1,
 } from "../contracts/types.js";
-import { defaultToolkitId } from "../contracts/types.js";
+import { defaultToolkitId, type CanaryStopV1 } from "../contracts/types.js";
 import { AgentApplyError, agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
 import { grantLifetimeMs } from "../internal/agents/grants.js";
 import {
@@ -27,7 +27,7 @@ import {
   recordAttachmentKeptCopies,
   replaceVendorPendingAttachment,
   releaseAttachment,
-  reinstateSupersededAttachment,
+  releaseStagedAttachment,
   rewriteAttachedManaged,
   settleStagedAttachment,
   supersedeAttachment,
@@ -169,7 +169,7 @@ export const createLocalAgentAccess = ({
    * convincing transcript without one call reaching connectd. Each canary gets
    * a fresh window, so a call the other one made can never stand in for it.
    */
-  const proves = async (adapter: AgentAdapter, request: CanaryRequestV1, kind: CanaryKindV1, operationKey: string): Promise<{ readonly outcome: CanaryOutcomeV1; readonly detail?: string }> => {
+  const proves = async (adapter: AgentAdapter, request: CanaryRequestV1, kind: CanaryKindV1, operationKey: string): Promise<{ readonly outcome: CanaryOutcomeV1; readonly detail?: string; readonly stop?: CanaryStopV1 }> => {
     witness.watch(request.grantToken);
     const report = await within(adapter.runCanary(request, kind), request.budgetMs);
     const observed = witness.sawCall(request.grantToken, kind, operationKey);
@@ -186,7 +186,7 @@ export const createLocalAgentAccess = ({
     // The child process is only a driver. A matching request observed by this
     // daemon is the proof; completion of its stderr/exit report can race the
     // bounded canary window after that request has already succeeded.
-    return { outcome: observed ? "pass" : "fail", ...(report?.detail === undefined ? {} : { detail: canaryDiagnosticDetail(report.detail, request.grantToken) }) };
+    return { outcome: observed ? "pass" : "fail", ...(report?.detail === undefined ? {} : { detail: canaryDiagnosticDetail(report.detail, request.grantToken) }), ...(observed || report?.stop === undefined ? {} : { stop: report.stop }) };
   };
 
   const summaries = createAgentSummaries({ database, adapters, modelOrigin, credentials, discoveries, discover, attachmentCredentials, cachedAttachmentCredential, capabilities });
@@ -509,8 +509,8 @@ export const createLocalAgentAccess = ({
             catch {
               console.error(JSON.stringify({ event: "external_mcp_credential_store_failed", generation: row.generation }));
               // No pass was issued, so nothing stays staged: a proven earlier generation is live again and a retry can plan.
-              releaseAttachment(database, row.attachmentId, { model: "skipped", tool: "fail" }, at.toISOString());
-              if (live !== undefined && !reinstateSupersededAttachment(database, row, at.toISOString())) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
+              const reinstated = releaseStagedAttachment(database, row, { model: "skipped", tool: "fail" }, at.toISOString(), true);
+              if (live !== undefined && !reinstated) await credentials.remove(attachmentCredentialLocator(live.attachmentId, live.generation)).catch(() => undefined);
               const failed = rejectedResult(planId, "apply_failed"); refused.set(planId, failed); return failed;
             }
             if (live !== undefined) {
@@ -541,8 +541,10 @@ export const createLocalAgentAccess = ({
 
           if (plan.command.kind === "detach") {
             if (live === undefined) return rejectedResult(planId, "generation_conflict");
-            // The pass is removed with the lines, so a keychain that cannot remove it stops the detach before anything changes.
-            const keychainBlocked = await keychainRefusal(planId, installation.displayName, credentials !== undefined); if (keychainBlocked !== undefined) return keychainBlocked;
+            // A stored pass is removed with the lines, so a keychain that cannot remove it stops the detach before anything changes.
+            // The row's verifier is the durable sign of that pass; an agent with none needs the keychain only if it opens it itself.
+            const holdsSecret = credentials !== undefined && live.verifierDigest !== undefined;
+            const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || holdsSecret); if (keychainBlocked !== undefined) return keychainBlocked;
             try { await adapter.applyManagedFragment(installation, plan.bytes, source); }
             catch (error) { const failed = failedApply(planId, installation.displayName, error); refused.set(planId, failed); return failed; }
             rejectPendingForAttachmentRelease(database, live.attachmentId, at.toISOString());
@@ -553,7 +555,7 @@ export const createLocalAgentAccess = ({
             // on a pass issued while it was attached, which is not what the
             // owner asked for when they detached it.
             grants.revokeFor(plan.command.agentId);
-            await forgetAttachmentSecrets(credentials, live);
+            if (holdsSecret) await forgetAttachmentSecrets(credentials, live);
             const after = await adapter.readSource(installation);
             // Read off the file that is there now, not off what was planned. A
             // detach that could not take Connect's lines out says so, so the
@@ -616,20 +618,20 @@ export const createLocalAgentAccess = ({
           }
 
           // Ends an attempt whose file is as Connect found it: the row and its secret go,
-          // and nothing this attempt issued may still be used.
-          const releaseStaged = async (canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }): Promise<void> => {
-            rejectPendingForAttachmentRelease(database, row.attachmentId, at.toISOString());
-            releaseAttachment(database, row.attachmentId, canaries, at.toISOString());
+          // and nothing this attempt issued may still be used. `restoredSource` is the file as last
+          // read and verified, so no read here can stop what follows the release.
+          const releaseStaged = async (canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, restoredSource: string | undefined): Promise<void> => {
             // A tools upgrade keeps the preceding managed configuration, so its
             // proven predecessor can become live again. A failed repair does so
             // only when its restored bytes still carry that projection; owner
             // drift has no Connect fragment and must remain detached.
-            const restoredSource = await adapter.readSource(installation);
-            if (plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin())) reinstateSupersededAttachment(database, row, at.toISOString());
-            grants.revokeFor(plan.command.agentId);
-            await rehydrateAttachmentCredentials();
-            // Last, so a keychain that refuses cannot stop the steps above. The released row keeps the secret's name for credentials prune.
-            await forgetAttachmentSecrets(credentials, row);
+            try { releaseStagedAttachment(database, row, canaries, at.toISOString(), plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin())); }
+            finally {
+              grants.revokeFor(plan.command.agentId);
+              await rehydrateAttachmentCredentials();
+              // Last, so a keychain that refuses cannot stop the steps above. The released row keeps the secret's name for credentials prune.
+              await forgetAttachmentSecrets(credentials, row);
+            }
           };
 
           // Keep the staged row as the recovery record before touching Keychain.
@@ -639,8 +641,8 @@ export const createLocalAgentAccess = ({
               await credentials.put(attachmentCredentialLocator(row.attachmentId, row.generation), attachmentSecret);
               if (row.verifierDigest !== undefined) attachmentCredentials.set(row.agentId, { attachmentId: row.attachmentId, generation: row.generation, verifierDigest: row.verifierDigest, managedDigest: row.managedDigest, secret: attachmentSecret });
             } catch (error) {
-              // No file was touched yet, so the attempt ends like any unproved one.
-              await releaseStaged({ model: row.modelCanary, tool: row.toolCanary });
+              // No file was touched yet, so the attempt ends like any unproved one, on the bytes read for this apply.
+              await releaseStaged({ model: row.modelCanary, tool: row.toolCanary }, source);
               return failedApply(planId, installation.displayName, error);
             }
           }
@@ -648,6 +650,7 @@ export const createLocalAgentAccess = ({
           let model: CanaryOutcomeV1 = capabilities(adapter).model ? "pending" : "skipped";
           let tool: CanaryOutcomeV1 = plan.surface?.toolKey === undefined ? "skipped" : "pending";
           const canaryDetail: { model?: string; tool?: string } = {};
+          const canaryStop: { model?: CanaryStopV1; tool?: CanaryStopV1 } = {};
           let applyError: string | undefined;
           try {
             // The surface is the one the owner's plan was composed against. The
@@ -667,7 +670,7 @@ export const createLocalAgentAccess = ({
             //
             // The pass ends with its own check rather than five minutes later, so
             // nothing that ran for this proof keeps any authority.
-            const prove = async (kind: CanaryKindV1, operationKey: string, proofSurface = surface): Promise<{ readonly outcome: CanaryOutcomeV1; readonly detail?: string }> => {
+            const prove = async (kind: CanaryKindV1, operationKey: string, proofSurface = surface): Promise<{ readonly outcome: CanaryOutcomeV1; readonly detail?: string; readonly stop?: CanaryStopV1 }> => {
               const legacy = attachmentSecret === undefined ? grants.issue(plan.command.agentId) : undefined;
               const authority = attachmentSecret ?? legacy?.token;
               if (authority === undefined) return { outcome: "fail" };
@@ -678,6 +681,7 @@ export const createLocalAgentAccess = ({
               const proof = await prove("model", surface.modelKey);
               model = proof.outcome;
               if (proof.detail !== undefined) canaryDetail.model = proof.detail;
+              if (proof.stop !== undefined) canaryStop.model = proof.stop;
             }
             if (surface.toolKey !== undefined && (model === "pass" || model === "skipped")) {
               // A catalogue revision is intentionally a snapshot boundary. A
@@ -701,6 +705,7 @@ export const createLocalAgentAccess = ({
                 };
                 const proof = await prove("tool", current.toolKey, toolSurface);
                 if (proof.detail === undefined) delete canaryDetail.tool; else canaryDetail.tool = proof.detail;
+                if (proof.stop === undefined) delete canaryStop.tool; else canaryStop.tool = proof.stop;
                 return proof.outcome;
               };
               tool = await proveToolCanary(proveCurrentTool, surface.toolCanaryRetrySafe === true);
@@ -749,8 +754,8 @@ export const createLocalAgentAccess = ({
           // recorded before the file is touched, so a daemon that dies here still
           // finds the truth. The generation is spent either way: it is never
           // handed out again, so a stale file can always be told from a live one.
-          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString());
-          let restored: "restored" | "changed" = "changed";
+          recordAttachmentCanaries(database, row.attachmentId, { model, tool }, at.toISOString(), canaryStop);
+          let restored: Awaited<ReturnType<typeof restore>> = "changed";
           try { restored = await restore(adapter, installation, row); } catch { restored = "changed"; }
           if (restored === "changed") {
             // The file is not what Connect wrote and not what it found. It is not
@@ -762,14 +767,14 @@ export const createLocalAgentAccess = ({
             refused.set(planId, failed);
             return failed;
           }
-          await releaseStaged({ model, tool });
+          await releaseStaged({ model, tool }, restored.source);
           // A write that could not finish ran no check, so its own reason is the answer.
           if (applyError !== undefined || (!holds && (model === "pass" || model === "skipped") && (tool === "pass" || tool === "skipped"))) {
             const changed = applyError === undefined ? rejectedResult(planId, "generation_conflict") : rejectedResult(planId, "apply_failed", applyError);
             refused.set(planId, changed);
             return changed;
           }
-          return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest, ...(Object.keys(canaryDetail).length === 0 ? {} : { canaryDetail }) };
+          return { schema: "AgentResultV1", status: "rolled_back", planId, planDigest: plan.planDigest, reason: rollbackReason(model, tool), restoredStateDigest: row.restoreDigest, ...(Object.keys(canaryDetail).length === 0 ? {} : { canaryDetail }), ...(Object.keys(canaryStop).length === 0 ? {} : { canaryStop }) };
         });
       } finally {
         if (!keepBackup) for (const copy of kept) rmSync(copy, { force: true });
