@@ -9,7 +9,7 @@ import type { UsageFaces } from "./usage-faces";
 import type { UsageAmountV1, UsageCallV1, UsageDimensionV1, UsageFiltersV1, UsageGroupV1, UsageQueryV1, UsageReportV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 
 export type UsageQuery = (query: UsageQueryV1) => Promise<UsageReportV1>;
-const number = (value: number | undefined): string => value === undefined ? "Unavailable" : value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
+const number = (value: number | undefined): string => value === undefined ? "Not reported" : value.toLocaleString("en-GB", { maximumFractionDigits: 2 });
 interface UsageExportCallV1 {
   readonly kind: UsageCallV1["kind"];
   readonly occurredAt: string;
@@ -61,7 +61,7 @@ const FOLDED: Record<UsageDimensionV1, string> = { harness: "harnesses", model: 
 const ICON: Record<UsageDimensionV1, string> = { harness: "agents", model: "models", provider: "models", connection: "connections", skill: "skills", tool: "connections" };
 const exportLimit = 10_000;
 /** How many calls carried a figure, said when only some of them did. */
-const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? SOURCE.unavailable : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];
+const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent it" : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];
 const cost = (amount: UsageAmountV1): string => amount.value === undefined ? "Not reported" : money(amount.value);
 const priced = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent a price" : reportedBy(amount, calls);
 const tokens = (value: number | undefined): string => value === undefined ? "Tokens not reported" : count(value, "token");

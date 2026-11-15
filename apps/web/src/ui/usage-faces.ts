@@ -25,7 +25,8 @@ export const usageFacesOf = (world: World): UsageFaces => {
       if (key === undefined) return { own: false };
       if (dimension === "harness") return own(harness(key));
       if (dimension === "provider") return own(provider(group.connectionId));
-      if (dimension === "connection") return own(toolConnection(key) ?? provider(key));
+      /* A model connection wears its provider's mark but keeps its own name: one provider can hold several connections. */
+      if (dimension === "connection") { const tool = toolConnection(key); return tool === undefined ? worn(provider(key)) : own(tool); }
       if (dimension === "skill") return own(skill(key));
       if (dimension === "model") { const found = model(group.connectionId, key); return found === undefined ? worn(provider(group.connectionId)) : own(found); }
       return worn(toolConnection(group.connectionId));
