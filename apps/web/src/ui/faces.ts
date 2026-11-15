@@ -1,5 +1,4 @@
 import type { UsageCallV1, UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
-import { letterFace } from "../data/agents";
 import { homeMarks } from "../data/world";
 import type { SectionKey, Thing, World } from "../data/types";
 
@@ -13,8 +12,8 @@ import type { SectionKey, Thing, World } from "../data/types";
 
    Ruled on 2026-11-14: every circle shows its marks the same way. Three at
    most, the ones used last first, then "+N" for the rest in the same row at
-   the same size. A thing with no mark wears two letters of its name in that
-   size, so one plain tile never pushes the row back to the icon. */
+   the same size. A thing with no mark wears the icon of its section in that
+   size, so one plain tile never pushes the row back to the lone icon. */
 export const FACE_MARKS = 3;
 
 /** The newest use of each thing, by name, read off the calls the daemon
@@ -58,6 +57,6 @@ export const faceOf = (world: World, key: SectionKey, recency: Recency): { reado
   if (key === "skills" && !all.some((item) => !!item.mark || !!item.logo)) return undefined;
   const order = (item: Thing) => recency.get(item.name) ?? Number.MAX_SAFE_INTEGER;
   const ordered = all.map((item, added) => ({ item, added })).sort((a, b) => order(a.item) - order(b.item) || a.added - b.added).map(({ item }) => item);
-  const shown = ordered.slice(0, FACE_MARKS).map((item) => item.mark || item.logo || item.letters ? item : { ...item, letters: letterFace(item.name) });
+  const shown = ordered.slice(0, FACE_MARKS).map((item) => item.mark || item.logo ? item : { ...item, icon: key });
   return { shown, rest: all.length - shown.length };
 };

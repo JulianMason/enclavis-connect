@@ -1,5 +1,4 @@
 import { agentAttached } from "./agent-state";
-import { factsFor } from "./agents";
 import type { Thing, World } from "./types";
 import { marksOf } from "./world";
 
@@ -34,7 +33,6 @@ export interface SkillNext {
 
 export interface SkillFacts {
   name: string;
-  letters: string;
   /** What it does, in one line, for somebody choosing. */
   said: string;
   /** Who wrote it. */
@@ -63,7 +61,7 @@ export interface SkillFacts {
 /** The skills Connect ships knowing about, and the two the seed imported. */
 export const SKILLS: SkillFacts[] = [
   {
-    name: "Slide decks", letters: "SD",
+    name: "Slide decks",
     said: "Writes and lays out a deck, then checks every page renders",
     who: "Enclavis", source: "skills.enclavis.com", version: "2.1", revision: "7",
     licence: "Apache 2.0", digest: "sha256:5ad1…9c02",
@@ -72,7 +70,7 @@ export const SKILLS: SkillFacts[] = [
     helpers: ["checks/render.py"],
   },
   {
-    name: "Pull request review", letters: "PR",
+    name: "Pull request review",
     said: "Reads a change, names what would break, and says so in one comment",
     who: "Enclavis", source: "skills.enclavis.com", version: "1.4", revision: "3",
     licence: "Apache 2.0", digest: "sha256:b330…41e7",
@@ -90,7 +88,7 @@ export const SKILLS: SkillFacts[] = [
     },
   },
   {
-    name: "Spreadsheets", letters: "SS",
+    name: "Spreadsheets",
     said: "Reads a sheet without opening it, and writes one back",
     who: "Enclavis", source: "skills.enclavis.com", version: "3.0", revision: "11",
     licence: "Apache 2.0", digest: "sha256:1c74…8ba5",
@@ -99,7 +97,7 @@ export const SKILLS: SkillFacts[] = [
     helpers: ["scripts/read_sheet.py", "scripts/write_sheet.py"],
   },
   {
-    name: "Web research", letters: "WR",
+    name: "Web research",
     said: "Searches, reads the pages it finds, and keeps the links it used",
     who: "Imported", source: "~/Projects/skills/web-research", version: "0.3", revision: "2",
     licence: "Not stated in the folder", digest: "sha256:9e08…2d41",
@@ -108,7 +106,7 @@ export const SKILLS: SkillFacts[] = [
     helpers: [],
   },
   {
-    name: "Meeting notes", letters: "MN",
+    name: "Meeting notes",
     said: "Turns a transcript into decisions, owners and dates",
     who: "Imported", source: "~/Projects/skills/meeting-notes", version: "1.0", revision: "4",
     licence: "MIT", digest: "sha256:44b2…07fc",
@@ -117,7 +115,7 @@ export const SKILLS: SkillFacts[] = [
     helpers: [],
   },
   {
-    name: "Incident triage", letters: "IT",
+    name: "Incident triage",
     said: "Groups new errors, finds the change that caused them, and opens one issue",
     who: "Enclavis", source: "skills.enclavis.com", version: "1.2", revision: "5",
     licence: "Apache 2.0", digest: "sha256:7f61…33d8",
@@ -126,7 +124,7 @@ export const SKILLS: SkillFacts[] = [
     helpers: ["scripts/group_errors.py"],
   },
   {
-    name: "Release notes", letters: "RN",
+    name: "Release notes",
     said: "Reads what shipped since the last tag and writes it for a reader",
     who: "Enclavis", source: "skills.enclavis.com", version: "2.0", revision: "6",
     licence: "Apache 2.0", digest: "sha256:20cc…6e19",
@@ -135,7 +133,7 @@ export const SKILLS: SkillFacts[] = [
     helpers: [],
   },
   {
-    name: "Threat modelling", letters: "TM",
+    name: "Threat modelling",
     said: "Walks a design, names what an attacker would try, and writes it down",
     who: "Enclavis", source: "skills.enclavis.com", version: "1.1", revision: "2",
     licence: "Apache 2.0", digest: "sha256:ee45…10b3",
@@ -152,7 +150,7 @@ export const SKILLS: SkillFacts[] = [
  *  so it never appears in a list of skills you could choose: it only exists
  *  once a folder has been read. */
 export const IMPORT_FOUND: SkillFacts = {
-  name: "Standup summary", letters: "SU",
+  name: "Standup summary",
   said: "Reads yesterday's messages and writes the three lines you would say",
   who: "Imported", source: "~/Projects/skills/standup-summary", version: "0.1", revision: "1",
   licence: "Not stated in the folder", digest: "sha256:c1f9…4e70",
@@ -192,7 +190,7 @@ export const skillBar = (agent: Thing): string | null => {
   if (!NATIVE.has(agent.name)) {
     /* Named with the version, because the sentence is about this release and
        not about the agent forever. "Not supported" reads as a verdict. */
-    const v = factsFor(agent.name)?.version;
+    const v = agent.fields.find((field) => field[0] === "Version")?.[1];
     return `${agent.name}${v ? ` ${v}` : ""} has not yet been verified for native skills`;
   }
   return null;

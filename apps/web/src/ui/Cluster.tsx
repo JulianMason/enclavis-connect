@@ -3,9 +3,8 @@ import { Liquid } from "liquid-gooey";
 import { MORPH } from "./geometry";
 import { markIn } from "./icons";
 
-/* One mark, off the goo. A thing with no logo of its own wears two letters of
-   its own name, and a thing with neither wears the icon of its section, so
-   every row still starts with something to recognise. The mark never carries
+/* One mark, off the goo. A thing with no logo of its own wears the icon of its
+   section, so every row still starts with something to recognise. The mark never carries
    the state: the word on the right says it once. */
 export const Face = ({ item }: { item: Parameters<typeof markIn>[0] }) => (
   <span className="ava solo">{markIn(item)}</span>

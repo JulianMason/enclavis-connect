@@ -102,14 +102,6 @@ button.row-face {
 .go-mark .icon { width: 14px; height: 14px; }
 .rows li.go:hover .go-mark { color: var(--accent); }
 
-/* Most of the world drew no mark. Two letters of the name, quiet enough to
-   read as a placeholder and steady enough to recognise the second time. */
-.letters {
-  font-size: 11px; font-weight: 500; letter-spacing: 0.02em;
-  color: var(--ink3); user-select: none;
-}
-.rows li.go:hover .letters { color: var(--ink2); }
-
 /* A choice you can hold more than one of gets a mark, never a box. */
 .tick {
   width: 15px; height: 15px; flex: none; border-radius: 50%;
@@ -378,6 +370,20 @@ button.row-face {
 }
 .switch[data-state="checked"] .switch-thumb { transform: translateX(16px); }
 @media (prefers-reduced-motion: reduce) { .switch, .switch-thumb { transition: none; } }
+
+/* The shadcn Checkbox, for one of several things to tick. */
+.check {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 16px; height: 16px; padding: 0; border-radius: 4px;
+  border: 1px solid var(--ink3); background: transparent; color: var(--bg);
+  cursor: pointer; transition: background 0.15s var(--ease), border-color 0.15s var(--ease);
+}
+.check[data-state="checked"] { background: var(--accent); border-color: var(--accent); }
+.check:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--accent); }
+.check:disabled { opacity: 0.5; cursor: default; }
+.check-mark { display: flex; }
+.check-mark svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+@media (prefers-reduced-motion: reduce) { .check { transition: none; } }
 
 /* Browsing by shelf. The whole run of shelves is the one thing that scrolls;
    a shelf inside it does not, because six rows that scroll are six rows you

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ProviderLimitV1, ProviderLimitWindowV1 } from "../../contracts/usage-types.js";
 import { isWireArray, isWireNumber, isWireObject, isWireText, parseWireValue } from "../agents/wire-value.js";
+import { longestLimitWindowMinutes } from "../agents/provider-limits.js";
 
 const measures: readonly ProviderLimitWindowV1["measure"][] = ["plan", "requests", "tokens", "input_tokens", "output_tokens"];
 
@@ -14,7 +15,7 @@ export const recordProviderLimits = (db: DatabaseSync, connectionId: string, gen
 const parseWindow = (value: unknown): ProviderLimitWindowV1 | undefined => {
   const item = parseWireValue(value);
   if (!isWireObject(item) || !isWireText(item.measure) || !(measures as readonly string[]).includes(item.measure) || !isWireNumber(item.usedShare) || item.usedShare < 0 || item.usedShare > 1) return undefined;
-  if (item.windowMinutes !== undefined && !(isWireNumber(item.windowMinutes) && Number.isSafeInteger(item.windowMinutes) && item.windowMinutes > 0)) return undefined;
+  if (item.windowMinutes !== undefined && !(isWireNumber(item.windowMinutes) && Number.isSafeInteger(item.windowMinutes) && item.windowMinutes > 0 && item.windowMinutes <= longestLimitWindowMinutes)) return undefined;
   if (item.resetAt !== undefined && !(isWireText(item.resetAt) && Number.isFinite(Date.parse(item.resetAt)))) return undefined;
   return { measure: item.measure as ProviderLimitWindowV1["measure"], usedShare: item.usedShare, ...(item.windowMinutes === undefined ? {} : { windowMinutes: item.windowMinutes as number }), ...(item.resetAt === undefined ? {} : { resetAt: item.resetAt as string }) };
 };

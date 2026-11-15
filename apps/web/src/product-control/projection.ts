@@ -2,8 +2,9 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } fr
 
 import { agentFace } from "../data/agents";
 import { agentHurt, onThisMac } from "../data/agent-state";
+import { keychainSaid } from "./keychain";
 import { plain, refusalSays } from "./plain";
-import { plainToolNames } from "./tool-words";
+import { operationName, plainToolNames } from "./tool-words";
 import { PLACES } from "../data/places";
 import { dayName } from "../data/say";
 import { SECTIONS } from "../data/sections";
@@ -58,6 +59,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
   const identity = diagnostics.runtimeIdentity.status === "verified" ? diagnostics.runtimeIdentity.identity : undefined;
   const records = diagnostics.database.status === "ready" ? "Ready" : "Unavailable";
   const credentials = diagnostics.credentialStore.status === "ready" ? "Ready" : "Unavailable";
+  const keychain = keychainSaid(diagnostics.credentialStore);
   const connectionNote = diagnostics.inventory.connections ? `${diagnostics.inventory.healthyConnections} of ${diagnostics.inventory.connections} working` : "None yet";
   return {
     health: healthy ? "Ready" : "Needs attention",
@@ -67,7 +69,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
     parts: [
       { name: "Local service", state: "Working", note: "Running" },
       { name: "Records", state: records === "Ready" ? "Working" : "Unavailable", note: records === "Ready" ? "Saved on this Mac" : "Cannot be read" },
-      { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : "Cannot save to your keychain" },
+      { name: "Credential store", state: credentials === "Ready" ? "Working" : "Unavailable", note: credentials === "Ready" ? "In your Mac keychain" : keychain?.what ?? "Cannot save to your keychain" },
       { name: "Models", state: status.product.connections.models.every((model) => ["Ready", "Disabled"].includes(modelState(model))) ? "Working" : "Degraded", note: `${diagnostics.inventory.models} ${diagnostics.inventory.models === 1 ? "provider" : "providers"}` },
       { name: "Connections", state: diagnostics.inventory.healthyConnections === diagnostics.inventory.connections ? "Working" : "Degraded", note: connectionNote },
       { name: "Harnesses", state: status.product.agentAccess.status === "degraded" ? "Degraded" : "Working", note: `${diagnostics.inventory.attachedAgents} attached` },
@@ -77,7 +79,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
       ["Started", diagnostics.startedAt],
       ["Version", diagnostics.version],
       ["Records", diagnostics.database.path],
-      ["Credential store", credentials === "Ready" ? "Saved and deleted a test item" : "Could not save a test item"],
+      ["Credential store", credentials === "Ready" ? "Keychain found and unlocked" : keychain ? `${keychain.todo} Code ${keychain.code}` : "Not checked yet"],
       ["Build", identity === undefined ? "Not checked" : identity.commit],
       ["Harness Orchestration Pane", status.product.workbench.status === "ready" ? `Version ${status.product.workbench.observedVersion ?? "unknown"}` : plain(status.product.workbench.reason)],
     ],
@@ -110,10 +112,10 @@ const signInWord = (model: ModelConnection): string => {
    Claude plan is Anthropic and a ChatGPT plan is OpenAI, listed once. */
 const placeOf = (model: ModelConnection) => PLACES.find((place) => place.name.toLowerCase() === model.provider.toLowerCase())
   ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLACES.find((place) => place.signIn === model.detail?.subscriptionProfile));
-const providerFace = (model: ModelConnection, letters: string): { logo: string } | { mark: string } | { letters: string } => {
+const providerFace = (model: ModelConnection): { logo: string } | { mark: string } | Record<string, never> => {
   const place = placeOf(model);
   const logo = place?.logo ?? (model.detail?.subscriptionProfile === undefined ? undefined : PLANS[model.detail.subscriptionProfile]?.logo);
-  return logo ? { logo } : place?.mark ? { mark: place.mark } : { letters };
+  return logo ? { logo } : place?.mark ? { mark: place.mark } : {};
 };
 /* The provider's own name, as the list of providers spells it, so a sign in
    to "ollama" and the Ollama in that list are the same thing. */
@@ -131,7 +133,6 @@ const addedAtTime = (model: ModelConnection): string | undefined => {
   const at = addedTime(model);
   return Number.isNaN(at) ? undefined : `${dayName(at)} at ${new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
 };
-const initials = (name: string): string => name.split(/\s+/).filter(Boolean).slice(0, 2).map((word) => word[0]!.toUpperCase()).join("");
 const toolState = (source: ControlStatusV1["product"]["connections"]["toolSources"][number]): string => {
   const health = source.detail?.health;
   if (health === "verification_required") return "Needs attention";
@@ -176,7 +177,7 @@ const targetFor = (source: ControlStatusV1["product"]["connections"]["toolSource
   const operations = source.detail?.operations ?? [];
   const actions = operations.map((operation) => ({
     operationKey: operation.operationKey,
-    label: operation.label,
+    label: operationName(operation),
     description: operation.description,
     ...(operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? { sourceFloor: operation.sourceMinimum } : {}),
     policy: toolkit === undefined ? "block" as const : effectiveAction(actionFor(toolkit, source.authorityId, source.connectionId, operation.operationKey), operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? operation.sourceMinimum : undefined),
@@ -250,7 +251,8 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
       id: `${authorityId}:${provider}:${operationKey}`,
       name: label,
       /* A model wears the mark of the provider it comes from. */
-      ...providerFace(connection, initials(provider)),
+      icon: "models",
+      ...providerFace(connection),
       state: enabled ? state : "Off",
       idle: !enabled,
       warn: enabled && state === "Needs attention",
@@ -267,9 +269,9 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
 
 /** The catalogue row a connection's address stands for, read from the
  *  catalogue once it has loaded (data/registry.ts rowAt). */
-export type CatalogueRowAt = (address: string) => { name: string; dom?: string | undefined; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined; letters?: string | undefined } | undefined;
-const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "logo" | "letters"> =>
-  row?.mark ? { mark: row.mark } : row?.logo ? { logo: row.logo } : row?.letters ? { letters: row.letters } : {};
+export type CatalogueRowAt = (address: string) => { name: string; dom?: string | undefined; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined } | undefined;
+const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "logo"> =>
+  row?.mark ? { mark: row.mark } : row?.logo ? { logo: row.logo } : {};
 
 /* A connection added before its catalogue row was named for the product it
    reaches still carries the brand's name, or a name made from its domain. It
@@ -300,8 +302,8 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
     ...factField("Last checked", source.detail?.identity.lastChecked),
     ...factField("Permissions granted", source.detail?.identity.scopes),
     ...(source.detail?.operations.length && source.detail.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval")
-      ? [["Actions", source.detail.operations.map((item) => item.label).join(", "), "Manage"] as Field]
-      : [["Actions", source.detail === undefined ? UNKNOWN : source.detail.operations.length === 0 ? "None found yet" : source.detail.operations.map((item) => item.label).join(", ")] as Field]),
+      ? [["Actions", source.detail.operations.map(operationName).join(", "), "Manage"] as Field]
+      : [["Actions", source.detail === undefined ? UNKNOWN : source.detail.operations.length === 0 ? "None found yet" : source.detail.operations.map(operationName).join(", ")] as Field]),
     ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : access.targets.every((target) => target.selected) ? "Every attached harness" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} agents`, "Change"] as Field] : []),
     ...(source.hostedProvider ? [["Provider", "AgentCard"] as Field, ["Setup", "Finish setup to use it"] as Field] : []),
   ),
@@ -314,6 +316,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
   const status = item.detecting ? "Checking" : !item.installed ? "Not installed" : item.needsRepair ? "Needs attention" : item.configurationPending ? "Setting up" : !item.attached ? "Not attached" : item.updateAvailable ? "Update available" : "Ready";
   return {
     name: item.displayName,
+    icon: "agents",
     ...agentFace(item.displayName),
     state: status,
     meta: version ? `Version ${version}` : item.installed ? "On this Mac" : "Not on this Mac",
@@ -405,6 +408,8 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   };
   if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
   else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
+  const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
+  if (keychain) items.push({ id: "keychain", title: keychain.what, body: keychain.todo, level: keychain.blocks ? "Blocked" : "Degraded", self: true, detail: keychain.code, ...(keychain.blocks ? { act: "Restart", controlAction: "restart_connect" as const } : { act: "Open", to: { open: "diagnostics" } }) });
   if (product.connections.status === "degraded") add("connections", "Some connections need attention", plain(product.connections.degradation), "Degraded", "connections");
   const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
   if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
@@ -481,7 +486,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     return {
       name: providerName(first),
       icon: "models",
-      ...providerFace(first, initials(providerName(first))),
+      ...providerFace(first),
       state,
       ...(state === "Needs attention" ? { warn: true } : {}),
       meta: first.authorityId === "enclavis" ? "Your Enclavis account" : "Connected from this Mac",
@@ -522,12 +527,13 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
   world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));
 
   const attend = attention(status, staleForMs);
-  const health = product.daemon.status === "healthy" ? "Ready" : "Needs attention";
+  const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
+  const health = product.daemon.status === "healthy" && keychain === undefined ? "Ready" : "Needs attention";
   const stage: Stage = {
     key: "production",
     title: "Current Connect state",
     health,
-    ...(product.daemon.status === "degraded" ? { because: daemonSays(product, staleForMs) ?? "" } : {}),
+    ...(product.daemon.status === "degraded" ? { because: daemonSays(product, staleForMs) ?? "" } : keychain ? { because: keychain.what } : {}),
     wait: 0,
     attend,
     signed: product.enclavisAccount.state === "ready" || product.enclavisAccount.state === "reauth_required" || product.enclavisAccount.state === "unavailable" ? "in" : product.enclavisAccount.state === "authorizing" ? "pending" : "out",

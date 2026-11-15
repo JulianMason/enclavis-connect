@@ -6,7 +6,7 @@ import { chooseFolder, onDesktop, revealFolder, useLiveAccount, type RoomWakeCha
 import { ChangesSheet, Confirm, FolderSheet } from "./AccountSheets";
 import { CopyName } from "./Note";
 import { AgentLevels, Landings } from "./RoomWakeLevels";
-import { AgentRows, FolderRows, initials, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
+import { AgentRows, FolderRows, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
 import { refusalSays } from "../product-control/plain";
 
@@ -176,7 +176,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
 
       {inn ? (
         <div className="acct-who">
-          <span className="acct-face" aria-hidden>{initials(name) || ICONS["who"]}</span>
+          <span className="acct-face" aria-hidden>{ICONS["who"]}</span>
           <span className="acct-named"><strong>{name}</strong>{mail ? <span>{mail}</span> : null}</span>
           <span className={`state${state.tone}`}>{state.word}</span>
         </div>

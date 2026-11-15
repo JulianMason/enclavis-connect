@@ -11,7 +11,7 @@ import type { Flow, FlowStep, Option, Values } from "./types";
  *  same agent. The one word on it is what picking it does, not where the agent
  *  is: knowing a thing is elsewhere is not knowing what to press. */
 export const agentOption = (a: Agent): Option => ({
-  name: a.name, logo: a.logo, mark: a.mark, letters: a.letters,
+  name: a.name, logo: a.logo, mark: a.mark, icon: "agents",
   note: "Install", said: a.said, aisle: a.aisle, get: a,
 });
 
@@ -54,11 +54,10 @@ export const getSteps = (a: Agent, mood?: AgentMood): FlowStep[] => (a.own
       kind: "note",
       title: `${a.who} installs ${a.name} themselves.`,
       lines: [
-        `${a.who} · version ${a.version}`,
+        `From ${a.who}`,
         `Downloaded from ${a.source}`,
         `Their installer runs, not Connect's`,
         `It lands at ${a.at}`,
-        a.digest,
         mayLine(a.needs),
         a.gone,
       ],
@@ -80,11 +79,10 @@ export const getSteps = (a: Agent, mood?: AgentMood): FlowStep[] => (a.own
       kind: "note",
       title: `Connect will install ${a.name}.`,
       lines: [
-        `${a.who} · version ${a.version}`,
+        `From ${a.who}`,
         `Downloaded from ${a.source}`,
         `Connect runs: ${a.how}`,
         `It lands at ${a.at}`,
-        `Checked against ${a.digest}`,
         mayLine(a.needs),
         a.gone,
       ],
@@ -215,7 +213,7 @@ export const attachAgentFlow = (world: World, mood?: AgentMood, limited?: boolea
              that is not wants fetching first. This used to say "Install" for
              both, which offered to download a program already on the Mac. */
           ...marksOf(world, "agents").filter((a) => a.idle).map((a) => ({
-            name: a.name, logo: a.logo, mark: a.mark, letters: a.letters, icon: a.icon,
+            name: a.name, logo: a.logo, mark: a.mark, icon: a.icon,
             note: onThisMac(a) ? "On this Mac" : "Install",
             get: onThisMac(a) ? undefined : factsFor(a.name),
           })),
@@ -329,9 +327,7 @@ export const settleAgent = (
         name, icon: "agents", ...settled,
         ...(v.agent.logo ? { logo: v.agent.logo } : {}),
         ...(v.agent.mark ? { mark: v.agent.mark } : {}),
-        ...(v.agent.letters ? { letters: v.agent.letters } : {}),
         fields: [
-          ["Version", facts ? facts.version : "Unknown"],
           ["Comes from", facts ? `${facts.who} · ${facts.source}` : "You pointed Connect at it"],
           ["Installed by", owner],
           ["Found at", at],
@@ -355,7 +351,6 @@ export const settleAgent = (
   /* Only a fetch may rewrite where the program came from. Attaching one that
      was already here changes what Connect does, not who put it on the disk. */
   if (how === "install-known" && facts) {
-    next = setFieldIn(next, "agents", name, "Version", facts.version);
     next = setFieldIn(next, "agents", name, "Installed by", "Connect");
     next = renameFieldIn(next, "agents", name, "Would land at", "Found at", String(at));
     next = setFieldIn(next, "agents", name, "Found at", String(at));

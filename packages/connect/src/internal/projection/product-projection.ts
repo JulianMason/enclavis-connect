@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import type { CatalogueSnapshotV1, EnclavisHostedImpactV1, ProductDaemonDiagnosticsV1, ProductProjectionV1, RuntimeIdentityBindingV1 } from "../../contracts/types.js";
+import type { CatalogueSnapshotV1, CredentialStoreReasonV1, EnclavisHostedImpactV1, ProductDaemonDiagnosticsV1, ProductProjectionV1, RuntimeIdentityBindingV1 } from "../../contracts/types.js";
 import { PRODUCT_CONTROL_QUERY_ACTIONS, type ProductControlQuery, type ProductControlCatalogueSearchPageV1 } from "../control/product-control.js";
 
 export interface ProductProjection {
@@ -12,7 +12,7 @@ export interface ProductProjectionRuntime {
   readonly version: string;
   readonly runtimeIdentity: () => RuntimeIdentityBindingV1;
   readonly database: { readonly path: string; readonly schemaVersion: number };
-  readonly credentialStore: () => { readonly available: boolean };
+  readonly credentialStore: () => { readonly available: boolean; readonly reason?: CredentialStoreReasonV1 };
   readonly supportId?: string;
 }
 
@@ -31,13 +31,14 @@ const daemonDiagnostics = (runtime: ProductProjectionRuntime, connections: Produ
   const models = connections.models.length + hosted.models.length;
   const connectionRows = [...connections.toolSources, ...hosted.toolSources];
   const healthyConnections = connectionRows.filter((row) => row.enabled && row.detail?.health !== "verification_required" && row.detail?.health !== "disconnected").length;
+  const store = runtime.credentialStore();
   return {
     startedAt: runtime.startedAt,
     processId: runtime.processId,
     version: runtime.version,
     runtimeIdentity: runtime.runtimeIdentity(),
     database: { status: "ready", schemaVersion: runtime.database.schemaVersion, path: runtime.database.path },
-    credentialStore: { mode: "os-credential-store", status: runtime.credentialStore().available ? "ready" : "unavailable" },
+    credentialStore: { mode: "os-credential-store", status: store.available ? "ready" : "unavailable", ...(store.reason === undefined ? {} : { reason: store.reason }) },
     inventory: { attachedAgents: agents.agents.filter((agent) => agent.attached).length, models, connections: connectionRows.length, healthyConnections },
     lastMeaningfulError: { status: "unavailable", reason: "not_recorded" },
     supportId: supportId(runtime),

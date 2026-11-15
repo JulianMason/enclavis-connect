@@ -375,12 +375,12 @@ export const SECTIONS: World = {
            agent names what it reads from and Connect works out whether that
            name has a way in yet. */
         sources: ["Confluence"],
-        meta: "Attached \u00b7 runs inside the enclave",
+        meta: "Attached \u00b7 runs on this Mac",
         fields: [
           ["Version", "1.8.0"],
           ["Comes from", "Enclavis \u00b7 built into Connect"],
           ["Installed by", "Built into Connect"],
-          ["Runs", "Inside the enclave"],
+          ["Runs", "On this Mac"],
           ["Model access", "Every connected model", "Change"],
           ["Model", "claude-opus-5", "Change"],
           ["Tool access", "Every connection", "Change"],
@@ -394,12 +394,12 @@ export const SECTIONS: World = {
       anAgent({
         name: "Pi", logo: "pi.svg",
         install: "Installed", attach: "Attached", pane: "certified",
-        meta: "Attached \u00b7 runs inside the enclave",
+        meta: "Attached \u00b7 runs on this Mac",
         fields: [
           ["Version", "1.8.0"],
           ["Comes from", "Enclavis \u00b7 built into Connect"],
           ["Installed by", "Built into Connect"],
-          ["Runs", "Inside the enclave"],
+          ["Runs", "On this Mac"],
           ["Model access", "Every connected model", "Change"],
           ["Model", "claude-opus-5", "Change"],
           ["Tool access", "Every connection", "Change"],

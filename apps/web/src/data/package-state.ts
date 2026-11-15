@@ -250,7 +250,7 @@ export const packRow = (
   const state = packState(f, parts, plan.on);
   const waiting = f.needs.filter((s) => !plan.uses[s]);
   return {
-    name: f.name, icon: "packages", letters: f.letters, state,
+    name: f.name, icon: "packages", state,
     meta: `Version ${f.version} · from ${f.who}`,
     who: f.who,
     warn: state === "Needs recovery" || state === "Update asks for more",

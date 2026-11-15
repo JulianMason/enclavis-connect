@@ -64,7 +64,7 @@ const exportLimit = 10_000;
 const reportedBy = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? SOURCE.unavailable : amount.reportedCalls !== undefined && amount.reportedCalls < calls ? `${SOURCE[amount.provenance]} for ${amount.reportedCalls} of ${count(calls, "call")}` : SOURCE[amount.provenance];
 const cost = (amount: UsageAmountV1): string => amount.value === undefined ? "Not reported" : money(amount.value);
 const priced = (amount: UsageAmountV1, calls: number): string => amount.value === undefined ? "No provider sent a price" : reportedBy(amount, calls);
-const tokens = (value: number | undefined): string => value === undefined ? "Tokens not reported" : `${number(value)} tokens`;
+const tokens = (value: number | undefined): string => value === undefined ? "Tokens not reported" : count(value, "token");
 /** Tokens split the way the provider reported them; a part nobody reported is left out. */
 const split = (input?: number, cached?: number, output?: number, reasoning?: number): string => input === undefined && output === undefined ? tokens(undefined)
   : [input === undefined ? "" : `${number(input)} in`, cached ? `${number(cached)} cached` : "", output === undefined ? "" : `${number(output)} out`, reasoning ? `${number(reasoning)} reasoning` : ""].filter(Boolean).join(" · ");
@@ -189,11 +189,11 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, 
   const totals = report?.totals;
   return <div className="panel" key="usage">
     <div className="body-top"><h3>Usage</h3>{range !== null && onExport && onQuery ? <span><button className="add quiet" type="button" disabled={exportState === "Saving…"} onClick={() => void exportReport("csv")}>Export CSV</button><button className="add quiet" type="button" disabled={exportState === "Saving…"} onClick={() => void exportReport("json")}>Export JSON</button></span> : null}</div>
-    <div className="tabs" role="tablist" aria-label="Usage window">
+    <div className="tabs window" role="tablist" aria-label="Usage window">
       {WINDOWS.map(([item, label]) => <button key={item} type="button" role="tab" aria-selected={key === item} className={`tab${key === item ? " on" : ""}`} onClick={() => setKey(item)}>{label}</button>)}
       <button type="button" role="tab" aria-selected={key === "custom"} className={`tab${key === "custom" ? " on" : ""}`} onClick={() => setKey("custom")}>Custom</button>
     </div>
-    {key === "custom" ? <div className="hunt"><input type="date" aria-label="From" value={from} onChange={(event) => setFrom(event.target.value)} /><input type="date" aria-label="To" value={to} onChange={(event) => setTo(event.target.value)} /><button className="add quiet" type="button" disabled={!onQuery} onClick={loadCustom}>Show these days</button></div> : null}
+    {key === "custom" ? <div className="hunt days"><input type="date" aria-label="From" value={from} onChange={(event) => setFrom(event.target.value)} /><span className="days-to">to</span><input type="date" aria-label="To" value={to} onChange={(event) => setTo(event.target.value)} /><button className="add" type="button" disabled={!onQuery} onClick={loadCustom}>Show these days</button></div> : null}
     {rangeError ? <WarnNote role="status">{rangeError}</WarnNote> : null}
     {asked.error ? <WarnNote role="status">{asked.error}</WarnNote> : null}
     {exportState ? <p className="a-note" role="status">{exportState}</p> : null}
@@ -213,7 +213,7 @@ export function ProductionUsage({ usage, faces, has, stopped, offline, onQuery, 
           </> : null}
           {totals.toolCalls ? <Read label="Tool call, typical" value={took(totals.toolMs.typical)} under="Half the tool calls are faster" /> : null}
         </div></> : null}
-        <div className="a-tabs" role="group" aria-label="Group calls by">{DIMENSIONS.map(([dimension, label]) => <button key={dimension} type="button" aria-pressed={groupBy === dimension} onClick={() => setGroupBy(dimension)}>{`By ${label.toLowerCase()}`}</button>)}</div>
+        <div className="seg group-by" role="tablist" aria-label="Group calls by">{DIMENSIONS.map(([dimension, label]) => <button key={dimension} type="button" role="tab" aria-selected={groupBy === dimension} onClick={() => setGroupBy(dimension)}>{`By ${label.toLowerCase()}`}</button>)}</div>
         {report.groups.length === 0 ? <p className="a-none">Nothing in this window.</p> : <ul className="rows activity">{report.groups.map((group) => <UsageGroupRow key={group.folded === undefined ? group.key ?? "" : "other"} group={group} dimension={report.groupBy} faces={faces} onPick={narrow} />)}</ul>}
         {report.groupBy === "skill" ? <p className="a-note">These are tool calls through connections a skill brought. Connect cannot yet see when a harness reads a skill on its own.</p> : null}
         <ProviderLimits limits={usage.providerLimits} faces={faces} />

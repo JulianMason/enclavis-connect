@@ -238,7 +238,7 @@ export function FlowPanel({ flow, onSet, onOut, onShut, onQuit, onEnd, onGo, sha
                 {deep ? <p className="at-tech">{snag.tech}</p> : null}
               </>
             ) : null}
-            <div className="k-acts">
+            <div className="note-acts">
               <button className="pill" onClick={() => onSet({ ...flow, step: Math.max(0, flow.step - 1) })}>
                 {snag.fix}
               </button>
@@ -355,7 +355,7 @@ export function FlowPanel({ flow, onSet, onOut, onShut, onQuit, onEnd, onGo, sha
                   <p className="hand-not">Finish on the {say(s.ask, flow.value)} page. This window will settle on its own.</p>
                 </>
               )}
-              <div className="k-acts one">
+              <div className="note-acts one">
                 <button className="pill" onClick={() => setHand("lost")}>Cancel</button>
               </div>
             </div>
@@ -383,7 +383,7 @@ export function FlowPanel({ flow, onSet, onOut, onShut, onQuit, onEnd, onGo, sha
                 <li>It waited too long and the link went stale</li>
               </ul>
               <p className="hand-not">Nothing was kept. Nothing changed here.</p>
-              <div className="k-acts">
+              <div className="note-acts">
                 <button className="pill" onClick={() => setHand("away")}>Open it again</button>
                 <button className="pill" onClick={flow.step ? onOut : onShut}>{flow.step ? "Go back" : "Leave it"}</button>
               </div>

@@ -29,7 +29,7 @@ export const ENABLE_TICKS = [
 ];
 
 const faceFor = (f: SkillFacts): Option => ({
-  name: f.name, icon: "skills", letters: f.letters, note: f.said,
+  name: f.name, icon: "skills", note: f.said,
 });
 
 /** What is in it, said before it lands rather than after. The count of helpers
@@ -68,7 +68,7 @@ export const agentStep = (world: World, name: string): FlowStep => ({
   options: marksOf(world, "agents").map((a: Thing) => {
     const bar = skillBar(a);
     return {
-      name: a.name, logo: a.logo, icon: a.icon, letters: a.letters,
+      name: a.name, logo: a.logo, icon: a.icon,
       note: bar ?? "Ready for skills",
       ...(bar ? { shut: true } : {}),
     } as Option;
@@ -147,7 +147,7 @@ export const enableEnd = (world: World, v: Values): { world: World; land?: strin
   const next = held
     ? world
     : addTo(world, "skills", {
-      name, icon: "skills", letters: f?.letters ?? name.slice(0, 2).toUpperCase(),
+      name, icon: "skills",
       state: "Off", meta: "", on: false, copies: [], needs: f?.needs ?? [],
       who: f?.who === "Imported" ? "Imported" : `From ${f?.who ?? "Enclavis"}`,
       fields: [
@@ -195,7 +195,7 @@ export const enableSkillFlow = (world: World, mood?: SkillMood, limited?: boolea
         title: "Which skill?",
         options: [
           ...held.filter((s) => !s.on).map((s) => faceFor(skillFacts(s.name) ?? {
-            name: s.name, letters: s.letters ?? "", said: s.fields[0]?.[1] ?? "",
+            name: s.name, said: s.fields[0]?.[1] ?? "",
           } as SkillFacts)),
           ...SKILLS.filter((s) => !heldNames.has(s.name)).map(faceFor),
           {

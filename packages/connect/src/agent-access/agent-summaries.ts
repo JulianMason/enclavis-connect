@@ -7,6 +7,7 @@ import type { CredentialStore } from "../internal/credentials/os-credential-stor
 import { currentAgentInstallation } from "../internal/persistence/agent-installation-store.js";
 import { findLiveAttachment, lastAttachmentGeneration, liveAttachments } from "../internal/persistence/attachment-store.js";
 import { listPackageInstallations, listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
+import { compareVersions } from "../internal/update/update-verify.js";
 import { findAgentAcquisition, findConnectManagedAgentAcquisition, findConnectManagedAgentAcquisitionRelease } from "./acquisition-registry.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 
@@ -127,7 +128,9 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       if ((attached || needsRepair) && row?.toolkitId !== undefined) summary = { ...summary, toolkitId: row.toolkitId };
       if (needsRepair) summary = { ...summary, needsRepair: true };
       const targetAcquisition = findConnectManagedAgentAcquisition(adapter.agentId); const sourceAcquisition = acquired?.lifecycleState === "installed" && acquired.receipt !== undefined ? findConnectManagedAgentAcquisitionRelease(adapter.agentId, acquired.receipt) : undefined; const targetVersion = targetAcquisition === undefined ? undefined : targetAcquisition.distribution === "npm" ? targetAcquisition.packageVersion : targetAcquisition.archiveVersion; const sourceVersion = sourceAcquisition === undefined ? undefined : sourceAcquisition.distribution === "npm" ? sourceAcquisition.packageVersion : sourceAcquisition.archiveVersion; const availableAcquisition = findAgentAcquisition(adapter.agentId);
-      if (summary.installed && targetVersion !== undefined && sourceVersion !== undefined && sourceVersion !== targetVersion) summary = { ...summary, updateAvailable: true, update: { management: "connect_managed", targetVersion } }; else if (summary.installed && availableAcquisition !== undefined && "acquisition" in availableAcquisition) summary = { ...summary, updateAvailable: true, update: { management: "vendor_managed", journeyUrl: availableAcquisition.vendorJourneyUrl } };
+      // An update is claimed only on a reading: the pinned release is newer than the one Connect installed.
+      // A vendor's own update page is a place to go, not a reading, so it never claims one.
+      if (summary.installed && targetVersion !== undefined && sourceVersion !== undefined && compareVersions(targetVersion, sourceVersion) > 0) summary = { ...summary, updateAvailable: true, update: { management: "connect_managed", targetVersion } }; else if (summary.installed && availableAcquisition !== undefined && "acquisition" in availableAcquisition) summary = { ...summary, update: { management: "vendor_managed", journeyUrl: availableAcquisition.vendorJourneyUrl } };
       if (!summary.installed && availableAcquisition?.platform === process.platform && availableAcquisition.architecture === process.arch) {
         summary = "installer" in availableAcquisition
           ? { ...summary, acquisitionAvailable: true, acquisition: { kind: "connect_managed_install", officialUrl: availableAcquisition.officialUrl } }

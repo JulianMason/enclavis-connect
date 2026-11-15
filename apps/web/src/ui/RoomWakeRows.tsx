@@ -18,14 +18,9 @@ export const ago = (iso: string): string => {
   for (const [unit, size] of SPANS) if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
   return "just now";
 };
-/** "Ada Lovelace" gives AL, "Mary Ann Smith" gives MS, "ada@example.com" gives A. */
-export const initials = (name: string): string => {
-  const marks = (name.split("@")[0] || name).split(/[\s._-]+/).map((word) => word.match(/[\p{L}\p{N}]/u)?.[0] ?? "").filter(Boolean);
-  return (marks.length > 1 ? `${marks[0]}${marks[marks.length - 1]}` : marks[0] ?? "").toUpperCase();
-};
 export const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 export const lastPart = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || path;
-export const AgentFace = ({ name }: { name?: string }) => <Face item={{ icon: "agents", ...(name ? { ...agentFace(name), letters: initials(name) } : {}) }} />;
+export const AgentFace = ({ name }: { name?: string }) => <Face item={{ icon: "agents", ...(name ? agentFace(name) : {}) }} />;
 
 const agentState = (agent: EnclavisRoomWakeAgentV1): { word: string; tone: string } =>
   !agent.enabled ? { word: "Turned off on this Mac", tone: " off" }
@@ -91,7 +86,7 @@ export function FolderRows({ links, hidden, desktop, onReveal, onChange, onRemov
         return (
           <li key={link.projectId}>
             <span className="row-face">
-              <Face item={{ letters: shut ? undefined : initials(link.name), icon: "packages" }} />
+              <Face item={{ icon: "packages" }} />
               <span className="row-say">
                 <h4>{shut ? HIDDEN_PROJECT : link.name}</h4>
                 {shut ? <p>Linked on this Mac before. Its folder is not shown.</p> : <p title={link.folder}>{lastPart(link.folder)} on this Mac</p>}

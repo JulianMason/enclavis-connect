@@ -14,10 +14,6 @@ import type { Flow, FlowStep, Values } from "./types";
    None of these happens on its own. An agent that updated itself overnight is
    an agent that changed what runs on your machine while you were asleep. */
 
-/** The version an update would move to, read off what Connect knows rather
- *  than off the line on the page, so the two cannot drift apart. */
-const nextVersion = (thing: Thing): string => factsFor(thing.name)?.version ?? "the latest release";
-
 const versionNow = (thing: Thing): string =>
   String(thing.fields.find((f) => f[0] === "Version")?.[1] ?? "the version you have").split(",")[0]!.trim();
 
@@ -25,7 +21,6 @@ const versionNow = (thing: Thing): string =>
 
 export const updateFlow = (thing: Thing, mood?: AgentMood): Flow => {
   const was = versionNow(thing);
-  const to = nextVersion(thing);
   const facts = factsFor(thing.name);
   return {
     title: `Update ${thing.name}`,
@@ -33,10 +28,10 @@ export const updateFlow = (thing: Thing, mood?: AgentMood): Flow => {
     steps: [
       {
         kind: "note",
-        title: `${thing.name} ${was} becomes ${to}.`,
+        title: `${thing.name} ${was} becomes the latest release.`,
         lines: [
           facts ? `${facts.who} · downloaded from ${facts.source}` : "From the publisher you installed it from",
-          facts ? `Checked against ${facts.digest}` : "Checked against its published digest",
+          "Checked against its published digest",
           "Your model access, tool access and skills are kept",
           "If it goes wrong Connect puts the old one back",
         ],
@@ -45,7 +40,7 @@ export const updateFlow = (thing: Thing, mood?: AgentMood): Flow => {
       {
         kind: "wait", title: "Updating",
         working: `Replacing ${thing.name} ${was}`,
-        done: `${thing.name} is now ${to}`,
+        done: `${thing.name} is up to date`,
         list: [
           "Download checked",
           "Old version kept aside",
@@ -76,7 +71,7 @@ export const updateFlow = (thing: Thing, mood?: AgentMood): Flow => {
          again the hard way. */
       if (v.snag) {
         let next = setFieldIn(w, "agents", thing.name, "Version", was);
-        next = setFieldIn(next, "agents", thing.name, "Update", `${to} did not install. ${was} was put back.`);
+        next = setFieldIn(next, "agents", thing.name, "Update", `The update did not install. ${was} was put back.`);
         return {
           world: setAgent(next, thing.name, {
             fresh: true, drift: false, warn: false,
@@ -85,8 +80,7 @@ export const updateFlow = (thing: Thing, mood?: AgentMood): Flow => {
           land: thing.name,
         };
       }
-      let next = setFieldIn(w, "agents", thing.name, "Version", to);
-      next = setFieldIn(next, "agents", thing.name, "Update", "Up to date");
+      let next = setFieldIn(w, "agents", thing.name, "Update", "Up to date");
       next = setFieldIn(next, "agents", thing.name, "Last check", "Just now");
       /* One that was too old to drive is not too old any more, so everything
          that was waiting on the version stops saying so. */
@@ -218,7 +212,7 @@ export const pickBenchFlow = (world: World, mood?: AgentMood, limited?: boolean)
       id: "who", kind: "pick", title: "Which harness do you want to work with?",
       options: marksOf(world, "agents")
         .filter(canOpenPane)
-        .map((a) => ({ name: a.name, logo: a.logo, letters: a.letters, icon: a.icon, note: "Ready" })),
+        .map((a) => ({ name: a.name, logo: a.logo, icon: a.icon, note: "Ready" })),
     },
     ...benchSteps((v) => String(v.who?.name ?? "it"), mood, limited),
   ],

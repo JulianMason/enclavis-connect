@@ -1,6 +1,6 @@
 import { type FormEvent, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import { ago, initials, lastPart, plural, proposalTitle, type RoomWakeProposal } from "./RoomWakeRows";
+import { ago, lastPart, plural, proposalTitle, type RoomWakeProposal } from "./RoomWakeRows";
 import { Face } from "./Cluster";
 import { WarnNote } from "./Note";
 import { Sheet } from "./Sheet";
@@ -30,7 +30,7 @@ export function Confirm({ title, say, act, onConfirm, onClose }: { title: string
         <p className="acct-say">{say}</p>
         <div className="note-acts">
           <button type="button" className="cta hot" ref={primary} onClick={onConfirm}>{act}</button>
-          <button type="button" className="add" onClick={onClose}>Keep it</button>
+          <button type="button" className="pill" onClick={onClose}>Keep it</button>
         </div>
       </div>
     </Sheet>
@@ -94,7 +94,7 @@ export function FolderSheet({ projects, links, loading, desktop, start, onPick, 
                     <li key={item.projectId} className="go">
                       <button type="button" className="go-btn" onClick={() => setProject(item)}>
                         <span className="row-face">
-                          <Face item={{ letters: initials(item.name) }} />
+                          <Face item={{ icon: "packages" }} />
                           <span className="row-say"><h4>{item.name}</h4>{linked ? <p title={linked.folder}>Linked to {lastPart(linked.folder)}</p> : null}</span>
                         </span>
                         <span className="note">{linked ? "Change folder" : "Choose folder"}</span>
@@ -204,7 +204,7 @@ export function ChangesSheet({ proposal, agent, project, busy, refused, onAccept
         {onAccept || onDiscard ? (
           <div className="note-acts acct-foot">
             {onAccept ? <button type="button" className="cta" ref={primary} disabled={busy} onClick={onAccept}>{busy ? "Working" : "Accept"}</button> : null}
-            {onDiscard ? <button type="button" className="add" disabled={busy} onClick={(event) => onDiscard(event.currentTarget)}>Discard</button> : null}
+            {onDiscard ? <button type="button" className="pill" disabled={busy} onClick={(event) => onDiscard(event.currentTarget)}>Discard</button> : null}
           </div>
         ) : null}
       </div>

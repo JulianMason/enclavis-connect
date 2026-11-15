@@ -4,10 +4,12 @@ import type { ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from 
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
+import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
 import { AgentImport } from "./AgentImport";
+import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
 import { Workspaces } from "./Workspaces";
@@ -148,6 +150,26 @@ const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS 
   }
 };
 
+/* What the button says between the press and the answer, so a commit that
+   takes a few seconds reads as work and not as a press that did nothing. */
+const AGENT_WORKING = { attach: "Attaching…", attach_model: "Attaching…", detach: "Detaching…", update: "Updating…", repair: "Repairing…" } as const;
+const workingLabel = (intent: ProductIntent): string => {
+  switch (intent.kind) {
+    case "agent_action": return AGENT_WORKING[intent.command];
+    case "add_model": case "add_tool_source": return "Connecting…";
+    case "reauthorize": return "Opening your browser…";
+    case "disconnect": return "Removing…";
+    case "access_change": return "Saving…";
+    case "resume_approval": return "Approving…";
+    case "workbench_open": return "Opening…";
+    case "workbench_update": return intent.operation === "install" ? "Installing…" : intent.operation === "repair" ? "Repairing…" : "Updating…";
+    case "lifecycle": return { stop: "Stopping…", start: "Starting…", restart: "Restarting…" }[intent.action];
+    case "package_install": return "Installing…";
+    case "package_action": return { install: "Installing…", update: "Updating…", enable: "Turning on…", disable: "Turning off…", recover: "Recovering…", uninstall: "Uninstalling…" }[intent.command];
+    default: return "Working…";
+  }
+};
+
 /* Giving an agent more reach is the one access change worth a second look,
    so it is said back in plain words before it is saved. Narrowing access is not. */
 const RANK: Record<Limit, number> = { read: 0, ask: 1, write: 2 };
@@ -172,13 +194,17 @@ const PACKAGE_SAY: Record<"install" | "update" | "enable" | "disable" | "recover
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
-export function Ceremony({ intent, transport, connections, refresh, onClose, onLifecycle, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void; onSwitch?: (intent: ProductIntent) => void }) {
+export function Ceremony({ intent, transport, connections, keychain, refresh, onClose, onLifecycle, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; keychain?: KeychainSaid | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void; onSwitch?: (intent: ProductIntent) => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [raised, setRaised] = useState<string[] | null>(null);
   const [going, setGoing] = useState(false);
   const [waiting, setWaiting] = useState<SignInWaiting | null>(() => waitingOf(intent));
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /* One press, one commit. The ref answers before React has painted the
+     disabled button, so a second press in the same frame starts nothing. */
+  const inFlight = useRef(false);
+  const [working, setWorking] = useState(false);
   const [authorityId, setAuthorityId] = useState<AuthorityId>(authorityOf(intent));
   const [provider, setProvider] = useState(intent.kind === "add_model" ? intent.provider ?? "" : "");
   const [endpoint, setEndpoint] = useState(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
@@ -302,6 +328,11 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   /* A harness change with no lines to show cannot be confirmed: the owner
      would approve writes they were never shown. */
   const unlisted = intent.kind === "agent_action" && planned !== null && planned.changes.length === 0;
+  /* Each of these may save a sign in or a key, so each says why the keychain
+     cannot take one where the owner would act, and a missing or locked one
+     leaves nothing to press but Close. */
+  const keychainSay = keychain && (intent.kind === "add_model" || intent.kind === "add_tool_source" || intent.kind === "reauthorize") && !("unavailableReason" in intent && intent.unavailableReason) ? keychain : undefined;
+  const blocked = keychainSay?.blocks === true;
   const valid = intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
   const prepare = async (): Promise<Pending | undefined> => {
     if (!draft) return undefined;
@@ -385,7 +416,14 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
     }
     return go();
   };
-  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid) void primary(); };
+  const once = (work: () => Promise<void> | void) => {
+    if (inFlight.current) return;
+    inFlight.current = true; setWorking(true);
+    void Promise.resolve(work()).finally(() => { inFlight.current = false; setWorking(false); });
+  };
+  const leave = () => { if (!inFlight.current) void close(); };
+  const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked) once(primary); };
+  const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
   const warn = (text: string) => <WarnNote>{text}</WarnNote>;
   const note = (reason: string | undefined, text: string) => reason ? warn(reason) : say(text);
@@ -396,7 +434,7 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} /></Sheet>;
   if (intent.kind === "workspace") return <Sheet label={intentTitle(intent)} onClose={close}><Workspaces intent={intent} transport={transport} onSwitch={onSwitch} onDone={close} /></Sheet>;
   if (intent.kind === "agent_import") return <Sheet label={intentTitle(intent)} onClose={close}><AgentImport transport={transport} refresh={refresh} onDone={close} /></Sheet>;
-  return <Sheet label={intentTitle(intent)} onClose={close}>
+  return <Sheet label={intentTitle(intent)} onClose={leave}>
     <div className="panel" aria-label={intentTitle(intent)}>
       <div className="body-top"><h3>{pending ? `Add ${pending.label}` : raised ? "Give more access" : intentTitle(intent)}</h3></div>
       {message ? warn(message) : null}
@@ -407,9 +445,10 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
       </section> : raised ? <section className="scroll">
         {say("After you save:")}
         <ul className="lines">{raised.map((line) => <li key={line}>{line}</li>)}</ul>
-        <div className="note-acts"><button className="cta" type="button" disabled={busy || going} onClick={() => void go()}>Give access</button><button className="pill" type="button" disabled={busy || going} onClick={() => setRaised(null)}>Back</button></div>
+        <div className="note-acts"><button className="cta" type="button" aria-busy={working} disabled={busy || going || working} onClick={() => once(go)}>{pressed("Give access")}</button><button className="pill" type="button" disabled={busy || going || working} onClick={() => setRaised(null)}>Back</button></div>
       </section> : <form className="scroll" onSubmit={submit}>
-        {intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
+        {keychainSay ? <WarnNote role="status"><strong>{keychainSay.what}</strong> {keychainSay.todo}<span className="unavailable-code">{keychainSay.code}</span></WarnNote> : null}
+        {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
           {intent.signIn ? select("cer-way", "How to connect", way, (value) => setWay(value as "plan" | "key"), [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "Use an API key"]]) : null}
           {signIn ? say(`Connect opens ${new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
             <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
@@ -431,11 +470,11 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           </>
           : intent.kind === "access_change" ? <>
             {say(`Choose which ${intent.access.kind === "agent" ? "connections this harness can use" : "harnesses can use this connection"}. Read only blocks changes. Ask first waits for your approval.`)}
-            <ul className="rows">{intent.access.targets.map((target) => {
+            <ul className="rows access-pick">{intent.access.targets.map((target) => {
               const id = targetKey(target);
               const checked = accessSelected[id] ?? target.selected;
               return <li key={`${target.agentId ?? "connection"}-${id}`} className="row">
-                <label><input type="checkbox" checked={checked} disabled={target.disabledReason !== undefined} onChange={(event) => setAccessSelected((current) => ({ ...current, [id]: event.target.checked }))} /> <span>{target.label}</span></label>
+                <label><Checkbox checked={checked} disabled={target.disabledReason !== undefined} onCheckedChange={(next) => setAccessSelected((current) => ({ ...current, [id]: next === true }))} /><span>{target.label}</span></label>
                 <span className="thing-meta">{target.disabledReason ?? (target.mixed ? "Mixed" : target.limit === "read" ? "Read only" : target.limit === "ask" ? "Ask first" : "Can make changes")}</span>
               </li>;
             })}</ul>
@@ -453,14 +492,14 @@ export function Ceremony({ intent, transport, connections, refresh, onClose, onL
           : intent.kind === "finish_sign_in" ? null
           : intent.kind === "package_install" ? note(intent.unavailableReason, `Connect installs ${intent.label} on this Mac. Your harnesses can use it once it is on.`)
           : note(intent.unavailableReason, PACKAGE_SAY[intent.command](intent.label))}
-        {(intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason) ? <>
+        {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
           {select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]])}
           <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
         </> : null}
         <div className="note-acts">
-          {unlisted ? null : <button className="cta" type="submit" disabled={busy || going || !valid}>{actLabel(intent, signIn?.profile)}</button>}
-          {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy} onClick={() => void direct("deny")}>Deny</button> : null}
-          <button className="pill" type="button" disabled={busy || going} onClick={() => void close()}>{unlisted ? "Close" : "Cancel"}</button>
+          {unlisted || blocked ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(actLabel(intent, signIn?.profile))}</button>}
+          {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
+          <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked ? "Close" : "Cancel"}</button>
         </div>
       </form>}
     </div>

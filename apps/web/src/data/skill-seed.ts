@@ -108,7 +108,7 @@ export const seedSkills = (world: World): Thing[] =>
     const f = skillFacts(seed.name);
     const copies = seed.on ? seed.copies : [];
     return aSkill({
-      name: seed.name, icon: "skills", letters: f?.letters ?? "",
+      name: seed.name, icon: "skills",
       who: f?.who === "Imported" ? "Imported" : `From ${f?.who ?? "Enclavis"}`,
       on: seed.on, copies, needs: f?.needs ?? [],
       ...(seed.fresh ? { fresh: true } : {}),

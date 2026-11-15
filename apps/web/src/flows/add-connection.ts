@@ -119,7 +119,7 @@ const wayIn = (w: any, way: Way, mail?: string, world?: World): FlowStep[] => {
 const waysStep = (w: any, mail?: string, world?: World): FlowStep[] => {
   const doors = doorsOf(w);
   if (doors.length < 2) return wayIn(w, doors.length ? (doors[0] as { way: Way }).way : (SPEAKS[0] as Way), mail, world);
-  const face = w.mark || w.logo || w.letters;
+  const face = w.mark || w.logo;
   return [{
     id: "speak", kind: "pick",
     title: `How should Connect get into ${w.name}?`,
@@ -127,7 +127,6 @@ const waysStep = (w: any, mail?: string, world?: World): FlowStep[] => {
       name: doorWord(w, d.door), way: d.way, note: doorNote(w, d.door),
       mark: d.door === "sign" ? w.mark : undefined,
       logo: d.door === "sign" ? w.logo : undefined,
-      letters: d.door === "sign" ? w.letters : undefined,
       icon: d.door === "own" ? "engine" : d.door === "key" ? "key" : face ? undefined : "connections",
     })),
     then: (o) => wayIn(w, o.way, mail, world),
@@ -623,8 +622,8 @@ export const addConnectionFlow = async (world: World, from?: {
       const made = addTo(world, "connections", aConnection({
         service, state: readyIf(found),
         link, acts,
-        logo: w.logo, mark: w.mark, letters: w.letters,
-        icon: w.mark || w.logo || w.letters ? undefined : w.icon || "connections",
+        logo: w.logo, mark: w.mark,
+        icon: w.mark || w.logo ? undefined : w.icon || "connections",
         address,
       }));
       const born = linkKey(service, link.signed?.mail);

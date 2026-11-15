@@ -124,7 +124,7 @@ export const providerSetupFlow = (_world: World, thing: Thing): Flow => {
         cta: "Continue",
       },
       connHand(
-        { name: service, logo: thing.logo, mark: thing.mark, letters: thing.letters, icon: thing.icon },
+        { name: service, logo: thing.logo, mark: thing.mark, icon: thing.icon },
         found || "The",
       ),
       {
