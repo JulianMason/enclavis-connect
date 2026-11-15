@@ -22,6 +22,7 @@ const FIX: Readonly<Record<string, string>> = {
   provider_refusal: "Try again.",
   provider_failure: "Try again.",
   local_failure: "Try again.",
+  dispatch_failed: "Try again.",
 };
 
 /** Why a call failed and what to do, in one sentence pair; a call that
