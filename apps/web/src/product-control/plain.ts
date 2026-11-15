@@ -5,8 +5,8 @@ import { listed } from "../data/say";
 const SAID: Record<string, string> = {
   invalid_confirmation: "The confirmation did not match this change. Start the change again.",
   owner_denied: "You turned this down, so nothing changed.",
-  plan_expired: "This change waited too long. Start it again.",
-  generation_conflict: "Something changed while you were looking. Start again.",
+  plan_expired: "This plan ran out before it was confirmed, so nothing changed. Plan again.",
+  generation_conflict: "This changed after it was planned, so nothing changed. Plan again.",
   verification_failed: "Connect could not reach it. Check the address and that it is running, then try again.",
   source_refused: "Connect read this source but cannot connect it, so it changed nothing.",
   credential_rejected: "The provider did not accept that key or sign in. Check it, then try again.",

@@ -76,6 +76,8 @@ const disposition = (result: unknown, packageChange = false): ResultDisposition 
   if (reason === "apply_failed") return { kind: "failure", message: detail ?? (packageChange
     ? "Connect could not finish the change and did not say why. Part of it may have changed. Close this: the page now shows what each harness holds and the one step that makes it whole."
     : "Connect could not finish the change and did not say why. Part of it may have changed: the page now shows what each harness holds. Try again. If it fails again, restart Connect first.") };
+  /* A plan that ran out, or one made before another change, changed nothing and is made again from what is there now. Its own detail says what changed. */
+  if (reason === "plan_expired" || reason === "generation_conflict") return { kind: "failure", message: detail ?? (packageChange && reason === "generation_conflict" ? "This Package changed since you planned, so nothing changed. Plan again." : plain(reason)) };
   const said = plain(reason);
   return { kind: "failure", message: `${said} ${detail ?? (/nothing changed|changed nothing/i.test(said) ? "" : "Nothing changed.")}`.trim() };
 };
@@ -225,6 +227,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [busy, setBusy] = useState(false);
   /* A package change that failed leaves its plan behind: the package settled somewhere new, so the page offers the next step, not this sheet. */
   const [spent, setSpent] = useState(false);
+  /* A plan that ran out or went stale is made again, so the one button says that. */
+  const [replan, setReplan] = useState(false);
   /* A package left part way asks which way to settle it; the daemon refuses a recovery that does not say. */
   const [recovery, setRecovery] = useState<"complete_original_generation" | "rollback_original_generation">("complete_original_generation");
   const recovering = intent.kind === "package_action" && intent.command === "recover";
@@ -251,7 +255,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const shown = useRef<Pending | null>(null);
 
   useEffect(() => {
-    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null);
+    setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false);
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
@@ -331,7 +335,9 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     const partly = partlyReleased(result);
     if (partly !== null) { setDone(partly); return; }
     if (outcome.kind === "success") { await close(); return; }
-    if (outcome.kind === "failure" && intent.kind === "package_action") setSpent(true);
+    const again = outcome.kind === "failure" && ["plan_expired", "generation_conflict"].includes(String(record(result)?.reason));
+    setReplan(again);
+    if (outcome.kind === "failure" && intent.kind === "package_action" && !again) setSpent(true);
     if (outcome.url !== undefined) await transport.openAuthorization(outcome.url);
     setContinuation(outcome.detail ?? null);
     setMessage(outcome.message ?? "Connect is waiting for another step.");
@@ -404,7 +410,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   /* The person already chose this change by pressing its button, so the plan
      Connect makes is approved in the same step. The daemon still checks it. */
   const go = async () => {
-    setGoing(true);
+    setGoing(true); setReplan(false);
     try {
       if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
@@ -566,7 +572,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked || spent ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
           <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent ? "Close" : "Cancel"}</button>
         </div>
