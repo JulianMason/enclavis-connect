@@ -172,11 +172,19 @@ const canonicalAnchorPath = (target: CanonicalProjectionTargetV1): string => tar
 /** The folder a stored target names. */
 export const canonicalTargetPath = (target: CanonicalProjectionTargetV1): string => join(canonicalAnchorPath(target), ...target.normalizedRelativePath.split("/"));
 
+/** One look at the target itself, never through a link: a link, live or dangling, or an item that is not a folder is refused before any mark is read or anything changes. */
+const refuseUnfitTarget = (targetPath: string): void => {
+  const entry = lstatSync(targetPath, { throwIfNoEntry: false });
+  if (entry?.isSymbolicLink() === true) throw new PackageProjectionRefusal(`${shownPath(targetPath)} is a link, so Connect left it alone. Remove the link, then try again.`);
+  if (entry !== undefined && !entry.isDirectory()) throw new PackageProjectionRefusal(`${shownPath(targetPath)} is not a folder, so Connect left it alone. Move or remove it, then try again.`);
+};
+
 /**
  * Repeat all identity checks at the mutation boundary. When the stored anchor
  * is gone, nothing below it exists, so only its exact stored path passes, and
  * only as an absent folder: a write there must not make the anchor again.
  */
+
 export const verifyCanonicalProjectionTarget = (targetPath: string, target: CanonicalProjectionTargetV1): void => {
   const anchorPath = canonicalAnchorPath(target);
   if (anchorPath.length === 0) throw new Error("Package projection target parent disappeared");
@@ -187,6 +195,7 @@ export const verifyCanonicalProjectionTarget = (targetPath: string, target: Cano
   }
   const anchorStat = statSync(realpathSync(anchorPath));
   if (`${anchorStat.dev}:${anchorStat.ino}:${realpathSync(anchorPath)}` !== target.canonicalParentIdentity) throw new Error("Package projection target parent was replaced");
+  refuseUnfitTarget(targetPath);
   if (existsSync(targetPath) && existsSync(expectedPath) && realpathSync(targetPath) !== realpathSync(expectedPath)) throw new Error("Package projection target identity changed");
   let cursor = dirname(normalize(targetPath));
   const anchorReal = realpathSync(anchorPath);
@@ -198,7 +207,6 @@ export const verifyCanonicalProjectionTarget = (targetPath: string, target: Cano
     if (parent === cursor || !existsSync(parent)) break;
     cursor = parent;
   }
-  if (existsSync(targetPath) && lstatSync(targetPath).isSymbolicLink()) throw new Error("Package projection target is a symlink");
   if (target.filesystemCaseMode === "insensitive") {
     const parent = dirname(targetPath);
     const wanted = targetPath.split(sep).at(-1) ?? "";
@@ -508,6 +516,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
       // before identity capture so first use and later recovery name one target.
       ensureDiscoveryRoot();
       const targetRoot = targetRootFor(manifest, contribution, rollbackArtifact === undefined ? undefined : storedCanonicalTarget);
+      refuseUnfitTarget(targetRoot);
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const before = readTree(targetRoot);
       const beforeDigest = digestFiles(before);
@@ -531,6 +540,7 @@ export const createNativeSkillsPackageProjectionEffect = (options: {
     prepareRemoval: async (manifest, installationId, installationGeneration, snapshotFiles, _rollbackArtifact, storedCanonicalTarget, recordedIntentId) => {
       const contribution = contributionForLeaf(manifest, leaf, options.contributionId);
       const targetRoot = targetRootFor(manifest, contribution, storedCanonicalTarget);
+      refuseUnfitTarget(targetRoot);
       const canonicalTarget = markerIntent(targetRoot)?.canonicalTarget ?? canonicalProjectionTarget(targetRoot, leaf.contributionKind === "engine_extension" ? "native_claude_plugin_directory" : "native_skill_directory");
       const beforeFiles = readTree(targetRoot);
       const beforeDigest = digestFiles(beforeFiles);
