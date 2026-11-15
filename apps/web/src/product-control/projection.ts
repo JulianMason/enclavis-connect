@@ -3,7 +3,7 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } fr
 import { agentFace } from "../data/agents";
 import { agentHurt, onThisMac } from "../data/agent-state";
 import { plain, refusalSays } from "./plain";
-import { plainToolNames } from "./tool-words";
+import { operationName, plainToolNames } from "./tool-words";
 import { PLACES } from "../data/places";
 import { dayName } from "../data/say";
 import { SECTIONS } from "../data/sections";
@@ -176,7 +176,7 @@ const targetFor = (source: ControlStatusV1["product"]["connections"]["toolSource
   const operations = source.detail?.operations ?? [];
   const actions = operations.map((operation) => ({
     operationKey: operation.operationKey,
-    label: operation.label,
+    label: operationName(operation),
     description: operation.description,
     ...(operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? { sourceFloor: operation.sourceMinimum } : {}),
     policy: toolkit === undefined ? "block" as const : effectiveAction(actionFor(toolkit, source.authorityId, source.connectionId, operation.operationKey), operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval" ? operation.sourceMinimum : undefined),
@@ -300,8 +300,8 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
     ...factField("Last checked", source.detail?.identity.lastChecked),
     ...factField("Permissions granted", source.detail?.identity.scopes),
     ...(source.detail?.operations.length && source.detail.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval")
-      ? [["Actions", source.detail.operations.map((item) => item.label).join(", "), "Manage"] as Field]
-      : [["Actions", source.detail === undefined ? UNKNOWN : source.detail.operations.length === 0 ? "None found yet" : source.detail.operations.map((item) => item.label).join(", ")] as Field]),
+      ? [["Actions", source.detail.operations.map(operationName).join(", "), "Manage"] as Field]
+      : [["Actions", source.detail === undefined ? UNKNOWN : source.detail.operations.length === 0 ? "None found yet" : source.detail.operations.map(operationName).join(", ")] as Field]),
     ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : access.targets.every((target) => target.selected) ? "Every attached harness" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} agents`, "Change"] as Field] : []),
     ...(source.hostedProvider ? [["Provider", "AgentCard"] as Field, ["Setup", "Finish setup to use it"] as Field] : []),
   ),

@@ -154,9 +154,19 @@ const namesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<stri
   ...connections.flatMap((snapshot) => snapshot.models.map((item) => [item.connectionId, { label: item.label, provider: item.provider }] as const)),
 ]);
 
+/** A tool's name for people. An OpenAPI operation the spec gave no summary is keyed
+ *  "get:/info.0.json"; its method and path then read as words, "Get info.0.json". */
+const toolName = (operationKey: string, label?: string): string => {
+  if (label !== undefined && label !== operationKey) return label;
+  const parts = /^(get|put|post|delete|patch|head|options|trace):\/(.*)$/i.exec(operationKey);
+  if (parts === null) return label ?? operationKey;
+  const method = parts[1]!.toLowerCase(); const path = parts[2]!.split("/").filter(Boolean).map((part) => part.replace(/^\{(.+)\}$/, "$1")).join(" ");
+  return `${method[0]!.toUpperCase()}${method.slice(1)}${path === "" ? "" : ` ${path}`}`;
+};
+
 /** The catalogue name of each tool a connected source offers. */
 const toolNamesOf = (connections: readonly ConnectionSnapshotV1[]): ReadonlyMap<string, string> => new Map(
-  connections.flatMap((snapshot) => snapshot.toolSources.flatMap((item) => (item.detail?.operations ?? []).map((operation) => [operation.operationKey, operation.label] as const))),
+  connections.flatMap((snapshot) => snapshot.toolSources.flatMap((item) => (item.detail?.operations ?? []).map((operation) => [operation.operationKey, toolName(operation.operationKey, operation.label)] as const))),
 );
 
 /**
@@ -177,7 +187,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
     if (query.groupBy === "harness") return agentLabelFor(context.agents, row.grouped);
     if (query.groupBy === "connection") return connectionLabel(row.grouped, row.connection_label);
     if (query.groupBy === "skill") return row.skill_label ?? "Removed skill";
-    if (query.groupBy === "tool") return toolNames.get(row.grouped) ?? row.grouped;
+    if (query.groupBy === "tool") return toolNames.get(row.grouped) ?? toolName(row.grouped);
     return row.grouped;
   };
   const group = (row: GroupRow): UsageGroupV1 => ({
@@ -194,7 +204,7 @@ export const queryUsage = (database: DatabaseSync, context: UsageContext, query:
   const call = (row: CallRow): UsageCallV1 => {
     const base = { invocationId: row.invocation_id, attempt: row.attempt, occurredAt: row.occurred_at, agent: { attachmentId: row.attachment_id, label: agentLabel(row.attachment_id) }, lifecycle: row.lifecycle, latencyMs: measured(row.reply_ms) };
     const connection = row.connection === null ? undefined : { connectionId: row.connection, ...(row.generation === null ? {} : { generation: Number(row.generation) }), label: connectionLabel(row.connection, row.connection_label) };
-    if (row.kind === "tool") return { kind: "tool", ...base, tool: { operationKey: row.tool ?? "", label: row.tool === null ? "Tool" : toolNames.get(row.tool) ?? row.tool }, ...(connection === undefined ? {} : { connection }) };
+    if (row.kind === "tool") return { kind: "tool", ...base, tool: { operationKey: row.tool ?? "", label: row.tool === null ? "Tool" : toolNames.get(row.tool) ?? toolName(row.tool) }, ...(connection === undefined ? {} : { connection }) };
     return {
       kind: "model", ...base,
       model: { ...(row.route_id === null ? {} : { routeId: row.route_id }), ...(row.route_generation === null ? {} : { routeGeneration: row.route_generation }), upstreamModelId: row.model ?? "" },
