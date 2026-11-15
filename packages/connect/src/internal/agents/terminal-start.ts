@@ -31,6 +31,7 @@ export const startInTerminal = async (agentId: string, attached: boolean): Promi
     await chmod(launcher, 0o700);
   } catch { return refused("launcher_unwritable", `Connect could not prepare the Terminal window for ${name}.`, "Try again. If it happens again, open the log."); }
   const window = await openTerminalRunning(launcher);
+  if (window.opened === "unconfirmed") return refused("terminal_unconfirmed", `Connect asked Terminal to start ${name}, but could not see its window open.`, `Look for a Terminal window running ${name} first. If there is none, start it again.`);
   if (!window.opened) return refused("terminal_failed", `Terminal did not open for ${name}.`, `Try again. Or open Terminal and type enclavis-connect run "${name}".`);
   return { schema: "AgentTerminalStartV1", status: "opened", ...(window.terminalPid === undefined ? {} : { terminalPid: window.terminalPid }) };
 };

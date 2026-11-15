@@ -313,17 +313,19 @@ export const showVisibleHerdr = (binaryPath: string, additional: Readonly<Record
  * Opens a new Terminal window running one executable file, the way the pane
  * window opens. It counts as opened only when a new Terminal shows in the
  * process table within two seconds, and names it when exactly one does.
+ * Once open takes the launch it never answers not opened: the launch may still
+ * be starting, so it answers unconfirmed and a retry must look for it first.
  */
-export const openTerminalRunning = async (executable: string): Promise<{ readonly opened: boolean; readonly terminalPid?: number }> => {
+export const openTerminalRunning = async (executable: string): Promise<{ readonly opened: true; readonly terminalPid?: number } | { readonly opened: false } | { readonly opened: "unconfirmed" }> => {
   const before = await processTable().then(terminalPids, () => undefined);
-  try { await execFileAsync("/usr/bin/open", ["-n", "-b", "com.apple.Terminal", executable, "--args", "-ApplePersistenceIgnoreState", "YES"], { cwd: homedir(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" }); }
-  catch { return { opened: false }; }
   if (before === undefined) return { opened: false };
+  try { await execFileAsync("/usr/bin/open", ["-n", "-b", "com.apple.Terminal", executable, "--args", "-ApplePersistenceIgnoreState", "YES"], { cwd: homedir(), timeout: COMMAND_TIMEOUT_MS, maxBuffer: 1024 * 1024, encoding: "utf8" }); }
+  catch (error) { return (error as { killed?: boolean }).killed === true ? { opened: "unconfirmed" } : { opened: false }; }
   for (const deadline = Date.now() + 2_000; Date.now() < deadline;) {
     const started = await processTable().then((table) => [...terminalPids(table)].filter((pid) => !before.has(pid)), () => []);
     if (started.length === 1) return { opened: true, terminalPid: started[0] };
     if (started.length > 1) return { opened: true };
     await new Promise((resolve) => setTimeout(resolve, CLIENT_POLL_MS));
   }
-  return { opened: false };
+  return { opened: "unconfirmed" };
 };
