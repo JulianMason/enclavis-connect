@@ -1,0 +1,172 @@
+import { createHash, randomUUID } from "node:crypto";
+import { lstatSync, readFileSync } from "node:fs";
+import { BoundedFileRefusal, containedFilePath } from "../internal/bounded-files.js";
+import { canonicalJson } from "../internal/canonical-json.js";
+import type { PackageCommandV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackagePlanV1, PackageProjectionTargetV1, PackageRecoveryChoiceV1, PackageSourceInputV1, ReadyPackagePlanV1, RejectedPackagePlanV1 } from "../contracts/types.js";
+import { findPackageRevision, listPackageInstallations, nextPackageRevision } from "../internal/persistence/package-store.js";
+import { normalizeSkillDirectory } from "./skill-normalizer.js";
+import { normalizePackageSourceCandidate } from "./package-source-candidate-normalizer.js";
+import { normalizeClaudePluginDirectory } from "./claude-plugin-normalizer.js";
+import { normalizeCodexPluginDirectory } from "./codex-plugin-normalizer.js";
+import { admitExternalPackageDescriptor, type AdmittedExternalPackageV1 } from "./external-descriptor-normalizer.js";
+import { resolvePackageSourceCandidate } from "./source-candidate-directory.js";
+import { normalizePublishedIntegrationSource, PublishedIntegrationSourceChangedError } from "./published-integration-source.js";
+import type { PackageProjectionReceiptV1 } from "../internal/agents/package-projection.js";
+import { listPackageProjectionIntents, listPackageProjectionReceipts } from "../internal/persistence/package-store.js";
+import type { PackageOwnerContext } from "./local-owner.js";
+
+export const digest = (value: string | Uint8Array): string => createHash("sha256").update(value).digest("hex");
+export const rejected = (planId: string, reason: RejectedPackagePlanV1["reason"], detail?: string): PackagePlanV1 => { const plan: RejectedPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "rejected", reason }; return detail === undefined ? plan : { ...plan, detail }; };
+const sourceRefused = (planId: string, cause: unknown): PackagePlanV1 => cause instanceof PublishedIntegrationSourceChangedError ? rejected(planId, "source_changed") : rejected(planId, "invalid_command", cause instanceof BoundedFileRefusal ? cause.message : undefined);
+const leftoverDetail = (paths: readonly string[] | undefined): string | undefined => paths === undefined || paths.length === 0 ? undefined : `Connect left ${paths.join(", ")} in place, because what is inside does not match what Connect wrote. Look inside, move any file you want to keep somewhere else, delete ${paths.length === 1 ? "it" : "them"}, then recover again.`;
+export const canonicalProjectionTargets = (targets: readonly PackageProjectionTargetV1[]): readonly PackageProjectionTargetV1[] => Object.freeze([...targets].map((target) => Object.freeze({ ...target, consumerAttachmentGenerations: Object.freeze([...target.consumerAttachmentGenerations].sort((left, right) => left.attachmentId.localeCompare(right.attachmentId) || left.generation - right.generation)) })).sort((left, right) => left.contributionId.localeCompare(right.contributionId) || left.attachmentId.localeCompare(right.attachmentId) || left.attachmentGeneration - right.attachmentGeneration));
+/** Which other harnesses will see a Skill because they read a folder it is written to, not counting harnesses that get their own copy. */
+const skillAlsoSeenNotes = (targets: readonly PackageProjectionTargetV1[]): readonly string[] => {
+  const written = new Set(targets.flatMap((target) => [target.attachmentId, ...target.consumerAttachmentGenerations.map((consumer) => consumer.attachmentId)]));
+  const names = new Set(targets.flatMap((target) => target.alsoSeenBy ?? []).filter((reader) => !written.has(reader.agentId)).map((reader) => reader.displayName));
+  return [...names].map((name) => `${name} will also see this Skill, because it reads the folder Connect writes it to.`);
+};
+interface ResolvedPackageSourceV1 { readonly manifest: PackageManifestV1; readonly snapshotRootPath?: string; readonly admittedExternal?: AdmittedExternalPackageV1 }
+export const resolveSource = async (source: PackageSourceInputV1, metadata: { readonly packageId?: string; readonly label: string; readonly license: string }): Promise<ResolvedPackageSourceV1> => {
+  if (source.kind === "generated_descriptor") return { manifest: normalizePackageSourceCandidate(resolvePackageSourceCandidate(source.capabilityId)) };
+  if (source.kind === "integrations_surface") return { manifest: await normalizePublishedIntegrationSource(source) };
+  if (source.kind === "claude_plugin_directory") {
+    const resolved = normalizeClaudePluginDirectory(source);
+    return { manifest: resolved.manifest, snapshotRootPath: resolved.snapshotRootPath };
+  }
+  if (source.kind === "codex_plugin_directory") { const resolved = normalizeCodexPluginDirectory(source); if (!("rootPath" in resolved.manifest.source)) throw new Error("missing Codex Package source root"); return { manifest: resolved.manifest, snapshotRootPath: resolved.manifest.source.rootPath }; }
+  if (source.kind === "external_descriptor") {
+    const admitted = await admitExternalPackageDescriptor(source, { packageId: metadata.packageId, label: metadata.label, license: metadata.license });
+    const manifest = admitted.manifest;
+    if (manifest.source.kind !== "external_descriptor") throw new Error("missing external Package source");
+    return { manifest, snapshotRootPath: manifest.source.rootPath, admittedExternal: admitted };
+  }
+  return { manifest: normalizeSkillDirectory({ rootPath: source.rootPath, locator: source.locator, packageId: metadata.packageId, label: metadata.label, license: metadata.license }), snapshotRootPath: source.rootPath };
+};
+
+/** Plans a Package change. Nothing on disk or in the records changes until the owner confirms it. */
+export const createPackagePrepare = (ctx: PackageOwnerContext) => {
+  const { options, clock, pending, pendingSnapshots, dropExpired, supersede, inspectIntent, projectionInPlace } = ctx;
+  return async (command: PackageCommandV1, session: string | undefined): Promise<PackagePlanV1> => {
+    dropExpired();
+    const holdNewest = supersede.claim();
+    const planId = randomUUID();
+    let manifest: PackageManifestV1;
+    if (command.kind === "install") {
+      try {
+        manifest = (await resolveSource(command.source, { label: command.label, license: command.license })).manifest;
+      } catch (cause) {
+        return sourceRefused(planId, cause);
+      }
+    } else if (command.kind === "update") {
+      const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && (row.lifecycleState === "enabled" || row.lifecycleState === "disabled"));
+      if (installation === undefined || findPackageRevision(options.database, command.packageId, command.revision) === undefined) return rejected(planId, "conflict");
+      try {
+        manifest = (await resolveSource(command.source, { packageId: command.packageId, label: command.label, license: command.license })).manifest;
+      } catch (cause) {
+        return sourceRefused(planId, cause);
+      }
+    } else {
+      const installation = listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision && row.lifecycleState !== "uninstalled");
+      const revision = findPackageRevision(options.database, command.packageId, command.revision);
+      if (installation === undefined || revision === undefined) return rejected(planId, "conflict");
+      if (command.kind === "recover") {
+        if (installation.lifecycleState !== "recovery_required") return rejected(planId, "conflict");
+        const receipts = listPackageProjectionReceipts(options.database, installation.installationId);
+        const intents = listPackageProjectionIntents(options.database, installation.installationId);
+        if (intents.length === 0 || receipts.length !== intents.length) return rejected(planId, "conflict");
+        for (const intent of intents) {
+          const receipt = receipts.find((candidate) => candidate.attachmentId === intent.targetId && candidate.contributionId === intent.contributionId);
+          if (receipt === undefined) return rejected(planId, "conflict");
+          const projectionRevision = findPackageRevision(options.database, intent.packageId, intent.packageRevision);
+          if (projectionRevision === undefined) return rejected(planId, "conflict");
+          const inspection = await inspectIntent(installation, intent, receipt, projectionRevision);
+          if (inspection.status !== "ready" || inspection.inspection === undefined || inspection.inspection.state === "conflict") return rejected(planId, "conflict", leftoverDetail(inspection.status === "ready" ? inspection.inspection?.leftoverPaths : undefined));
+        }
+        manifest = revision.manifest;
+        const recoveryChoices: readonly PackageRecoveryChoiceV1[] = ["complete_original_generation", "rollback_original_generation"];
+        const recoveryPlan: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: Object.freeze({ ...manifest }), planDigest: digest(canonicalJson({ command, manifest }) ?? ""), expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString(), recoveryChoices };
+        pending.set(planId, recoveryPlan);
+        holdNewest(session, [manifest.packageId], planId);
+        return recoveryPlan;
+      }
+      if (command.kind === "enable" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
+      if (command.kind === "disable" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
+      if (command.kind === "uninstall" && installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled" && installation.lifecycleState !== "failed") return rejected(planId, "conflict");
+      if (command.kind === "retarget" && installation.lifecycleState !== "enabled") return rejected(planId, "conflict");
+      // A retarget moves the Package off another target. When the new target already reads every copy, there is nothing to move.
+      if (command.kind === "retarget") {
+        const intents = listPackageProjectionIntents(options.database, installation.installationId);
+        const readByTarget = (receipt: PackageProjectionReceiptV1) => receipt.attachmentId === command.targetAttachmentId || intents.some((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === command.targetAttachmentId));
+        if (projectionInPlace(installation.installationId).every(readByTarget)) return rejected(planId, "conflict");
+      }
+      manifest = revision.manifest;
+    }
+    const revision = command.kind === "install" || command.kind === "update" ? nextPackageRevision(options.database, manifest.packageId) : manifest.revision;
+    // Revision is part of immutable Package identity. Recompute the root over
+    // the exact revision that will be persisted and later bound to trust.
+    const frozenManifest = Object.freeze({ ...manifest, revision, rootSha256: digest(canonicalJson({ ...manifest, revision, rootSha256: undefined }) ?? "") });
+    const projectableContributions = frozenManifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
+    const installation = command.kind === "update" ? listPackageInstallations(options.database).find((row) => row.packageId === command.packageId && row.revision === command.revision) : undefined;
+    const enabledProjection = command.kind === "install" ? command.desiredState === "enabled" : command.kind === "update" ? installation?.desiredState === "enabled" : command.kind === "enable" || command.kind === "retarget";
+    let projectionTargets: readonly PackageProjectionTargetV1[] | undefined;
+    if (enabledProjection && projectableContributions.length > 0) {
+      if (options.agentAccess.packageProjectionTargets === undefined) return rejected(planId, "conflict");
+      try {
+        const targetSets = await Promise.all(projectableContributions.map(async (contribution) => {
+          const targets = await options.agentAccess.packageProjectionTargets!(frozenManifest, contribution.contributionId);
+          const selected = command.kind === "retarget" ? targets.filter((target) => target.attachmentId === command.targetAttachmentId || target.consumerAttachmentGenerations.some((consumer) => consumer.attachmentId === command.targetAttachmentId)) : targets;
+          if (selected.length === 0) throw new Error("Package projection has no eligible target");
+          return selected.map((target): PackageProjectionTargetV1 => ({ contributionId: contribution.contributionId, ...target }));
+        }));
+        projectionTargets = canonicalProjectionTargets(targetSets.flat());
+      } catch {
+        return rejected(planId, "conflict");
+      }
+    }
+    const planDigest = digest(canonicalJson({ command, manifest: frozenManifest, projectionTargets }) ?? "");
+    const planBase: ReadyPackagePlanV1 = { schema: "PackagePlanV1", planId, status: "ready", command, manifest: frozenManifest, planDigest, expiresAt: new Date(Date.parse(clock()) + 5 * 60_000).toISOString() };
+    const notes = skillAlsoSeenNotes(projectionTargets ?? []);
+    const plan: ReadyPackagePlanV1 = projectionTargets === undefined ? planBase : { ...planBase, projectionTargets, ...notes.length === 0 ? {} : { notes } };
+    pending.set(planId, plan);
+    if ((command.kind === "install" || command.kind === "update") && (command.source.kind === "local_directory" || command.source.kind === "claude_plugin_directory" || command.source.kind === "codex_plugin_directory" || command.source.kind === "external_descriptor")) {
+      try {
+        const contributions = manifest.contributions.filter((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
+        const executableContributions = manifest.contributions.filter((entry): entry is PackageExecutableIntegrationContributionV1 => entry.kind === "executable_integration");
+        if (contributions.length === 0 && executableContributions.length === 0) throw new Error("missing Package contribution");
+        if (manifest.source.kind !== "local_directory" && manifest.source.kind !== "external_descriptor") throw new Error("missing filesystem Package source");
+        const sourceRootPath = manifest.source.rootPath;
+        const resolved = await resolveSource(command.source, { packageId: command.kind === "update" ? command.packageId : undefined, label: command.label, license: command.license });
+        const projectedSnapshots = contributions.flatMap((contribution) => contribution.files.map((file) => {
+          const sourceRelativePath = file.sourcePath ?? file.path;
+          const sourcePath = containedFilePath(sourceRootPath, sourceRelativePath);
+          const sourceStat = lstatSync(sourcePath);
+          if (!sourceStat.isFile() || sourceStat.size !== file.size) throw new Error("source changed");
+          const bytes = readFileSync(sourcePath);
+          if (digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("source changed");
+          return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable === true };
+        }));
+        const executableSnapshots = executableContributions.flatMap((contribution) => {
+          const root = resolved.admittedExternal?.executableRoots.get(contribution.contributionId);
+          if (root === undefined) throw new Error("missing admitted executable root");
+          const manifestBytes = readFileSync(containedFilePath(root, "manifest.json"));
+          if (digest(manifestBytes) !== contribution.manifestDigest) throw new Error("admitted executable manifest changed");
+          return [{ contributionId: contribution.contributionId, path: "manifest.json", bytes: manifestBytes, sha256: contribution.manifestDigest, size: manifestBytes.byteLength, executable: false }, ...contribution.admittedFiles.map((file) => {
+            const sourcePath = containedFilePath(root, file.path);
+            const sourceStat = lstatSync(sourcePath);
+            if (!sourceStat.isFile() || sourceStat.size !== file.size) throw new Error("admitted executable source changed");
+            const bytes = readFileSync(sourcePath);
+            if (!sourceStat.isFile() || sourceStat.isSymbolicLink() || digest(bytes) !== file.sha256 || bytes.byteLength !== file.size || ((sourceStat.mode & 0o111) !== 0) !== file.executable) throw new Error("admitted executable source changed");
+            return { contributionId: contribution.contributionId, path: file.path, bytes, sha256: file.sha256, size: file.size, executable: file.executable };
+          })];
+        });
+        pendingSnapshots.set(planId, [...projectedSnapshots, ...executableSnapshots]);
+      } catch {
+        pending.delete(planId);
+        return rejected(planId, "source_changed");
+      }
+    }
+    holdNewest(session, [manifest.packageId], planId);
+    return plan;
+  };
+};
