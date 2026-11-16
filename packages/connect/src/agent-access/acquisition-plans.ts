@@ -5,13 +5,13 @@ import { findLiveAttachment, insertStagedAttachment, nextAttachmentGeneration, t
 import type { createPlanLifecycle } from "../internal/plan-lifecycle.js";
 import type { AgentAcquisitionManager, HeldAcquisition } from "./acquisition-installer.js";
 import { findAgentAcquisition, type VendorManagedAgentAcquisition } from "./acquisition-registry.js";
-import { confirmationSkewMs, digest, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
+import { confirmationSkewMs, digest, elapsedMs, planTimeToLiveMs, rejectedPlan, rejectedResult, sourceDigest, type PendingPlan } from "./agent-access-primitives.js";
 
 type AcquisitionCommand = Extract<AgentCommandV1, { readonly kind: "acquire" | "update" }>;
 /** An acquisition plan held open: a vendor one opens the vendor's page, a managed one is installed by Connect. */
 export type AcquisitionPlan =
-  | { readonly acquiring: "vendor"; readonly planDigest: string; readonly expiresAtMs: number; readonly record: VendorManagedAgentAcquisition; readonly generation: number; readonly kind: "acquire" | "update" }
-  | { readonly acquiring: "managed"; readonly planDigest: string; readonly expiresAtMs: number; readonly held: HeldAcquisition };
+  | { readonly acquiring: "vendor"; readonly planDigest: string; readonly expiresAtMs: number; readonly deadlineMs: number; readonly record: VendorManagedAgentAcquisition; readonly generation: number; readonly kind: "acquire" | "update" }
+  | { readonly acquiring: "managed"; readonly planDigest: string; readonly expiresAtMs: number; readonly deadlineMs: number; readonly held: HeldAcquisition };
 /** Every plan the agent owner holds. */
 export type HeldAgentPlan = PendingPlan | AcquisitionPlan;
 
@@ -32,6 +32,8 @@ interface AcquisitionPlansOptions {
 export const createAcquisitionPlans = ({ database, acquisition, newId, plans }: AcquisitionPlansOptions) => {
   const prepare = async (command: AcquisitionCommand, planId: string, at: Date): Promise<AgentPlanV1> => {
     const expiresAt = new Date(at.getTime() + planTimeToLiveMs).toISOString();
+    // The plan's minutes are also counted on a clock that a change to the Mac's clock cannot move.
+    const deadlineMs = elapsedMs() + planTimeToLiveMs;
     const vendorRecord = findAgentAcquisition(command.agentId);
     if (vendorRecord !== undefined && "acquisition" in vendorRecord) {
       const existing = findLiveAttachment(database, command.agentId);
@@ -39,7 +41,7 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, plans }: 
       const generation = existing?.generation ?? nextAttachmentGeneration(database, command.agentId);
       const shown = { agentId: vendorRecord.agentId, displayName: vendorRecord.displayName, officialUrl: vendorRecord.officialUrl, distribution: "vendor" as const, vendorJourneyUrl: vendorRecord.vendorJourneyUrl, journey: vendorRecord.journey, detection: vendorRecord.detection, normalAttachmentRequired: true as const };
       const planDigest = digest(JSON.stringify({ planId, command, expiresAt, generation, acquisition: shown }));
-      plans.open(planId, { acquiring: "vendor", record: vendorRecord, planDigest, expiresAtMs: Date.parse(expiresAt), generation, kind: command.kind });
+      plans.open(planId, { acquiring: "vendor", record: vendorRecord, planDigest, expiresAtMs: Date.parse(expiresAt), deadlineMs, generation, kind: command.kind });
       return {
         schema: "AgentPlanV1", planId, status: "ready", command, planDigest, expiresAt,
         expectedGeneration: existing?.generation ?? 0, nextGeneration: generation,
@@ -51,7 +53,7 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, plans }: 
     const held = await acquisition.prepare(command.agentId, planId, expiresAt, command.kind);
     if ("reason" in held) return rejectedPlan(planId, held.reason, held.detail);
     const { plan: acquisitionPlan, planDigest } = held;
-    plans.open(planId, { acquiring: "managed", planDigest, expiresAtMs: held.expiresAtMs, held });
+    plans.open(planId, { acquiring: "managed", planDigest, expiresAtMs: held.expiresAtMs, deadlineMs, held });
     return {
       schema: "AgentPlanV1",
       planId,
@@ -89,8 +91,8 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, plans }: 
   };
   /** Answers a confirmation of an open acquisition plan. Every answer after the plan is taken is its last. */
   /** A plan is judged at the moment its confirmation arrived, not after it waited behind another change. */
-  const apply = async (planId: string, open: AcquisitionPlan, confirmation: OwnerConfirmationV1, at: Date, arrivedAt: Date): Promise<AgentResultV1> => {
-    if (!Number.isFinite(open.expiresAtMs) || open.expiresAtMs <= arrivedAt.getTime()) { const expired = rejectedResult(planId, "plan_expired"); plans.close(planId, expired); return expired; }
+  const apply = async (planId: string, open: AcquisitionPlan, confirmation: OwnerConfirmationV1, at: Date, arrivedAt: Date, arrivedMs: number): Promise<AgentResultV1> => {
+    if (!(open.expiresAtMs > arrivedAt.getTime()) || !(open.deadlineMs > arrivedMs)) { const expired = rejectedResult(planId, "plan_expired"); plans.close(planId, expired); return expired; }
     // A confirmation that does not match leaves the plan open, so the window that made it can still confirm it.
     const confirmedAtMs = Date.parse(confirmation.confirmedAt);
     const matches = (plan: HeldAgentPlan): boolean => plan.planDigest === confirmation.planDigest && (open.acquiring === "vendor" || (Number.isFinite(confirmedAtMs) && confirmedAtMs <= open.expiresAtMs + confirmationSkewMs));

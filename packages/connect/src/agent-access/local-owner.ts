@@ -97,12 +97,12 @@ export const createLocalAgentAccess = ({
   const discoveryOwner = createAgentDiscoveryOwner({ database, adapters, witness, modelOrigin, credentials });
   const { byId, capabilities, discoveries, discover, initialDiscovery, attachmentCredentials, attestedAttachment, cachedAttachmentCredential, rehydrateAttachmentCredentials, installationFor } = discoveryOwner;
   const arriving = new Map<string, readonly number[]>();
-  const expired = (plan: PendingPlan, atMs: number, wallMs: number): boolean => plan.deadlineMs <= atMs || plan.expiresAtMs <= wallMs;
+  const expired = (plan: { readonly deadlineMs: number; readonly expiresAtMs: number }, atMs: number, wallMs: number): boolean => !(plan.deadlineMs > atMs) || !(plan.expiresAtMs > wallMs);
   const held = (planId: string, atMs: number): boolean => (arriving.get(planId) ?? []).some((arrivedMs) => atMs - arrivedMs <= startWaitBudgetMs);
   // An expired plan of any kind leaves memory and only its answer stays a while, so a late confirmation is told it expired.
   const closeExpired = (planId: string): AgentResultV1 => { const answer = rejectedResult(planId, "plan_expired"); plans.close(planId, answer); return answer; };
   const dropExpired = (atMs: number, wallMs: number): void => {
-    for (const [planId, plan] of plans.plans()) if (!held(planId, atMs) && ("acquiring" in plan ? !(plan.expiresAtMs > wallMs) : expired(plan, atMs, wallMs))) closeExpired(planId);
+    for (const [planId, plan] of plans.plans()) if (!held(planId, atMs) && expired(plan, atMs, wallMs)) closeExpired(planId);
   };
   const supersede = createPlanSupersede(plans.isOpen, closeExpired);
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
@@ -381,7 +381,7 @@ export const createLocalAgentAccess = ({
           // waiting on, and connectd will not touch an agent's file after the
           // owner has been told their answer was lost.
           if (elapsedMs() - arrivedMs > startWaitBudgetMs) return closeExpired(planId);
-          if ("acquiring" in plan) return await acquisitions.apply(planId, plan, confirmation, at, arrivedAt);
+          if ("acquiring" in plan) return await acquisitions.apply(planId, plan, confirmation, at, arrivedAt, arrivedMs);
           if (expired(plan, arrivedMs, arrivedAt.getTime())) return closeExpired(planId);
           // A confirmation that does not match in full leaves the plan open, so the window that made it can still confirm it.
           const confirmedAtMs = Date.parse(confirmation.confirmedAt);
