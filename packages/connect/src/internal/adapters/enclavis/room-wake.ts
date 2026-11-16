@@ -2,8 +2,8 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeWorksCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
-import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
+import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeWorksCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
+import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeStageV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { RemoteChannel } from "./remote-channel.js";
 import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, workOrder, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
@@ -13,7 +13,7 @@ export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly disp
 export interface RoomWakeOwner { snapshot(): EnclavisRoomWakeSnapshotV1; change(change: RoomWakeChangeV1): Promise<string | undefined>; close(): void }
 type WakeRecord = Omit<EnclavisRoomWakeV1, "status" | "requestedBy"> & { readonly wakeId: string; readonly agentKey: string; readonly requestedBy?: string; readonly requesterAccount?: string; readonly status: EnclavisRoomWakeV1["status"] | "skipped"; readonly process?: RoomWakeProcessV1; readonly checkout?: RoomWakeCheckoutV1 };
 type Outcome = Pick<RoomWakeOutcomeV1, "wakeId" | "decision" | "filesChanged"> & { readonly attempts: number; readonly queuedAt?: string };
-type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo: boolean; readonly work: RoomWakeWorkV1; readonly own: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal };
+type RunInput = { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo: boolean; readonly work: RoomWakeWorkV1; readonly own: boolean; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart: (started: RoomWakeProcessV1) => void; readonly onStage: (stage: RoomWakeStageV1) => void; readonly signal: AbortSignal };
 
 const object = (value: JsonV1 | undefined): value is { readonly [key: string]: JsonV1 } => value !== null && value !== undefined && !Array.isArray(value) && typeof value === "object";
 const refusal = (value: JsonV1): string | undefined => object(value) && value.schema === "RemoteAuthorityErrorV1" ? String(value.message) : undefined;
@@ -27,6 +27,8 @@ const outcomeMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
 /** Enclavis keeps one lower in flight per harness and waits 15 seconds for its ack, so an honest server stays far below these. */
 const maxLowerAcks = 8;
 const lowerAckMs = 15_000;
+const stageGapMs = 1_000;
+const stageTimeoutMs = 5_000;
 const recentLowerIds = 64;
 // Below full access the agent skips the owner's settings, so a sign in kept only there is not seen.
 const signedOutSay = (agentKey: string, name: string): string => `${name} could not sign in at this level on this Mac. The owner can ${agentKey === "codex" ? "sign in to Codex itself" : "set the key in the environment Enclavis Connect starts with"}, or give it full access.`;
@@ -300,12 +302,23 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       else if (Date.now() - lastSent >= keepAliveMs) send("");
     };
     const flusher = setInterval(() => flush(), flushMs); flusher.unref();
-    const result = await options.run({ agentId: agentKey, executablePath: agent.executablePath, prompt: job.prompt, cwd, repo: checkout !== undefined, work: checkout === undefined ? "read" : level.work, own, timeoutMs, signal: controller.signal, onStart: (started) => { if (runningWakes.has(wakeId)) { wake = { ...wake, process: started }; write(wake); } }, onOutput: (text) => {
+    // A stage note goes only when the stage changes, at most one a second and one at a time. It never holds up or fails the wake.
+    let stageSent: RoomWakeStageV1 | undefined; let stageNext: RoomWakeStageV1 | undefined; let stageAt = 0; let stageBusy = false; let stageTimer: NodeJS.Timeout | undefined;
+    const sendStage = (): void => {
+      stageTimer = undefined;
+      if (stageBusy || stageNext === stageSent || !runningWakes.has(wakeId)) return;
+      const wait = stageAt + stageGapMs - Date.now();
+      if (wait > 0) { stageTimer = setTimeout(sendStage, wait); stageTimer.unref(); return; }
+      stageSent = stageNext; stageAt = Date.now(); stageBusy = true;
+      void channel.request("wake.stage", { schema: "RoomWakeStageV1", wakeId, stage: stageSent! }, stageTimeoutMs, true).catch(() => undefined).finally(() => { stageBusy = false; if (stageTimer === undefined) sendStage(); });
+    };
+    const onStage = (stage: RoomWakeStageV1): void => { if (!channel.negotiated(roomWakeStageCapabilityV1)) return; stageNext = stage; if (stageTimer === undefined) sendStage(); };
+    const result = await options.run({ agentId: agentKey, executablePath: agent.executablePath, prompt: job.prompt, cwd, repo: checkout !== undefined, work: checkout === undefined ? "read" : level.work, own, timeoutMs, signal: controller.signal, onStage, onStart: (started) => { if (runningWakes.has(wakeId)) { wake = { ...wake, process: started }; write(wake); } }, onOutput: (text) => {
       if (overflow) return;
       if (total + text.length > roomWakeLimitsV1.output) { overflow = true; controller.abort(); return; }
       total += text.length; pending += text;
     } });
-    clearInterval(flusher); flush(true); await outputs;
+    clearInterval(flusher); clearTimeout(stageTimer); flush(true); await outputs;
     running.delete(agentKey); runningWakes.delete(wakeId);
     if (closed) return;
     if (result.status === "signed_out" && !own) wake = { ...wake, signedOut: true };

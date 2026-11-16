@@ -50,7 +50,10 @@ export const roomWakeOutcomeCapabilityV1 = "room-wake.outcome.v1" as const;
 export const roomWakeLevelsCapabilityV1 = "room-wake.levels.v1" as const;
 /** Opts in to ``levels.works``: the work levels each agent can do on this Mac, for teammates and for the owner. Needs ``room-wake.levels.v1``. */
 export const roomWakeWorksCapabilityV1 = "room-wake.works.v1" as const;
-export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome" | "levels.ack";
+/** Opts in to ``wake.stage``: a short note of what a running wake is doing. Only the stage name is sent, never a command, name or path. */
+export const roomWakeStageCapabilityV1 = "room-wake.stage.v1" as const;
+export interface RoomWakeStageV1 { readonly schema: "RoomWakeStageV1"; readonly wakeId: string; readonly stage: "started" | "reading" | "command" | "writing" }
+export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome" | "levels.ack" | "wake.stage";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });
 /** What a woken agent may do (read < edit < run < full) and what happens to its change (ask < branch < merge). */
 export interface RoomWakeLevelV1 { readonly work: "read" | "edit" | "run" | "full"; readonly finish: "ask" | "branch" | "merge" }

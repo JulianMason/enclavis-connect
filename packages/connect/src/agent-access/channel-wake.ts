@@ -131,12 +131,33 @@ export const roomWakeWorks = async (agentId: string, executablePath: string): Pr
 };
 
 const record = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-type Streamed = { value: boolean; gap?: boolean; signedOut?: boolean };
+type Streamed = { value: boolean; gap?: boolean; signedOut?: boolean; stage?: (stage: RoomWakeStageV1) => void };
+export type RoomWakeStageV1 = "started" | "reading" | "command" | "writing";
+/** A shell command that only looks at files reads; any other runs a command. Only the stage leaves this Mac, never the command.
+ * ponytail: the first word decides, so a reading command that pipes into a writing one reads; parse the whole line if that misleads. */
+const readsOnly = (command: unknown): boolean => /^(?:\S*\/)?(?:cat|head|tail|less|nl|wc|ls|tree|find|rg|grep|sed\s+-n|stat|file|pwd|git\s+(?:show|log|diff|status|grep|ls-files|blame))\b/.test(String(Array.isArray(command) ? command.join(" ") : command ?? "").replace(/^\s*(?:\S*\/)?(?:ba|z)?sh\s+-l?c\s+['"]?/, "").replace(/^\s*cd\s+\S+\s*&&\s*/, ""));
+const claudeReads = new Set(["Read", "Grep", "Glob", "LS", "NotebookRead", "WebFetch", "WebSearch"]);
+const claudeWrites = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit"]);
+/** What one harness event says the agent is doing now, if anything. */
+const stageOf = (agentId: string, event: Record<string, unknown>): RoomWakeStageV1 | undefined => {
+  if (agentId === "claude-code") {
+    const inner = event.type === "stream_event" && record(event.event) ? event.event : undefined;
+    if (inner?.type === "content_block_start" && record(inner.content_block) && inner.content_block.type === "text") return "writing";
+    const tool = event.type === "assistant" && record(event.message) && Array.isArray(event.message.content) ? event.message.content.filter((part) => record(part) && part.type === "tool_use").at(-1) as Record<string, unknown> | undefined : undefined;
+    const name = typeof tool?.name === "string" ? tool.name : "";
+    return claudeReads.has(name) ? "reading" : claudeWrites.has(name) ? "writing" : name === "Bash" ? (readsOnly(record(tool?.input) ? tool.input.command : undefined) ? "reading" : "command") : undefined;
+  }
+  const item = record(event.item) ? event.item : undefined;
+  if (event.type === "item.started" && item?.type === "command_execution") return readsOnly(item.command) ? "reading" : "command";
+  return item?.type === "file_change" || (event.type === "item.completed" && item?.type === "agent_message") ? "writing" : undefined;
+};
 /** Reads one JSON event line and returns only the assistant text it carries. An error result never becomes the answer. */
 const eventText = (agentId: string, line: string, streamed: Streamed): string => {
   let event: unknown;
   try { event = JSON.parse(line); } catch { return ""; }
   if (!record(event)) return "";
+  const stage = streamed.stage === undefined ? undefined : stageOf(agentId, event);
+  if (stage !== undefined) streamed.stage!(stage);
   if (agentId === "claude-code") {
     const inner = event.type === "stream_event" && record(event.event) ? event.event : undefined;
     // A later text block, such as the reply after a tool call, starts a new paragraph.
@@ -205,7 +226,7 @@ const signedIn = async (agentId: string, executablePath: string, env: NodeJS.Pro
 const answerOnly = "Connect note: for this request you can read files, but you cannot change, add or delete any file. Answer in words only. If the request asks for a change, say what you would change and say that nothing was changed.";
 
 /** Streams one native headless turn in its own process group. The prompt is one argv element and no shell is involved. */
-export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly work: RoomWakeWorkV1; readonly own?: boolean; readonly connect?: RoomWakeConnectV1; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
+export const runRoomWake = async (input: { readonly agentId: string; readonly executablePath: string; readonly prompt: string; readonly cwd: string; readonly repo?: boolean; readonly work: RoomWakeWorkV1; readonly own?: boolean; readonly connect?: RoomWakeConnectV1; readonly timeoutMs: number; readonly onOutput: (text: string) => void; readonly onStart?: (started: RoomWakeProcessV1) => void; readonly onStage?: (stage: RoomWakeStageV1) => void; readonly signal: AbortSignal }): Promise<RoomWakeRunV1> => {
   const format = await formatFor(input.agentId, input.executablePath);
   const own = input.own === true;
   const argv = roomWakeArguments(input.agentId, input.work === "read" ? `${answerOnly}\n\n${input.prompt}` : input.prompt, format, input.repo === true, input.work, own, input.connect);
@@ -217,13 +238,14 @@ export const runRoomWake = async (input: { readonly agentId: string; readonly ex
   return new Promise((resolve) => {
     const child = spawn(input.executablePath, argv, { cwd: input.cwd, env, stdio: ["ignore", "pipe", "ignore"], detached: true });
     const stdout = new StringDecoder("utf8");
-    const streamed: Streamed = { value: false };
+    const streamed: Streamed = { value: false, ...(input.onStage === undefined ? {} : { stage: input.onStage }) };
     let line = "";
     const receive = (text: string, end = false): void => {
       if (format === "text") { if (text.length > 0) input.onOutput(text); return; }
       const lines = (line + text).split("\n"); line = end ? "" : lines.pop() ?? "";
       for (const entry of lines) { const answer = entry.trim().length === 0 ? "" : eventText(input.agentId, entry, streamed); if (answer.length > 0) input.onOutput(answer); }
     };
+    if (child.pid !== undefined) input.onStage?.("started");
     if (child.pid !== undefined) { const pid = child.pid; void startedAt(pid).then((now) => { if (now !== undefined) input.onStart?.({ pid, started: now.started, executablePath: input.executablePath }); }); }
     let ending: "timed_out" | "stopped" | undefined; let finished = false;
     const stop = (reason: "timed_out" | "stopped"): void => {
