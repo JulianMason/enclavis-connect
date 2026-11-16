@@ -262,7 +262,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), revision, existingTrust);
         if (installationTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, installationTrust, clock())) throw new Error("Package executable trust binding was rejected");
       } else {
-        const stagedDesiredState = lifecycleCommand?.kind === "uninstall" ? existing?.desiredState ?? desiredState : desiredState;
+        // An uninstall with copies keeps its wish so recovery can tell it from a disable; one with none asks the host to stop its tool.
+        const stagedDesiredState = lifecycleCommand?.kind === "uninstall" && hasProjection ? existing?.desiredState ?? desiredState : desiredState;
         stagePackageInstallationTransition(options.database, installationId, generation, stagedDesiredState, clock(), chosen !== undefined ? revision : undefined, existingTrust);
         // Turning the Package on again writes to the harnesses the owner chose, or to those holding copies when it was turned off.
         if (chosen !== undefined) recordPackageTargetChoice(options.database, installationId, chosen, clock());
@@ -287,8 +288,10 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         if (plan.command.kind === "update" && existing !== undefined) {
           const predecessorState = existing.desiredState === "enabled" ? "enabled" : "disabled";
           settlePackageInstallationRollback(options.database, installationId, predecessorState, clock(), generation, existing.desiredState);
-        } else {
+        } else if (existing === undefined) {
           setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
+        } else {
+          restorePredecessor();
         }
         await syncExecutionHost();
       } catch { /* preserve durable recovery evidence for startup reconciliation */ }
@@ -322,16 +325,13 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       try {
         await syncExecutionHost();
       } catch {
-        try {
-          if (plan.command.kind === "update" && existing !== undefined) settlePackageInstallationRollback(options.database, installationId, existing.desiredState === "enabled" ? "enabled" : "disabled", clock(), generation, existing.desiredState);
-          else setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
-        } catch { /* preserve primary failure; startup reconciliation retains the staged evidence */ }
+        await compensateFinalStateFailure();
         return applyFailed(planId, `Connect could not load ${manifest.label} into its tool host, so nothing changed. Restart Connect, then try again.`);
       }
       if (plan.command.kind === "uninstall") {
         try {
-          setPackageInstallationState(options.database, installationId, "disabled", revision, clock());
           options.database.exec("BEGIN IMMEDIATE");
+          setPackageInstallationState(options.database, installationId, "disabled", revision, clock());
           if (!deleteDisabledPackage(options.database, installationId, manifest.packageId)) throw new Error("Package uninstall generation changed");
           options.database.exec("COMMIT");
         } catch { try { options.database.exec("ROLLBACK"); } catch {} await compensateFinalStateFailure(); return applyFailed(planId, `Connect could not save the result of this change to ${manifest.label}. Restart Connect, then try again.`); }
