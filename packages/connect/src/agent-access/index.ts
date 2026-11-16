@@ -24,6 +24,8 @@ export interface AgentAccess {
   prepare(command: SealedPackageProjectionCommandV1): Promise<SealedPackageProjectionPlanV1>;
   /** Whether an owner plan can still be confirmed: not applied, denied, expired or withdrawn by a newer one. */
   planOpen?(planId: string): boolean;
+  /** Ends an open owner plan nobody took as expired, for a sheet that can no longer confirm it as it showed it. */
+  closePlan?(planId: string): void;
   /** What an open owner plan was made to do, read from the plan the owner holds. */
   planCommand?(planId: string): AgentCommandV1 | undefined;
   apply(planId: string, confirmation: OwnerConfirmationV1): Promise<AgentResultV1>;

@@ -4,6 +4,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { AgentAddedSkillV1, AgentPlanSkillV1, AgentPlanV1, AgentRemovedSkillV1, AgentResultV1, PackageSkillReaderV1 } from "../../contracts/types.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
+import { createPlanTombstones } from "../plan-tombstones.js";
 import { listPackageInstallations, listPackageProjectionInPlace } from "../persistence/package-store.js";
 import { clearAttachFollowUp, listAttachFollowUps, recordAttachFollowUp } from "../persistence/attach-followup-store.js";
 import { findAttachmentByPlan, findLiveAttachment, findSuccessorAttachment, type AttachmentRow } from "../persistence/attachment-store.js";
@@ -133,8 +134,15 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
   const sweepMs = 60_000;
   const applyingMs = 30 * 60_000;
   const shown = new Map<string, { readonly agentId: string; readonly direction: Direction; readonly skills: readonly AgentPlanSkillV1[]; readonly untilMs: number; readonly attachDigest: string; readonly planDigest: string; readonly applying: boolean }>();
+  // An entry that goes before its plan was confirmed closes that plan, and its id stays a while, so a late approval is told it expired.
+  const dropped = createPlanTombstones<true>();
+  const drop = (planId: string, held: { readonly applying: boolean }): void => {
+    shown.delete(planId);
+    dropped.set(planId, true);
+    if (!held.applying) agents.closePlan?.(planId);
+  };
   const sweep = (): void => {
-    for (const [planId, held] of shown) if (held.untilMs <= Date.now() || !held.applying && agents.planOpen?.(planId) === false) shown.delete(planId);
+    for (const [planId, held] of shown) if (held.untilMs <= Date.now() || !held.applying && agents.planOpen?.(planId) === false) drop(planId, held);
   };
   setInterval(sweep, sweepMs).unref();
   // ponytail: the last 256 digests a plan with Packages was confirmed under, in memory, so a lost answer asked again is answered.
@@ -181,7 +189,7 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     const holderName = (await agents.snapshot({})).agents.find((agent) => agent.agentId === agentId)?.displayName ?? agentId;
     const kept = skills.flatMap((skill) => (skill.keptBy ?? []).map((reader) => `${reader.displayName} reads ${skill.label} from ${holderName}'s folder, so Connect writes ${reader.displayName} its own copy first. ${reader.displayName} keeps ${skill.label} in its own folder.`));
     shown.set(prepared.planId, { agentId, direction, skills, untilMs: Date.parse(prepared.expiresAt), attachDigest: prepared.planDigest, planDigest, applying: false });
-    if (shown.size > shownLimit) shown.delete(shown.keys().next().value!);
+    if (shown.size > shownLimit) { const [oldest, held] = shown.entries().next().value!; drop(oldest, held); }
     const changeSummary = kept.length === 0 ? prepared.changeSummary : { ...prepared.changeSummary, redactedChanges: [...prepared.changeSummary.redactedChanges, ...kept] };
     return { ...prepared, planDigest, changeSummary, ...direction === "add" ? { skillsToAdd: skills } : { skillsToRemove: skills } };
   };
@@ -194,7 +202,7 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
   const confirm = async (planId: string, planDigest: string, decision: "approve" | "deny", confirmationContext: string): Promise<string | AgentResultV1> => {
     const held = shown.get(planId);
     const settled = held ?? confirmedAs.get(planId);
-    if (settled === undefined) return planDigest;
+    if (settled === undefined) return dropped.has(planId) ? { schema: "AgentResultV1", status: "rejected", planId, reason: "plan_expired" } : planDigest;
     if (planDigest !== settled.planDigest) return { schema: "AgentResultV1", status: "rejected", planId, reason: "invalid_confirmation" };
     if (held !== undefined && decision === "approve" && JSON.stringify(await skillsOf(held.direction, held.agentId)) !== JSON.stringify(held.skills)) {
       return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict", detail: held.direction === "add" ? "The Packages this harness would be given changed after this plan was made. Plan the attach again to see them." : "The Packages this harness holds, or the harnesses that read them from its folder, changed after this plan was made. Plan the detach again to see them." };
