@@ -112,16 +112,21 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     if (!existsSync(root)) return;
     for (const name of readdirSync(root)) if (!plans.isOpen(name) && !preparing.has(name) && !busy && !existsSync(join(root, name, "connect.sqlite"))) rmSync(join(root, name), { recursive: true, force: true });
   };
-  /** After an update lands, keep the newest backups of the app and its data and let older ones go. A failed or rolled back update never reaches this. */
-  const pruneBackups = (app: string): void => {
-    const held = readdirSync(root).map((name) => join(root, name)).filter((dir) => existsSync(join(dir, app)) && existsSync(join(dir, "connect.sqlite")));
+  /** Keeps the newest `kept` update folders that `which` picks, each with its copy of Connect's data from before that update, and lets older ones go. */
+  const pruneBackups = (which: (dir: string) => boolean, kept: number): void => {
+    const held = readdirSync(root).map((name) => join(root, name)).filter((dir) => existsSync(join(dir, "connect.sqlite")) && which(dir));
     held.sort((a, b) => statSync(join(b, "connect.sqlite")).mtimeMs - statSync(join(a, "connect.sqlite")).mtimeMs);
-    for (const dir of held.slice(backupsKept)) rmSync(dir, { recursive: true, force: true });
+    for (const dir of held.slice(kept)) rmSync(dir, { recursive: true, force: true });
   };
-  /** Whether the app now at the install path is the one the update set out to replace. */
+  /**
+   * Whether the app now at the install path is the one the update set out to replace.
+   * When it is, folders of updates that did not land, which hold no previous app, keep only the newest for diagnosis.
+   */
   const restored = async (installPath: string, version: string): Promise<boolean> => {
     const identity = await bundleIdentity(installPath);
-    return identity?.identifier === bundleIdentifier && identity.version === version;
+    if (identity?.identifier !== bundleIdentifier || identity.version !== version) return false;
+    try { pruneBackups((dir) => !readdirSync(dir).some((name) => name.startsWith("previous-")), 1); } catch { /* an old folder left behind does no harm */ }
+    return true;
   };
   const lost = result("failed", "Connect could not finish the update, and it could not put the previous version back in place. Install Connect again from the Enclavis website.");
   /** Swaps the held update in. */
@@ -137,7 +142,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       renameSync(staged, config.installPath);
       const problem = await healthProblem(config.installPath, plan.toVersion, previous);
       if (problem === undefined) {
-        try { pruneBackups(basename(previous)); } catch { /* an old backup left behind does no harm */ }
+        try { pruneBackups((dir) => existsSync(join(dir, basename(previous))), backupsKept); } catch { /* an old backup left behind does no harm */ }
         return result("applied", `Connect ${plan.toVersion} is installed. Restart Connect to use it.`, { version: plan.toVersion, backup: { app: previous, database: backup } });
       }
       renameSync(config.installPath, join(work, "refused.app"));
