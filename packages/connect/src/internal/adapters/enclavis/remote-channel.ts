@@ -105,6 +105,8 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
   let roomWake: RoomWakeChannelHandlerV1 | undefined;
   let capabilityTier = 0;
   let capabilityRetryAt = 0;
+  // The tier the last ready connection used. A refused top tier after a ready connection drops straight back to it, so an old Enclavis costs one extra handshake per reconnect.
+  let readyTier: number | undefined;
   let negotiated = new Set<string>();
   let lastFrameAt = 0;
   let pingPending = false;
@@ -246,7 +248,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     if (incoming.kind === "protocol.error") {
       const message = errorMessage(incoming.payload);
       if (state === "handshaking" && message.includes("capabilities") && capabilityTier < optionalCapabilityTiers.length - 1) {
-        capabilityTier += 1; capabilityRetryAt = Date.now() + optionalCapabilityRetryMs;
+        capabilityTier = readyTier !== undefined && capabilityTier < readyTier ? readyTier : capabilityTier + 1; capabilityRetryAt = Date.now() + optionalCapabilityRetryMs;
         console.error(JSON.stringify({ event: "remote_capabilities_refused", retryWith: optionalCapabilityTiers[capabilityTier] }));
       }
       socket?.close(1002, message.slice(0, 120)); return;
@@ -313,7 +315,8 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
       if (!object(handshake) || handshake.schema !== "RemoteAuthorityHandshakeResultV1" || handshake.protocolVersion !== remoteAuthorityProtocolVersionV1 || handshake.principal !== accountSnapshot.principal || handshake.accountSessionGeneration !== accountSnapshot.sessionGeneration || capabilities === undefined || !remoteAuthorityCapabilitiesV1.every((capability) => capabilities.includes(capability)) || !Number.isSafeInteger(handshake.maximumInflight) || Number(handshake.maximumInflight) < 1 || !Number.isSafeInteger(handshake.heartbeatMs) || Number(handshake.heartbeatMs) < 1_000) { ws.close(1002, "incompatible handshake"); throw new Error("Enclavis remote authority handshake is incompatible"); }
       negotiated = new Set(capabilities.filter((capability): capability is string => typeof capability === "string"));
       negotiatedInflight = Math.min(256, Number(handshake.maximumInflight)); negotiatedHeartbeatMs = Math.min(60_000, Number(handshake.heartbeatMs));
-      await replayRegistrations(); await replayStreams(); state = "ready"; startHeartbeat(); flush(); if (negotiated.has(roomWakeCapabilityV1)) roomWake?.ready();
+      // Once ready, the next connection asks for every tier again: Enclavis may have restarted with a newer release. The hour long hold only spans refusals with no ready connection between them.
+      await replayRegistrations(); await replayStreams(); state = "ready"; readyTier = capabilityTier; capabilityRetryAt = 0; startHeartbeat(); flush(); if (negotiated.has(roomWakeCapabilityV1)) roomWake?.ready();
       for (const incoming of early.splice(0)) push(incoming);
     } catch (error) {
       if (actorGeneration === generation) {
