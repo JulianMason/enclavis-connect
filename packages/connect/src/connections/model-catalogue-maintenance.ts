@@ -31,7 +31,8 @@ export const checkModelConnection = async ({ database, credentials, oauth, probe
   const credential = await readConnectionCredential(credentials, row).catch(() => undefined);
   if (credential === undefined || row.credentialKind === "api_key" && credential.secret === undefined) return "not_checked";
   const { secret, accountId } = credential;
-  const listed = await probe.listModels(row.endpoint, secret, { credentialKind: row.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile });
+  // A probe that throws was still sent, so it counts as a provider that did not answer, the same for every caller.
+  const listed = await probe.listModels(row.endpoint, secret, { credentialKind: row.credentialKind, accountId, subscriptionProfile: row.subscriptionProfile, wireProfile: row.wireProfile }).catch(() => undefined);
   if (listed === "credential_rejected") return checked("credential_rejected");
   if (listed === undefined || listed.length === 0 || secret !== undefined && secret.length >= 8 && JSON.stringify(listed).includes(secret)) return checked("no_answer");
   if (row.modelKey !== undefined && !listed.includes(row.modelKey)) return checked("answered");
