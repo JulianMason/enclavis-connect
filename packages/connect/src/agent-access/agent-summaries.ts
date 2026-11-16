@@ -128,8 +128,9 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       // The same answer the helper would get now, so an owner's save that has
       // since settled reads as attached again rather than needing repair.
       if (attached && row !== undefined && adapter.attachmentCredentialLeaf !== undefined && await cachedAttachmentCredential(adapter.agentId, row.generation) === undefined) { attached = false; needsRepair = true; }
-      // An attempt kept open because the agent already cleared the login it replaced.
-      if (row?.lifecycleState === "staging" && row.leftChangedAt !== undefined && adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) needsRepair = true;
+      // An attempt kept open because the agent already cleared the login it replaced is repaired; any other open attempt is detached.
+      const leftOpen = row?.lifecycleState === "staging" && row.leftChangedAt !== undefined;
+      if (leftOpen && adapter.restoreLeansOnClearedLogin?.(row.restoreBytes) === true) needsRepair = true;
       // A repair that ended with lines nothing checked, or that a stop left part way, is not an attachment to trust.
       if (attached && row !== undefined && attachmentRepairRequired(database, row.attachmentId, row.generation)) { attached = false; needsRepair = true; }
       if (attached && installation !== undefined) {
@@ -160,6 +161,7 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       };
       if ((attached || needsRepair) && row?.toolkitId !== undefined) summary = { ...summary, toolkitId: row.toolkitId };
       if (needsRepair) summary = { ...summary, needsRepair: true, ...(repair === undefined ? {} : { repair }) };
+      else if (leftOpen) summary = { ...summary, needsDetach: true };
       const targetAcquisition = findConnectManagedAgentAcquisition(adapter.agentId); const sourceAcquisition = acquired?.lifecycleState === "installed" && acquired.receipt !== undefined ? findConnectManagedAgentAcquisitionRelease(adapter.agentId, acquired.receipt) : undefined; const targetVersion = targetAcquisition === undefined ? undefined : targetAcquisition.distribution === "npm" ? targetAcquisition.packageVersion : targetAcquisition.archiveVersion; const sourceVersion = sourceAcquisition === undefined ? undefined : sourceAcquisition.distribution === "npm" ? sourceAcquisition.packageVersion : sourceAcquisition.archiveVersion; const availableAcquisition = findAgentAcquisition(adapter.agentId);
       // An update is claimed only on a reading: the pinned release is newer than the one Connect installed.
       // A vendor's own update page is a place to go, not a reading, so it never claims one.

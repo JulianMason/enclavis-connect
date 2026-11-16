@@ -53,6 +53,8 @@ export interface AgentSummaryV1 {
   readonly configurationPending?: true;
   /** The durable row exists, but its current configuration no longer reaches Connect. */
   readonly needsRepair?: boolean;
+  /** An attempt Connect could not put back is still open and its lines may still be in the file; only Detach ends it. */
+  readonly needsDetach?: true;
   /** What Connect found that needs Repair and what Repair does, when it can say. */
   readonly repair?: AgentRepairNeedV1;
   /** Present for an attached agent; false means an explicit model-only attachment can be upgraded with tools. */
