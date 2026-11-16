@@ -33,20 +33,22 @@ const record = (raw: string): Record<string, unknown> => { try { const value = J
  */
 export const createHeldRemovals = (database: DatabaseSync, run: (envelope: Envelope) => Promise<CommandResponse>) => {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  /* The hold stays while its removal runs and goes only after it, so the item is never live again in between. Undo can no longer win once this starts. */
+  const purging = new Set<string>();
   const purge = async (held: HeldRemovalRow): Promise<void> => {
     timers.delete(held.holdId);
-    if (!releaseHold(database, held.holdId)) return;
+    purging.add(held.holdId);
     try {
       if (held.kind === "folder") { await run({ actionId: held.actionId, operation: "commit", input: held.input }); return; }
       const plan = record((await run({ actionId: held.actionId, operation: "prepare", input: held.input })).body);
       if (typeof plan.planId !== "string" || typeof plan.planDigest !== "string") { console.error(JSON.stringify({ event: "held_removal_refused", kind: held.kind, reason: typeof plan.reason === "string" ? plan.reason : "no_plan" })); return; }
       await run({ actionId: held.actionId, operation: "commit", input: { planId: plan.planId, planDigest: plan.planDigest, decision: "approve" } });
     } catch (error) { console.error(JSON.stringify({ event: "held_removal_failed", kind: held.kind, message: error instanceof Error ? error.message : String(error) })); }
-    finally { projectionChanged(database); }
+    finally { releaseHold(database, held.holdId); purging.delete(held.holdId); projectionChanged(database); }
   };
   /* A hold left from the last run waits a moment more, so every owner is up before its removal runs. */
   const arm = (held: HeldRemovalRow, floor = 0): void => {
-    if (timers.has(held.holdId)) return;
+    if (timers.has(held.holdId) || purging.has(held.holdId)) return;
     const timer = setTimeout(() => void purge(held), Math.max(floor, Date.parse(held.purgeAt) - Date.now()));
     timer.unref();
     timers.set(held.holdId, timer);
@@ -69,7 +71,7 @@ export const createHeldRemovals = (database: DatabaseSync, run: (envelope: Envel
   };
   const undo = (holdId: string): CommandResponse => {
     clearTimeout(timers.get(holdId)); timers.delete(holdId);
-    if (!releaseHold(database, holdId)) return answer(404, { error: "hold_ended", message: "That removal already happened, so there is nothing to undo." });
+    if (purging.has(holdId) || !releaseHold(database, holdId)) return answer(404, { error: "hold_ended", message: "That removal already happened, so there is nothing to undo." });
     projectionChanged(database);
     return answer(200, { schema: "HeldRemovalUndoneV1", holdId });
   };

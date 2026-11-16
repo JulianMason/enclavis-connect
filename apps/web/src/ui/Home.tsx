@@ -9,7 +9,6 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./Menu"
 import { useWorkspaces } from "./workspaces-live";
 import { WorkspaceMarks } from "../product-control/Workspaces";
 import { FolderPath } from "./FolderPath";
-import { Switch } from "./Switch";
 import { useHolds } from "../product-control/Holds";
 
 /* ==================== everything on Home but the goo ====================
@@ -82,7 +81,7 @@ export function Home({
         ? "Connect has paused itself. Nothing is running until this is settled."
         /* Paused by the owner: the one switch below, said once over the circles. */
         : paused && !down
-          ? "Connect is paused. Harnesses cannot use your models, tools or room wake until you resume."
+          ? "Paused. Harnesses cannot use Connect."
           : null;
 
   /* An agent with a certified pane is one you could be working in, so Home
@@ -160,7 +159,7 @@ export function Home({
             {holds ? (
               <label className="pause">
                 <span>Pause Connect</span>
-                <Switch checked={paused} onCheckedChange={(next) => void holds.pause(next)} />
+                <button type="button" className="sw" aria-pressed={paused} onClick={() => void holds.pause(!paused)} />
               </label>
             ) : null}
           </div>

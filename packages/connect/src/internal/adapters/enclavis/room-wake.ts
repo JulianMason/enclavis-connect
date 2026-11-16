@@ -112,7 +112,7 @@ const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
-export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<RoomWakeWorksV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined>; readonly paused?: () => boolean }): RoomWakeOwner => {
+export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<RoomWakeWorksV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined>; readonly paused?: () => boolean; readonly removed?: (projectId: string) => string | undefined }): RoomWakeOwner => {
   const { channel, root } = options;
   const statePath = join(root, "state.json");
   const timeoutMs = Math.min(roomWakeLimitsV1.timeoutMs, Number(process.env.ENCLAVIS_CONNECT_ROOM_WAKE_TIMEOUT_MS) || roomWakeLimitsV1.timeoutMs);
@@ -266,6 +266,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     if (plan !== undefined) {
       if (!object(plan) || (plan.mode !== "act" && plan.mode !== "propose" && plan.mode !== "ask") || !roomWakeProjectId(plan.projectId) || typeof plan.displayName !== "string") return settle(wake, "refused", `The room asked ${name} for a Project this Mac cannot read.`);
       link = linkOf(plan.projectId);
+      const removed = options.removed?.(plan.projectId);
+      if (removed !== undefined) return settle(wake, "refused", `${removed} was removed.`);
       if (link === undefined) return settle(wake, "refused", `${plan.displayName} is not linked to a folder on this Mac. Link it in Enclavis Connect, then ask again.`);
     }
     const level = resolveLevels(levelsOf(agentKey), worksOf(agentKey, own), object(plan) && (plan.mode === "act" || plan.mode === "propose") ? plan.mode : undefined, accountId, own);

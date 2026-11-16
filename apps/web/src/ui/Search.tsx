@@ -80,7 +80,7 @@ export function Search({ open, onOpenChange, world, packages, onThing, onProvide
 
   const pick = (row: Found) => { onOpenChange(false); row.open(); };
   return (
-    <CommandDialog open={open} onOpenChange={onOpenChange} label="Search Connect" shouldFilter={false} loop>
+    <CommandDialog title="Search" open={open} onOpenChange={onOpenChange} label="Search Connect" shouldFilter={false} loop>
       <CommandInput value={query} onValueChange={setQuery} placeholder="Search models, harnesses, connections and more" />
       <CommandList>
         <CommandEmpty>Nothing in Connect matches {query.trim() ? `"${query.trim()}"` : "that"}. Try a shorter word.</CommandEmpty>

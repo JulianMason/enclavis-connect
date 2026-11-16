@@ -21,6 +21,7 @@ import { catalogueModelSummary, listCatalogueModels } from "../internal/persiste
 import { findAttachedById, findLiveAttachment } from "../internal/persistence/attachment-store.js";
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
+import { heldLabel } from "../internal/persistence/connect-hold-store.js";
 import { beginInvocation, cancelInvocationApproval, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
@@ -98,6 +99,9 @@ const conductorInvocationName = (request: ConductorRunRequestV1, codeDigest: str
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
 
+/** The name a tool source, or the Package it came with, was removed under while its Undo waits. A removal the owner can still undo is already a removal for every harness. */
+const removedUnder = (database: DatabaseSync, connection: { readonly connectionId: string; readonly packageId?: string }): string | undefined =>
+  heldLabel(database, ["provider", "connection"], connection.connectionId) ?? (connection.packageId === undefined ? undefined : heldLabel(database, ["skill", "package"], connection.packageId));
 const failed = (invocationId: string, reason: InvocationFailedV1["reason"], message: string): InvocationFailedV1 =>
   ({ schema: "InvocationResultV1", status: "failed", invocationId, reason, message });
 
@@ -405,6 +409,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
       if (connection === undefined || connection.lifecycleState !== "connected" || connection.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
+      const removed = removedUnder(database, connection);
+      if (removed !== undefined) return finish(failed(invocationId, "permission_denied", `${removed} was removed.`));
       const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
       if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
@@ -446,6 +452,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
       if (still === undefined || still.lifecycleState !== "connected" || still.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
       if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
+      const removedSince = removedUnder(database, still);
+      if (removedSince !== undefined) return finish(failed(invocationId, "permission_denied", `${removedSince} was removed.`));
       const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
       const delivered = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;

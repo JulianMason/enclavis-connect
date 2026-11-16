@@ -36,3 +36,7 @@ export const holdRemoval = (db: DatabaseSync, held: HeldRemovalRow): HeldRemoval
 /** True when this call took the hold away, so only one of undo and purge wins. */
 export const releaseHold = (db: DatabaseSync, holdId: string): boolean =>
   Number(db.prepare("DELETE FROM held_removals WHERE hold_id = ?").run(holdId).changes) === 1;
+
+/** The name an item was removed under while its Undo waits, so a call to it can say so. */
+export const heldLabel = (db: DatabaseSync, kinds: readonly HeldRemovalKindV1[], itemId: string): string | undefined =>
+  (db.prepare(`SELECT label FROM held_removals WHERE item_id = ? AND kind IN (${kinds.map(() => "?").join(", ")}) LIMIT 1`).get(itemId, ...kinds) as { label?: string } | undefined)?.label;

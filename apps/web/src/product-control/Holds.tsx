@@ -35,7 +35,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       const left = Date.parse(item.purgeAt) - Date.now();
       if (shown.current.has(item.holdId) || left < 500) continue;
       shown.current.add(item.holdId);
-      toast(`${item.label} removed`, {
+      toast(`${item.label} ${item.kind === "harness" ? "detached" : "removed"}`, {
         id: item.holdId,
         duration: left,
         action: {

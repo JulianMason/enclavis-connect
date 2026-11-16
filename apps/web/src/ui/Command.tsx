@@ -1,3 +1,4 @@
+import { DialogTitle } from "@radix-ui/react-dialog";
 import { Command as CommandPrimitive } from "cmdk";
 import type { ComponentProps } from "react";
 
@@ -7,9 +8,11 @@ import type { ComponentProps } from "react";
    closes it. */
 const join = (...names: (string | undefined | false)[]) => names.filter(Boolean).join(" ");
 
-export function CommandDialog({ className, children, ...props }: ComponentProps<typeof CommandPrimitive.Dialog>) {
+/* The title names the dialog for screen readers and is not drawn: the field says what it is for. */
+export function CommandDialog({ title, className, children, ...props }: ComponentProps<typeof CommandPrimitive.Dialog> & { title: string }) {
   return (
     <CommandPrimitive.Dialog overlayClassName="cmd-scrim" contentClassName={join("cmd", className)} {...props}>
+      <DialogTitle className="cmd-title">{title}</DialogTitle>
       {children}
     </CommandPrimitive.Dialog>
   );
