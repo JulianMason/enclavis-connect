@@ -399,6 +399,13 @@ export const createLocalAgentAccess = ({
             // upgraded, or a file that has changed since the owner looked, is not
             // the thing they agreed to.
             if (binaryIdentity(plan.installation.binaryPath) !== plan.binaryIdentity) return rejectedResult(planId, "generation_conflict");
+            // An update keeps the old version's folder, so the planned binary can still be there and no longer be the one discovery finds.
+            // Detach leaves the harness's own copy alone and works from the recorded settings file, whichever version is found now.
+            if (plan.command.kind !== "detach") {
+              const current = await installationFor(adapter, false);
+              if ("reason" in current || current.binaryPath !== plan.installation.binaryPath || current.binaryVersion !== plan.installation.binaryVersion
+                || current.configPath !== plan.installation.configPath) return rejectedResult(planId, "generation_conflict");
+            }
             const installation = plan.installation;
             const source = await adapter.readSource(plan.installation);
             if (sourceDigest(source) !== plan.expectedSourceDigest) return rejectedResult(planId, "generation_conflict");
