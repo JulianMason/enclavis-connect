@@ -52,6 +52,9 @@ export const resolveLevels = (levels: RoomWakeAgentLevelsV1, works: readonly Wor
   return { own, ...(rule === undefined ? {} : { rule }), work: fit(!own && rule === undefined && work === "full" ? "run" : work, works), finish: picked.finish };
 };
 
+/** The stored levels as a report names them, with no teammate names. */
+export const reportedLevels = ({ teammates, own, rules }: RoomWakeAgentLevelsV1) => ({ teammates: { work: teammates.work, finish: teammates.finish }, own: { work: own.work, finish: own.finish }, rules: Object.values(rules).map(({ accountId, work, finish }) => ({ accountId, work, finish })) });
+
 /** Teammates may propose changes when any teammate level lets the agent change files. */
 export const allowsProposals = (levels: RoomWakeAgentLevelsV1): boolean => [levels.teammates, ...Object.values(levels.rules)].some((item) => item.work !== "read");
 

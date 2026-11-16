@@ -46,9 +46,15 @@ export const roomWakeProjectCapabilityV1 = "room-wake.project.v1" as const;
 export const roomWakeDeviceCapabilityV1 = "room-wake.device.v1" as const;
 /** Opts in to ``wake.outcome``: the owner's Accept or Discard of a proposed change, reported once per wake. */
 export const roomWakeOutcomeCapabilityV1 = "room-wake.outcome.v1" as const;
+/** Opts in to the owner's stored levels: each agent in a report carries ``levels``. */
+export const roomWakeLevelsCapabilityV1 = "room-wake.levels.v1" as const;
 export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });
-export interface RoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly canWake: boolean; readonly allowProposals?: boolean }
+/** What a woken agent may do (read < edit < run < full) and what happens to its change (ask < branch < merge). */
+export interface RoomWakeLevelV1 { readonly work: "read" | "edit" | "run" | "full"; readonly finish: "ask" | "branch" | "merge" }
+/** The owner's stored levels for one agent, as stored on this Mac and not resolved for any room. */
+export interface RoomWakeAgentLevelsV1 { readonly teammates: RoomWakeLevelV1; readonly own: RoomWakeLevelV1; readonly rules: readonly (RoomWakeLevelV1 & { readonly accountId: string })[] }
+export interface RoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly canWake: boolean; readonly allowProposals?: boolean; readonly levels?: RoomWakeAgentLevelsV1 }
 export interface RoomWakeAgentsReportV1 { readonly schema: "RoomWakeAgentsReportV1"; readonly installationIdentity: string; readonly agents: readonly RoomWakeAgentV1[]; readonly projectIds?: readonly string[]; readonly deviceName?: string }
 export type RoomWakeModeV1 = "act" | "propose" | "ask";
 export interface RoomWakeJobProjectV1 { readonly mode: RoomWakeModeV1; readonly projectId: string; readonly displayName: string }

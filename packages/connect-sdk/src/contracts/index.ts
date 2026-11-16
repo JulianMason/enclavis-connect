@@ -2,7 +2,7 @@ export type * from "./types.js";
 export type * from "./c2.js";
 export type * from "./remote-authority.js";
 export { executableIntegrationProtocolContractDigestV1, protocolVersionV1 } from "./types.js";
-export { remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1 } from "./remote-authority.js";
+export { remoteAuthorityCapabilitiesV1, remoteAuthorityContractDigestV1, remoteAuthorityProtocolVersionV1, roomWakeCancelCapabilityV1, roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1 } from "./remote-authority.js";
 export { decodeRemoteAuthorityClientEnvelopeV1, decodeRemoteAuthorityServerEnvelopeV1, decodeRemoteAuthorityStreamEventV1, encodeRemoteAuthorityClientEnvelopeV1 } from "./remote-authority-codec.js";
 export {
   decodeCanonicalProjectionTarget,
