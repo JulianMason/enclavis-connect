@@ -81,7 +81,8 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, plans }: 
       };
       try { insertStagedAttachment(database, staged, at.toISOString()); }
       catch { return rejectedResult(planId, "generation_conflict"); }
-    } else if (plan.kind === "acquire" && (current === undefined || !current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== plan.generation)) return rejectedResult(planId, "generation_conflict");
+    // Only this plan's own marker answers a repeat; another window's marker means that window's plan got there first.
+    } else if (plan.kind === "acquire" && (current === undefined || current.planId !== planId || current.planDigest !== plan.planDigest || current.generation !== plan.generation)) return rejectedResult(planId, "generation_conflict");
     // An update is for the attachment it was planned against; one gone or replaced since has nothing to update.
     else if (plan.kind === "update" && (current?.lifecycleState !== "attached" || current.binaryPath.startsWith("vendor-acquisition:") || current.generation !== plan.generation)) return rejectedResult(planId, "generation_conflict");
     return { schema: "AgentResultV1", status: "vendor_acquisition_pending", planId, planDigest: plan.planDigest, agentId: plan.record.agentId, attachmentGeneration: plan.generation, vendorJourneyUrl: plan.record.vendorJourneyUrl, detection: plan.record.detection };
