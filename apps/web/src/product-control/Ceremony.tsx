@@ -286,6 +286,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [done, setDone] = useState<{ readonly say: string; readonly lines: readonly string[]; readonly next?: { readonly label: string; readonly intent: ProductIntent }; readonly partial?: true } | null>(null);
   const confirmed = useRef<Planned | null>(null);
   const shown = useRef<Pending | null>(null);
+  const asks = useRef(0);
   /* A pane change confirmed while another ran stays open, so Try again sends it again while it is fresh. */
   const waited = useRef<Pending | null>(null);
 
@@ -325,10 +326,21 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const refused = ((previewed || intent.kind === "workbench_update") && planned === null && message !== null) || lostApproval() !== undefined || waited.current !== null;
   /* A removal an edited copy holds back cannot go ahead, so its sheet offers only the ways out. */
   const held = intent.kind === "package_action" && intent.command === "uninstall" && planned !== null && onSwitch !== undefined && heldBack(intent, planned.plan).length > 0;
-  const show = async (stillOpen: () => boolean = () => true): Promise<void> => {
-    const plan = await prepare();
+  /* Only the newest ask of an open sheet shows its answer. An older plan that
+     answers last is turned down, and a plan a newer ask replaced is never shown:
+     the sheet asks once more, so it shows the plan that took its place. */
+  const show = async (stillOpen: () => boolean = () => true, again = true): Promise<void> => {
+    const ask = ++asks.current;
+    const newest = () => stillOpen() && ask === asks.current;
+    const plan = await prepare(newest);
+    if (plan === "expired") {
+      if (!newest()) return;
+      if (again) { await show(stillOpen, false); return; }
+      setMessage(plain("plan_expired")); setReplan("plan_expired");
+      return;
+    }
     if (plan === undefined) return;
-    if (!stillOpen()) { void turnDown(plan); return; }
+    if (!newest()) { void turnDown(plan); return; }
     const replaced = shown.current;
     shown.current = plan;
     if (replaced !== null && replaced.planId !== plan.planId) void turnDown(replaced);
@@ -446,13 +458,15 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const checkKeychain = () => { setChecking(true); void refresh().finally(() => setChecking(false)); };
   useEffect(() => { if (blocked) checkKeychain(); }, [intent]);
   const valid = intent.kind === "add_model" ? !intent.unavailableReason && (signIn !== undefined || Boolean(provider.trim() && endpoint.trim())) : intent.kind === "add_tool_source" ? !intent.unavailableReason && Boolean(source.trim()) : intent.kind === "agent_action" ? !intent.unavailableReason && !unlisted : intent.kind === "access_change" ? intent.access.targets.some((target) => target.disabledReason === undefined) : intent.kind === "workbench_open" ? !intent.unavailableReason && Boolean(agentId) : intent.kind === "workbench_update" || intent.kind === "skill_import" ? !intent.unavailableReason : intent.kind === "lifecycle" || intent.kind === "package_action" || intent.kind === "package_install" || intent.kind === "product_update" ? !intent.unavailableReason : true;
-  const prepare = async (): Promise<Pending | undefined> => {
+  const prepare = async (newest: () => boolean = () => true): Promise<Pending | "expired" | undefined> => {
     if (!draft) return undefined;
     const plan = await run(draft.actionId, "prepare", draft.input);
     setSecret("");
     const value = record(plan);
     if (!value) return undefined;
+    if (value.status === "expired") return "expired";
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
+      if (!newest()) return undefined;
       setMessage(intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect sent back a plan it could not use, so nothing changed. Try again. If it happens again, restart Connect.");
       return undefined;
     }
@@ -472,7 +486,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         if (plannedOf(open).expiresAtMs > Date.now() + 5_000) { confirmed.current = plannedOf(open); await decide(open, "approve"); return; }
         void turnDown(open);
       }
-      if (!previewed) { const plan = await prepare(); if (plan) await decide(plan, "approve"); return; }
+      if (!previewed) { const plan = await prepare(); if (typeof plan === "object") await decide(plan, "approve"); return; }
       /* Without a plan, or with one about to run out, make it again and show
          its lines, since they may now differ. */
       const held = planned;
@@ -642,7 +656,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
-          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" && intent.command === "detach" ? `Detach ${intent.label} again` : replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
+          {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
           <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent ? "Close" : "Cancel"}</button>
         </div>
