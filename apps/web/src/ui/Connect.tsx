@@ -57,6 +57,7 @@ import { ProductionUsage, type UsageQuery } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
 import { recencyOf } from "./faces";
 import { Activity, type ToolCallReader } from "./Activity";
+import { BuiltTools, type BuiltToolControl } from "./BuiltTools";
 import type { ProductIntent } from "../product-control";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
@@ -67,7 +68,7 @@ const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0, onWatch }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, builtTools, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0, onWatch }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -85,6 +86,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   onUsageQuery?: UsageQuery;
   onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled">;
   onToolCalls?: ToolCallReader;
+  builtTools?: BuiltToolControl;
   packageSources?: readonly PackageCatalogueItem[];
   packageSourceFailure?: string | null;
   accountNote?: AccountNote | null;
@@ -130,11 +132,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const account = open === "account";
   const doctor = open === "diagnostics";
   const activity = open === "activity";
+  const built = open === "built";
   const worries = open === "attention";
   /* With no skills yet, one way in leads: bring them from the harnesses on this Mac, or else add a folder. */
   const skillsLead = listOf(world, "skills").length ? undefined : (world.agents.rows ?? world.agents.marks).some((thing) => thing.agentControl?.installed) ? "import" : "folder";
   const wants = orderWants([...askAttends(world), ...worriesOf(stage), ...accountWorry(mood, world)]);
-  const loose = usage || account || doctor || worries || activity;
+  const loose = usage || account || doctor || worries || activity || built;
   const index = NAV.findIndex((n) => n.key === open);
   const section = sectionOf(open);
   const body = world[section.key];
@@ -560,6 +563,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           />
         ) : activity ? (
           <Activity read={onToolCalls} />
+        ) : built ? (
+          <BuiltTools control={builtTools} />
         ) : usage ? (
           usageSnapshot ? <ProductionUsage usage={usageSnapshot} faces={usageFacesOf(world)} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}

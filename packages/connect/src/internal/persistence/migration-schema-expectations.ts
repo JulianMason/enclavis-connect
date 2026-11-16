@@ -5,6 +5,7 @@ import { connectPauseColumns, heldRemovalsColumns } from "./migration-v79-pause-
 import { approvalRulesColumns } from "./migration-v80-approval-rules.js";
 import { connectionsHoldingSendsColumns, heldCallsColumns } from "./migration-v81-held-calls.js";
 import { toolScopesColumns } from "./migration-v82-tool-scopes.js";
+import { builtToolEventsColumns, builtToolLiveIndexExpectation, builtToolVersionsColumns } from "./migration-v83-built-tools.js";
 
 interface TableExpectation {
   readonly name: string;
@@ -238,6 +239,7 @@ const v79Expectation: SchemaExpectation = { ...v78Expectation, version: 79, tabl
 const v80Expectation: SchemaExpectation = { ...v79Expectation, version: 80, tables: [...v79Expectation.tables, { name: "approval_rules", columns: [...approvalRulesColumns] }] };
 const v81Expectation: SchemaExpectation = { ...v80Expectation, version: 81, tables: [...v80Expectation.tables, { name: "connections_holding_sends", columns: [...connectionsHoldingSendsColumns] }, { name: "held_calls", columns: [...heldCallsColumns] }] };
 const v82Expectation: SchemaExpectation = { ...v81Expectation, version: 82, tables: [...v81Expectation.tables, { name: "tool_scopes", columns: [...toolScopesColumns] }] };
+const v83Expectation: SchemaExpectation = { ...v82Expectation, version: 83, tables: [...v82Expectation.tables, { name: "built_tool_versions", columns: [...builtToolVersionsColumns] }, { name: "built_tool_events", columns: [...builtToolEventsColumns] }], indexes: [...v82Expectation.indexes, { ...builtToolLiveIndexExpectation, columns: [...builtToolLiveIndexExpectation.columns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -516,6 +518,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v80Expectation,
   v81Expectation,
   v82Expectation,
+  v83Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

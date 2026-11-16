@@ -51,9 +51,15 @@ const isGovernedWebsiteRead = (recipe: string | undefined): boolean => {
   return value?.schema === "GovernedWebsiteDeliveryRecipeV1" && value.operationKey === "website.read" && textField(value.origin) !== undefined;
 };
 
+/** A built tool of the read class. Connect enforces the class at send time, so the recipe is not taken on trust. */
+const isBuiltRead = (recipe: string | undefined): boolean => {
+  const value = parseRecipeObject(recipe);
+  return value?.schema === "BuiltToolDeliveryRecipeV1" && value.readOnly === true;
+};
+
 /** Unknown operations are conservative: only durable, typed read recipes bypass approval. */
 export const policyForToolRecipe = (recipe: string | undefined): ToolPolicy =>
-  isGraphqlQuery(recipe) || isDeclaredMcpRead(recipe) || isGovernedWebsiteRead(recipe) || readMethods.has(methodFromRecipe(recipe) ?? "") ? "allow" : "require_approval";
+  isGraphqlQuery(recipe) || isDeclaredMcpRead(recipe) || isGovernedWebsiteRead(recipe) || isBuiltRead(recipe) || readMethods.has(methodFromRecipe(recipe) ?? "") ? "allow" : "require_approval";
 
 /** A future source declares this in its durable recipe; callers cannot opt in. */
 export const requiredCapabilityForToolRecipe = (recipe: string | undefined): ToolkitCapabilityV1 | undefined =>

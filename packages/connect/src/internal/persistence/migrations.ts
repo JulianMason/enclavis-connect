@@ -12,6 +12,7 @@ import { connectPauseTable, heldRemovalsTable } from "./migration-v79-pause-and-
 import { approvalRulesTable, heldRemovalsWithRulesStatements } from "./migration-v80-approval-rules.js";
 import { connectionsHoldingSendsTable, heldCallsTable } from "./migration-v81-held-calls.js";
 import { toolScopesBackfill, toolScopesTable } from "./migration-v82-tool-scopes.js";
+import { builtToolEventsTable, builtToolLiveIndex, builtToolVersionsTable } from "./migration-v83-built-tools.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -593,6 +594,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 81, statements: [connectionsHoldingSendsTable, heldCallsTable] },
   // Which tools of each connection a harness may use, and when it last used one, so an idle grant ends.
   { version: 82, statements: [toolScopesTable, toolScopesBackfill] },
+  // Tools a harness built for itself, each version kept, and what happened to them; none runs until the owner makes it live.
+  { version: 83, statements: [builtToolVersionsTable, builtToolLiveIndex, builtToolEventsTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

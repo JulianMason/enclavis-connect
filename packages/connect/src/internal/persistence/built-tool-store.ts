@@ -1,0 +1,126 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
+import { toolWords } from "../../contracts/operation-label.js";
+import { nextAuthorityRevision } from "./authority-revision.js";
+import { insertStagedToolConnection, listToolConnections, publishRefreshedToolSource, settleStagedToolConnection, type ToolConnectionRow } from "./tool-connection-store.js";
+
+/** The one local connection every live built tool sits under. It is never a URL, so no adapter can be pointed at it. */
+export const BUILT_TOOLS_SOURCE = "connect://built-tools";
+export const BUILT_TOOLS_LABEL = "Built tools";
+export const isBuiltToolsConnection = (connection: Pick<ToolConnectionRow, "protocol" | "source">): boolean =>
+  connection.protocol === "custom" && connection.source === BUILT_TOOLS_SOURCE;
+
+/** What a built tool's catalogue row carries: which version runs and whether it only reads. */
+export interface BuiltToolRecipeV1 { readonly schema: "BuiltToolDeliveryRecipeV1"; readonly name: string; readonly version: number; readonly readOnly: boolean }
+export const builtToolRecipe = (text: string | undefined): BuiltToolRecipeV1 | undefined => {
+  try {
+    const value = JSON.parse(text ?? "null") as Partial<BuiltToolRecipeV1> | null;
+    return value?.schema === "BuiltToolDeliveryRecipeV1" && typeof value.name === "string" && Number.isSafeInteger(value.version) && typeof value.readOnly === "boolean" ? value as BuiltToolRecipeV1 : undefined;
+  } catch { return undefined; }
+};
+
+type Raw = {
+  name: string; version: number; description: string; input_schema: string; source: string; source_sha256: string; hosts_json: string;
+  connections_json: string; class: "read" | "write"; proposer_agent: string; status: BuiltToolV1["status"]; proposed_at: string; decided_at: string | null;
+};
+const shown = (raw: Raw): BuiltToolV1 => ({
+  name: raw.name, version: Number(raw.version), description: raw.description, inputSchema: raw.input_schema, source: raw.source, sourceSha256: raw.source_sha256,
+  hosts: JSON.parse(raw.hosts_json) as string[], connections: JSON.parse(raw.connections_json) as BuiltToolV1["connections"], class: raw.class,
+  proposerAgent: raw.proposer_agent, status: raw.status, proposedAt: raw.proposed_at, ...(raw.decided_at === null ? {} : { decidedAt: raw.decided_at }),
+});
+const columns = "name, version, description, input_schema, source, source_sha256, hosts_json, connections_json, class, proposer_agent, status, proposed_at, decided_at";
+
+export const listBuiltTools = (db: DatabaseSync): readonly BuiltToolV1[] =>
+  (db.prepare(`SELECT ${columns} FROM built_tool_versions ORDER BY name, version DESC`).all() as Raw[]).map(shown);
+
+export const waitingBuiltTools = (db: DatabaseSync): number =>
+  Number((db.prepare("SELECT COUNT(*) AS waiting FROM built_tool_versions WHERE status = 'proposed'").get() as { waiting: number }).waiting);
+
+export const findBuiltTool = (db: DatabaseSync, name: string, version: number): BuiltToolV1 | undefined => {
+  const raw = db.prepare(`SELECT ${columns} FROM built_tool_versions WHERE name = ? AND version = ?`).get(name, version) as Raw | undefined;
+  return raw === undefined ? undefined : shown(raw);
+};
+
+export const recordBuiltToolEvent = (db: DatabaseSync, kind: BuiltToolEventKindV1, name: string, version: number, actor: string, at: string, invocationId?: string): void => {
+  db.prepare("INSERT INTO built_tool_events (kind, name, version, actor, invocation_id, at) VALUES (?, ?, ?, ?, ?, ?)").run(kind, name, version, actor, invocationId ?? null, at);
+};
+
+export type BuiltToolDraft = Pick<BuiltToolV1, "name" | "description" | "inputSchema" | "source" | "hosts" | "connections" | "class" | "proposerAgent">;
+
+/**
+ * Saves a proposal as the next version of its name. The live version, if any,
+ * keeps running. The same proposal sent twice while it waits is one version,
+ * so a program that is run again does not stack copies.
+ */
+export const saveBuiltToolProposal = (db: DatabaseSync, draft: BuiltToolDraft, at: string): { readonly version: number; readonly again: boolean } => {
+  const sourceSha256 = createHash("sha256").update(draft.source).digest("hex");
+  const same = listBuiltTools(db).find((tool) => tool.name === draft.name && tool.status === "proposed" && tool.sourceSha256 === sourceSha256
+    && tool.description === draft.description && tool.inputSchema === draft.inputSchema && tool.class === draft.class && tool.proposerAgent === draft.proposerAgent
+    && JSON.stringify(tool.hosts) === JSON.stringify(draft.hosts) && JSON.stringify(tool.connections) === JSON.stringify(draft.connections));
+  if (same !== undefined) return { version: same.version, again: true };
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const version = Number((db.prepare("SELECT COALESCE(MAX(version), 0) AS top FROM built_tool_versions WHERE name = ?").get(draft.name) as { top: number }).top) + 1;
+    db.prepare(`INSERT INTO built_tool_versions (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, NULL)`)
+      .run(draft.name, version, draft.description, draft.inputSchema, draft.source, sourceSha256, JSON.stringify(draft.hosts), JSON.stringify(draft.connections), draft.class, draft.proposerAgent, at);
+    recordBuiltToolEvent(db, "proposed", draft.name, version, draft.proposerAgent, at);
+    db.exec("COMMIT");
+    return { version, again: false };
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+};
+
+const eventFor: Record<BuiltToolDecisionV1, BuiltToolEventKindV1> = { make_live: "made_live", decline: "declined", rollback: "rolled_back", retire: "retired" };
+/* Which state a version must be in for each decision. A retired version was live once, so it is what a rollback returns to. */
+const fromState: Record<BuiltToolDecisionV1, BuiltToolV1["status"]> = { make_live: "proposed", decline: "proposed", rollback: "retired", retire: "live" };
+
+/** Applies the owner's decision to one version. Answers why not, or nothing when it is done. */
+export const decideBuiltTool = (db: DatabaseSync, name: string, version: number, decision: BuiltToolDecisionV1, at: string): string | undefined => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const target = findBuiltTool(db, name, version);
+    if (target === undefined || target.status !== fromState[decision]) { db.exec("ROLLBACK"); return "This version changed. Look again."; }
+    const goesLive = decision === "make_live" || decision === "rollback";
+    if (goesLive) db.prepare("UPDATE built_tool_versions SET status = 'retired', decided_at = ? WHERE name = ? AND status = 'live'").run(at, name);
+    db.prepare("UPDATE built_tool_versions SET status = ?, decided_at = ? WHERE name = ? AND version = ?").run(goesLive ? "live" : decision === "decline" ? "declined" : "retired", at, name, version);
+    recordBuiltToolEvent(db, eventFor[decision], name, version, "owner", at);
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+  if (decision !== "decline") publishBuiltTools(db, at);
+  return undefined;
+};
+
+/** The Built tools connection, made the first time a tool goes live. */
+const builtToolsConnection = (db: DatabaseSync, at: string): ToolConnectionRow => {
+  const found = listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
+  if (found !== undefined) return found;
+  const planId = randomUUID();
+  const row: ToolConnectionRow = {
+    connectionId: randomUUID(), protocol: "custom", source: BUILT_TOOLS_SOURCE, label: BUILT_TOOLS_LABEL, enabled: true, generation: 1, revision: nextAuthorityRevision(db),
+    lifecycleState: "staging", credentialKind: "none", credentialLocator: undefined, accountLabel: undefined, planId, planDigest: createHash("sha256").update(planId).digest("hex"),
+  };
+  insertStagedToolConnection(db, row, at);
+  settleStagedToolConnection(db, row.connectionId, at);
+  return { ...row, lifecycleState: "connected" };
+};
+
+/**
+ * Puts every live version in the catalogue under Built tools, in one write
+ * that moves the authority revision. A call bound to the old revision is
+ * stale from then on, so nothing switches version under a waiting call.
+ */
+export const publishBuiltTools = (db: DatabaseSync, at: string): void => {
+  const connection = builtToolsConnection(db, at);
+  const live = listBuiltTools(db).filter((tool) => tool.status === "live");
+  publishRefreshedToolSource(db, connection, live.map((tool) => ({
+    operationKey: tool.name,
+    label: toolWords(tool.name),
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+    deliveryRecipe: JSON.stringify({ schema: "BuiltToolDeliveryRecipeV1", name: tool.name, version: tool.version, readOnly: tool.class === "read" } satisfies BuiltToolRecipeV1),
+  })), at);
+};
+
+type EventRaw = { seq: number; kind: BuiltToolEventKindV1; name: string; version: number; actor: string; invocation_id: string | null; at: string };
+export const listBuiltToolEvents = (db: DatabaseSync): readonly EventRaw[] =>
+  db.prepare("SELECT seq, kind, name, version, actor, invocation_id, at FROM built_tool_events ORDER BY at DESC, seq DESC").all() as EventRaw[];

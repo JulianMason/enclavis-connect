@@ -27,10 +27,14 @@ const SLACK: f64 = 2.0;
 #[derive(serde::Deserialize, Clone, Copy)]
 pub(crate) struct At { x: f64, y: f64, width: f64, height: f64 }
 
-/// Whether this envelope says yes to a waiting approval.
+/// Whether this envelope says yes to a waiting approval, or puts a tool a harness built live.
 pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
-    envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("invocations.resume")
-        && envelope.get("input").and_then(|input| input.get("decision")).and_then(serde_json::Value::as_str) != Some("deny")
+    let decision = envelope.get("input").and_then(|input| input.get("decision")).and_then(serde_json::Value::as_str);
+    match envelope.get("actionId").and_then(serde_json::Value::as_str) {
+        Some("invocations.resume") => decision != Some("deny"),
+        Some("built_tools.decide") => decision != Some("decline") && decision != Some("retire"),
+        _ => false,
+    }
 }
 
 /// The last hardware press, taken so one press answers once.

@@ -11,6 +11,7 @@ import type {
   SearchQueryV1,
   SearchPageV1,
 } from "../contracts/types.js";
+import type { BuiltToolProposalRequestV1, BuiltToolProposalV1 } from "../contracts/built-tool-types.js";
 import type { PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 
 export interface Catalogue {
@@ -22,6 +23,8 @@ export interface Catalogue {
   invoke(request: InvocationRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   /** Runs bounded code through the same durable invocation ledger as tool calls. */
   execute(request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
+  /** Saves a tool the caller built for itself; it waits for the owner and is not callable until made live. */
+  propose?(request: BuiltToolProposalRequestV1): Promise<BuiltToolProposalV1>;
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
   inspect(request: InvocationInspectRequestV1): Promise<InvocationInspectionV1>;
   /** Cancels only work that is still pending approval; dispatched work remains settled or reconcilable. */

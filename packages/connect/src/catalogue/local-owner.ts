@@ -22,7 +22,6 @@ import { findAttachedById, findLiveAttachment } from "../internal/persistence/at
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { heldLabel } from "../internal/persistence/connect-hold-store.js";
-import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { heldCallOutcome, holdThenRun, runHeldAfterRestart } from "./held-calls.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
@@ -35,6 +34,8 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { codeModeEgress } from "./code-mode-egress.js";
+import { proposalFrom, proposeBuiltTool, runBuiltTool, sendsHeld, type HttpGate } from "./built-tools.js";
+import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { policyForToolRecipe, requiredCapabilityForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
@@ -164,6 +165,14 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     if (toolkit === undefined) return { action: "block", context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: "block", sourceMinimum: source, toolkitId: attachment.toolkitId }) };
     const resolved = resolveToolkitPolicy(toolkit, address, source, requiredCapability);
     return { action: resolved.action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: resolved.action, sourceMinimum: source, toolkitId: resolved.toolkitId, toolkitGeneration: resolved.toolkitGeneration, ...(resolved.matchedRuleId === undefined ? {} : { matchedRuleId: resolved.matchedRuleId }) }) };
+  };
+  // Direct HTTP through a connection counts as one of its tools named "http", for scope and Toolkit rules; a built tool that changes something counts as a send.
+  const httpGate: HttpGate = (attachmentId, reads) => (connection) => {
+    if (!connection.enabled) return "the owner has turned this tool source off";
+    const removed = removedUnder(database, connection);
+    if (removed !== undefined) return `${removed} was removed.`;
+    const address: ResourceAddressV1 = { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: "http" };
+    return policyForAttachment(attachmentId, address, reads ? "allow" : "require_approval").action === "block" ? "this Toolkit blocks this connection" : toolScopeRefusal(database, attachmentId, address, reads);
   };
   const sourcePolicyFor = (address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): ToolPolicy => policies?.get(toolIdentity(address)) ?? toolPolicy(undefined);
   const requiredCapabilityFor = (address: ResourceAddressV1, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): ToolkitCapabilityV1 | undefined => capabilities?.get(toolIdentity(address));
@@ -381,7 +390,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (approval.status === "invalid") return finish(failed(invocationId, "dispatch_failed", "Connect could not record this approval"));
       }
       // A send to a connection that holds sends waits for its Undo. Reads never wait, and a tool that does not say it only reads is a send.
-      if (!afterHold.delete(invocationId) && holdsSends(database, connection.connectionId) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, `${offered.label} on ${connection.label}`)) return heldCallOutcome(database, invocationId);
+      if (!afterHold.delete(invocationId) && sendsHeld(database, connection, offered.deliveryRecipe) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, `${offered.label} on ${connection.label}`)) return heldCallOutcome(database, invocationId);
       if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
       const wantsKey = needsConnectionSecret(connection);
       if (isOAuthAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined) {
@@ -406,7 +415,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const outOfScopeSince = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policies) === "allow");
       if (outOfScopeSince !== undefined) return finish(failed(invocationId, "permission_denied", outOfScopeSince));
       const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
-      const delivered = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
+      const delivered = isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
       const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
       if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);
@@ -555,16 +564,10 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (refusal !== undefined) throw Object.assign(new Error(refusal), { name: "ConnectRefusal" });
       };
       const { runConductor } = await loadConductor();
-      // Direct HTTP through a connection counts as one of its tools that reads, named "http", for scope and Toolkit rules.
-      const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: (connection) => {
-        if (!connection.enabled) return "the owner has turned this tool source off";
-        const removed = removedUnder(database, connection);
-        if (removed !== undefined) return `${removed} was removed.`;
-        const address: ResourceAddressV1 = { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: "http" };
-        return policyForAttachment(request.attachmentId, address, "allow").action === "block" ? "this Toolkit blocks this connection" : toolScopeRefusal(database, request.attachmentId, address, true);
-      } });
+      const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true) });
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
         ...http,
+        propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
         search: async (input) => {
           const record = asRecord(input);
           const query = decodeConductorSearchQuery(record);
@@ -655,6 +658,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       }
       return finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } });
     },
+    propose: async (request) => proposeBuiltTool(database, request, httpGate),
     resume: async (request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
       if (request.schema !== "ResumeRequestV1" || !/^[0-9a-f]{64}$/.test(request.invocationId) || !/^[0-9a-f]{64}$/.test(request.continuationId) || !validateApprovalResume(request.completion, request.invocationId, request.continuationId)) {
         return failed(request.invocationId, "invalid_request", "the approval decision did not match this invocation");

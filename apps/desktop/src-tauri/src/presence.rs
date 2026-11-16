@@ -39,6 +39,10 @@ fn on() -> bool {
 pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
     if !on() { return None; }
     let input = envelope.get("input")?;
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.decide") {
+        let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
+        return Some(format!("make {name} live"));
+    }
     let always = input.get("remember").and_then(serde_json::Value::as_bool) == Some(true);
     let invocation = input.get("invocationId").and_then(serde_json::Value::as_str);
     let status = serde_json::json!({ "schema": "connect.control.v1", "actionId": "product.status", "operation": "query", "input": {} }).to_string();

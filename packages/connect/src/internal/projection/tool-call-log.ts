@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/types.js";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1, ToolCallOutcomeV1 } from "../../contracts/tool-call-types.js";
 import { agentLabelResolver } from "./agent-label.js";
+import { withBuiltToolEvents } from "./built-tool-activity.js";
 
 type Row = {
   readonly invocation_id: string; readonly attachment_id: string; readonly resource_address: string; readonly lifecycle_state: string;
@@ -54,7 +55,6 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   const limit = Math.min(Math.max(query.limit ?? toolCallLogDefaultLimit, 1), toolCallLogMaximumLimit);
   const offset = Math.max(query.offset ?? 0, 0);
   const entries: ToolCallLogEntryV1[] = [];
-  let matched = 0;
   for (const row of rows) {
     const address = JSON.parse(row.resource_address) as Address;
     const code = address.schema === "ConductorAddressV1";
@@ -64,8 +64,6 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     const outcome = outcomeOf(row.lifecycle_state);
     if (query.failed === true && outcome !== "failed" && outcome !== "effect_unknown") continue;
     if (wanted !== undefined && wanted.length > 0 && !operationKey.toLowerCase().includes(wanted) && !words(operationKey).includes(wanted) && !(label?.toLowerCase().includes(wanted)) && !(code && "run code".includes(wanted))) continue;
-    matched += 1;
-    if (matched <= offset || entries.length >= limit) continue;
     const approval = approvalOf(row);
     const durationMs = duration(row);
     entries.push({
@@ -83,5 +81,6 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(row.parent_invocation_id === null ? {} : { parentInvocationId: row.parent_invocation_id }),
     });
   }
-  return { schema: "ToolCallLogV1", matched, entries };
+  const all = withBuiltToolEvents(database, agents, entries, query);
+  return { schema: "ToolCallLogV1", matched: all.length, entries: all.slice(offset, offset + limit) };
 };

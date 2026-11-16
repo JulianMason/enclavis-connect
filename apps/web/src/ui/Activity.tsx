@@ -20,6 +20,10 @@ const OUTCOME: Record<Entry["outcome"], { word: string; tone: string }> = {
 const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
   pending: "", approved: "Approved by you", denied: "Denied by you", not_answered: "Not answered",
 };
+/* What happened to a tool a harness built, said where a call says how it ended. */
+const BUILT: Record<Exclude<NonNullable<Entry["builtTool"]>["event"], "ran">, string> = {
+  proposed: "Proposed", made_live: "Made live", declined: "Declined", rolled_back: "Rolled back", retired: "Retired",
+};
 const PAGE = 100;
 
 const when = (iso: string): string => {
@@ -30,6 +34,7 @@ const about = (entry: Entry, kid?: boolean): string => [
   kid ? undefined : entry.agent.label,
   entry.account?.label,
   entry.approval ? APPROVAL[entry.approval.status] : undefined,
+  entry.builtTool ? `Version ${entry.builtTool.version}` : undefined,
 ].filter(Boolean).join(" · ");
 
 /** Calls made from inside code sit under the code that made them, oldest first. */
@@ -45,7 +50,8 @@ const nest = (entries: readonly Entry[]): { entry: Entry; kids: Entry[] }[] => {
 const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
   // A call you denied did not fail; it never ran, and the row already says who stopped it.
   const denied = entry.approval?.status === "denied";
-  const outcome = denied ? { word: "Not run", tone: " idle" } : OUTCOME[entry.outcome];
+  const change = entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
+  const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : OUTCOME[entry.outcome];
   return (
     <li className={kid ? "kid" : undefined}>
       <span className="row-face">

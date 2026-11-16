@@ -70,6 +70,8 @@ export const plannedTableNames = [
   "connections_holding_sends",
   "held_calls",
   "tool_scopes",
+  "built_tool_versions",
+  "built_tool_events",
 ] as const;
 
 const defaultDataDirectory = (): string =>

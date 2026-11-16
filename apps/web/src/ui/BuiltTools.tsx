@@ -1,0 +1,196 @@
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+
+import type { BuiltToolDecisionV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
+import { WarnNote } from "./Note";
+import { ago, plural } from "./RoomWakeRows";
+import { Sheet } from "./Sheet";
+
+/** Reads every built tool version, and applies the owner's decision on one. A refusal throws with Connect's reason. */
+export interface BuiltToolControl {
+  read(): Promise<BuiltToolsReadV1>;
+  decide(name: string, version: number, decision: BuiltToolDecisionV1): Promise<void>;
+}
+type Version = BuiltToolsReadV1["tools"][number];
+type Line = { kind: "add" | "del" | "same"; text: string };
+
+const STATE: Record<Version["status"], string> = { proposed: "Waits for you", live: "Live", declined: "Declined", retired: "Retired" };
+const CLASS: Record<Version["class"], string> = { read: "Reads only", write: "Changes things, after you allow each call" };
+const SPOT = { header: "header", query: "query value", body: "body field" } as const;
+const DONE: Record<BuiltToolDecisionV1, string> = { make_live: "is live", decline: "is declined", rollback: "is back", retire: "is retired" };
+const MARK: Record<Line["kind"], string> = { add: "+", del: "-", same: " " };
+const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
+
+const fieldsOf = (schema: string): string => {
+  try {
+    const parsed = JSON.parse(schema) as { properties?: Record<string, { type?: string }>; required?: string[] };
+    const names = Object.entries(parsed.properties ?? {}).map(([name, field]) => `${name}${field.type ? ` (${field.type})` : ""}${parsed.required?.includes(name) ? "" : ", optional"}`);
+    return names.length === 0 ? "None" : names.join("\n");
+  } catch { return "None"; }
+};
+const keysOf = (version: Version): string[] => version.connections.map((use) =>
+  `${version.connectionLabels[use.connectionId] ?? "Removed connection"}, in the ${use.placements.map((place) => `${place.name} ${SPOT[place.in]}`).join(" or ")}`);
+
+/* A line diff by longest common run. A source too long to compare shows whole. */
+const lineDiff = (from: string, to: string): Line[] | undefined => {
+  const a = from.split("\n");
+  const b = to.split("\n");
+  if (a.length * b.length > 4_000_000) return undefined;
+  const run = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i -= 1) for (let j = b.length - 1; j >= 0; j -= 1) run[i]![j] = a[i] === b[j] ? run[i + 1]![j + 1]! + 1 : Math.max(run[i + 1]![j]!, run[i]![j + 1]!);
+  const lines: Line[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j]) { lines.push({ kind: "same", text: a[i]! }); i += 1; j += 1; }
+    else if (i < a.length && (j === b.length || run[i + 1]![j]! >= run[i]![j + 1]!)) { lines.push({ kind: "del", text: a[i]! }); i += 1; }
+    else { lines.push({ kind: "add", text: b[j]! }); j += 1; }
+  }
+  return lines;
+};
+
+/* What a new version changes about reach first: what it may do, where it may send, whose keys it gets. */
+const reachChanges = (live: Version, next: Version): string[] => {
+  const keys = (version: Version) => version.connections.map((use) => version.connectionLabels[use.connectionId] ?? "Removed connection");
+  const gone = (from: readonly string[], to: readonly string[]) => from.filter((item) => !to.includes(item));
+  return [
+    live.class === next.class ? "" : `Was ${CLASS[live.class].toLowerCase()}. Now ${CLASS[next.class].toLowerCase()}.`,
+    ...gone(next.hosts, live.hosts).map((host) => `Can now reach ${host}`),
+    ...gone(live.hosts, next.hosts).map((host) => `No longer reaches ${host}`),
+    ...gone(keys(next), keys(live)).map((label) => `Now gets the key for ${label}`),
+    ...gone(keys(live), keys(next)).map((label) => `No longer gets the key for ${label}`),
+    JSON.stringify(live.connections) === JSON.stringify(next.connections) || gone(keys(next), keys(live)).length + gone(keys(live), keys(next)).length > 0 ? "" : "Puts its keys in different places",
+    live.description === next.description ? "" : "Has a new description",
+    live.inputSchema === next.inputSchema ? "" : "Takes different input",
+  ].filter(Boolean);
+};
+
+function Review({ versions, control, onDone, onClose }: { versions: readonly Version[]; control: BuiltToolControl; onDone: () => void; onClose: () => void }) {
+  const first = versions.find((version) => version.status === "proposed") ?? versions.find((version) => version.status === "live") ?? versions[0]!;
+  const [shown, setShown] = useState(first.version);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const version = versions.find((item) => item.version === shown) ?? first;
+  const live = versions.find((item) => item.status === "live");
+  const against = live !== undefined && live.version !== version.version && version.status === "proposed" ? live : undefined;
+  const changes = against ? reachChanges(against, version) : [];
+  const lines = against ? lineDiff(against.source, version.source) : undefined;
+  const title = toolWords(version.name);
+  const decide = async (decision: BuiltToolDecisionV1) => {
+    setBusy(true);
+    setRefused(null);
+    try { await control.decide(version.name, version.version, decision); toast(`${title} version ${version.version} ${DONE[decision]}`); onDone(); }
+    catch (error) { setRefused(said(error)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <Sheet label={`Review ${title}`} onClose={onClose}>
+      <div className="panel acct-sheet">
+        <div className="body-top"><h3>{title}</h3></div>
+        <p className="ask">{version.description}</p>
+        {versions.length > 1 ? (
+          <div className="tabs" role="tablist" aria-label="Versions">
+            {versions.map((item) => (
+              <button key={item.version} type="button" role="tab" aria-selected={item.version === version.version} className={`tab${item.version === version.version ? " on" : ""}`} onClick={() => { setShown(item.version); setRefused(null); }}>
+                Version {item.version} · {STATE[item.status]}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
+        <div className="scroll">
+          <dl className="fields">
+            <div><dt>Proposed by</dt><dd>{version.proposerLabel}, {ago(version.proposedAt)}</dd></div>
+            <div><dt>State</dt><dd>Version {version.version} · {STATE[version.status]}</dd></div>
+            {against ? <div><dt>Changes from version {against.version}</dt><dd className="said-value">{changes.length === 0 ? "Same reach. Only the program changed." : changes.join("\n")}</dd></div> : null}
+            <div><dt>Does</dt><dd>{CLASS[version.class]}</dd></div>
+            <div><dt>Can reach</dt><dd className="said-value">{version.hosts.join("\n")}</dd></div>
+            <div><dt>Gets keys for</dt><dd className="said-value">{keysOf(version).join("\n")}</dd></div>
+            <div><dt>Input</dt><dd className="said-value">{fieldsOf(version.inputSchema)}</dd></div>
+          </dl>
+          <section className="acct-diff" aria-label="Program">
+            <h4>{against ? `Program, against version ${against.version}` : "Program"}</h4>
+            <pre>{lines ? lines.map((line, at) => (
+              <span key={at} className={`acct-line is-${line.kind}`}><span className="acct-sign">{MARK[line.kind]}</span>{line.text || " "}{"\n"}</span>
+            )) : version.source.split("\n").map((text, at) => (
+              <span key={at} className="acct-line is-same"><span className="acct-sign"> </span>{text || " "}{"\n"}</span>
+            ))}</pre>
+          </section>
+        </div>
+        {version.status === "declined" ? null : (
+          <div className="note-acts acct-foot">
+            {version.status === "proposed" ? <button type="button" className="cta" disabled={busy} onClick={() => void decide("make_live")}>{busy ? "Working" : "Make live"}</button> : null}
+            {version.status === "proposed" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("decline")}>Decline</button> : null}
+            {version.status === "retired" ? <button type="button" className="cta" disabled={busy} onClick={() => void decide("rollback")}>{busy ? "Working" : "Roll back to this version"}</button> : null}
+            {version.status === "live" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("retire")}>Retire</button> : null}
+          </div>
+        )}
+      </div>
+    </Sheet>
+  );
+}
+
+/** Tools your harnesses built for themselves. None runs until you make it live here. */
+export function BuiltTools({ control }: { control?: BuiltToolControl }) {
+  const [read, setRead] = useState<BuiltToolsReadV1 | null>(null);
+  const [lost, setLost] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const [tick, setTick] = useState(0);
+
+  useEffect(() => {
+    if (!control) return;
+    let live = true;
+    const load = () => control.read().then((got) => { if (live) { setRead(got); setLost(false); } }, () => { if (live) setLost(true); });
+    void load();
+    const timer = window.setInterval(() => void load(), 5000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [control, tick]);
+
+  const names = [...new Set((read?.tools ?? []).map((tool) => tool.name))];
+  const versionsOf = (name: string) => (read?.tools ?? []).filter((tool) => tool.name === name);
+  const waiting = (read?.tools ?? []).filter((tool) => tool.status === "proposed").length;
+  const none = !control ? "Built tools appear here once Connect is running."
+    : lost && !read ? "Connect could not read its built tools. It tries again in a moment."
+      : !read ? "Reading built tools." : "No built tools yet. When a harness proposes one, it waits here for you.";
+  const opened = open === null ? [] : versionsOf(open);
+
+  return (
+    <div className="panel" key="built">
+      <div className="body-top"><h3>Built tools</h3></div>
+      {read && names.length > 0 ? <p className="a-note" role="status">{waiting === 0 ? "Nothing waits for you." : `${plural(waiting, "version")} ${waiting === 1 ? "waits" : "wait"} for you.`}</p> : null}
+      {lost && read ? <WarnNote role="status">Connect is not answering. What you see may be out of date.</WarnNote> : null}
+      <div className="scroll">
+        {names.length === 0 ? <p className="a-none" role="status">{none}</p> : (
+          <ul className="rows activity">
+            {names.map((name) => {
+              const versions = versionsOf(name);
+              const wait = versions.find((tool) => tool.status === "proposed");
+              const live = versions.find((tool) => tool.status === "live");
+              const top = wait ?? live ?? versions[0]!;
+              const state = wait ? STATE.proposed : live ? `Live, version ${live.version}` : STATE[top.status];
+              return (
+                <li key={name} className="go">
+                  <button type="button" className="go-btn" onClick={() => setOpen(name)} onKeyDown={(event) => { if (event.key === " ") event.preventDefault(); }}>
+                    <span className="row-face">
+                      <span className="named">
+                        <h4>{toolWords(name)}</h4>
+                        <span className="s">{top.description}</span>
+                      </span>
+                    </span>
+                    <span className="end">
+                      <span className={`state${wait ? " warn" : top.status === "live" || live ? "" : " idle"}`}>{state}</span>
+                      <span className="s">{top.class === "read" ? "Reads only" : "Changes things"} · {top.proposerLabel}</span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <p className="a-note">A harness can propose a tool for itself. It runs only after you make it live, only on the addresses it names, and it never sees a key.</p>
+      </div>
+      {control && opened.length > 0 ? <Review key={open} versions={opened} control={control} onDone={() => setTick((value) => value + 1)} onClose={() => setOpen(null)} /> : null}
+    </div>
+  );
+}

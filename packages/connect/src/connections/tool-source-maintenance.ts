@@ -9,6 +9,7 @@ import { isMcpAppDocument, readMcpAppArtifact, storeMcpAppBundle } from "../inte
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import type { ConnectionCheckOutcomeV1 } from "../contracts/types.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
+import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 
 /**
  * Private Connections maintenance for a source that has already been accepted.
@@ -55,6 +56,8 @@ export const checkAlone = <T>(database: DatabaseSync, connectionId: string, chec
 
 /** Asks one accepted tool source what it serves now and records when Connect asked. */
 export const checkToolSource = async ({ database, credentials, protocols, artifacts, now = () => new Date() }: ToolCheckParts, source: ToolConnectionRow): Promise<ConnectionCheckOutcome> => {
+    // Built tools has no server to ask; its tools change only when the owner decides.
+    if (isBuiltToolsConnection(source)) return "not_checked";
     const startedAt = Date.now();
     const trace = (event: string, bytes = 0): void => console.error(JSON.stringify({ event, sourceId: source.connectionId, protocol: source.protocol, elapsedMs: Date.now() - startedAt, bytes }));
     trace("maintenance_start");

@@ -47,6 +47,8 @@ export interface EgressScope {
   readonly placements?: readonly CredentialPlacement[];
   /** Code mode reads only in this build; writes wait for the approval gate. */
   readonly readOnly?: boolean;
+  /** The sentence a refused write gets, when the caller is not code mode. */
+  readonly readOnlyReason?: string;
   readonly budgetMs?: number;
 }
 export interface EgressRequest { readonly method: string; readonly url: string; readonly headers?: Readonly<Record<string, string>>; readonly body?: string }
@@ -117,7 +119,7 @@ export const createCredentialEgress = (now: () => number = Date.now, send: (requ
       const method = request.method.toUpperCase();
       if (method === "TRACE") return refused("credential_method", "Connect does not send TRACE requests.");
       if (!methods.has(method)) return refused("credential_method", `Connect does not send ${method} requests.`);
-      if (scope.readOnly === true && !readMethods.has(method)) return refused("credential_method", "Code mode only reads through a connection in this build, with GET or HEAD. Use the connection's tools to change something.");
+      if (scope.readOnly === true && !readMethods.has(method)) return refused("credential_method", scope.readOnlyReason ?? "Code mode only reads through a connection in this build, with GET or HEAD. Use the connection's tools to change something.");
       let url: URL;
       try { url = new URL(request.url); } catch { return refused("credential_host", "The address is not a URL."); }
       const headers = { ...request.headers };
@@ -141,7 +143,7 @@ export const createCredentialEgress = (now: () => number = Date.now, send: (requ
       }
       const secure = url.protocol === "https:" || (url.protocol === "http:" && loopback.has(url.hostname));
       if (!secure) return refused("credential_transport", "Connect sends a request through a connection only over HTTPS, or plain HTTP to this computer.");
-      if (!scope.hosts.some((declared) => hostMatches(declared, url.host))) return refused("credential_host", `${url.host} is not an address this connection declares.`);
+      if (!scope.hosts.some((declared) => hostMatches(declared, url.host))) return refused("credential_host", `${url.host} is not on the list of addresses this call may reach.`);
       const placements = scope.placements ?? defaultPlacements;
       const placed = (where: CredentialPlacement["in"], name: string): boolean => placements.some((placement) => placement.in === where && placement.name === name.toLowerCase());
       const carries = (text: string): boolean => found.size > 0 && [...found].some((handle) => text.includes(handle));

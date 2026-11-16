@@ -1,3 +1,5 @@
+import type { BuiltToolEventKindV1 } from "./built-tool-types.js";
+
 /** What happened to one tool call, in the words the owner reads. */
 export type ToolCallOutcomeV1 = "succeeded" | "failed" | "waiting_for_approval" | "running" | "effect_unknown";
 
@@ -20,6 +22,8 @@ export interface ToolCallLogEntryV1 {
   readonly durationMs?: number;
   readonly approval?: { readonly kind: "approval" | "authorization"; readonly status: "pending" | "approved" | "denied" | "not_answered" };
   readonly parentInvocationId?: string;
+  /** A tool a harness built: the version a run used, or what happened to the tool. */
+  readonly builtTool?: { readonly event: BuiltToolEventKindV1; readonly version: number };
 }
 
 export interface ToolCallLogQueryV1 { readonly limit?: number; readonly offset?: number; readonly tool?: string; readonly failed?: boolean }

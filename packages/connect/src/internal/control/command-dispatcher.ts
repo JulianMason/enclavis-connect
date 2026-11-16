@@ -39,6 +39,7 @@ import type { AppUpdater } from "../update/app-updater.js";
 import { startInTerminal } from "../agents/terminal-start.js";
 import { createAttachSkills } from "./attach-skills.js";
 import { createHeldRemovals, type HeldRemovalRequestV1 } from "./held-removals.js";
+import { handleBuiltTools } from "./built-tool-commands.js";
 
 type CommandSource = "desktop-window" | "desktop-browser";
 /** Whose newer plan replaces an older one: each browser page, and the Connect window. A caller with no surface replaces none. */
@@ -105,6 +106,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/calls/undo") return held === undefined ? unavailable("removals_unavailable") : held.undoCall((JSON.parse(raw) as { invocationId: string }).invocationId);
     if (path === "/connections/hold-sends") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { connectionId: string; on: boolean }; setHoldsSends(database, asked.connectionId, asked.on, new Date().toISOString()); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "HoldSendsV1", ...asked }) }; }
     if (path === "/connections/tool-scope") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { agentId: string; connectionId: string; scope: "all" | "read" | "selected"; names: string[] }; setToolScope(database, asked.agentId, asked.connectionId, asked.scope, asked.names, new Date().toISOString()); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "ToolScopeV1", ...asked }) }; }
+    if (path.startsWith("/built-tools/")) return internal ? handleBuiltTools(path, raw, database, agents) : undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if ((path === "/workbench/open" || path === "/agents/start-in-terminal") && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };
@@ -175,7 +177,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     const wire = parseWireObject(input);
     return wire === undefined
       ? { status: 400, body: JSON.stringify({ error: "invalid_control_envelope" }) }
-      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true, supersedeSession(caller)), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "Network" || owner === "Updater" && updater !== undefined || owner === "ProductProjection" || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
+      : dispatchProductControl(wire, (path, value) => execute(path, value, source, true, supersedeSession(caller)), productState, (owner) => owner === "ProductState" ? productState !== undefined : owner === "EnclavisAuthorityAdapter" ? enclavis !== undefined : owner === "InvocationLedger" ? usage !== undefined : owner === "Connections" || owner === "AgentAccess" || owner === "Catalogue" && catalogue !== undefined || owner === "McpApps" || owner === "Artifacts" || owner === "Lifecycle" || owner === "Network" || owner === "Updater" && updater !== undefined || owner === "ProductProjection" || owner === "BuiltTools" && database !== undefined || owner === "Herdr" && herdr !== undefined || owner === "Toolkits" && toolkits !== undefined || owner === "Packages" && packages !== undefined || owner === "ChannelDelivery" && channels !== undefined || owner === "SurfaceSessionAuthority" && presentation !== undefined, async (owner, action) => {
         if (owner === "ProductState" && productState) { const snapshot = await productState.get(); return { diagnostics: [], prerequisites: [{ owner, status: "ready" as const, generation: snapshot.generation }] }; }
         if (owner === "Connections") {
           const snapshot = await connections.snapshot({});

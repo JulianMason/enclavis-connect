@@ -2,9 +2,11 @@ import { CodeMode, Tool, toolError } from "@opencode-ai/codemode"
 import { Effect } from "effect"
 
 export type ConductorHost = {
-  readonly search: (input: unknown) => Promise<unknown>
-  readonly describe: (input: unknown) => Promise<unknown>
-  readonly invoke: (input: unknown) => Promise<unknown>
+  readonly search?: (input: unknown) => Promise<unknown>
+  readonly describe?: (input: unknown) => Promise<unknown>
+  readonly invoke?: (input: unknown) => Promise<unknown>
+  /** Saves a tool the program built; it waits for the person and is not callable until they make it live. */
+  readonly propose?: (input: unknown) => Promise<unknown>
   /** Stand ins for a connection's sealed sign in fields; the program never holds a secret. */
   readonly credentials?: (input: unknown) => Promise<unknown>
   /** Outbound HTTP through the connection's egress owner, which swaps a stand in for its secret. */
@@ -13,6 +15,8 @@ export type ConductorHost = {
 
 export type ConductorRequest = {
   readonly code: string
+  /** A JSON value the program reads as `input`, for a built tool's arguments. */
+  readonly input?: unknown
   readonly timeoutMs?: number
   readonly maxToolCalls?: number
   readonly maxOutputBytes?: number
@@ -33,6 +37,7 @@ export type ConductorContinuationV1 = {
   readonly prompt: string
 }
 
+const operations = ["search", "describe", "invoke", "propose", "credentials", "fetch"] as const
 const jsonObject = { type: "object", additionalProperties: true } as const
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message.slice(0, 1_024) : String(error).slice(0, 1_024)
 const isContinuation = (value: unknown): value is ConductorContinuationV1 => {
@@ -53,7 +58,7 @@ const tool = (name: string, execute: (input: unknown) => Promise<unknown>) => To
 })
 
 /**
- * Runs the source-pinned OpenCode interpreter with only the three Catalogue
+ * Runs the source-pinned OpenCode interpreter with only the Catalogue
  * callbacks supplied by the host. The interpreter owns syntax and limits;
  * Connect retains authority, persistence and effect settlement in the callbacks.
  */
@@ -69,12 +74,13 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
   })
   try {
     const runtime = CodeMode.make({
-      tools: { catalogue: { search: call("search", host.search), describe: call("describe", host.describe), invoke: call("invoke", host.invoke),
-        ...(host.credentials === undefined ? {} : { credentials: call("credentials", host.credentials) }),
-        ...(host.fetch === undefined ? {} : { fetch: call("fetch", host.fetch) }) } },
+      tools: { catalogue: Object.fromEntries(operations.flatMap((operation) => {
+        const execute = host[operation]
+        return execute === undefined ? [] : [[operation, call(operation, execute)]]
+      })) },
       limits: { timeoutMs: request.timeoutMs, maxToolCalls: request.maxToolCalls, maxOutputBytes: request.maxOutputBytes },
     })
-    const result = await Effect.runPromise(runtime.execute(`const catalogue = tools.catalogue;\n${request.code}`))
+    const result = await Effect.runPromise(runtime.execute(`const catalogue = tools.catalogue;\n${request.input === undefined ? "" : `const input = ${JSON.stringify(request.input)};\n`}${request.code}`))
     if (continuation !== undefined) return { status: "continuation", continuation }
     return result.ok ? { status: "completed", value: result.value } : { status: "failed", message: result.error.message }
   } catch (error) {

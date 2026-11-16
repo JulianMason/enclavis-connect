@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { connectionSecretField, listCatalogueToolsForConnection, listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
-import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
+import type { CredentialEgress, EgressScope } from "../internal/upstream/credential-egress.js";
 
 const refusal = (message: string): Error => Object.assign(new Error(message), { name: "ConnectRefusal" });
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
@@ -12,7 +12,7 @@ const hostOf = (address: unknown): string[] => {
 };
 
 /** The hosts a tool connection declares: its own address and the servers its operations call. */
-const declaredHosts = (database: DatabaseSync, connection: ToolConnectionRow): readonly string[] => [...new Set([
+export const declaredHosts = (database: DatabaseSync, connection: ToolConnectionRow): readonly string[] => [...new Set([
   ...hostOf(connection.source),
   ...listCatalogueToolsForConnection(database, connection.connectionId, connection.generation).flatMap((tool) => {
     try { return hostOf(asRecord(JSON.parse(tool.deliveryRecipe ?? "null"))?.server); } catch { return []; }
@@ -25,13 +25,15 @@ const declaredHosts = (database: DatabaseSync, connection: ToolConnectionRow): r
  * egress owner bound to this run. `gate` is the caller's harness, Toolkit and
  * removal check for the connection, asked again at send time.
  */
-export const codeModeEgress = ({ database, credentials, egress, runId, deadlineAtMs, gate }: {
+export const codeModeEgress = ({ database, credentials, egress, runId, deadlineAtMs, gate, limit }: {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly egress: CredentialEgress;
   readonly runId: string;
   readonly deadlineAtMs: number;
   readonly gate: (connection: ToolConnectionRow) => string | undefined;
+  /** Narrows hosts, key placements and methods for one connection; code mode itself reads only, on every declared host. */
+  readonly limit?: (connection: ToolConnectionRow, hosts: readonly string[]) => Pick<EgressScope, "hosts" | "placements" | "readOnly" | "readOnlyReason">;
 }) => {
   const current = (connectionId: unknown): ToolConnectionRow => {
     if (typeof connectionId !== "string" || connectionId.length === 0) throw new Error("credentials and fetch need a connectionId");
@@ -61,7 +63,7 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
         throw new Error("fetch needs { connectionId, url, method?, headers?: { name: text }, body?: text }");
       }
       const answer = await egress.send(
-        { runId, connectionId: connection.connectionId, generation: connection.generation, hosts: declaredHosts(database, connection), readOnly: true, budgetMs: deadlineAtMs - Date.now() },
+        { runId, connectionId: connection.connectionId, generation: connection.generation, ...(limit?.(connection, declaredHosts(database, connection)) ?? { hosts: declaredHosts(database, connection), readOnly: true }), budgetMs: deadlineAtMs - Date.now() },
         { method: typeof record.method === "string" ? record.method : "GET", url: record.url, headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), String(value)])), ...(typeof record.body === "string" ? { body: record.body } : {}) },
       );
       if (!answer.ok) throw refusal(answer.message);
