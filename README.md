@@ -53,4 +53,4 @@ Connect signs in to `https://api.enclavis.io` by default. To use another Enclavi
 
 The browser UI is served by `connectd` on `127.0.0.1`. It is capability gated. There is no unauthenticated localhost admin API. The desktop app and the browser load the same built UI from `apps/web/dist`.
 
-The desktop shell stays light: no tray, updater, telemetry or background window. Use the in-product **Update** action for Herdr and agents.
+The desktop shell stays light: one menu bar item to pause or resume Connect, and no updater, telemetry or background window. Use the in-product **Update** action for Herdr and agents.

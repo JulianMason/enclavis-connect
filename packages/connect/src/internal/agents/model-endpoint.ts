@@ -33,6 +33,7 @@ import { createHostedModelRelay } from "./model-endpoint-hosted.js";
 import { askStreamUsage, refusesStreamUsage, relayModelAnswer } from "./model-endpoint-relay.js";
 import { providerLimitsFrom } from "./provider-limits.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
+import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
 import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, codexFailureStatus, codexFailureEvidence, asks, toolNamed, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, bearer, readBody, beforeDeadline, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
@@ -287,6 +288,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      // While the owner has Connect paused, or has just detached this harness, it gets the reason and nothing else.
+      const stopped = connectPaused(database) ? { text: PAUSED_TEXT, code: "connect_paused" } : principal.agentId !== undefined && isHeld(database, "harness", principal.agentId) ? { text: "This harness was detached from Connect.", code: "harness_detached" } : undefined;
+      if (stopped !== undefined && !isMcpRequest) { send(response, 403, failure(stopped.text, stopped.code)); return; }
+
       const artifact = /^\/artifacts\/([0-9a-f-]{36})$/.exec(path);
       if (artifact !== null && request.method === "GET") {
         deliverArtifact(response, artifacts, artifact[1]);
@@ -302,6 +307,10 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // done after that is work nobody authorized.
         if (!principal.isCurrent()) { send(response, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This request's Connect authority ended before its message arrived." } }); return; }
         const principalKey = principal.kind === "attachment" ? `attachment:${principal.attachmentId}:${principal.generation}` : `grant:${createHash("sha256").update(token ?? "").digest("hex")}`;
+        if (stopped !== undefined && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list") && !asks(message, "ping")) {
+          send(response, 403, { jsonrpc: "2.0", id: typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null, error: { code: -32003, message: stopped.text } });
+          return;
+        }
         if (elicitations.settles(principalKey, message)) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
         elicitations.observe(principalKey, message, principal.isCurrent);
         if (attachment?.lifecycleState === "staging" && isExternalMcpAttachment(attachment)

@@ -9,6 +9,8 @@ import { ICONS } from "./icons";
 import { Cluster } from "./Cluster";
 import { faceOf, type Recency } from "./faces";
 import { menuKeys } from "./menuKeys";
+import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./Menu";
+import { APPEARANCES, useAppearance } from "./theme";
 
 /** What the unavailable rows point at, named once so the rows and the note
  *  cannot drift apart. */
@@ -16,6 +18,7 @@ const OFF_NOTE = "menu-unavailable-why";
 const MENU_ID = "connect-menu";
 /** The gap the goo needs to keep the column apart from a circle above it. */
 const MENU_CLEAR = 24;
+const word = (choice: string): string => choice.charAt(0).toUpperCase() + choice.slice(1);
 
 /** Everything the goo holds as one body: Connect itself at the core, the three
  *  inventory nodes, the usage button, and the application menu.
@@ -25,7 +28,7 @@ const MENU_CLEAR = 24;
  *  thing than the others. */
 export function Spine({
   world, recency, shadow, ready, spine, layout, box, still, open, detail, flow, usage, index, stale,
-  menu, actions, setHover, onCore, onList, onFold, onUsage, onMenu, onAction,
+  menu, actions, setHover, onCore, onList, onFold, onUsage, onMenu, onAction, onFind,
 }: {
   world: World;
   /** Which things were used last, so a circle shows those first. */
@@ -54,6 +57,8 @@ export function Spine({
   onUsage: () => void;
   onMenu: (open: boolean) => void;
   onAction: (action: Action) => void;
+  /** Opens the one search over everything. */
+  onFind: () => void;
 }) {
   /* Reduced motion is not a slower morph, it is no morph. The engine is told
      to stop tracking shape, so a node arrives where it belongs instead of
@@ -61,6 +66,7 @@ export function Spine({
   const morph = still ? { shape: false as const, bounce: 0, speed: 3 } : MORPH;
   /* The circle under the pointer, whose folded marks open out. */
   const [zoom, setZoom] = useState<string | null>(null);
+  const [appearance, setAppearance] = useAppearance();
 
   /* Before the mark is whole every structure node is a 9px bead inside the
      core, so the whole group reads as one circle. They fly out from it.
@@ -91,6 +97,7 @@ export function Spine({
   /* Usage sits directly above the menu button, near enough that the goo holds
      the two of them as one corner control. */
   const usageStyle = !ready ? bead(box, layout) : { left: 22, top: box.h - 116, width: 40, height: 40, borderRadius: 20 };
+  const findStyle = !ready ? bead(box, layout) : { left: 22, top: box.h - 164, width: 40, height: 40, borderRadius: 20 };
 
   /* One reason, not one per row: all the unavailable rows are unavailable
      for the same reason, so it is said once, at the head of the menu. */
@@ -127,12 +134,14 @@ export function Spine({
   useEffect(() => {
     if (!menu) return undefined;
     column.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
+    /* The Appearance choices open beside the column, outside it, and belong to it. */
+    const beside = (hit: EventTarget | null) => hit instanceof Element && hit.closest(".appearance-list") !== null;
     const away = (event: PointerEvent) => {
       const hit = event.target as Node;
-      if (!column.current?.contains(hit) && !trig.current?.contains(hit)) onMenu(false);
+      if (!column.current?.contains(hit) && !trig.current?.contains(hit) && !beside(event.target)) onMenu(false);
     };
     /* Escape closes it from wherever the focus is, the button that opened it included. */
-    const escape = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); shut(); } };
+    const escape = (event: KeyboardEvent) => { if (event.key === "Escape" && !beside(event.target)) { event.stopPropagation(); shut(); } };
     document.addEventListener("pointerdown", away, true);
     document.addEventListener("keydown", escape);
     return () => { document.removeEventListener("pointerdown", away, true); document.removeEventListener("keydown", escape); };
@@ -215,6 +224,9 @@ export function Spine({
           aria-label="Usage" title="Usage"
         >{ICONS.usage}</button>
       </Liquid.Item>
+      <Liquid.Item morph={morph}>
+        <button className="node trig usage on-liquid" style={findStyle} onClick={onFind} aria-label="Search" title="Search (/ or Cmd+K)">{ICONS.find}</button>
+      </Liquid.Item>
 
       {/* Why some rows cannot be used, written once, where they are. A
           natively disabled row takes no focus, so keyboard and screen reader
@@ -236,7 +248,26 @@ export function Spine({
         role={menu ? "menu" : undefined} aria-label={menu ? "Connect menu" : undefined}
         inert={!menu} onKeyDown={(e) => menuKeys(e, shut)}
       >
-        {actions.map((action, i) => (
+        {actions.map((action, i) => action.appearance ? (
+          <Liquid.Item key={action.label} morph={morph}>
+            <Menu modal={false}>
+              <MenuTrigger asChild>
+                <button
+                  type="button" role="menuitem" tabIndex={-1}
+                  className="node act on-liquid" style={actStyle(i)}
+                  onKeyDown={(e) => { if (e.key === "ArrowDown" || e.key === "ArrowUp") e.preventDefault(); }}
+                >
+                  <span className="act-face">{ICONS[action.icon]}<span>{action.label}</span><span className="act-value">{word(appearance)}</span></span>
+                </button>
+              </MenuTrigger>
+              <MenuContent className="appearance-list" side="right" align="end" aria-label="Appearance">
+                <MenuRadioGroup value={appearance} onValueChange={(value) => setAppearance(APPEARANCES.find((choice) => choice === value) ?? "auto")}>
+                  {APPEARANCES.map((choice) => <MenuRadioItem key={choice} value={choice}>{word(choice)}</MenuRadioItem>)}
+                </MenuRadioGroup>
+              </MenuContent>
+            </Menu>
+          </Liquid.Item>
+        ) : (
           <Liquid.Item key={action.label} morph={morph}>
             <button
               type="button" role="menuitem" tabIndex={-1}

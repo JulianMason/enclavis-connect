@@ -243,3 +243,13 @@
 .mid-tail { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bench-where, .bench-gone { font-size: 11px; color: var(--ink3); }
 .bench-gone { color: var(--warn); }
+
+/* Pause sits in the same row and the same round shape, with the shadcn
+   Switch inside it saying whether Connect is paused. */
+.more-acts .pause {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 2px 3px 2px 12px; border-radius: 999px;
+  border: 1px solid var(--line);
+  font-size: 11.5px; color: var(--ink2); cursor: pointer;
+}
+.more-acts .pause:hover { color: var(--ink); }

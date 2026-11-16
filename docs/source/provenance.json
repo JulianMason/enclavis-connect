@@ -141,6 +141,32 @@
       "license_digest": "148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5",
       "distribution_sha256": "8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d",
       "bundled": true
+    },
+    {
+      "name": "cmdk (the window's search list)",
+      "license": "MIT",
+      "repository": "https://github.com/pacocoursey/cmdk",
+      "source_url": "https://registry.npmjs.org/cmdk/-/cmdk-1.1.1.tgz",
+      "version": "1.1.1",
+      "source_commit": null,
+      "source_subdirectory": null,
+      "license_path": "LICENSE.md",
+      "license_digest": "b5acfd21b3b61508365224c40ec1b03ec71091248baaf989d4be916551e7d532",
+      "distribution_sha256": "1a9be8e8b0807338445b4225c295cfcd768bb0a414e3fa317e7407ca39133c53",
+      "bundled": true
+    },
+    {
+      "name": "sonner (the window's toasts)",
+      "license": "MIT",
+      "repository": "https://github.com/emilkowalski/sonner",
+      "source_url": "https://registry.npmjs.org/sonner/-/sonner-2.0.8.tgz",
+      "version": "2.0.8",
+      "source_commit": null,
+      "source_subdirectory": null,
+      "license_path": "LICENSE.md",
+      "license_digest": "da9201378c36ffd81f51ad0b305f3f0981e90bc558789210ad65d1161eec3b7d",
+      "distribution_sha256": "2912794445b636e4b9ac2343c498b1c3e10c3a17b3d52b1dc6eb5e49b4900279",
+      "bundled": true
     }
   ]
 }

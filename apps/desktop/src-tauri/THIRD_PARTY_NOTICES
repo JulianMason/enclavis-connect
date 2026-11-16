@@ -11,6 +11,8 @@ Reference and conformance sources reviewed; their source code is not copied or b
 
 Bundled runtime code:
 - Node.js bundled SEA runtime: https://github.com/nodejs/node; https://nodejs.org/dist/v24.19.0/node-v24.19.0-darwin-arm64.tar.gz; distribution sha256=8294b7aa9b03997481c06babf1e8b270c859358f27da57a11509afe537ac381d; node-v24.19.0-darwin-arm64/LICENSE sha256=148eacf7863ef4329224a29398623077200a27194aa075569faf4a0a85566ca5.
+- cmdk (the window's search list): https://github.com/pacocoursey/cmdk; https://registry.npmjs.org/cmdk/-/cmdk-1.1.1.tgz; distribution sha256=1a9be8e8b0807338445b4225c295cfcd768bb0a414e3fa317e7407ca39133c53; LICENSE.md sha256=b5acfd21b3b61508365224c40ec1b03ec71091248baaf989d4be916551e7d532.
+- sonner (the window's toasts): https://github.com/emilkowalski/sonner; https://registry.npmjs.org/sonner/-/sonner-2.0.8.tgz; distribution sha256=2912794445b636e4b9ac2343c498b1c3e10c3a17b3d52b1dc6eb5e49b4900279; LICENSE.md sha256=da9201378c36ffd81f51ad0b305f3f0981e90bc558789210ad65d1161eec3b7d.
 
 Tauri/Rust dependency licence inventory and bundled texts: docs/source/tauri-rust-license-inventory.json sha256=76a1e96ee4ded6702033a8257e11b3d74083e06f9f1c855b0c17e7a4b5f3bdd6; distribution path resources/licenses/.
 Each SEA distribution also includes the exact verified Node runtime LICENSE as NODE_RUNTIME_LICENSE. The Enclavis MIT license is shipped as LICENSE.

@@ -21,8 +21,10 @@ import { useInertGoo } from "./goo";
 import { Scenarios } from "./Scenarios";
 import { Unavailable, type ServiceFailure } from "./Unavailable";
 import { useResolvedTheme } from "./theme";
+import { Toaster } from "./Sonner";
+import { holdOf, withoutHeld } from "../product-control/hold";
+import { HoldProvider, useHoldControl } from "../product-control/Holds";
 
-const THEMES = ["auto", "light", "dark"] as const;
 /* Only the deployment's own sign in page, as the daemon names it: exact origin, path and query keys. */
 const enclavisSignInUrl = (challenge: { authorizationUrl?: unknown; expiresAt?: unknown }, signInOrigin: string | undefined): string | undefined => {
   if (typeof challenge.authorizationUrl !== "string" || typeof challenge.expiresAt !== "string" || signInOrigin === undefined || !(Date.parse(challenge.expiresAt) > Date.now())) return undefined;
@@ -77,7 +79,6 @@ export function App() {
   /* The goo is poured in a real colour, so the shadow has to follow the theme
      rather than the preference: "auto" is not a colour. */
   const shadow = SHADOW[theme === "dark" ? "dark" : "light"];
-  const [pref, setPref] = useState(() => document.documentElement.dataset["theme"] || "auto");
   const [ready, setReady] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -113,7 +114,7 @@ export function App() {
       staleSince.current = daemon.status === "degraded" && daemon.reason === "stale_projection" ? staleSince.current ?? Date.now() : null;
       setStatus(next);
       settledRepairs(next.product.agentAccess.agents);
-      setProjection(projectControlStatus(next, staleSince.current === null ? 0 : Date.now() - staleSince.current, rowAt.current));
+      setProjection(projectControlStatus(withoutHeld(next), staleSince.current === null ? 0 : Date.now() - staleSince.current, rowAt.current));
       setFailure(null);
     } catch (error) {
       setProjection(null);
@@ -157,6 +158,13 @@ export function App() {
     try { for (const change of changes) await transport.action({ schema: "connect.control.v1", actionId: "models.set_enabled", operation: "commit", input: { ...change } }); }
     finally { await refresh(); }
   }, [refresh, transport]);
+  /* A removal applies at once and waits in Connect for its Undo, in place of a confirm. One Connect refuses opens its sheet, which says why. */
+  const holds = useHoldControl(transport, status, refresh);
+  const askIntent = useCallback((intent: ProductIntent) => {
+    const request = holdOf(intent, status);
+    if (request === undefined) setProductIntent(intent);
+    else void holds.remove(request).then((refusal) => { if (refusal !== undefined) setProductIntent(intent); });
+  }, [holds, status]);
   const usageQuery = useCallback(async (query: UsageQueryV1) => transport.action<UsageReportV1>({ schema: "connect.control.v1", actionId: "invocations.usage", operation: "query", input: { ...query } }), [transport]);
   const toolCalls = useCallback(async (query: ToolCallLogQueryV1) => transport.action<ToolCallLogV1>({ schema: "connect.control.v1", actionId: "invocations.tool_calls", operation: "query", input: { ...query } }), [transport]);
   const exportDiagnostics = useCallback(() => {
@@ -326,11 +334,6 @@ export function App() {
      and while the mark is still building the only truth is that it is. */
   const health = ready ? stage.health : "Starting";
 
-  const choose = (value: string) => {
-    document.documentElement.dataset["theme"] = value;
-    setPref(value);
-  };
-
   if (!SCENARIOS && !projection) {
     return (
       <div className="shell">
@@ -343,6 +346,7 @@ export function App() {
   }
 
   return (
+    <HoldProvider value={holds}>
     <div className="shell">
       <div className="bar">
         <span className="brand">Enclavis Connect</span>
@@ -363,17 +367,10 @@ export function App() {
         )}
         {stage.offline ? <span className="well offline" title={stage.because ?? undefined}><i></i><span>Offline</span></span> : null}
         <span className="grow"></span>
-        <div className="seg">
-          {THEMES.map((value) => (
-            <button key={value} aria-pressed={pref === value} onClick={() => choose(value)}>
-              {value.charAt(0).toUpperCase() + value.slice(1)}
-            </button>
-          ))}
-        </div>
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : setProductIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} onWatch={SCENARIOS ? undefined : setWatching} />
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} onWatch={SCENARIOS ? undefined : setWatching} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
         {starting ? (
           <p className="lifting">
@@ -390,6 +387,8 @@ export function App() {
       </div>
 
       {SCENARIOS ? <Scenarios stage={key || FIRST.key} setStage={setKey} /> : null}
+      <Toaster />
     </div>
+    </HoldProvider>
   );
 }

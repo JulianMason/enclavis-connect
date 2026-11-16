@@ -74,6 +74,7 @@
 /* Icons and words start on one left edge, so the column reads down like a
    list and not as a stack of centred buttons. */
 .act-face { display: flex; align-items: center; gap: 10px; padding: 0 18px; width: 100%; }
+.act-value { margin-left: auto; color: var(--ink3); }
 .act-face .icon { width: 15px; height: 15px; flex: none; color: var(--ink3); }
 .act:hover .act-face .icon, .act:focus-visible .act-face .icon { color: var(--ink); }
 /* Removing Connect is not painted red on the way in. The confirmation is where

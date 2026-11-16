@@ -34,15 +34,17 @@ export const revealSkillFolder = async (agentId: string): Promise<void> => {
 };
 
 /** Where an enclavis-connect:// link asked the window to go. The host already checked the link and keeps only this. */
-type DesktopLink = { readonly harness?: unknown };
+type DesktopLink = { readonly harness?: unknown; readonly wake?: unknown };
 const takeLink = async (): Promise<DesktopLink | null> => {
   try { const got = await invoke()?.("connect_take_link"); return typeof got === "object" && got !== null ? got : null; }
   catch { return null; }
 };
 
-/** Follows a link to one harness's levels on Account. A harness this Mac does not have, or no harness, opens Home. */
-export function useDesktopLink(account: EnclavisAccountSnapshotV1 | undefined, open: string | null, go: (open: string | null) => void): void {
+/** Follows a link to one harness's levels on Account. A harness this Mac does not have, or no harness, opens Home.
+ *  Answers the run the last link named, so its list shows it even when it is older than the rows shown. */
+export function useDesktopLink(account: EnclavisAccountSnapshotV1 | undefined, open: string | null, go: (open: string | null) => void): string | undefined {
   const [link, setLink] = useState<DesktopLink | null>(null);
+  const [linked, setLinked] = useState<string>();
   useEffect(() => {
     if (invoke() === undefined) return;
     const take = () => void takeLink().then((got) => { if (got !== null) setLink(got); });
@@ -57,8 +59,19 @@ export function useDesktopLink(account: EnclavisAccountSnapshotV1 | undefined, o
     if (harness === undefined || !account?.roomWake?.agents.some((agent) => agent.agentKey === harness)) { setLink(null); if (open !== null) go(null); return; }
     if (open !== "account") { go("account"); return; }
     document.querySelector(`[data-harness="${CSS.escape(harness)}"]`)?.scrollIntoView({ block: "start" });
+    /* A link to one run brings that run into view with the focus ring. A run no longer listed leaves the harness in view. */
+    const wake = typeof link.wake === "string" ? link.wake : undefined;
+    if (wake !== linked) { setLinked(wake); return; }
+    const run = wake === undefined ? null : document.querySelector<HTMLElement>(`[data-wake="${CSS.escape(wake)}"]`);
+    if (run !== null) {
+      run.dataset.linked = "";
+      run.addEventListener("blur", () => { delete run.dataset.linked; }, { once: true });
+      run.scrollIntoView({ block: "center" });
+      run.focus({ preventScroll: true });
+    }
     setLink(null);
   });
+  return linked;
 }
 
 const SIGNED_IN = new Set(["ready", "reauth_required", "unavailable"]);

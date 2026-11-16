@@ -11,11 +11,13 @@ import { nextAuthorityRevision } from "./authority-revision.js";
  * catalogue leaves every switch where the owner put it and a newly listed
  * model starts on. Removing the connection removes its rows.
  */
+/* A provider the owner removed is off for its undo window, though nothing of it is gone yet. */
 export const isOnSql = (alias: string): string =>
-  `NOT EXISTS (SELECT 1 FROM models_switched_off WHERE models_switched_off.connection_id = ${alias}.connection_id AND models_switched_off.operation_key = ${alias}.operation_key)`;
+  `NOT EXISTS (SELECT 1 FROM models_switched_off WHERE models_switched_off.connection_id = ${alias}.connection_id AND models_switched_off.operation_key = ${alias}.operation_key)`
+  + ` AND NOT EXISTS (SELECT 1 FROM held_removals WHERE held_removals.kind = 'provider' AND held_removals.item_id = ${alias}.connection_id)`;
 
 export const modelIsOn = (db: DatabaseSync, connectionId: string, operationKey: string): boolean =>
-  db.prepare("SELECT 1 AS off FROM models_switched_off WHERE connection_id = ? AND operation_key = ?").get(connectionId, operationKey) === undefined;
+  db.prepare("SELECT 1 AS off FROM models_switched_off WHERE connection_id = ? AND operation_key = ? UNION ALL SELECT 1 AS off FROM held_removals WHERE kind = 'provider' AND item_id = ?").get(connectionId, operationKey, connectionId) === undefined;
 
 export const forgetModelSwitches = (db: DatabaseSync, connectionId: string): void => {
   db.prepare("DELETE FROM models_switched_off WHERE connection_id = ?").run(connectionId);

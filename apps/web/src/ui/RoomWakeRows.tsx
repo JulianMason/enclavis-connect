@@ -131,7 +131,7 @@ export function ProposalCards({ proposals, agentName, hidden, busy, onReview, on
         const shut = hidden(proposal);
         const asked = askedText(proposal.request ?? "", agent);
         return (
-          <li key={proposal.proposalId}>
+          <li key={proposal.proposalId} data-wake={proposal.wakeId} tabIndex={proposal.wakeId === undefined ? undefined : -1}>
             <span className="row-face">
               <AgentFace name={agent} />
               <span className="row-say">

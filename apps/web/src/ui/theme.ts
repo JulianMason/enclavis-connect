@@ -21,3 +21,22 @@ export function useResolvedTheme(): string {
   }, []);
   return theme;
 }
+
+/* The owner's choice of Auto, Light or Dark, kept on this Mac so the window
+   opens in it next time. It is set on the page before the first paint. */
+const SAVED = "connect-appearance";
+export const APPEARANCES = ["auto", "light", "dark"] as const;
+export type Appearance = typeof APPEARANCES[number];
+const isAppearance = (value: string | null | undefined): value is Appearance => APPEARANCES.some((choice) => choice === value);
+export const restoreAppearance = (): void => {
+  try { const saved = window.localStorage.getItem(SAVED); if (isAppearance(saved)) document.documentElement.dataset["theme"] = saved; } catch { /* A page with no storage opens in Auto. */ }
+};
+export function useAppearance(): readonly [Appearance, (value: Appearance) => void] {
+  const [chosen, setChosen] = useState<Appearance>(() => { const set = document.documentElement.dataset["theme"]; return isAppearance(set) ? set : "auto"; });
+  const choose = (value: Appearance) => {
+    document.documentElement.dataset["theme"] = value;
+    try { window.localStorage.setItem(SAVED, value); } catch { /* The choice holds for this window only. */ }
+    setChosen(value);
+  };
+  return [chosen, choose] as const;
+}

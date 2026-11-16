@@ -8,6 +8,8 @@ import type { KeyboardEvent } from "react";
    back into the button. A handled key goes no further, so the page behind does
    not answer it as well. */
 export const menuKeys = (event: KeyboardEvent<HTMLElement>, close: () => void): void => {
+  /* A list opened from a row is portalled out of the column, and its keys are its own. */
+  if (!event.currentTarget.contains(event.target as Node)) return;
   const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[role=menuitem]")];
   const at = rows.indexOf(document.activeElement as HTMLElement);
   const to = (i: number) => rows[Math.max(0, Math.min(rows.length - 1, i))]?.focus({ preventScroll: true });

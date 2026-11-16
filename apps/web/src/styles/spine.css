@@ -359,6 +359,8 @@ button.row-face {
 /* A row that cannot be used stays reachable and points at the reason at the
    menu. Unavailable outranks dangerous. */
 .menu-item.out, .menu-item.out .icon { color: var(--ink3); cursor: not-allowed; }
+.menu-tick { margin-left: auto; display: flex; }
+.menu-tick .icon { color: var(--ink); }
 .menu-sep { height: 1px; margin: 4px 2px; background: var(--line); }
 @media (prefers-reduced-motion: reduce) { .menu-list { animation: none; } }
 

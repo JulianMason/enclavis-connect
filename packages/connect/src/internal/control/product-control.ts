@@ -28,7 +28,7 @@ import { isWireObject, isWireText } from "../agents/wire-value.js";
 import { parseUsageQuery } from "./usage-query-input.js";
 import { createApprovalResume } from "../../contracts/validation.js";
 import type { SurfaceCallerV1, SurfacePresentationActionV1, SurfacePresentationResultV1 } from "./surface-session-authority.js";
-import { parseOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js"; import type { ModelSwitchV1 } from "../persistence/model-switch-store.js";
+import { parseOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js"; import type { ModelSwitchV1 } from "../persistence/model-switch-store.js"; import { HELD_REMOVAL_KINDS, type HeldRemovalRequestV1 } from "./held-removals.js"; import type { HeldRemovalKindV1 } from "../../contracts/types.js";
 import { parsePolicyExplanationQuery, type PolicyExplanationQueryV1, type PolicyExplanationV1 } from "../../catalogue/policy-explanation.js";
 import type { ProductChangeAfterV1 } from "../persistence/projection-changes.js";
 import { parseCatalogueSearchQuery, type CatalogueSearchQueryV1 } from "../../catalogue/search-query.js";
@@ -86,6 +86,7 @@ type InvocationRetryV1 = InvocationInspectRequestV1 & { readonly kind: "invocati
 type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string; readonly authorityId?: "local" | "enclavis"; readonly sha256?: string; readonly mediaType?: string; readonly size?: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] };
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
+type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string };
 type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
@@ -100,7 +101,7 @@ type UsageQueryActionV1 = { readonly kind: "usage_query"; readonly query: UsageQ
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | AgentTerminalStartRequestV1 | ConnectionRecheckRequestV1 | WorkspaceActionV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageQueryActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
+type ProductControlActionV1 = ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | AgentTerminalStartRequestV1 | ConnectionRecheckRequestV1 | WorkspaceActionV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | HoldActionV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageQueryActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
 const descriptors: readonly ProductControlDescriptorV1[] = ([
@@ -149,6 +150,9 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "invocations.retry", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["retry"], inputContract: "InvocationInspectRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
   { actionId: "mcp_apps.open", version: 1, effect: "presentation.intent", owner: "McpApps", legalOperations: ["present"], inputContract: "McpAppOpenV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
+  { actionId: "product.pause", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "ConnectPauseV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/pause" },
+  { actionId: "removals.hold", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "HeldRemovalRequestV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/removals/hold" },
+  { actionId: "removals.undo", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "HeldRemovalUndoV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/removals/undo" },
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
   { actionId: "models.set_enabled", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ModelSwitchV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/models/switch" },
   { actionId: "product.network", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "OutboundProxySettingV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/network" },
@@ -276,7 +280,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "enclavis.allow" && operation === "commit" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "enclavis_allow" };
   if (id === "agents.import_preview" && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "agent_import_preview" };
   if (id === "agents.import" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["itemIds"]) && Array.isArray(item.itemIds) && item.itemIds.length > 0 && item.itemIds.length <= 256 && item.itemIds.every((itemId) => isWireText(itemId) && /^[a-f0-9]{32}$/.test(itemId)) ? { kind: "agent_import", itemIds: item.itemIds as string[] } : undefined; }
-  if (id === "enclavis.room_wake" && operation === "commit") { const change = parseRoomWakeChange(value); return change === undefined ? undefined : { kind: "enclavis_room_wake", change }; }
+  if (id === "enclavis.room_wake" && (operation === "commit" || operation === "validate")) { const change = parseRoomWakeChange(value); return change === undefined ? undefined : { kind: "enclavis_room_wake", change }; }
   if (id === "packages.sources" && operation === "query") { const query = parsePackageSourceSearch(value); return query === undefined ? undefined : { kind: "package_source_search", query }; }
   if (id === "invocations.tool_calls" && operation === "query") {
     const item = object(value);
@@ -312,6 +316,9 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     return { kind: "mcp_app_open", artifactId: item.artifactId, authorityId: "enclavis", sha256: item.sha256, mediaType: item.mediaType, size: Number(item.size), mcpApp: true, declaredArtifactIds: item.declaredArtifactIds as string[] };
   }
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
+  if (id === "product.pause" && operation === "commit" && exact(item, ["paused"]) && typeof item.paused === "boolean") return { kind: "connect_pause", paused: item.paused };
+  if (id === "removals.hold" && operation === "commit" && exact(item, ["kind", "itemId", "label", "input"]) && HELD_REMOVAL_KINDS.includes(item.kind as HeldRemovalKindV1) && boundedId(item.itemId) && isWireText(item.label) && item.label.length > 0 && item.label.length <= 200 && isWireObject(item.input)) return { kind: "removal_hold", hold: { kind: item.kind as HeldRemovalKindV1, itemId: item.itemId, label: item.label, input: item.input } };
+  if (id === "removals.undo" && operation === "commit" && exact(item, ["holdId"]) && boundedId(item.holdId)) return { kind: "removal_undo", holdId: item.holdId };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
   if (id === "packages.inspect_copies" && operation === "query" && exact(item, [])) return { kind: "skill_copies_inspect" };
@@ -387,6 +394,10 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     const humanCaller = caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined;
     if (!humanCaller) return error(403, "local_user_required");
     return (await execute(typed.kind === "agent_import" ? "/agent-imports/apply" : "/agent-imports/preview", JSON.stringify(typed.kind === "agent_import" ? { itemIds: typed.itemIds } : {}))) ?? error(404, "not_found");
+  }
+  if (typed.kind === "connect_pause" || typed.kind === "removal_hold" || typed.kind === "removal_undo") {
+    if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
+    return (await execute(typed.kind === "connect_pause" ? "/pause" : typed.kind === "removal_hold" ? "/removals/hold" : "/removals/undo", JSON.stringify(typed.kind === "connect_pause" ? { paused: typed.paused } : typed.kind === "removal_hold" ? typed.hold : { holdId: typed.holdId }))) ?? error(404, "not_found");
   }
   if (descriptor.actionId === "product.update" && !(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
   if (typed.kind === "package_source_search") return (await execute("/package-sources/query", JSON.stringify(typed.query))) ?? error(404, "not_found");

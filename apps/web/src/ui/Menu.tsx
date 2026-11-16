@@ -1,6 +1,8 @@
 import * as MenuPrimitive from "@radix-ui/react-dropdown-menu";
 import type { ComponentProps } from "react";
 
+import { ICONS } from "./icons";
+
 /* The shadcn DropdownMenu: the Radix primitive in shadcn's composition, dressed
    by the app's own tokens in spine.css, like the Select beside it. Radix
    carries the menu roles, arrow keys, type to find, focus return and the
@@ -25,4 +27,15 @@ export function MenuItem({ className, danger, out, ...props }: ComponentProps<ty
 
 export function MenuSeparator({ className, ...props }: ComponentProps<typeof MenuPrimitive.Separator>) {
   return <MenuPrimitive.Separator className={join("menu-sep", className)} {...props} />;
+}
+
+export const MenuRadioGroup = MenuPrimitive.RadioGroup;
+
+export function MenuRadioItem({ className, children, ...props }: ComponentProps<typeof MenuPrimitive.RadioItem>) {
+  return (
+    <MenuPrimitive.RadioItem className={join("menu-item", className)} {...props}>
+      {children}
+      <MenuPrimitive.ItemIndicator className="menu-tick">{ICONS.done}</MenuPrimitive.ItemIndicator>
+    </MenuPrimitive.RadioItem>
+  );
 }

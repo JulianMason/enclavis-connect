@@ -9,6 +9,7 @@ import { AgentLevels, Landings } from "./RoomWakeLevels";
 import { AgentRows, FolderRows, lastPart, plural, ProposalCards, type RoomWakeLink, type RoomWakeProposal } from "./RoomWakeRows";
 import { ICONS } from "./icons";
 import { refusalSays } from "../product-control/plain";
+import { useHolds } from "../product-control/Holds";
 
 /* The Enclavis Account, which Connect does not need. Everything on the canvas
  * works with no account at all. Signing in adds models Enclavis hosts,
@@ -41,7 +42,6 @@ const stateOf = (mood: AccountMood, channel?: string): { word: string; tone: str
 
 type Open =
   | { readonly kind: "folder"; readonly projectId?: string }
-  | { readonly kind: "remove"; readonly link: RoomWakeLink }
   | { readonly kind: "review"; readonly proposalId: string }
   | { readonly kind: "discard"; readonly proposalId: string; readonly fromReview: boolean };
 /** A word from the window about the last account action; only a failure is a warning. */
@@ -49,12 +49,14 @@ export type AccountNote = { readonly text: string; readonly warn: boolean };
 /** `copy` is an exact name the owner may need in their own tools, offered to copy rather than read. */
 type Said = { readonly where: "refusal" | "agents" | "folders" | "waiting"; readonly text: string; readonly warn?: boolean; readonly copy?: string };
 
-export function Account({ mood, who, account: given, note, world, onSignIn, onCancel, onSignOut, onThing, onRoomWake, onRefresh }: {
+export function Account({ mood, who, account: given, note, world, linkedRun, onSignIn, onCancel, onSignOut, onThing, onRoomWake, onRefresh }: {
   mood: AccountMood;
   who: Who | null;
   account?: EnclavisAccountSnapshotV1;
   note?: AccountNote | null;
   world: World;
+  /** The run a link to this Mac named, shown even when it is older than the rows shown. */
+  linkedRun?: string;
   onSignIn: () => void;
   onCancel: () => void;
   onSignOut: () => void;
@@ -72,6 +74,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   const [listing, setListing] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [allowing, setAllowing] = useState(false);
+  const holds = useHolds();
   const opener = useRef<HTMLElement | null>(null);
   const top = useRef<HTMLHeadingElement>(null);
   const desktop = onDesktop();
@@ -88,7 +91,8 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
   const name = who?.name ?? fact(account?.profile?.displayName) ?? account?.displayName ?? "Your Enclavis account";
   const mail = who?.mail ?? fact(account?.profile?.email);
   const state = stateOf(mood, account?.channel?.state);
-  const roomWake = account?.roomWake;
+  const shown = account?.roomWake;
+  const roomWake = shown && holds ? { ...shown, links: shown.links.filter((item) => !holds.held(item.projectId)) } : shown;
   const ready = QUIET.has(account?.channel?.state);
   const known = new Set(roomWake?.projects.map((project) => project.projectId));
   const hiddenId = (projectId: string, title: string) => !title || (account?.channel?.state === "ready" && !known.has(projectId));
@@ -126,9 +130,11 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
     return undefined;
   };
   const remove = async (item: RoomWakeLink) => {
-    shut();
-    const result = await run(`remove:${item.projectId}`, { projectId: item.projectId, folder: null });
-    setSaid(typeof result === "string" ? { where: "folders", text: result, warn: true } : { where: "folders", text: `Removed the folder for ${item.name}. The folder itself was not touched.` });
+    setSaid(null);
+    const refusal = holds
+      ? await holds.remove({ kind: "folder", itemId: item.projectId, label: item.name, input: { projectId: item.projectId, folder: null } })
+      : await run(`remove:${item.projectId}`, { projectId: item.projectId, folder: null }).then((result) => typeof result === "string" ? result : undefined);
+    if (refusal !== undefined) setSaid({ where: "folders", text: refusal, warn: true });
   };
   const reveal = (item: RoomWakeLink) => void revealFolder(item.projectId).catch((error: unknown) => setSaid({ where: "folders", text: failed(error), warn: true }));
   const decide = async (item: RoomWakeProposal, accept: boolean) => {
@@ -233,7 +239,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
                 onDiscard={live ? (item, from) => show({ kind: "discard", proposalId: item.proposalId, fromReview: false }, from) : undefined}
               />
             </> : null}
-            {roomWake ? <Landings landings={roomWake.landings} agentName={agentName} busy={busy} hidden={(item) => hiddenId(item.projectId, item.projectName)} run={live ? run : undefined} /> : null}
+            {roomWake ? <Landings landings={roomWake.landings} linked={linkedRun} agentName={agentName} busy={busy} hidden={(item) => hiddenId(item.projectId, item.projectName)} run={live ? run : undefined} /> : null}
 
             <h4 className="a-head">Harnesses in Enclavis rooms</h4>
             {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach this Mac right now. Your harnesses answer again once Connect reconnects.</span></p> : null}
@@ -257,7 +263,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
                 : <FolderRows
                     links={roomWake.links} desktop={desktop} hidden={(item) => hiddenId(item.projectId, item.name)} onReveal={reveal}
                     onChange={live ? (item, from) => void openFolders(from, item.projectId) : undefined}
-                    onRemove={live ? (item, from) => show({ kind: "remove", link: item }, from) : undefined}
+                    onRemove={live ? (item) => void remove(item) : undefined}
                   />}
               {live ? <button type="button" className="add acct-more" onClick={(event) => void openFolders(event.currentTarget)}>Add a Project folder</button> : null}
             </> : null}
@@ -285,13 +291,6 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
           projects={roomWake.projects} links={roomWake.links} loading={listing} desktop={desktop}
           start={open.projectId ? [...roomWake.projects, ...roomWake.links].find((item) => item.projectId === open.projectId) : undefined}
           onPick={chooseFolder} onLink={link} onClose={shut}
-        />
-      ) : null}
-      {open?.kind === "remove" ? (
-        <Confirm
-          title={`Remove the folder for ${open.link.name}?`}
-          say={`Your harnesses stop working on ${open.link.name} from this Mac. The folder and its branches stay as they are.`}
-          act="Remove" onConfirm={() => remove(open.link)} onClose={shut}
         />
       ) : null}
       {open?.kind === "review" && proposal ? (

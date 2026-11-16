@@ -9,6 +9,8 @@ import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./Menu"
 import { useWorkspaces } from "./workspaces-live";
 import { WorkspaceMarks } from "../product-control/Workspaces";
 import { FolderPath } from "./FolderPath";
+import { Switch } from "./Switch";
+import { useHolds } from "../product-control/Holds";
 
 /* ==================== everything on Home but the goo ====================
    The four circles are liquid and live in the spine, because they morph into
@@ -57,6 +59,8 @@ export function Home({
   onWorkspace?: (view: "new" | "all" | "resume", workspaceId?: string) => void;
 }) {
   const saved = useWorkspaces(onWorkspace !== undefined)?.workspaces ?? [];
+  const holds = useHolds();
+  const paused = holds?.paused === true;
   const thingOf = (agentId: string) => (world.agents.rows ?? world.agents.marks).find((thing) => thing.agentControl?.agentId === agentId);
   /* Home says nothing when there is nothing to say. A working Connect explains
      itself: four circles, what is in each of them, and the way to add to
@@ -76,7 +80,10 @@ export function Home({
         /* Greyed counts and the words "is running" cannot both be true. When
            Connect has held itself back, the top line says so. */
         ? "Connect has paused itself. Nothing is running until this is settled."
-        : null;
+        /* Paused by the owner: the one switch below, said once over the circles. */
+        : paused && !down
+          ? "Connect is paused. Harnesses cannot use your models, tools or room wake until you resume."
+          : null;
 
   /* An agent with a certified pane is one you could be working in, so Home
      offers that in one press rather than making you walk to the agent, open
@@ -149,6 +156,13 @@ export function Home({
                 {ICONS[key]}<span>{world[key].act}</span>
               </button>
             ))}
+            {/* One switch stops every harness call through Connect, and the same switch lets them through again. */}
+            {holds ? (
+              <label className="pause">
+                <span>Pause Connect</span>
+                <Switch checked={paused} onCheckedChange={(next) => void holds.pause(next)} />
+              </label>
+            ) : null}
           </div>
         ) : null}
         <Attention list={wants} onGo={onAttend} onAll={() => onList("attention")} still={still} />

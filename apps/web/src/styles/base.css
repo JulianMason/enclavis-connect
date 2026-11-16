@@ -111,6 +111,8 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
    it. A heading takes focus only from code, after a move, so a screen reader
    starts at the new page; nobody tabbed to it, so it draws nothing. */
 .body-top h3[tabindex]:focus { outline: none; }
+/* A run a link pointed at wears the same ring, set by code once. */
+[data-wake][data-linked]:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 /* Small targets keep their drawn size but take the pointer over at least
    28px, through an invisible layer that reaches past the edge only on a side

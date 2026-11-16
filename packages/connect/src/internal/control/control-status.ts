@@ -3,6 +3,7 @@ import { validateProductProjection } from "../../contracts/validation.js";
 import { inspectCredentialStore } from "../credentials/store-status.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import { listPendingInvocationApprovals } from "../persistence/invocation-store.js";
+import { connectPaused, listHeldRemovals } from "../persistence/connect-hold-store.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
 
@@ -32,5 +33,7 @@ export const createControlStatus = async (
     runtimeIdentity: browser.runtimeIdentity(),
     agent: { modelOrigin: agent.origin, transport: "loopback-grant" },
     pendingApprovals: [...localApprovals, ...hostedApprovals],
+    paused: connectPaused(database.database),
+    held: listHeldRemovals(database.database).map(({ actionId: _actionId, input: _input, ...shown }) => shown),
   };
 };

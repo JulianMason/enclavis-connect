@@ -27,6 +27,7 @@ export const ICONS: Record<string, ReactNode> = {
   engine: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.6" y="3.6" width="16.8" height="16.8" rx="4" /><rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.6" /></svg>,
   key: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3.8" /><path d="M11.7 11.7 L19 19" /><path d="M16.2 16.2 L14.4 18" /></svg>,
   gear: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.4 H10" /><path d="M14 8.4 H20" /><circle cx="12" cy="8.4" r="2.2" /><path d="M4 15.6 H8" /><path d="M12 15.6 H20" /><circle cx="10" cy="15.6" r="2.2" /></svg>,
+  find: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.6" cy="10.6" r="5.6" /><path d="M14.8 14.8 L19.4 19.4" /></svg>,
   plus: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.6 V18.4" /><path d="M5.6 12 H18.4" /></svg>,
   close: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 6.6 L17.4 17.4" /><path d="M17.4 6.6 L6.6 17.4" /></svg>,
   minus: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.6 12 H18.4" /></svg>,
@@ -39,6 +40,8 @@ export const ICONS: Record<string, ReactNode> = {
   packages: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.4" y="7" width="17.2" height="13.6" rx="2.4" /><path d="M3.4 11.4 H20.6" /><path d="M12 11.4 V20.6" /><path d="M8.2 7 L12 3.4 L15.8 7" /></svg>,
   /* Stop and start are one switch, so they are one glyph. */
   power: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6 V11.4" /><path d="M17.6 6.6 A8 8 0 1 1 6.4 6.6" /></svg>,
+  /* Auto, Light or Dark: one disc, half lit. */
+  appearance: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4" /><path d="M12 3.6 V20.4" /><path d="M12 7.2 H15.6" /><path d="M12 10.8 H18.6" /><path d="M12 14.4 H18.4" /><path d="M12 18 H15.4" /></svg>,
   restart: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12 A8 8 0 1 1 17.2 5.9" /><path d="M20 4.4 V10 H14.4" /></svg>,
   who: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.4" r="3.6" /><path d="M5.2 20 A7.2 7.2 0 0 1 18.8 20" /></svg>,
   doctor: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 12 H8 L10.2 6.6 L13.8 17.4 L16 12 H20.6" /></svg>,

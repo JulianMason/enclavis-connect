@@ -143,8 +143,9 @@ const landed = (item: EnclavisRoomWakeLandingV1, place: string): string => item.
   : `Added the change to ${place} as a new branch automatically.`;
 
 /** What Connect accepted or merged on its own, newest first, each with an honest way back. */
-export function Landings({ landings, agentName, hidden, busy, run }: {
+export function Landings({ landings, linked, agentName, hidden, busy, run }: {
   landings: readonly EnclavisRoomWakeLandingV1[];
+  linked?: string;
   agentName: (agentKey: string) => string | undefined;
   hidden: (landing: EnclavisRoomWakeLandingV1) => boolean;
   busy: string | null;
@@ -157,7 +158,7 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
   const kept = landings.filter((item) => item.undone === undefined).reverse();
   // A merge that fell back to a branch waits in the bell until the owner has seen it here, so it is shown even when older.
   const [pinned] = useState(() => new Set(kept.filter((item) => item.fellBack !== undefined && item.seen !== true).map((item) => item.landingId)));
-  const shown = all ? kept : kept.filter((item, index) => index < SHOWN || pinned.has(item.landingId));
+  const shown = all ? kept : kept.filter((item, index) => index < SHOWN || pinned.has(item.landingId) || item.wakeId === linked);
   const unseen = shown.filter((item) => item.fellBack !== undefined && item.seen !== true).map((item) => item.landingId).join();
   useEffect(() => { if (run && unseen) for (const landingId of unseen.split(",")) void run(`seen:${landingId}`, { landingId, seen: true }); }, [unseen]);
   if (shown.length === 0 && said === null) return null;
@@ -178,7 +179,7 @@ export function Landings({ landings, agentName, hidden, busy, run }: {
       {shown.map((item) => {
         const shut = hidden(item);
         return (
-          <li key={item.landingId}>
+          <li key={item.landingId} data-wake={item.wakeId} tabIndex={-1}>
             <span className="row-face">
               <AgentFace name={agentName(item.agentKey)} />
               <span className="row-say">

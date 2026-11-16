@@ -11,7 +11,7 @@ import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src
  * The page itself only draws what it is told. What signing in and signing out
  * actually do to the window is here, in one place, so there is one way into
  * an account and one way out of one. */
-export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who, account, note, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onRefresh }: {
+export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, who, account, note, linkedRun, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onRefresh }: {
   mood: AccountMood;
   world: World;
   setMood: (mood: AccountMood) => void;
@@ -21,6 +21,7 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
   who?: Who | null;
   account?: EnclavisAccountSnapshotV1;
   note?: AccountNote | null;
+  linkedRun?: string;
   onSignInAction?: () => void;
   onCancelAction?: () => void;
   onSignOutAction?: () => void;
@@ -29,7 +30,7 @@ export function AccountDoor({ mood, world, setMood, setWorld, start, onThing, wh
 }) {
   return (
     <Account
-      mood={mood} who={who === undefined ? WHO : who} account={account} note={note} world={world}
+      mood={mood} who={who === undefined ? WHO : who} account={account} note={note} world={world} linkedRun={linkedRun}
       /* Pressing Sign in hands off to the browser. Pressing it again while
          waiting hands off again, which is all the button can honestly do when
          a browser swallowed the first one. Coming back from the browser is

@@ -112,7 +112,7 @@ const roomPaths = (folders: readonly (readonly [folder: string, name: string])[]
 };
 
 /** Serves room wake offers for the owner's own detected agents over the signed in channel. */
-export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<RoomWakeWorksV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined> }): RoomWakeOwner => {
+export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; readonly accountReady: () => boolean; readonly principal: () => string | undefined; readonly installationIdentity: string; readonly root: string; readonly agents: () => Promise<readonly RoomWakeLocalAgentV1[]>; readonly run: (input: RunInput) => Promise<RoomWakeRunV1>; readonly works: (agentId: string, executablePath: string) => Promise<RoomWakeWorksV1>; readonly stopOrphan: (orphan: RoomWakeProcessV1) => Promise<boolean>; readonly deviceName: () => Promise<string | undefined>; readonly paused?: () => boolean }): RoomWakeOwner => {
   const { channel, root } = options;
   const statePath = join(root, "state.json");
   const timeoutMs = Math.min(roomWakeLimitsV1.timeoutMs, Number(process.env.ENCLAVIS_CONNECT_ROOM_WAKE_TIMEOUT_MS) || roomWakeLimitsV1.timeoutMs);
@@ -255,6 +255,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     wake = { ...wake, requestedBy: String(job.requestedBy.displayName ?? ""), ...(accountId === undefined || own ? {} : { requesterAccount: accountId }) };
     const agent = agents.find((candidate) => candidate.agentKey === agentKey);
     const name = nameOf(agentKey);
+    if (options.paused?.() === true) return settle(wake, "refused", "Connect is paused.");
     if (agent === undefined) return settle(wake, "refused", `${name} is not available on this Mac.`);
     if (!enabled(agentKey)) return settle(wake, "refused", `Room wake is turned off for ${name} on this Mac.`);
     if (running.has(agentKey)) return settle(wake, "refused", `${name} on this Mac is busy with another request. Ask again when it finishes.`);

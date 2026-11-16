@@ -8,6 +8,7 @@ export interface MigrationStep {
 }
 import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithCancellationTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageProjectionReceiptsByFolderTable, packageProjectionIntentsByFolderTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable, productStateGenerationsTable, connectInstallationTable, modelsSwitchedOffTable, providerLimitReadingsTable } from "./migration-schema-definitions.js";
 import { workspacesTable } from "./migration-v66-workspaces.js";
+import { connectPauseTable, heldRemovalsTable } from "./migration-v79-pause-and-holds.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -581,7 +582,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   // The kind of change a Package row staged, so recovery tells an uninstall from a disable or a change of harnesses.
   { version: 77, statements: ["ALTER TABLE package_installations ADD COLUMN staged_operation TEXT CHECK (staged_operation IS NULL OR staged_operation IN ('update', 'retarget', 'set_targets', 'enable', 'disable', 'uninstall'))"] },
   // How a connection's last check ended, so a provider that stopped answering does not read as ready.
-  { version: 78, statements: ["ALTER TABLE connection_checks ADD COLUMN outcome TEXT CHECK (outcome IS NULL OR outcome IN ('answered', 'no_answer', 'credential_rejected'))"] },
+  { version: 78, statements: ["ALTER TABLE connection_checks ADD COLUMN outcome TEXT CHECK (outcome IS NULL OR outcome IN ('answered', 'no_answer', 'credential_rejected'))"] },  // Whether the owner paused Connect, and the removals held for the undo window, so both hold across a restart.
+  { version: 79, statements: [connectPauseTable, heldRemovalsTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

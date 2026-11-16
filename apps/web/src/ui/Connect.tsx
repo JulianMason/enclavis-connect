@@ -49,6 +49,7 @@ import { Mark } from "./Mark";
 import { HITS, type Place } from "./nav";
 import { Sheet } from "./Sheet";
 import { Spine } from "./Spine";
+import { Search } from "./Search";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage, type UsageQuery } from "./ProductionUsage";
@@ -105,6 +106,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
 }) {
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
+  const [finding, setFinding] = useState(false);
   const [hover, setHover] = useState<string | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [tab, setTab] = useState<SectionKey>("connections");
@@ -189,7 +191,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const openThing = (key: SectionKey, name: string) => go({ open: key, detail: name, spot: null });
   const openList = (key: string) => go({ open: key, detail: null, spot: null });
-  useDesktopLink(accountSnapshot, open, (to) => go({ open: to, detail: null, spot: null }));
+  const linkedRun = useDesktopLink(accountSnapshot, open, (to) => go({ open: to, detail: null, spot: null }));
   const [sheet, setSheet] = useState(false);
   const offerModel = (name: string, offer: string[] | "all" | null) => setWorld((w) => offerIn(w, name, offer));
   const homeKey = (name: string, tail: string) => setWorld((w) => homeKeyIn(w, name, tail));
@@ -477,7 +479,10 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         onUsage={() => openList("usage")}
         onMenu={setMenu}
         onAction={runAction}
+        onFind={() => setFinding(true)}
       />
+      <Search open={finding} onOpenChange={setFinding} world={world} packages={readOnly ? packageSources : undefined} onThing={openThing} onProvider={addPlace} onService={addService}
+        onPackage={(item) => item.install && onProductIntent?.({ kind: "package_install", label: item.install.label, license: item.install.license, source: item.install.source, desiredState: "enabled" })} />
       <div
         style={{
           position: "absolute", zIndex: 3, pointerEvents: "none",
@@ -529,7 +534,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : account ? (
           <AccountDoor
             mood={mood} world={world} setMood={setMood} setWorld={setWorld} start={start}
-            who={accountWho} account={accountSnapshot} note={accountNote}
+            who={accountWho} account={accountSnapshot} note={accountNote} linkedRun={linkedRun}
             onSignInAction={onSignInAction}
             onCancelAction={onCancelAction}
             onSignOutAction={onSignOutAction}

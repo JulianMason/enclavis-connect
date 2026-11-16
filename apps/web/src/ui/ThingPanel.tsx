@@ -273,13 +273,17 @@ export function ThingPanel({
           return d ? { word: d.word, run: () => d.flow(world) } : null;
         })()
         : null;
+  /* A provider the owner named reads as the list row does: the typed name first, the kind under it. */
+  const typed = thing.link ? undefined : thing.typed;
+  const heading = typed ?? titleOf(thing);
+  const kind = typed === undefined ? undefined : thing.name;
   return (
     <div className="panel" key={`d:${thing.name}`}>
       <div className="body-top">
         {/* The label, where there is one, and never the stored name: two Gmail
             connections are told apart by the account they hold, so the name
             carries it and the heading does not have to. */}
-        <h3 className="thing"><Face item={thing} />{titleOf(thing)}<Authority of={thing.authority !== titleOf(thing) ? thing.authority : undefined} /></h3>
+        <h3 className="thing"><Face item={thing} />{heading}<Authority of={thing.authority !== heading ? thing.authority : undefined} /></h3>
         <button className="add quiet" onClick={onList}>All {section.label.toLowerCase()}</button>
       </div>
       <p className="thing-line under">
@@ -289,7 +293,8 @@ export function ThingPanel({
         <span className={`state${section.key === "connections" ? toneOf(thing) : `${thing.idle ? " idle" : ""}${thing.warn ? " warn" : ""}`}`}>
           {section.key === "connections" ? wordOf(thing) : thing.state}
         </span>
-        {thing.meta === titleOf(thing) ? null : <span className="thing-meta">{thing.meta}</span>}
+        {kind ? <span className="thing-meta">{kind}</span> : null}
+        {thing.meta === heading || thing.meta === kind ? null : <span className="thing-meta">{thing.meta}</span>}
       </p>
       {/* What the state means, in a sentence, on the one page where somebody
           has stopped to ask. The word alone told people what to call it and
