@@ -224,8 +224,9 @@ export function App() {
     if (SCENARIOS) return;
     const look = () => { if (document.visibilityState === "visible") void refresh(); };
     const shown = () => void refresh();
-    let beat = 0;
-    const poll = waiting ? undefined : window.setInterval(() => { beat += 1; if (document.visibilityState === "visible" || beat % 4 === 0) void refresh(); }, authorizing ? 3_000 : 5_000);
+    // A beat that lands while the last read still waits on a slow Enclavis is skipped, so reads never pile up.
+    let beat = 0; let reading = false;
+    const poll = waiting ? undefined : window.setInterval(() => { beat += 1; if (!reading && (document.visibilityState === "visible" || beat % 4 === 0)) { reading = true; void refresh().finally(() => { reading = false; }); } }, authorizing ? 3_000 : 5_000);
     window.addEventListener("focus", look);
     window.addEventListener("connect-shown", shown);
     document.addEventListener("visibilitychange", look);
