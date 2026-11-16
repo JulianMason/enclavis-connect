@@ -246,5 +246,22 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     return { ...result, skillsAdded: [...skillsAdded, ...await settleOwedSkills(agents, packages, database, { agentId: held.agentId, finishedPlanId: planId })] };
   };
 
-  return { plan, confirm, applied };
+  // A plan's approval runs once at a time: the same confirmation sent again while it runs, from a second window or client, is told its answer.
+  const running = new Map<string, { readonly planDigest: string; readonly answer: Promise<AgentResultV1> }>();
+  const approve = (planId: string, planDigest: string, decision: "approve" | "deny", confirmationContext: string, apply: (planDigest: string) => Promise<AgentResultV1>): Promise<AgentResultV1> => {
+    const first = running.get(planId);
+    if (first?.planDigest === planDigest) return first.answer;
+    const answer = (async () => {
+      const confirmed = await confirm(planId, planDigest, decision, confirmationContext);
+      return typeof confirmed === "string" ? await applied(planId, await apply(confirmed), confirmationContext) : confirmed;
+    })();
+    if (first === undefined) {
+      running.set(planId, { planDigest, answer });
+      const done = (): void => { running.delete(planId); };
+      answer.then(done, done);
+    }
+    return answer;
+  };
+
+  return { plan, approve };
 };

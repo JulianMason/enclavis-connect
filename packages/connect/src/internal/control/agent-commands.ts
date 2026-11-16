@@ -58,19 +58,17 @@ export const handleAgentPrepare = async (agents: AgentAccess, raw: string, sessi
  * approval names the exact change the owner was shown; if the plan behind that
  * identifier is not the plan on screen, AgentAccess refuses it.
  */
-export const handleAgentApply = async (agents: AgentAccess, raw: string, confirmationContext: string, settle?: (planId: string, result: AgentResultV1, confirmationContext: string) => Promise<AgentResultV1>, confirm?: (planId: string, planDigest: string, decision: "approve" | "deny", confirmationContext: string) => Promise<string | AgentResultV1>): Promise<CommandResponse> => {
+export const handleAgentApply = async (agents: AgentAccess, raw: string, confirmationContext: string, approve?: (planId: string, planDigest: string, decision: "approve" | "deny", confirmationContext: string, apply: (planDigest: string) => Promise<AgentResultV1>) => Promise<AgentResultV1>): Promise<CommandResponse> => {
   const value = parsed(raw);
   if (!record(value) || !text(value.planId) || !text(value.planDigest) || (value.decision !== "approve" && value.decision !== "deny")) return invalid("invalid_owner_confirmation");
-  // A plan the control layer added to is confirmed under its own digest first, and only then under the attach plan's.
-  const planDigest = confirm === undefined ? value.planDigest : await confirm(value.planId, value.planDigest, value.decision, confirmationContext);
-  if (typeof planDigest !== "string") return json(200, planDigest);
-  const confirmation = createOwnerConfirmation({
-    planId: value.planId,
+  const { planId, decision } = value;
+  const apply = (planDigest: string): Promise<AgentResultV1> => agents.apply(planId, createOwnerConfirmation({
+    planId,
     planDigest,
-    decision: value.decision,
+    decision,
     confirmationContext,
     confirmedAt: new Date().toISOString(),
-  });
-  const result = await agents.apply(value.planId, confirmation);
-  return json(200, settle === undefined ? result : await settle(value.planId, result, confirmationContext));
+  }));
+  // A plan the control layer added to is confirmed under its own digest first, and only then under the attach plan's.
+  return json(200, await (approve === undefined ? apply(value.planDigest) : approve(planId, value.planDigest, decision, confirmationContext, apply)));
 };
