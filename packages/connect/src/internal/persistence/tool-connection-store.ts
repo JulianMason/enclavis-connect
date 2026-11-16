@@ -1,4 +1,5 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
+import { fieldExposure } from "../upstream/credential-egress.js";
 import { nextAuthorityRevision } from "./authority-revision.js";
 import type { ConnectionHealthV1, ResourceSummaryV1, ToolProtocolV1, ToolSourceDetailProjectionV1, ToolSourceSummaryV1 } from "../../contracts/types.js";
 import type { ToolInvocationInputV1 } from "../agents/agent-adapter.js";
@@ -361,9 +362,13 @@ export const listCatalogueToolsForConnection = (db: DatabaseSync, connectionId: 
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
   ).all(connectionId, generation).map(catalogueRow);
 
+/** The name of the one sealed sign in field a key or OAuth connection holds. */
+export const connectionSecretField = (row: ToolConnectionRow): string => !isOAuthAccountLabel(row.accountLabel) ? "api_key" : "access_token";
+
 export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly CatalogueToolRow[], lastChecked?: string): ToolSourceDetailProjectionV1 => ({
   source: row.source,
   credentialMethod: row.source === AGENTCARD_MCP_ENDPOINT ? "agentcard_user_token" : isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
+  ...(row.credentialKind === "api_key" ? { credentialFields: [{ name: connectionSecretField(row), exposure: fieldExposure(connectionSecretField(row)) }] } : {}),
   lifecycleState: row.lifecycleState,
   health: health(row),
   revision: row.revision,

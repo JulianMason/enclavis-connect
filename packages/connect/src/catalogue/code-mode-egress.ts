@@ -1,0 +1,71 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
+import { connectionSecretField, listCatalogueToolsForConnection, listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
+import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
+
+const refusal = (message: string): Error => Object.assign(new Error(message), { name: "ConnectRefusal" });
+const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
+const hostOf = (address: unknown): string[] => {
+  try { return typeof address === "string" ? [new URL(address).host] : []; } catch { return []; }
+};
+
+/** The hosts a tool connection declares: its own address and the servers its operations call. */
+const declaredHosts = (database: DatabaseSync, connection: ToolConnectionRow): readonly string[] => [...new Set([
+  ...hostOf(connection.source),
+  ...listCatalogueToolsForConnection(database, connection.connectionId, connection.generation).flatMap((tool) => {
+    try { return hostOf(asRecord(JSON.parse(tool.deliveryRecipe ?? "null"))?.server); } catch { return []; }
+  }),
+])];
+
+/**
+ * `catalogue.credentials` and `catalogue.fetch` for one code mode run. The
+ * program gets stand ins, never a secret, and every call goes through the
+ * egress owner bound to this run. `gate` is the caller's harness, Toolkit and
+ * removal check for the connection, asked again at send time.
+ */
+export const codeModeEgress = ({ database, credentials, egress, runId, deadlineAtMs, gate }: {
+  readonly database: DatabaseSync;
+  readonly credentials: CredentialStore;
+  readonly egress: CredentialEgress;
+  readonly runId: string;
+  readonly deadlineAtMs: number;
+  readonly gate: (connection: ToolConnectionRow) => string | undefined;
+}) => {
+  const current = (connectionId: unknown): ToolConnectionRow => {
+    if (typeof connectionId !== "string" || connectionId.length === 0) throw new Error("credentials and fetch need a connectionId");
+    const connection = listToolConnections(database).find((row) => row.connectionId === connectionId && row.lifecycleState === "connected");
+    if (connection === undefined) throw refusal("This connection is not connected.");
+    const refused = gate(connection);
+    if (refused !== undefined) throw refusal(refused);
+    return connection;
+  };
+  return {
+    credentials: async (input: unknown): Promise<unknown> => {
+      const connection = current(asRecord(input)?.connectionId);
+      if (!needsConnectionSecret(connection)) return { connectionId: connection.connectionId, fields: [] };
+      const name = connectionSecretField(connection);
+      const read = async (): Promise<string | undefined> => {
+        const still = listToolConnections(database).find((row) => row.connectionId === connection.connectionId && row.generation === connection.generation && row.lifecycleState === "connected");
+        return still === undefined || gate(still) !== undefined ? undefined : readConnectionSecret(credentials, still);
+      };
+      const value = egress.mint({ runId, connectionId: connection.connectionId, generation: connection.generation, field: name }, read);
+      return { connectionId: connection.connectionId, fields: [{ name, exposure: "sealed", value }] };
+    },
+    fetch: async (input: unknown): Promise<unknown> => {
+      const record = asRecord(input);
+      const connection = current(record?.connectionId);
+      const headers = asRecord(record?.headers) ?? {};
+      if (typeof record?.url !== "string" || (record.method !== undefined && typeof record.method !== "string") || (record.body !== undefined && typeof record.body !== "string") || !Object.values(headers).every((value) => typeof value === "string")) {
+        throw new Error("fetch needs { connectionId, url, method?, headers?: { name: text }, body?: text }");
+      }
+      const answer = await egress.send(
+        { runId, connectionId: connection.connectionId, generation: connection.generation, hosts: declaredHosts(database, connection), readOnly: true, budgetMs: deadlineAtMs - Date.now() },
+        { method: typeof record.method === "string" ? record.method : "GET", url: record.url, headers: Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), String(value)])), ...(typeof record.body === "string" ? { body: record.body } : {}) },
+      );
+      if (!answer.ok) throw refusal(answer.message);
+      return { status: answer.status, headers: answer.headers, body: answer.body };
+    },
+  };
+};

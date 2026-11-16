@@ -46,6 +46,7 @@ import { createHerdrHost, type HerdrHost } from "../host/herdr-host.js";
 import { createWorkspaces } from "../host/herdr-workspaces.js";
 import { createPackageExecutionHost, type PackageExecutionHostV1 } from "../host/package-execution-host-v1.js";
 import { createExecutableIntegrationCredentialBridge } from "../executable-integrations/credential-bridge.js";
+import { createCredentialEgress } from "../upstream/credential-egress.js";
 import { createExecutableIntegrationProtocolAdapter } from "../protocols/executable-integration.js";
 import type { ExecutableIntegrationRegistration } from "../executable-integrations/registration.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -175,7 +176,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const artifacts = createArtifactStore(database.database, join(dataDirectory(), "artifacts"));
     artifacts.reconcile();
     const executableIntegrations = new Map<string, ExecutableIntegrationRegistration>();
-    const credentialBridge = createExecutableIntegrationCredentialBridge({ database: database.database, credentials, onePassword, oauth });
+    const egress = createCredentialEgress();
+    const credentialBridge = createExecutableIntegrationCredentialBridge({ database: database.database, credentials, onePassword, oauth, egress });
     const createdPackageHost: PackageExecutionHostV1 = createPackageExecutionHost({
       registrations: executableIntegrations,
       credentialBridge,
@@ -203,7 +205,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
       sourceRefreshMs: 5 * 60 * 1000,
     });
     let authorityCatalogue: Catalogue | undefined;
-    const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, authorityCatalogue: () => authorityCatalogue ?? localCatalogue });
+    const localCatalogue: Catalogue = createLocalCatalogue({ database: database.database, credentials, protocolRegistry, artifacts, oauth, egress, authorityCatalogue: () => authorityCatalogue ?? localCatalogue });
     const localAuthority = createLocalAuthorityAdapter(localConnections, localCatalogue);
     // Production is the shipped default; only an invalid override leaves hosted access unavailable.
     let hosted: { readonly deployment: string; readonly signInOrigin: string } | undefined;

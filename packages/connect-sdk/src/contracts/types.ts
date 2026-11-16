@@ -98,6 +98,7 @@ export interface CredentialLeaseGrantV1 extends IntegrationEnvelopeBaseV1 {
   readonly invocation_id: string;
   readonly connection_id: string;
   readonly connection_generation: number;
+  /** A sealed field's value is a stand in (`exsec2_..._`); only an `egress_request` turns it into the secret, at the declared host. Plain fields carry their value. */
   readonly fields: readonly { readonly name: string; readonly value: string }[];
   readonly issued_at: string;
   readonly expires_at: string;
@@ -106,6 +107,11 @@ export interface CredentialLeaseGrantV1 extends IntegrationEnvelopeBaseV1 {
 export type CredentialLeaseDenialCodeV1 = "stale_generation" | "undeclared_field" | "grant_mismatch" | "child_mismatch" | "replayed" | "expired" | "connection_not_ready" | "policy_denied";
 export interface CredentialLeaseDenialV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "credential_lease_denial"; readonly request_digest: DigestV1; readonly code: CredentialLeaseDenialCodeV1 }
 
+export interface EgressHeaderV1 { readonly name: string; readonly value: string }
+/** Outbound HTTP from package code. Connect swaps a stand in for its secret only for an allowed host, transport and placement, and redacts the answer. */
+export interface EgressRequestV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "egress_request"; readonly invocation_id: string; readonly connection_id: string; readonly connection_generation: number; readonly method: string; readonly url: string; readonly headers: readonly EgressHeaderV1[]; readonly body?: string }
+export interface EgressResultV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "egress_result"; readonly invocation_id: string; readonly status: number; readonly headers: readonly EgressHeaderV1[]; readonly body: string }
+
 export interface HealthRequestV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "health" }
 export interface HealthResponseV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "health_result"; readonly healthy: boolean; readonly detail?: string }
 export interface OperationDeliveryV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "deliver"; readonly invocation_id: string; readonly operation: string; readonly input: JsonV1 }
@@ -113,4 +119,4 @@ export interface OperationResultV1 extends IntegrationEnvelopeBaseV1 { readonly 
 export interface OperationErrorV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "error"; readonly invocation_id?: string; readonly code: "invalid_request" | "unauthorized" | "not_found" | "failed" | "over_limit"; readonly message: string }
 export interface NegotiationRequestEnvelopeV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "negotiate"; readonly supported_versions: readonly ProtocolVersionV1[]; readonly contract_digest: DigestV1 }
 export interface NegotiationResultEnvelopeV1 extends IntegrationEnvelopeBaseV1 { readonly kind: "negotiate_result"; readonly protocol_version: ProtocolVersionV1; readonly contract_digest: DigestV1; readonly accepted: true }
-export type ExecutableIntegrationEnvelopeV1 = DiscoveryRequestV1 | DiscoveryResponseV1 | AuthorizationAssistanceRequestV1 | AuthorizationAssistanceResponseV1 | CredentialLeaseRequestV1 | CredentialLeaseGrantV1 | CredentialLeaseDenialV1 | HealthRequestV1 | HealthResponseV1 | OperationDeliveryV1 | OperationResultV1 | OperationErrorV1 | NegotiationRequestEnvelopeV1 | NegotiationResultEnvelopeV1;
+export type ExecutableIntegrationEnvelopeV1 = DiscoveryRequestV1 | DiscoveryResponseV1 | AuthorizationAssistanceRequestV1 | AuthorizationAssistanceResponseV1 | CredentialLeaseRequestV1 | CredentialLeaseGrantV1 | CredentialLeaseDenialV1 | EgressRequestV1 | EgressResultV1 | HealthRequestV1 | HealthResponseV1 | OperationDeliveryV1 | OperationResultV1 | OperationErrorV1 | NegotiationRequestEnvelopeV1 | NegotiationResultEnvelopeV1;

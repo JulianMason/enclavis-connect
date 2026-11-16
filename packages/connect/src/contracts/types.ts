@@ -193,6 +193,8 @@ export interface ConnectionModelDetailProjectionV1 {
 export interface ToolSourceDetailProjectionV1 {
   readonly source: string;
   readonly credentialMethod: ConnectionCredentialMethodV1;
+  /** Each sign in field and whether programs see it (plain) or only a stand in (sealed). */
+  readonly credentialFields?: readonly { readonly name: string; readonly exposure: "plain" | "sealed" }[];
   readonly lifecycleState: ConnectionLifecycleStateV1;
   readonly health: ConnectionHealthV1;
   readonly revision: number;

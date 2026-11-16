@@ -266,6 +266,22 @@ const startRunningChild = async (
         })();
         return;
       }
+      if (response.kind === "egress_request") {
+        const registration = running.registration;
+        void (async (): Promise<void> => {
+          const refusal = (message: string): ExecutableIntegrationEnvelopeV1 => ({ ...envelopeBase(hostSessionId, response.request_id), kind: "error", invocation_id: response.invocation_id, code: "unauthorized", message });
+          let answer: ExecutableIntegrationEnvelopeV1;
+          if (!running.activeInvocations.has(response.invocation_id) || registration?.credentialBridge === undefined || registration.packageId === undefined || registration.packageRevision === undefined || registration.packageRevisionDigest === undefined || registration.trustGrantDigest === undefined) answer = refusal("outbound requests are unavailable for this invocation");
+          else {
+            const context = { manifest, hostSessionId, childProcessIdentityDigest, packageId: registration.packageId, packageRevision: registration.packageRevision, packageRevisionDigest: registration.packageRevisionDigest, trustGrantDigest: registration.trustGrantDigest, activeInvocationId: response.invocation_id, invocationDeadlineAtMs: running.invocationDeadlines.get(response.invocation_id) };
+            try { answer = await registration.credentialBridge.egress(response, context); }
+            catch { answer = refusal("the outbound request was refused"); }
+          }
+          if (answer.host_session_id !== hostSessionId || answer.request_id !== response.request_id) { onRetired(running, "protocol_uncorrelated"); return; }
+          try { child.stdin?.write(`${encodeExecutableIntegrationEnvelope(answer)}\n`); } catch { failPending(new Error("executable integration egress response could not be delivered")); }
+        })();
+        return;
+      }
       if (response.kind === "authorization_assistance") {
         const registration = running.registration;
         void (async (): Promise<void> => {

@@ -2,6 +2,7 @@ import type { ContractJsonObjectV1, ToolProtocolV1 } from "../../contracts/types
 import { parseHostedProviderEffect, type HostedProviderReconciliationAvailabilityV1, type HostedProviderReconciliationRequestV1, type HostedProviderReconciliationResultV1, type ProtocolAdapterInvocationResultV1, type ProtocolInvocationResultV1 } from "../../connections/hosted-provider-effect.js";
 import { createHttpToolCallChannel, createHttpToolSourceProbe, type ToolCallChannel, type ToolSourceDiscovery, type ToolSourceProbe } from "../upstream/mcp-client.js";
 import { parseWireValue } from "../agents/wire-value.js";
+import { redactValues } from "../upstream/credential-egress.js";
 import { createAgentCardProtocolAdapter, isAgentCardSource } from "./agentcard.js";
 
 /**
@@ -58,7 +59,14 @@ export const createProtocolRegistry = (adapters: ProtocolAdapters): ProtocolRegi
   invoke: async (protocol, source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context) => {
     const adapter = adapters[protocol];
     if (adapter?.callTool === undefined) return { outcome: "refused", message: `Connect has no delivery adapter for ${protocol}.` };
-    const delivered = await adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context);
+    // An upstream that echoes the key back must not hand it to the agent, in any common encoding.
+    const sealed = (text: string): string => secret === undefined ? text : redactValues(text, [{ value: secret, replacement: "[sealed]" }]);
+    let delivered: ProtocolAdapterInvocationResultV1;
+    try {
+      delivered = JSON.parse(sealed(JSON.stringify(await adapter.callTool(source, secret, operationKey, deliveryRecipe, input, budgetMs, credentialAudience, context)))) as ProtocolAdapterInvocationResultV1;
+    } catch (error) {
+      throw error instanceof Error ? Object.assign(error, { message: sealed(error.message) }) : error;
+    }
     if (delivered.outcome !== "trusted_hosted") return delivered;
     if (adapter.trustedHostedProvider !== true) return { outcome: "refused", message: "this connection has no admitted hosted-provider adapter" };
     const effect = parseHostedProviderEffect(delivered.effect);

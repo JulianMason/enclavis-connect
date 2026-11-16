@@ -33,6 +33,8 @@ import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credenti
 import type { OAuthOperations } from "../internal/credentials/oauth-operations.js";
 import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry } from "../internal/protocols/registry.js";
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
+import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
+import { codeModeEgress } from "./code-mode-egress.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import { policyForToolRecipe, requiredCapabilityForToolRecipe, type ToolPolicy } from "../internal/catalogue/tool-policy.js";
@@ -66,6 +68,8 @@ export interface LocalCatalogueOptions {
   readonly artifacts?: ArtifactStore;
   /** Test seam; production derives policy solely from each durable recipe. */
   readonly toolPolicy?: (deliveryRecipe: string | undefined) => ToolPolicy;
+  /** The egress owner behind code mode's `catalogue.credentials` and `catalogue.fetch`; absent means neither is offered. */
+  readonly egress?: CredentialEgress;
   /** Late-bound aggregate used only by Conductor callbacks after composition completes. */
   readonly authorityCatalogue?: () => Catalogue;
 }
@@ -137,7 +141,7 @@ const ordered = (items: readonly ResourceSummaryV1[], text: string): readonly Re
 const compactSearchSummary = (item: ResourceSummaryV1): ResourceSummaryV1 =>
   item.description.length <= 320 ? item : { ...item, description: `${item.description.slice(0, 317)}...` };
 
-export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
+export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
   // secret itself, and becomes invalid across a daemon restart when this
@@ -551,7 +555,16 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (refusal !== undefined) throw Object.assign(new Error(refusal), { name: "ConnectRefusal" });
       };
       const { runConductor } = await loadConductor();
+      // Direct HTTP through a connection counts as one of its tools that reads, named "http", for scope and Toolkit rules.
+      const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: (connection) => {
+        if (!connection.enabled) return "the owner has turned this tool source off";
+        const removed = removedUnder(database, connection);
+        if (removed !== undefined) return `${removed} was removed.`;
+        const address: ResourceAddressV1 = { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: "http" };
+        return policyForAttachment(request.attachmentId, address, "allow").action === "block" ? "this Toolkit blocks this connection" : toolScopeRefusal(database, request.attachmentId, address, true);
+      } });
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
+        ...http,
         search: async (input) => {
           const record = asRecord(input);
           const query = decodeConductorSearchQuery(record);
@@ -609,6 +622,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           } finally { conductorInvocationLineage.delete(lineageKey(admittedChild)); }
         },
       });
+      egress?.end(invocationId);
       if (result.status === "continuation") {
         if (parentReplayReceipt !== undefined) return failed(invocationId, "dispatch_failed", "the stored hosted projection did not replay to the same completed program");
         const paused = pauseConductorInvocationForApproval(database, invocationId, {

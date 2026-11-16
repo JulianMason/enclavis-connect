@@ -5,6 +5,10 @@ export type ConductorHost = {
   readonly search: (input: unknown) => Promise<unknown>
   readonly describe: (input: unknown) => Promise<unknown>
   readonly invoke: (input: unknown) => Promise<unknown>
+  /** Stand ins for a connection's sealed sign in fields; the program never holds a secret. */
+  readonly credentials?: (input: unknown) => Promise<unknown>
+  /** Outbound HTTP through the connection's egress owner, which swaps a stand in for its secret. */
+  readonly fetch?: (input: unknown) => Promise<unknown>
 }
 
 export type ConductorRequest = {
@@ -55,8 +59,8 @@ const tool = (name: string, execute: (input: unknown) => Promise<unknown>) => To
  */
 export const runConductor = async (request: ConductorRequest, host: ConductorHost): Promise<ConductorResult> => {
   let continuation: ConductorContinuationV1 | undefined
-  const call = (operation: keyof ConductorHost) => tool(operation, async (input) => {
-    const value = await host[operation](input)
+  const call = (operation: keyof ConductorHost, execute: (input: unknown) => Promise<unknown>) => tool(operation, async (input) => {
+    const value = await execute(input)
     if (isContinuation(value)) {
       continuation = value
       throw new Error("catalogue invocation is awaiting owner approval")
@@ -65,7 +69,9 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
   })
   try {
     const runtime = CodeMode.make({
-      tools: { catalogue: { search: call("search"), describe: call("describe"), invoke: call("invoke") } },
+      tools: { catalogue: { search: call("search", host.search), describe: call("describe", host.describe), invoke: call("invoke", host.invoke),
+        ...(host.credentials === undefined ? {} : { credentials: call("credentials", host.credentials) }),
+        ...(host.fetch === undefined ? {} : { fetch: call("fetch", host.fetch) }) } },
       limits: { timeoutMs: request.timeoutMs, maxToolCalls: request.maxToolCalls, maxOutputBytes: request.maxOutputBytes },
     })
     const result = await Effect.runPromise(runtime.execute(`const catalogue = tools.catalogue;\n${request.code}`))

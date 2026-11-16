@@ -8,6 +8,7 @@ import {
   type CredentialLeaseDenialV1,
   type CredentialLeaseGrantV1,
   type CredentialLeaseRequestV1,
+  type EgressResultV1,
   type OperationErrorV1,
 } from "@enclavis/connect-sdk/contracts";
 import type { OAuthOperations } from "../credentials/oauth-operations.js";
@@ -16,19 +17,23 @@ import { credentialLocator, type CredentialStore } from "../credentials/os-crede
 import { isOAuthAccountLabel } from "../credentials/oauth-audience.js";
 import { isOnePasswordAccountLabel, type OnePasswordCredentialProvider } from "../credentials/onepassword-provider.js";
 import { frozenInvocation } from "../persistence/invocation-store.js";
+import { fieldExposure, type CredentialEgress } from "../upstream/credential-egress.js";
 import { listToolConnections, type ToolConnectionRow } from "../persistence/tool-connection-store.js";
 import type { ExecutableIntegrationBridgeContextV1, ExecutableIntegrationBridgeSessionV1, ExecutableIntegrationBridgeV1 } from "./registration.js";
 
 /**
  * This is the only private path from an executable Package to a Connection
  * credential. It turns a child request into either a single-use in-memory
- * grant or a safe denial. No response, lease or secret is written to SQLite.
+ * grant or a safe denial. A sealed field is granted as a stand in that only
+ * `egress` turns back into the secret, so package code never holds it.
+ * No response, lease or secret is written to SQLite.
  */
 export interface ExecutableIntegrationCredentialBridgeOptions {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly onePassword?: OnePasswordCredentialProvider;
   readonly oauth?: OAuthOperations;
+  readonly egress: CredentialEgress;
   readonly now?: () => Date;
 }
 
@@ -195,7 +200,10 @@ const stateDigestFromChallenge = (authorizationUrl: string): string | undefined 
 
 const scoped = (values: readonly string[], allowed: readonly string[]): boolean => new Set(values).size === values.length && values.every((value) => allowed.includes(value));
 
-export const createExecutableIntegrationCredentialBridge = ({ database, credentials, onePassword, oauth, now = () => new Date() }: ExecutableIntegrationCredentialBridgeOptions): ExecutableIntegrationBridgeV1 => {
+/** A package answer must fit one 256 KiB protocol line with its envelope. */
+const maximumEgressBodyBytes = 200 * 1024;
+
+export const createExecutableIntegrationCredentialBridge = ({ database, credentials, onePassword, oauth, egress, now = () => new Date() }: ExecutableIntegrationCredentialBridgeOptions): ExecutableIntegrationBridgeV1 => {
   // Replay state belongs to one supervised child session. It must not be a
   // process-wide quota: a retired child releases its state and a new child
   // starts with a fresh bounded budget.
@@ -219,9 +227,8 @@ export const createExecutableIntegrationCredentialBridge = ({ database, credenti
       if (request.host_session_id !== context.hostSessionId || request.child_process_identity_digest !== context.childProcessIdentityDigest) return denial(request, "child_mismatch");
       if (request.package_revision_digest !== context.packageRevisionDigest || request.trust_grant_digest !== context.trustGrantDigest) return denial(request, "grant_mismatch");
       if (!orderedUnique(request.requested_field_names)) return denial(request, "undeclared_field");
-      if (!context.manifest.raw_secret_fields.every((field) => context.manifest.credential_fields.includes(field))) return denial(request, "policy_denied");
+      // There is no raw path: `raw_secret_fields` no longer hands a package the secret. Every sealed field is a stand in.
       if (!request.requested_field_names.every((field) => context.manifest.credential_fields.includes(field))) return denial(request, "undeclared_field");
-      if (!request.requested_field_names.every((field) => context.manifest.raw_secret_fields.includes(field))) return denial(request, "policy_denied");
       if (request.requested_ttl_ms <= 0 || request.requested_ttl_ms > maximumLeaseTtlMs || request.request_nonce.length === 0 || request.request_nonce.length > maximumNonceLength) return denial(request, "policy_denied");
       const connection = exactConnection(database, context, request);
       if (connection === undefined) {
@@ -264,13 +271,15 @@ export const createExecutableIntegrationCredentialBridge = ({ database, credenti
       }
       const issuedAt = new Date(at).toISOString();
       const expiresAt = new Date(at + leaseTtlMs).toISOString();
-      const fields = request.requested_field_names.map((name) => ({ name, value: values[name] }));
-      if (fields.some((field) => !isSafeSecret(field.value))) {
+      if (request.requested_field_names.some((name) => !isSafeSecret(values[name]))) {
         sessionNonces.delete(nonce);
         return denial(request, "policy_denied");
       }
-      // Keep the value in this response only. The bridge never records it and
-      // the host sends it solely to the child that owns this session.
+      // A sealed value is read again at send time, and only while this
+      // invocation is still dispatching on this exact Connection.
+      const readCurrent = (name: string) => async (): Promise<string | undefined> => exactConnection(database, context, request) === undefined || !invocationIsCurrent(database, request.invocation_id, request.connection_id, request.connection_generation)
+        ? undefined : (await leaseFieldMap(credentials, onePassword, connection, [name]))?.[name];
+      const fields = request.requested_field_names.map((name) => ({ name, value: fieldExposure(name) === "plain" ? values[name] : egress.mint({ runId: request.invocation_id, connectionId: request.connection_id, generation: request.connection_generation, field: name, expiresAtMs: at + leaseTtlMs }, readCurrent(name)) }));
       return {
         protocol_version: request.protocol_version,
         host_session_id: request.host_session_id,
@@ -300,6 +309,28 @@ export const createExecutableIntegrationCredentialBridge = ({ database, credenti
       const stateDigest = stateDigestFromChallenge(challenge.authorizationUrl);
       if (stateDigest === undefined) return authorizationFailure(request, "the Connections OAuth challenge is invalid");
       return authorizationSuccess(request, challenge.authorizationUrl, stateDigest);
+    },
+    egress: async (request, context) => {
+      const failure = (code: OperationErrorV1["code"], message: string): OperationErrorV1 => ({ protocol_version: request.protocol_version, host_session_id: request.host_session_id, request_id: request.request_id, kind: "error", invocation_id: request.invocation_id, code, message });
+      if (request.host_session_id !== context.hostSessionId) return failure("unauthorized", "this request does not belong to the supervised package");
+      if (exactConnection(database, context, request) === undefined || !invocationIsCurrent(database, request.invocation_id, request.connection_id, request.connection_generation)) return failure("unauthorized", "the bound Connection or invocation is not current");
+      const remainingMs = context.invocationDeadlineAtMs === undefined ? undefined : context.invocationDeadlineAtMs - now().getTime();
+      const answer = await egress.send(
+        { runId: request.invocation_id, connectionId: request.connection_id, generation: request.connection_generation, hosts: context.manifest.allowed_hosts, ...(remainingMs === undefined ? {} : { budgetMs: remainingMs }) },
+        { method: request.method, url: request.url, headers: Object.fromEntries(request.headers.map((header) => [header.name.toLowerCase(), header.value])), ...(request.body === undefined ? {} : { body: request.body }) },
+      );
+      if (!answer.ok) return failure(answer.code === "egress_failed" ? "failed" : "unauthorized", answer.message);
+      if (Buffer.byteLength(answer.body) > maximumEgressBodyBytes) return failure("over_limit", "the answer is larger than a package can receive (200 KiB)");
+      return {
+        protocol_version: request.protocol_version,
+        host_session_id: request.host_session_id,
+        request_id: request.request_id,
+        kind: "egress_result",
+        invocation_id: request.invocation_id,
+        status: answer.status,
+        headers: Object.entries(answer.headers).filter(([, value]) => value.length <= 4096).slice(0, 256).map(([name, value]) => ({ name, value })),
+        body: answer.body,
+      } satisfies EgressResultV1;
     },
     releaseChildSession,
   };

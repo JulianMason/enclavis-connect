@@ -31,6 +31,12 @@ const factValue = (fact: { readonly status: string; readonly value?: string } | 
 const factField = (label: string, fact: Fact): Field[] =>
   fact?.status === "available" ? [[label, Array.isArray(fact.value) ? fact.value.join(", ") || "None" : String(fact.value)]] : [];
 const credentialText = (method: string | undefined): string => method === undefined ? UNKNOWN : method === "api_key" ? "API key" : method === "agentcard_user_token" ? "AgentCard sign in" : method === "oauth" ? "Signed in with the service" : "None needed";
+/* Programs never hold a sealed sign in field: they get a stand in, and Connect puts the real value in only when it calls the service. */
+const signInText = (method: string | undefined, fields: readonly { readonly name: string; readonly exposure: string }[] = []): string => {
+  const plain = fields.filter((field) => field.exposure === "plain").map((field) => field.name.replaceAll("_", " "));
+  const notes = [fields.some((field) => field.exposure === "sealed") ? "Sealed: programs get a stand in, and Connect adds the real key only when it calls this service." : "", plain.length > 0 ? `Visible to programs: ${plain.join(", ")}.` : ""].filter(Boolean);
+  return notes.length === 0 ? credentialText(method) : `${credentialText(method)}. ${notes.join(" ")}`;
+};
 const KINDS: Record<string, string> = { mcp: "MCP server", openapi: "OpenAPI", graphql: "GraphQL", discovery: "Found on this Mac", website: "Website", custom: "Custom", executable: "Program on this Mac" };
 const kindText = (protocol: string): string => KINDS[protocol] ?? protocol;
 const fileName = (path: string): string => path.split("/").filter(Boolean).at(-1) ?? path;
@@ -309,7 +315,7 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
   fields: fields(
     ["Kind", kindText(source.protocol)],
     ["Address", source.detail === undefined ? UNKNOWN : addressText(source.detail.source)],
-    ["Sign in", credentialText(source.detail?.credentialMethod)],
+    ["Sign in", signInText(source.detail?.credentialMethod, source.detail?.credentialFields)],
     ...factField("Account", source.detail?.identity.account),
     ...factField("Workspace", source.detail?.identity.workspace),
     ...factField("Profile", source.detail?.identity.profile),

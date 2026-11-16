@@ -4,6 +4,8 @@ import type {
   CredentialLeaseDenialV1,
   CredentialLeaseGrantV1,
   CredentialLeaseRequestV1,
+  EgressRequestV1,
+  EgressResultV1,
   ExecutableIntegrationManifestV1,
   OperationErrorV1,
 } from "@enclavis/connect-sdk/contracts";
@@ -64,6 +66,11 @@ export interface ExecutableIntegrationBridgeV1 {
     request: AuthorizationAssistanceRequestV1,
     context: ExecutableIntegrationBridgeContextV1,
   ) => Promise<AuthorizationAssistanceResponseV1 | OperationErrorV1>;
+  /** Outbound HTTP from package code; the only place a leased stand in becomes its secret. */
+  readonly egress: (
+    request: EgressRequestV1,
+    context: ExecutableIntegrationBridgeContextV1,
+  ) => Promise<EgressResultV1 | OperationErrorV1>;
   /** Releases replay state when the supervised child session retires. */
   readonly releaseChildSession?: (session: ExecutableIntegrationBridgeSessionV1) => void;
 }
