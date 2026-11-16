@@ -12,6 +12,8 @@ const OPEN_DEADLINE_MS = 360_000;
 const AGENT_START_BUDGET_MS = 35_000;
 /** How long a harness Herdr called ready must stay up before Connect reports it started. */
 const SETTLE_MS = 6_000;
+/** The pause between tries when Herdr cannot list its harnesses after the settle. */
+const LIST_RETRY_MS = 500;
 /** Up to three panes sit side by side; more form rows under them. */
 const MAX_COLUMNS = 3;
 
@@ -28,6 +30,7 @@ const OUT_OF_TIME: Reason = { cause: "Connect stopped waiting before this harnes
 const STALE: Reason = { cause: "This pane still runs the harness from before it was attached again.", fix: "Quit the harness in that pane, then retry." };
 /* The open as a whole says what to do; each pane only says it did not start. */
 const NO_WINDOW = { cause: "Not started, because the pane window did not open." } as const;
+const UNCHECKED: Reason = { cause: "Connect could not check that the harness kept running after it started.", fix: "Look at its pane. If the harness is not running there, retry this harness." };
 const QUIT_BESIDE: Reason = { cause: "The harness quit while Connect added panes beside it, and it did not start again.", fix: "Its pane stays open with what it printed. Read it there, then retry this harness." };
 
 const failed = (slot: WorkspaceSlot, reason: Reason): SlotOutcome => ({ ordinal: slot.ordinal, agentId: slot.agentId, status: "failed", ...reason, next: "retry" });
@@ -195,19 +198,28 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
      its pane is resized) starts again in a fresh pane in its place, on its own
      session when Herdr holds one, so no pane counts as running with nothing in it. */
   const startedPanes = (): readonly (readonly [WorkspaceSlot, WorkspacePaneRecord])[] => slots.flatMap((slot) => { const outcome = outcomes.get(slot.ordinal); return outcome?.status === "started" && outcome.pane !== undefined ? [[slot, outcome.pane] as const] : []; });
-  const gone = async (checked: readonly (readonly [WorkspaceSlot, WorkspacePaneRecord])[]): Promise<readonly (readonly [WorkspaceSlot, WorkspacePaneRecord])[]> => {
+  /* The panes whose harness is gone, or undefined when Herdr could not list its harnesses before the deadline. */
+  const gone = async (checked: readonly (readonly [WorkspaceSlot, WorkspacePaneRecord])[]): Promise<readonly (readonly [WorkspaceSlot, WorkspacePaneRecord])[] | undefined> => {
     if (checked.length === 0) return [];
     const settle = Math.min(SETTLE_MS - (Date.now() - lastChange), remaining());
     if (settle > 0) await new Promise((resolve) => setTimeout(resolve, settle));
-    try {
-      const live = recordsFrom(await runHerdr(binaryPath, ["agent", "list"], environment), "agents");
-      /* Herdr can keep the name of a harness that quit, with no harness kind and an unknown state. */
-      return checked.filter(([slot, pane]) => !live.some((item) => paneId(item) === pane.paneId && item.name === pane.agentName && paneAgent(item) === slot.prepared.harness.kind));
-    } catch { return []; }
+    for (;;) {
+      try {
+        const live = recordsFrom(await runHerdr(binaryPath, ["agent", "list"], environment), "agents");
+        /* Herdr can keep the name of a harness that quit, with no harness kind and an unknown state. */
+        return checked.filter(([slot, pane]) => !live.some((item) => paneId(item) === pane.paneId && item.name === pane.agentName && paneAgent(item) === slot.prepared.harness.kind));
+      } catch {
+        if (remaining() <= LIST_RETRY_MS) return undefined;
+        await new Promise((resolve) => setTimeout(resolve, LIST_RETRY_MS));
+      }
+    }
   };
   const beside = lastChange === 0 ? [] : slots.flatMap((slot) => { const outcome = outcomes.get(slot.ordinal); return running.has(slot.ordinal) && outcome?.pane !== undefined ? [[slot, outcome.pane] as const] : []; });
-  const lost = await gone([...startedPanes(), ...beside]);
-  for (const [slot, pane] of lost) {
+  const checked = [...startedPanes(), ...beside];
+  const lost = await gone(checked);
+  /* A harness Connect could not see after the settle is not called started or running. */
+  if (lost === undefined) for (const [slot, pane] of checked) outcomes.set(slot.ordinal, { ...failed(slot, UNCHECKED), pane });
+  for (const [slot, pane] of lost ?? []) {
     const agent = running.get(slot.ordinal);
     if (agent === undefined) { outcomes.set(slot.ordinal, { ...failed(slot, START_FAILED), pane }); continue; }
     if (remaining() < AGENT_START_BUDGET_MS) { outcomes.set(slot.ordinal, { ...failed(slot, QUIT_BESIDE), pane }); continue; }
@@ -218,8 +230,9 @@ export const fillWorkspace = async (folder: string, label: string, slots: readon
       outcomes.set(slot.ordinal, again.status === "failed" ? { ...again, ...QUIT_BESIDE } : again);
     } catch { outcomes.set(slot.ordinal, { ...failed(slot, QUIT_BESIDE), pane }); }
   }
-  const restarted = lost.flatMap(([slot]) => running.has(slot.ordinal) && outcomes.get(slot.ordinal)?.status === "started" ? [[slot, outcomes.get(slot.ordinal)!.pane!] as const] : []);
-  for (const [slot, pane] of await gone(restarted)) outcomes.set(slot.ordinal, { ...failed(slot, QUIT_BESIDE), pane });
+  const restarted = (lost ?? []).flatMap(([slot]) => running.has(slot.ordinal) && outcomes.get(slot.ordinal)?.status === "started" ? [[slot, outcomes.get(slot.ordinal)!.pane!] as const] : []);
+  const lostAgain = await gone(restarted);
+  for (const [slot, pane] of lostAgain ?? restarted) outcomes.set(slot.ordinal, { ...failed(slot, lostAgain === undefined ? UNCHECKED : QUIT_BESIDE), pane });
   return { ...(herdrWorkspace === undefined ? {} : { herdrWorkspace }), ...(window?.status === "shown" && window.terminalPid !== undefined ? { terminalPid: window.terminalPid } : {}), ...(window?.status === "opening" ? { windowOpening: true as const } : {}), outcomes: slots.map((slot) => outcomes.get(slot.ordinal) ?? failed(slot, START_FAILED)) };
 };
 
