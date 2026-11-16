@@ -73,6 +73,12 @@ const clashingEnvNames = [...ourEnvNames, "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_T
  */
 const fixedEnv: Readonly<Record<string, string>> = { [unknownModelWindowName]: "1", [autoCompactWindowName]: "200000" };
 const clashes = (env: Record<string, unknown>, name: string): boolean => env[name] !== undefined && env[name] !== fixedEnv[name];
+/**
+ * The model settings attach writes, for one run whose --restricted skips the
+ * owner's settings file. --settings still applies. The values come from
+ * Connect's own state, and the helper's arguments name no secret.
+ */
+export const claudeConnectSettings = (modelOrigin: string, helper: readonly string[]): { readonly apiKeyHelper: string; readonly env: Readonly<Record<string, string>> } => ({ apiKeyHelper: helper.map(shellArg).join(" "), env: { ANTHROPIC_BASE_URL: modelOrigin, ANTHROPIC_MODEL: localModelAlias, ...fixedEnv } });
 /** Claude Code's permission rule for every tool of Connect's server. */
 const toolRule = `mcp__${ownName}`;
 /**

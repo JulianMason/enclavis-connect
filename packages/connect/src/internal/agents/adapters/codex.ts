@@ -46,6 +46,19 @@ const wordsOf = (array: string | undefined): readonly string[] => { try { const 
  */
 const headersHelperLine = (command: string, args: readonly string[]): string | undefined => tomlString([command, ...args, "--format", "http-headers"].map(shellArg).join(" "));
 /**
+ * The model provider attach writes, as overrides for one run that skips the
+ * owner's config.toml. The values come from Connect's own state, not from the
+ * file. The helper's arguments name no secret: it asks Connect for the pass.
+ */
+export const codexConnectOverrides = (modelOrigin: string, modelKey: string, helper: readonly string[]): readonly string[] | undefined => {
+  const values = [modelKey, `${modelOrigin}/v1`, `${modelOrigin}/v1/models`, ...helper].map(tomlString);
+  if (helper.length === 0 || values.some((value) => value === undefined)) return undefined;
+  const [model, baseUrl, catalogueUrl, command, ...args] = values as string[];
+  const table = `model_providers.${ownName}`;
+  return [`model_provider="${ownName}"`, `model=${model}`, `${table}.name="Enclavis Connect"`, `${table}.base_url=${baseUrl}`, `${table}.wire_api="responses"`, `${table}.requires_openai_auth=false`,
+    `${table}.model_catalog_url=${catalogueUrl}`, `${table}.auth.command=${command}`, `${table}.auth.args=[${args.join(", ")}]`, `${table}.auth.refresh_interval_ms=0`].flatMap((value) => ["-c", value]);
+};
+/**
  * The tool server table an earlier Connect wrote, when Codex signed in to it
  * with OAuth: the whole table, from its header to the end of Connect's block.
  * Codex keeps that login and sends it ahead of any helper, so a file still

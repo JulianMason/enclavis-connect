@@ -52,6 +52,7 @@ import { createAttachmentResults } from "./attachment-results.js";
 import { createAgentSummaries } from "./agent-summaries.js";
 import { createAgentPlanner } from "./agent-plan.js";
 import { wakeCurrentCertifiedAgent } from "./channel-wake.js";
+import { controlSocketPath } from "../internal/control/control-client.js";
 import { externalMcpAgentId } from "../internal/agents/external-mcp-client.js";
 /**
  * The one attachment transition.
@@ -248,6 +249,15 @@ export const createLocalAgentAccess = ({
 
     channelWake: (request) => wakeCurrentCertifiedAgent({ database, attachmentLeaf, grants, ...request }),
     roomWakeInstallation: (agentId) => { const found = discoveries.get(agentId); return found?.status === "ready" ? found.installation : undefined; },
+    // The same provider, model and helper attach writes, read from Connect's own state, never from the owner's file.
+    roomWakeConnect: async (agentId) => {
+      const leaf = byId.get(agentId)?.attachmentCredentialLeaf;
+      const row = findLiveAttachment(database, agentId);
+      const command = leaf?.command;
+      if (command === undefined || command === "" || row?.lifecycleState !== "attached" || !attachmentUsable(database, row) || row.modelCanary !== "pass" || await cachedAttachmentCredential(agentId, row.generation) === undefined) return undefined;
+      const surface = await surfaceNow(false);
+      return typeof surface !== "object" ? undefined : { modelOrigin: surface.modelOrigin, modelKey: surface.modelKey, helper: [command, ...(leaf?.args ?? []), "--generation", String(row.generation), "--socket", controlSocketPath()] };
+    },
 
     observeExternalMcpHandshake: async (attachmentId, generation, stage) => serialize(() => externalMcp.observeHandshake(attachmentId, generation, stage)),
 
