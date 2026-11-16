@@ -456,7 +456,8 @@ export const createLocalAgentAccess = ({
 
             const selected = await toolkits.snapshot({ toolkitId: plan.toolkitId });
             if (selected.toolkits.length !== 1 || selected.toolkits[0]?.toolkitId !== plan.toolkitId || selected.toolkits[0].lifecycleState !== "active") return rejectedResult(planId, "generation_conflict");
-            const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || (credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined));
+            // A repair that keeps its pass writes no pass and uses the one its plan just read, so only an agent that opens the keychain needs it.
+            const keychainBlocked = await keychainRefusal(planId, installation.displayName, adapter.opensKeychain === true || (!keepsPass && credentials !== undefined && adapter.attachmentCredentialLeaf !== undefined));
             if (keychainBlocked !== undefined) return keychainBlocked;
             if (keepsPass && live !== undefined) { verifyDatabaseIdentity(); return await repairInPlace(adapter, plan, planId, live, source, at); }
 
