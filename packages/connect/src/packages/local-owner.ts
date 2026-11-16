@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import type { OwnerConfirmationV1, PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1, PackageResultV1 } from "../contracts/types.js";
-import { findPackageRevision, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, restorePackageInstallationPredecessor, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
+import { findPackageInstallationTrust, findPackageRevision, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, restorePackageInstallationPredecessor, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
@@ -190,8 +190,11 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
       // rehydrate then sees exactly one enabled, trusted generation.
       if (hasExecutable && intents.length === 0 && (installation.lifecycleState === "staged" || installation.lifecycleState === "applying" || installation.lifecycleState === "updating")) {
         try {
+          // An uninstall staged with its wish but without its trust goes back to the state it found, or off when none was kept.
+          const uninstalling = installation.desiredState === "enabled" && findPackageInstallationTrust(options.database, installation.installationId) === undefined;
           if (installation.lifecycleState === "updating" && installation.currentRevision !== undefined) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", clock(), installation.generation, installation.desiredState);
-          else setPackageInstallationState(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", installation.revision, clock());
+          else if (!uninstalling) setPackageInstallationState(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", installation.revision, clock());
+          else if (restorePackageInstallationPredecessor(options.database, installation.installationId, installation.generation, clock()) === undefined) setPackageInstallationState(options.database, installation.installationId, "disabled", installation.revision, clock());
         } catch { /* preserve the durable staged row for a later recovery attempt */ }
         continue;
       }

@@ -153,6 +153,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           }
         } else if (choice === "complete_original_generation") setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock());
         const settledRevision = choice === "rollback_original_generation" ? installation.currentRevision ?? installation.revision : installation.revision;
+        // The host stopped this tool when the change began, so it loads whatever the owner chose.
+        try { await options.executionHost?.sync(); } catch { /* start loads the settled row */ }
         return { schema: "PackageResultV1", status: "applied", planId, packageId: installation.packageId, revision: settledRevision, installationId: installation.installationId, lifecycleState: choice === "complete_original_generation" && uninstallingGeneration ? "uninstalled" : lifecycleState, ...settledCopies(intents, (intent) => choice === "rollback_original_generation" ? intent.preimageState === "present" : intent.desiredState === "present") };
       } catch (error) {
         try { setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock()); } catch { /* preserve durable recovery state */ }
@@ -353,6 +355,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     type ReadyProjectionPlan = Extract<import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1, { readonly status: "ready" }>;
     const additionalPrepared: { readonly plan: ReadyProjectionPlan; readonly desiredState: "enabled" | "disabled" }[] = [];
     try {
+      // An uninstall stops the tool before any copy changes, so a host that fails puts the whole Package back.
+      if (plan.command.kind === "uninstall") await syncExecutionHost();
       const readsPriorProjection = isUpdatingTransition || plan.command.kind === "disable" || plan.command.kind === "uninstall";
       const priorIntents = readsPriorProjection && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId) : [];
       const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId);
@@ -542,6 +546,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         } catch (settleError) { options.database.exec("ROLLBACK"); throw settleError; }
         restorePredecessor();
       } catch { return needsRecovery(); }
+      try { await syncExecutionHost(); } catch { /* start loads the restored row */ }
       return failed();
     }
   };

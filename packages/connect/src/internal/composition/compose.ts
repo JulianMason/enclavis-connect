@@ -122,6 +122,8 @@ export const listEnabledExecutableIntegrationCandidates = (database: DatabaseSyn
     const contribution = revision.manifest.contributions.find((entry) => entry.kind === "executable_integration");
     if (contribution === undefined) continue;
     const trust = findPackageInstallationTrust(database, installation.installationId);
+    // A staged uninstall keeps its wish but has given up its trust, so the host lets its tool go.
+    if (trust === undefined && installation.lifecycleState !== "enabled") continue;
     if (trust === undefined || !("integrationId" in trust.grant) || trust.grant.packageId !== installation.packageId || trust.grant.packageRevision !== installation.revision || revision.rootArtifactId !== trust.grant.rootArtifactId || trust.grant.contentSha256 !== revision.rootSha256) throw new Error(`Enabled executable Package ${installation.packageId}@${installation.revision} has no valid trust binding`);
     const files = listPackageRevisionFiles(database, installation.packageId, installation.revision, contribution.contributionId);
     const admitted = new Map(contribution.admittedFiles.map((file) => [file.path, file]));
