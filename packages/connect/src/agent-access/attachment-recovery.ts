@@ -139,7 +139,7 @@ export const createAttachmentRecovery = ({ database, adapters, grants, now, mode
         // predecessor's, so that attachment is live again in the same write.
         const restored = await restore(adapter, staged, row);
         if (restored !== "changed") {
-          releaseStagedAttachment(database, row, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString(), adapter.holdsConnect(restored.source, modelOrigin()));
+          releaseStagedAttachment(database, row, { model: row.modelCanary, tool: row.toolCanary }, now().toISOString(), adapter.holdsConnect(restored.source, modelOrigin()), undefined, sourceDigest(restored.source));
           grants.revokeFor(row.agentId);
         } else if (row.leftChangedAt === undefined) {
           // The file stays as it is and the record says so, so the attempt

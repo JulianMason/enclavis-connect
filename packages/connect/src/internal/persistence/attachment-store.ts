@@ -354,13 +354,15 @@ export const releaseLiveAttachment = (db: DatabaseSync, attachmentId: string, ca
  * Ends a staged attempt and brings back the proven attachment it replaced in
  * one transaction, so no failure between the two can leave the agent with
  * neither. `reinstate` says whether the file on disk still carries that
- * attachment's lines.
+ * attachment's lines. `restoredDigest` is the digest of the file the attempt
+ * left, so its answer and every replay name the bytes now on disk.
  */
-export const releaseStagedAttachment = (db: DatabaseSync, staged: AttachmentRow, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, reinstate: boolean, failure?: AttachmentApplyFailure): boolean => {
+export const releaseStagedAttachment = (db: DatabaseSync, staged: AttachmentRow, canaries: { readonly model: CanaryOutcomeV1; readonly tool: CanaryOutcomeV1 }, at: string, reinstate: boolean, failure?: AttachmentApplyFailure, restoredDigest?: string): boolean => {
   db.exec("BEGIN IMMEDIATE");
   try {
     rejectPendingForAttachmentRelease(db, staged.attachmentId, at);
     if (failure !== undefined) db.prepare("UPDATE attachments SET apply_failure = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(storedFailure(failure), staged.attachmentId);
+    if (restoredDigest !== undefined) db.prepare("UPDATE attachments SET restore_digest = ? WHERE attachment_id = ? AND lifecycle_state = 'staging'").run(restoredDigest, staged.attachmentId);
     releaseAttachment(db, staged.attachmentId, canaries, at);
     const reinstated = reinstate && reinstateSupersededAttachment(db, staged, at);
     db.exec("COMMIT");

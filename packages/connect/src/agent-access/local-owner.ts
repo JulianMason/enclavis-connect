@@ -511,7 +511,7 @@ export const createLocalAgentAccess = ({
               // proven predecessor can become live again. A failed repair does so
               // only when its restored bytes still carry that projection; owner
               // drift has no Connect fragment and must remain detached.
-              try { releaseStagedAttachment(database, row, canaries, at.toISOString(), plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin()), failure); }
+              try { releaseStagedAttachment(database, row, canaries, at.toISOString(), plan.command.kind !== "repair" || adapter.holdsConnect(restoredSource, modelOrigin()), failure, sourceDigest(restoredSource)); }
               finally {
                 grants.revokeFor(plan.command.agentId);
                 await rehydrateAttachmentCredentials();
