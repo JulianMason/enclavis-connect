@@ -118,6 +118,12 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     held.sort((a, b) => statSync(join(b, "connect.sqlite")).mtimeMs - statSync(join(a, "connect.sqlite")).mtimeMs);
     for (const dir of held.slice(backupsKept)) rmSync(dir, { recursive: true, force: true });
   };
+  /** Whether the app now at the install path is the one the update set out to replace. */
+  const restored = async (installPath: string, version: string): Promise<boolean> => {
+    const identity = await bundleIdentity(installPath);
+    return identity?.identifier === bundleIdentifier && identity.version === version;
+  };
+  const lost = result("failed", "Connect could not finish the update, and it could not put the previous version back in place. Install Connect again from the Enclavis website.");
   /** Swaps the held update in. */
   const install = async (held: HeldPlan): Promise<AppUpdateResultV1> => {
     busy = true;
@@ -128,7 +134,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       if ((await bundleIdentity(config.installPath))?.version !== plan.fromVersion) return result("failed", "The installed app changed since the update was checked. Nothing was replaced.");
       if (!copyDatabaseInto(database, backup)) return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced.");
       renameSync(config.installPath, previous);
-      try { renameSync(staged, config.installPath); } catch { renameSync(previous, config.installPath); return result("failed", "Connect could not put the new version in place. The previous version is still installed."); }
+      renameSync(staged, config.installPath);
       const problem = await healthProblem(config.installPath, plan.toVersion, previous);
       if (problem === undefined) {
         try { pruneBackups(basename(previous)); } catch { /* an old backup left behind does no harm */ }
@@ -136,11 +142,14 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       }
       renameSync(config.installPath, join(work, "refused.app"));
       renameSync(previous, config.installPath);
-      const restored = (await bundleIdentity(config.installPath))?.version;
-      return result("rolled_back", `${problem} Connect put version ${restored ?? plan.fromVersion} back. Your data was not changed.`, { version: restored ?? plan.fromVersion });
+      return await restored(config.installPath, plan.fromVersion) ? result("rolled_back", `${problem} Connect put version ${plan.fromVersion} back. Your data was not changed.`, { version: plan.fromVersion }) : lost;
     } catch {
-      if (!existsSync(config.installPath) && existsSync(previous)) renameSync(previous, config.installPath);
-      return result("failed", "Connect could not finish the update. The previous version is still installed.");
+      // Whatever stopped the swap, the previous app goes back in place and the app it replaced moves aside.
+      try {
+        if (existsSync(previous) && existsSync(config.installPath)) renameSync(config.installPath, join(work, "refused.app"));
+        if (existsSync(previous)) renameSync(previous, config.installPath);
+      } catch { /* the check below tells the owner */ }
+      return await restored(config.installPath, plan.fromVersion) ? result("failed", "Connect could not finish the update. The previous version is still installed.") : lost;
     } finally { busy = false; }
   };
   return {
