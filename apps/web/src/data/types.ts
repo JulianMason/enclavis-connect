@@ -121,7 +121,7 @@ export interface Thing {
   packageControl?: { packageId: string; revision: number; lifecycleState: string; desiredState: "enabled" | "disabled"; source?: { kind: string; locator: string }; label?: string; license?: string; trouble?: string; harnesses?: readonly PackageHarness[] };
   accessControl?: AccessControl;
   /** Opaque AgentAccess identity retained for owner-plan actions. */
-  agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; supported: boolean; workbenchEligible: boolean; paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }; repair?: { cause: string; fix: string } };
+  agentControl?: { agentId: string; attachmentId?: string; installed: boolean; attached: boolean; modelCapable: boolean; toolsCapable: boolean; toolsAttached: boolean; updateAvailable: boolean; needsRepair: boolean; needsDetach?: true; supported: boolean; workbenchEligible: boolean; paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }; repair?: { cause: string; fix: string } };
   context?: string;
   /** What a model costs, in the provider's own terms. It is on the thing as
    *  well as in its fields, because the list shows it beside the name and a
@@ -460,7 +460,9 @@ export interface Attend {
   mark?: string;
   /** Opaque invocation continuation supplied by ProductControl. */
   controlApproval?: { authorityId?: "local" | "enclavis"; invocationId: string; continuationId: string; prompt: string };
-  controlAction?: "workbench_update" | "restart_connect" | "check_keychain";
+  controlAction?: "workbench_update" | "restart_connect" | "check_keychain" | "agent_detach";
+  /** The harness a Detach from Needs you takes out. */
+  controlAgentId?: string;
   /** A plan sign in on this Mac that Connect can finish or cancel. */
   controlSignIn?: { planId: string; planDigest: string; connectionId: string; label: string };
   controlOperation?: "install" | "update" | "repair";

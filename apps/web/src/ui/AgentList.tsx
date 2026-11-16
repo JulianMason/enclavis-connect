@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 
 import { agentSaid, factsFor } from "../data/agents";
-import { agentHurt, agentWord, onThisMac } from "../data/agent-state";
+import { agentHurt, agentWord, detachNeed, onThisMac } from "../data/agent-state";
 import type { Thing, World } from "../data/types";
 import { listOf } from "../data/world";
 import { agentHasDeed } from "../flows/agent-manage";
@@ -89,7 +89,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
     </li>
   );
 
-  const held = (row: Thing) => card(row, saidOf(row.name, row.meta), () => onAgent(row.name), (
+  const held = (row: Thing) => card(row, row.agentControl?.needsDetach ? `${detachNeed(row.name).what} ${detachNeed(row.name).fix}` : saidOf(row.name, row.meta), () => onAgent(row.name), (
     <div className="row-end">
       {/* The dot beside the word. Green means Connect is driving it, and a
           detached agent used to wear the same green as a running one. Amber is
@@ -102,7 +102,7 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
           the row already leads to everything it can do. */}
       {agentHasDeed(row) ? (
         <button type="button" className={`get${DEED_CLASS[row.state] ?? ""}`} onClick={() => onDeed(row)}>
-          {agentWord(row.state)}
+          {row.agentControl?.needsDetach ? "Detach" : agentWord(row.state)}
         </button>
       ) : null}
     </div>

@@ -47,7 +47,8 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     const control = thing.agentControl;
     if (!control) return { kind: "agent_action", command: "attach", agentId: "", label: thing.name, unavailableReason: `Connect does not know how to set up ${thing.name} yet, so it cannot attach it. Check for a Connect update, then try again.` };
     if (!control.supported) return { kind: "agent_action", command: "attach", agentId: control.agentId, label: thing.name, unavailableReason: `This version of ${thing.name} does not work with Connect. Update ${thing.name} to its newest version, then try again.` };
-    const requestedCommand = control.needsRepair && requested !== "detach" && requested !== "update" ? "repair" : requested ?? (!control.attached ? "attach" : control.updateAvailable ? "update" : "detach");
+    /* Connect refuses every change but Detach while an unfinished one is open. */
+    const requestedCommand = control.needsDetach ? "detach" : control.needsRepair && requested !== "detach" && requested !== "update" ? "repair" : requested ?? (!control.attached ? "attach" : control.updateAvailable ? "update" : "detach");
     const command = requestedCommand === "attach" && !control.attached && control.modelCapable && (world.models.rows ?? []).some((model) => model.modelControl?.enabled === true) && (!control.toolsCapable || world.connections.marks.length === 0)
       ? "attach_model"
       : requestedCommand;

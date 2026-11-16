@@ -73,6 +73,14 @@ export const agentState = (t: Pick<Thing, "install" | "attach" | "fresh" | "drif
   return "Ready";
 };
 
+/** A change Connect could not finish leaves its lines in the harness, and
+ *  only Detach ends it, so Attach and Repair are not offered. */
+export const detachNeed = (name: string) => ({
+  what: `Connect could not finish a change to ${name}.`,
+  where: `Connect's lines may still be in the ${name} settings.`,
+  fix: `Detach ${name} to end it. Then attach it again.`,
+});
+
 /** The one thing you would do to an agent in this state. */
 export const agentWord = (state: string): string => {
   switch (state) {

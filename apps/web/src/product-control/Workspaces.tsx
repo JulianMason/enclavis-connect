@@ -147,7 +147,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
             <span className="ava">{harness ? markIn(harness.thing) : ICONS.agents}</span>
             <span className="ws-what"><h4>{label}</h4>{pane.cause ? <span className="ws-why">{pane.cause} {pane.fix}</span> : null}</span>
             <span className="ws-state">{STATUS[pane.status]}</span>
-            {pane.next === "attach" && harness && onSwitch ? <button className="pill" type="button" onClick={() => onSwitch(harness.attach)}>Attach</button> : <span />}
+            {pane.next === "attach" && harness && onSwitch ? <button className="pill" type="button" onClick={() => onSwitch(harness.attach)}>{harness.attach.kind === "agent_action" && harness.attach.command === "detach" ? "Detach" : "Attach"}</button> : <span />}
           </li>;
         })}</ul>
         {acts(

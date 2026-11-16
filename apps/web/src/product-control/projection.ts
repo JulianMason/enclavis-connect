@@ -1,7 +1,7 @@
 import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { agentFace } from "../data/agents";
-import { agentHurt, onThisMac } from "../data/agent-state";
+import { agentHurt, detachNeed, onThisMac } from "../data/agent-state";
 import { keychainSaid } from "./keychain";
 import { packageBusy, packageOn, packageTrouble } from "./package-truth";
 import { plain, refusalSays } from "./plain";
@@ -325,7 +325,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
   const install = item.installed ? item.supported === false ? "Unsupported" : "Installed" : "Not installed";
   const attached = item.attached ? "Attached" : "Detached";
   const version = item.binaryVersion?.match(/\d+(\.\d+)+/)?.[0];
-  const status = item.detecting ? "Checking" : !item.installed ? "Not installed" : item.needsRepair ? "Needs attention" : item.configurationPending ? "Setting up" : !item.attached ? "Not attached" : item.updateAvailable ? "Update available" : "Ready";
+  const status = item.detecting ? "Checking" : !item.installed ? "Not installed" : item.needsRepair || item.needsDetach ? "Needs attention" : item.configurationPending ? "Setting up" : !item.attached ? "Not attached" : item.updateAvailable ? "Update available" : "Ready";
   return {
     name: item.displayName,
     icon: "agents",
@@ -339,7 +339,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     drift: item.needsRepair,
     idle: !item.attached,
     warn: agentHurt(status),
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }) },
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, ...(item.needsDetach === true ? { needsDetach: true as const } : {}), supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }) },
     usageControl: { kind: "agent" as const, agentId: item.agentId },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
@@ -456,6 +456,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
   if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some harnesses need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
+  for (const item of product.agentAccess.agents) if (item.needsDetach === true) { const need = detachNeed(item.displayName); items.push({ id: `agent-detach-${item.agentId}`, title: `A change to ${item.displayName} did not finish`, body: `${need.where} ${need.fix}`, level: "Degraded", act: "Detach", controlAction: "agent_detach", controlAgentId: item.agentId, icon: "agents", ...agentFace(item.displayName) }); }
   // A signed out or unanswered account is said once, by accountWorry. One row per waiting change, so the count drops as each one is decided.
   for (const proposal of product.enclavisAccount.roomWake?.proposals ?? []) add(`room-wake-proposal-${proposal.proposalId}`, `${proposal.requestedBy || "A teammate"} proposed a change to ${proposal.projectName}`, proposal.request ? `They asked: ${proposal.request}` : "Open your Enclavis Account to look at the change and decide.", "Waiting", "account");
   // Changes Connect landed on its own are not waiting, except a merge that could only add a branch, until the owner has seen it.

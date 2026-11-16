@@ -2,7 +2,7 @@ import { Fragment } from "react";
 
 import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
 import { packageCommand, packageMend } from "../product-control/package-truth";
-import { agentAttached, onThisMac, ownedByConnect } from "../data/agent-state";
+import { agentAttached, detachNeed, onThisMac, ownedByConnect } from "../data/agent-state";
 import { PLACES } from "../data/places";
 import { canTurn, keyName, keyNote, keyWord, TURNS } from "../data/ways-in";
 import { kinWord, packageKin } from "../data/skill-state";
@@ -300,6 +300,7 @@ export function ThingPanel({
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>
       ) : null}
+      {section.key === "agents" && thing.agentControl?.needsDetach ? <p className="thing-why">{detachNeed(thing.name).what} {detachNeed(thing.name).where} {detachNeed(thing.name).fix}</p> : null}
       {section.key === "agents" && thing.agentControl?.repair ? <p className="thing-why">{thing.agentControl.repair.cause} {thing.agentControl.repair.fix}</p> : null}
       {/* A Repair that did not finish leaves the harness detached and needing repair, and only its answer said why. */}
       {section.key === "agents" && thing.agentControl?.needsRepair && !thing.agentControl.attached && repairSaid(thing.agentControl.agentId) ? <p className="thing-why">{repairSaid(thing.agentControl.agentId)}</p> : null}
@@ -327,10 +328,11 @@ export function ThingPanel({
         <div className="thing-do">
           {thing.agentControl.updateAvailable && thing.agentControl.attached ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
           {thing.agentControl.attached && thing.agentControl.toolsCapable && !thing.agentControl.toolsAttached && world.connections.marks.length > 0 ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Add tools</span></button> : null}
-          {thing.agentControl.attached && !thing.agentControl.needsRepair ? null : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
+          {thing.agentControl.needsDetach ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "detach")}>{ICONS["agents"]}<span>Detach</span></button> : null}
+          {thing.agentControl.needsDetach || (thing.agentControl.attached && !thing.agentControl.needsRepair) ? null : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
           {/* A setup that is still pending or needs repair is still Connect's to take out. */}
-          {thing.agentControl.attached || thing.agentControl.attachmentId !== undefined ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : null}
-          {thing.agentControl.updateAvailable && !thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "update")}>Update</button> : null}
+          {!thing.agentControl.needsDetach && (thing.agentControl.attached || thing.agentControl.attachmentId !== undefined) ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : null}
+          {thing.agentControl.updateAvailable && !thing.agentControl.attached && !thing.agentControl.needsDetach ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "update")}>Update</button> : null}
           {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open in the Harness Orchestration Pane</button> : null}
         </div>
       ) : null}
