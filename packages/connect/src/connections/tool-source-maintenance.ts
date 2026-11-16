@@ -8,6 +8,7 @@ import type { ProtocolRegistry } from "../internal/protocols/registry.js";
 import { isMcpAppDocument, readMcpAppArtifact, storeMcpAppBundle } from "../internal/artifacts/mcp-app.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import type { ConnectionCheckOutcomeV1 } from "../contracts/types.js";
+import { projectionChanged } from "../internal/persistence/projection-changes.js";
 
 /**
  * Private Connections maintenance for a source that has already been accepted.
@@ -94,12 +95,14 @@ export const createToolSourceMaintenance = (parts: ToolCheckParts): ToolSourceMa
     run: async () => {
       if (running) return;
       running = true;
+      // A pass that recorded any check tells a waiting window once, at its end, since each check moves the time the window shows.
+      let recorded = false;
       try {
         for (const source of listToolConnections(parts.database)) {
           if (!source.enabled || (source.lifecycleState !== "connected" && source.lifecycleState !== "verification_required") || checkRunning(parts.database, source.connectionId)) continue;
-          await checkAlone(parts.database, source.connectionId, () => checkToolSource(parts, source));
+          if (await checkAlone(parts.database, source.connectionId, () => checkToolSource(parts, source)) !== "not_checked") recorded = true;
         }
-      } finally { running = false; }
+      } finally { running = false; if (recorded) projectionChanged(parts.database); }
     },
   };
 };

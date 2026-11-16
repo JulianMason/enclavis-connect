@@ -73,18 +73,22 @@ const whyNotChecked = async (label: string, on: boolean): Promise<Pick<Connectio
   return { reason: "credential_unreadable", cause: `Connect could not read the key or sign in it holds for ${label}, so it did not ask it.`, fix: `Check again. If it stays like this, sign in to ${label} again or add its key again in Connections.` };
 };
 
-/** Rereads what each connected model upstream serves, so a model the provider adds or retires shows up without the owner removing and adding it again. */
+/**
+ * Rereads what each connected model upstream serves, so a model the provider adds or retires shows up without the owner removing and adding it again.
+ * A pass that recorded any check tells a waiting window once, at its end, since each check moves the time the window shows.
+ */
 const startModelCatalogueMaintenance = (parts: ModelCheckParts, intervalMs: number): void => {
   let running = false;
   const run = async (): Promise<void> => {
     if (running) return;
     running = true;
+    let recorded = false;
     try {
       for (const row of listModelConnections(parts.database)) {
         if (!row.enabled || row.lifecycleState !== "connected" || checkRunning(parts.database, row.connectionId)) continue;
-        try { await checkAlone(parts.database, row.connectionId, () => checkModelConnection(parts, row)); } catch { /* this connection keeps its last complete list until the next pass */ }
+        try { if (await checkAlone(parts.database, row.connectionId, () => checkModelConnection(parts, row)) !== "not_checked") recorded = true; } catch { /* this connection keeps its last complete list until the next pass */ }
       }
-    } finally { running = false; }
+    } finally { running = false; if (recorded) projectionChanged(parts.database); }
   };
   void run().catch(() => undefined);
   setInterval(() => { void run().catch(() => undefined); }, intervalMs).unref();
