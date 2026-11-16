@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeWorksCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
+import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLandedCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeStageCapabilityV1, roomWakeWorksCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
 import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeStageV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { RemoteChannel } from "./remote-channel.js";
@@ -338,6 +338,8 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     const resultCommit = done.settle.resultCommit;
     if (resultCommit === null) return settle(wake, "completed", undefined, done.settle);
     const by = wake.requestedBy || "a teammate";
+    // An Enclavis that hears project.landed tells the room the change landed by itself; an older one only knows a proposal and its Accept.
+    const tellsLanded = channel.negotiated(roomWakeLandedCapabilityV1);
     const landed = checkout.mode === "propose" && level.finish === "ask" ? undefined
       : await landChange(root, link, { branch: checkout.branch, fromClone: checkout.mode === "propose", merge: level.finish === "merge", message: `Merge room request from ${by} in ${link.name}` });
     if (landed === undefined || "failed" in landed) {
@@ -348,12 +350,14 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       const landing: EnclavisRoomWakeLandingV1 = { landingId: randomUUID(), wakeId, agentKey, projectId: link.projectId, projectName: link.name, requestedBy: wake.requestedBy ?? "", ...(accountId === undefined ? {} : { accountId }), own: level.own, work: level.work, finish: level.finish, result: landed.mergeCommit === undefined ? "branch" : "merged", branch: checkout.branch, ...(landed.into === undefined ? {} : { into: landed.into }), ...(landed.mergeCommit === undefined ? {} : { mergeCommit: landed.mergeCommit }), resultCommit, ...(landed.fellBack === undefined ? {} : { fellBack: landed.fellBack }), at: new Date().toISOString() };
       state.landings = [...state.landings, landing].slice(-keptWakes); save();
       console.error(JSON.stringify({ event: "room_wake_landed", landingId: landing.landingId, wakeId, agentKey, projectId: link.projectId, requestedBy: landing.requestedBy, accountId: accountId ?? null, own: level.own, work: level.work, finish: level.finish, result: landing.result, branch: landing.branch, into: landing.into ?? null, fellBack: landing.fellBack ?? null }));
-      send(landing.result === "merged" ? `\n\nMerged the change into ${landing.into} in ${link.name} automatically.` : `\n\nAdded the change to ${link.name} as a new branch automatically. ${landing.fellBack === undefined ? "Nothing was merged." : `It was not merged because ${landing.fellBack}.`}`);
+      if (tellsLanded) { if (landing.fellBack !== undefined) send(`\n\nIt was not merged because ${landing.fellBack}.`); }
+      else send(landing.result === "merged" ? `\n\nMerged the change into ${landing.into} in ${link.name} automatically.` : `\n\nAdded the change to ${link.name} as a new branch automatically. ${landing.fellBack === undefined ? "Nothing was merged." : `It was not merged because ${landing.fellBack}.`}`);
     }
     await outputs;
-    await settle(wake, "completed", undefined, done.settle);
-    // An automatic accept tells the room exactly what a click on Accept would.
-    if (landed !== undefined && !("failed" in landed) && checkout.mode === "propose") { queueOutcome(wakeId, "accepted", done.files.length); save(); void sendOutcomes().catch(() => undefined); }
+    const told = tellsLanded && landed !== undefined && !("failed" in landed) && channel.negotiated(roomWakeLandedCapabilityV1);
+    await settle(wake, "completed", undefined, told ? { ...done.settle, landed: { result: landed.mergeCommit === undefined ? "branch" as const : "merged" as const, into: landed.into ?? null } } : done.settle);
+    // To an older Enclavis, an automatic accept tells the room exactly what a click on Accept would.
+    if (!told && landed !== undefined && !("failed" in landed) && checkout.mode === "propose") { queueOutcome(wakeId, "accepted", done.files.length); save(); void sendOutcomes().catch(() => undefined); }
   };
 
   const tick = async (): Promise<void> => {

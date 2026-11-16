@@ -52,6 +52,8 @@ export const roomWakeLevelsCapabilityV1 = "room-wake.levels.v1" as const;
 export const roomWakeWorksCapabilityV1 = "room-wake.works.v1" as const;
 /** Opts in to ``wake.stage``: a short note of what a running wake is doing. Only the stage name is sent, never a command, name or path. */
 export const roomWakeStageCapabilityV1 = "room-wake.stage.v1" as const;
+/** Opts in to ``project.landed`` on a settle: Connect landed the change itself at the finish level (a branch or a merge), so it was never a proposal and no outcome follows. */
+export const roomWakeLandedCapabilityV1 = "room-wake.landed.v1" as const;
 export interface RoomWakeStageV1 { readonly schema: "RoomWakeStageV1"; readonly wakeId: string; readonly stage: "started" | "reading" | "command" | "writing" }
 export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome" | "levels.ack" | "wake.stage";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });
@@ -67,7 +69,7 @@ export type RoomWakeLevelsAckV1 = { readonly schema: "RoomWakeLevelsAckV1"; read
 export interface RoomWakeAgentsReportV1 { readonly schema: "RoomWakeAgentsReportV1"; readonly installationIdentity: string; readonly agents: readonly RoomWakeAgentV1[]; readonly projectIds?: readonly string[]; readonly deviceName?: string }
 export type RoomWakeModeV1 = "act" | "propose" | "ask";
 export interface RoomWakeJobProjectV1 { readonly mode: RoomWakeModeV1; readonly projectId: string; readonly displayName: string }
-export interface RoomWakeSettleProjectV1 { readonly startCommit: string; readonly resultCommit: string | null; readonly branch: string | null; readonly filesChanged: number; readonly dirty: boolean }
+export interface RoomWakeSettleProjectV1 { readonly startCommit: string; readonly resultCommit: string | null; readonly branch: string | null; readonly filesChanged: number; readonly dirty: boolean; readonly landed?: { readonly result: "branch" | "merged"; readonly into: string | null } }
 export interface RoomWakeProjectsV1 { readonly schema: "RoomWakeProjectsV1"; readonly projects: readonly { readonly projectId: string; readonly name: string }[] }
 export interface RoomWakeOfferV1 { readonly schema: "RoomWakeOfferV1"; readonly wakeId: string; readonly agentKey: string }
 export interface RoomWakeCancelV1 { readonly schema: "RoomWakeCancelV1"; readonly wakeId: string }
