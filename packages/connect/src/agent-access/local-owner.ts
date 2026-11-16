@@ -102,7 +102,7 @@ export const createLocalAgentAccess = ({
   // An expired plan of any kind leaves memory and only its answer stays a while, so a late confirmation is told it expired.
   const closeExpired = (planId: string): AgentResultV1 => { const answer = rejectedResult(planId, "plan_expired"); plans.close(planId, answer); return answer; };
   const dropExpired = (atMs: number, wallMs: number): void => {
-    for (const [planId, plan] of plans.plans()) if ("acquiring" in plan ? !(plan.expiresAtMs > wallMs) : !held(planId, atMs) && expired(plan, atMs, wallMs)) closeExpired(planId);
+    for (const [planId, plan] of plans.plans()) if (!held(planId, atMs) && ("acquiring" in plan ? !(plan.expiresAtMs > wallMs) : expired(plan, atMs, wallMs))) closeExpired(planId);
   };
   const supersede = createPlanSupersede(plans.isOpen, closeExpired);
   const sweep = setInterval(() => dropExpired(elapsedMs(), now().getTime()), sweepIntervalMs);
@@ -376,12 +376,13 @@ export const createLocalAgentAccess = ({
           const at = now();
           const plan = plans.plan(planId);
           if (plan === undefined) return rejectedResult(planId, "invalid_confirmation");
-          if ("acquiring" in plan) return await acquisitions.apply(planId, plan, confirmation, at);
           // The wait is judged as well as the plan. A change that has waited
           // this long can no longer finish inside the window the owner is
           // waiting on, and connectd will not touch an agent's file after the
           // owner has been told their answer was lost.
-          if (expired(plan, arrivedMs, arrivedAt.getTime()) || elapsedMs() - arrivedMs > startWaitBudgetMs) return closeExpired(planId);
+          if (elapsedMs() - arrivedMs > startWaitBudgetMs) return closeExpired(planId);
+          if ("acquiring" in plan) return await acquisitions.apply(planId, plan, confirmation, at, arrivedAt);
+          if (expired(plan, arrivedMs, arrivedAt.getTime())) return closeExpired(planId);
           // A confirmation that does not match in full leaves the plan open, so the window that made it can still confirm it.
           const confirmedAtMs = Date.parse(confirmation.confirmedAt);
           const adapter = byId.get(plan.command.agentId);

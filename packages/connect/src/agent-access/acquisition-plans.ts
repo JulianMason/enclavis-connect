@@ -88,14 +88,15 @@ export const createAcquisitionPlans = ({ database, acquisition, newId, plans }: 
     return { schema: "AgentResultV1", status: "vendor_acquisition_pending", planId, planDigest: plan.planDigest, agentId: plan.record.agentId, attachmentGeneration: plan.generation, vendorJourneyUrl: plan.record.vendorJourneyUrl, detection: plan.record.detection };
   };
   /** Answers a confirmation of an open acquisition plan. Every answer after the plan is taken is its last. */
-  const apply = async (planId: string, open: AcquisitionPlan, confirmation: OwnerConfirmationV1, at: Date): Promise<AgentResultV1> => {
-    if (!Number.isFinite(open.expiresAtMs) || open.expiresAtMs <= at.getTime()) { const expired = rejectedResult(planId, "plan_expired"); plans.close(planId, expired); return expired; }
+  /** A plan is judged at the moment its confirmation arrived, not after it waited behind another change. */
+  const apply = async (planId: string, open: AcquisitionPlan, confirmation: OwnerConfirmationV1, at: Date, arrivedAt: Date): Promise<AgentResultV1> => {
+    if (!Number.isFinite(open.expiresAtMs) || open.expiresAtMs <= arrivedAt.getTime()) { const expired = rejectedResult(planId, "plan_expired"); plans.close(planId, expired); return expired; }
     // A confirmation that does not match leaves the plan open, so the window that made it can still confirm it.
     const confirmedAtMs = Date.parse(confirmation.confirmedAt);
     const matches = (plan: HeldAgentPlan): boolean => plan.planDigest === confirmation.planDigest && (open.acquiring === "vendor" || (Number.isFinite(confirmedAtMs) && confirmedAtMs <= open.expiresAtMs + confirmationSkewMs));
     return await plans.take(planId, matches, async () => {
       if (confirmation.decision === "deny") return rejectedResult(planId, "owner_denied");
-      return open.acquiring === "vendor" ? vendorPending(planId, open, at) : await acquisition.apply(planId, open.held);
+      return open.acquiring === "vendor" ? vendorPending(planId, open, at) : await acquisition.apply(planId, open.held, arrivedAt.getTime());
     }) ?? rejectedResult(planId, "invalid_confirmation");
   };
 

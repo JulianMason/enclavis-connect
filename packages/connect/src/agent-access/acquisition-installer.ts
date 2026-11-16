@@ -21,7 +21,7 @@ export interface AgentAcquisitionManager {
   /** Plans an install or update. The caller holds the plan it returns until a confirmation takes it. */
   prepare(agentId: string, planId: string, expiresAt: string, mode?: "acquire" | "update"): Promise<HeldAcquisition | { readonly reason: "unsupported_in_c0" | "platform_not_supported" | "conflict"; readonly detail?: string }>;
   settled(planId: string, planDigest: string): AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" } | undefined;
-  apply(planId: string, held: HeldAcquisition): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }>;
+  apply(planId: string, held: HeldAcquisition, arrivedAtMs: number): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }>;
   recover(): Promise<void>;
 }
 
@@ -335,8 +335,8 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
     return { plan, record, planDigest: updateDigest, expiresAtMs, ...(previous === undefined ? {} : { previous }) };
   };
 
-  const apply = async (planId: string, entry: HeldAcquisition): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }> => {
-    if (!Number.isFinite(entry.expiresAtMs) || entry.expiresAtMs <= now().getTime()) return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
+  const apply = async (planId: string, entry: HeldAcquisition, arrivedAtMs: number): Promise<AcquiredAgentResultV1 | UpdatedAgentResultV1 | { readonly schema: "AgentResultV1"; readonly status: "rejected"; readonly planId: string; readonly reason: "apply_failed" | "generation_conflict" }> => {
+    if (!Number.isFinite(entry.expiresAtMs) || entry.expiresAtMs <= arrivedAtMs) return { schema: "AgentResultV1", status: "rejected", planId, reason: "apply_failed" };
     const { plan, record } = entry;
     if (entry.previous !== undefined) {
       const current = currentAgentInstallation(database, record.agentId);
