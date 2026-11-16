@@ -60,6 +60,12 @@ export const codeSignatureProblem = async (updatePath: string, installedPath: st
   catch { return "it is not signed by the same signer as the installed app"; }
 };
 
+/** The full SHA-256 hash of an app's signed code directory, which names one exact build, or undefined when it cannot be read. */
+export const codeDirectoryHash = async (appPath: string): Promise<string | undefined> => {
+  try { const { stderr } = await run("/usr/bin/codesign", ["-d", "-vvv", appPath], { timeout: 30_000 }); return /^CandidateCDHashFull sha256=([0-9a-f]{64})$/m.exec(stderr)?.[1]; }
+  catch { return undefined; }
+};
+
 export interface BundleIdentityV1 { readonly identifier: string; readonly version: string }
 
 export const bundleIdentity = async (appPath: string): Promise<BundleIdentityV1 | undefined> => {

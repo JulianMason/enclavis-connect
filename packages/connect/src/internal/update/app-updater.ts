@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, lstatSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from "node:fs";
 import { once } from "node:events";
 import { basename, dirname, join } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -8,7 +8,7 @@ import { promisify } from "node:util";
 import { copyDatabaseInto } from "../persistence/database-access.js";
 import { sendOutbound } from "../upstream/http-request.js";
 import { appUpdateConfig, updateTransportAllowed, type AppUpdateConfigV1, type AppUpdateReasonV1 } from "./update-config.js";
-import { bundleIdentity, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
+import { bundleIdentity, codeDirectoryHash, codeSignatureProblem, compareVersions, isVersion, stableSignerRequirement, updateSignatureMatches } from "./update-verify.js";
 import { createPlanSupersede } from "../plan-supersede.js";
 import { createPlanLifecycle } from "../plan-lifecycle.js";
 
@@ -60,6 +60,15 @@ const download = async (url: string, path: string): Promise<{ sha256: string; bl
   return { sha256: sha.digest("hex"), blake2b512: blake.digest() };
 };
 
+/** The digests of a file already on disk, read again from its bytes. */
+const fileDigests = async (path: string): Promise<{ sha256: string; blake2b512: Buffer } | undefined> => {
+  const sha = createHash("sha256");
+  const blake = createHash("blake2b512");
+  try { for await (const chunk of createReadStream(path)) { sha.update(chunk as Buffer); blake.update(chunk as Buffer); } } catch { return undefined; }
+  return { sha256: sha.digest("hex"), blake2b512: blake.digest() };
+};
+const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+
 const extractApp = async (dmg: string, work: string): Promise<string> => {
   const mount = join(work, "mount");
   mkdirSync(mount);
@@ -83,10 +92,11 @@ const bundleProblem = async (path: string, version: string, installedPath: strin
   return problem === undefined ? undefined : `The update was refused because ${problem}.`;
 };
 
-/** The new app's own service must start and report the version it was built as. */
-const healthProblem = async (path: string, version: string, previousPath: string): Promise<string | undefined> => {
+/** The new app's own service must start and report the version it was built as. Only the exact build that was checked is started. */
+const healthProblem = async (path: string, version: string, previousPath: string, code: string): Promise<string | undefined> => {
   const problem = await bundleProblem(path, version, previousPath);
   if (problem !== undefined) return problem;
+  if (isLink(path) || await codeDirectoryHash(path) !== code) return "The new version changed after Connect checked it, so Connect did not start it.";
   try {
     const { stdout } = await run(join(path, "Contents", "MacOS", "connectd"), ["lifecycle", "version"], { timeout: 20_000, env: { PATH: "/usr/bin:/bin", HOME: process.env.HOME ?? "" } });
     return stdout.trim() === version ? undefined : "The new version's service reported a different version.";
@@ -94,7 +104,8 @@ const healthProblem = async (path: string, version: string, previousPath: string
 };
 
 export const createAppUpdater = ({ database, dataDirectory }: { readonly database: DatabaseSync; readonly dataDirectory: string }): AppUpdater => {
-  type HeldPlan = { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly planDigest: string; readonly config: AppUpdateConfigV1; readonly work: string; readonly staged: string };
+  /** The download stays in `work` until the owner answers. Nothing opened from it before then is used. */
+  type HeldPlan = { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly planDigest: string; readonly config: AppUpdateConfigV1; readonly work: string; readonly signature: string; readonly updateCode: string };
   const plans = createPlanLifecycle<HeldPlan, AppUpdateResultV1>({ failed: () => result("failed", "Connect could not finish the update. The previous version is still installed.") });
   const root = join(dataDirectory, "updates");
   const preparing = new Set<string>();
@@ -132,15 +143,27 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
   /** Swaps the held update in. */
   const install = async (held: HeldPlan): Promise<AppUpdateResultV1> => {
     busy = true;
-    const { plan, config, work, staged } = held;
+    const { plan, config, work, signature, updateCode } = held;
     const previous = join(work, `previous-${basename(config.installPath)}`);
     const backup = join(work, "connect.sqlite");
     try {
-      if ((await bundleIdentity(config.installPath))?.version !== plan.fromVersion) return result("failed", "The installed app changed since the update was checked. Nothing was replaced.");
+      // The approval is for the download that was checked. Its bytes are checked again
+      // and opened into a new folder that only this attempt made, just before the swap.
+      const dmg = join(work, "update.dmg");
+      const digests = await fileDigests(dmg);
+      if (digests?.sha256 !== plan.artifactSha256 || !updateSignatureMatches(config.publicKey, signature, digests.blake2b512)) return result("failed", "The downloaded update changed after Connect checked it. Nothing was replaced. Check for updates again.");
+      const fresh = join(work, `apply-${randomUUID()}`);
+      mkdirSync(fresh, { mode: 0o700 });
+      const staged = await extractApp(dmg, fresh);
+      rmSync(dmg, { force: true });
+      const stagedProblem = isLink(staged) ? "The update was refused because it is a link to another app." : await bundleProblem(staged, plan.toVersion, config.installPath) ?? (await codeDirectoryHash(staged) !== updateCode ? "The update is not the app Connect checked." : undefined);
+      if (stagedProblem !== undefined) return result("failed", `${stagedProblem} Nothing was replaced. Check for updates again.`);
+      if (isLink(config.installPath) || (await bundleIdentity(config.installPath))?.version !== plan.fromVersion) return result("failed", "The installed app changed since the update was checked. Nothing was replaced.");
       if (!copyDatabaseInto(database, backup)) return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced.");
       renameSync(config.installPath, previous);
       renameSync(staged, config.installPath);
-      const problem = await healthProblem(config.installPath, plan.toVersion, previous);
+      rmSync(fresh, { recursive: true, force: true });
+      const problem = await healthProblem(config.installPath, plan.toVersion, previous, updateCode);
       if (problem === undefined) {
         try { pruneBackups((dir) => existsSync(join(dir, basename(previous))), backupsKept); } catch { /* an old backup left behind does no harm */ }
         return result("applied", `Connect ${plan.toVersion} is installed. Restart Connect to use it.`, { version: plan.toVersion, backup: { app: previous, database: backup } });
@@ -184,15 +207,17 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         const digests = await download(manifest.url, dmg);
         if (digests.sha256 !== manifest.sha256) refuse("The downloaded update does not match the update list.");
         if (!updateSignatureMatches(config.publicKey, manifest.signature, digests.blake2b512)) refuse("The update was refused because it is not signed with Connect's update key.");
+        // This copy is opened only to check it and is then removed. Approval opens the kept download again.
         const staged = await extractApp(dmg, work);
-        rmSync(dmg, { force: true });
         const problem = await bundleProblem(staged, manifest.version, config.installPath);
         if (problem !== undefined) refuse(problem);
+        const updateCode = await codeDirectoryHash(staged) ?? refuse("Connect could not read the update's signature.");
+        rmSync(staged, { recursive: true, force: true });
         const sameSigner = await stableSignerRequirement(config.installPath).then((requirement) => requirement !== undefined, () => false);
         const checks = ["The download matches the update list.", "The update is signed with Connect's update key.", sameSigner ? "The new app is signed by the same certificate as the app you have." : "The new app's signature is intact. The app you have is a test build, so its signer was not compared."];
         const base = { planId, expiresAt: new Date(Date.now() + planLifetimeMs).toISOString(), fromVersion: installed.version, toVersion: manifest.version, artifactSha256: manifest.sha256, releaseMode: config.releaseMode, checks };
         const plan = { schema: "ConnectUpdatePlanV1" as const, status: "ready" as const, ...base, planDigest: createHash("sha256").update(JSON.stringify({ ...base, installPath: config.installPath })).digest("hex") };
-        plans.open(planId, { plan, planDigest: plan.planDigest, config, work, staged });
+        plans.open(planId, { plan, planDigest: plan.planDigest, config, work, signature: manifest.signature, updateCode });
         setTimeout(() => discard(planId), planLifetimeMs).unref();
         holdNewest(session, [], planId);
         return plan;
