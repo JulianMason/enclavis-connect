@@ -428,7 +428,7 @@ export const findPackageInstallationPredecessorTrust = (db: DatabaseSync, instal
     WHERE predecessor.installation_id = ?
       AND (? IS NULL OR predecessor.update_generation = ?)
       AND installation.generation = predecessor.update_generation
-      AND installation.current_revision = predecessor.package_revision
+      AND COALESCE(installation.current_revision, installation.revision) = predecessor.package_revision
       AND installation.package_id = predecessor.package_id
       AND revision.root_artifact_id = predecessor.trust_root_artifact_id
       AND revision.root_sha256 = predecessor.trust_content_sha256
@@ -551,19 +551,44 @@ export const restorePackageInstallationTransition = (db: DatabaseSync, input: {
   settlePackageInstallationRollback(db, input.installationId, input.lifecycleState, at, input.updateGeneration, input.desiredState);
 };
 
+/** SQLite reads the row as it was before the update on the right of each assignment, so this keeps the state the staged change found. */
+const keepPredecessorState = "predecessor_lifecycle_state = CASE WHEN lifecycle_state IN ('enabled', 'disabled', 'failed') THEN lifecycle_state END, predecessor_desired_state = desired_state,";
+
+/**
+ * Put back the state, wish and trust the row had before the change staged at
+ * this generation, in one write. A row staged before the state was kept
+ * returns undefined, so the caller falls back to reading the copies.
+ */
+export const restorePackageInstallationPredecessor = (db: DatabaseSync, installationId: string, generation: number, at: string): "enabled" | "disabled" | "failed" | undefined => {
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    // SAFETY: this fixed SELECT names only the revision and the two CHECKed predecessor columns.
+    const row = db.prepare("SELECT revision, predecessor_lifecycle_state, predecessor_desired_state FROM package_installations WHERE installation_id = ? AND generation = ?").get(installationId, generation) as { revision?: number; predecessor_lifecycle_state?: string | null; predecessor_desired_state?: string | null } | undefined;
+    const state = row?.predecessor_lifecycle_state;
+    const desired = row?.predecessor_desired_state;
+    if (row?.revision === undefined || (state !== "enabled" && state !== "disabled" && state !== "failed") || (desired !== "enabled" && desired !== "disabled")) {
+      db.exec("ROLLBACK");
+      return undefined;
+    }
+    const trust = state === "disabled" ? undefined : findPackageInstallationPredecessorTrust(db, installationId, generation);
+    setPackageInstallationState(db, installationId, state, row.revision, at, desired);
+    if (trust !== undefined && findPackageInstallationTrust(db, installationId) === undefined && !bindPackageInstallationTrust(db, installationId, trust, at)) throw new Error("Package predecessor trust could not be bound again");
+    db.prepare("DELETE FROM package_installation_predecessor_trust WHERE installation_id = ? AND update_generation = ?").run(installationId, generation);
+    db.exec("COMMIT");
+    return state;
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
+  }
+};
+
 /** Stage a state transition without creating a second visible installation row. */
 export const stagePackageInstallationTransition = (db: DatabaseSync, installationId: string, generation: number, desiredState: PackageDesiredStateV1, at: string, nextRevision?: number, predecessorTrust?: PackageInstallationTrustV1): void => {
   projectionChanged(db);
-  if (nextRevision === undefined) {
-    // A lifecycle retry must prove a fresh canonical trust declaration before
-    // it can become eligible again. This clear and the following bind happen
-    // in the caller's transaction, so no committed retry can expose a null or
-    // substituted trust document.
-    db.prepare("UPDATE package_installations SET generation = ?, desired_state = ?, lifecycle_state = 'staged', current_revision = NULL, trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ?").run(generation, desiredState, at, installationId);
-    return;
+  if (nextRevision !== undefined) {
+    const predecessor = findPackageInstallation(db, installationId);
+    if (predecessor === undefined || (predecessor.currentRevision !== undefined && predecessor.currentRevision !== predecessor.revision)) throw new Error("Package update predecessor is not in a stable state");
   }
-  const predecessor = findPackageInstallation(db, installationId);
-  if (predecessor === undefined || (predecessor.currentRevision !== undefined && predecessor.currentRevision !== predecessor.revision)) throw new Error("Package update predecessor is not in a stable state");
   const persistedTrust = findPackageInstallationTrust(db, installationId);
   if (predecessorTrust !== undefined) {
     if (persistedTrust === undefined || !samePackageTrustGrant(predecessorTrust.grant, persistedTrust.grant) || predecessorTrust.documentJson !== persistedTrust.documentJson || predecessorTrust.digest !== persistedTrust.digest || predecessorTrust.createdAt !== persistedTrust.createdAt) throw new Error("Package predecessor trust is not the installed trust");
@@ -574,9 +599,17 @@ export const stagePackageInstallationTransition = (db: DatabaseSync, installatio
   // then prove this snapshot is exactly the currently approved trust, not a
   // newly forged document supplied after the row was cleared.
   if (predecessorTrust !== undefined) db.prepare("INSERT INTO package_installation_predecessor_trust (installation_id, update_generation, package_id, package_revision, trust_document_json, trust_digest, trust_root_artifact_id, trust_content_sha256, trust_created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)").run(installationId, generation, predecessorTrust.grant.packageId, predecessorTrust.grant.packageRevision, predecessorTrust.documentJson, predecessorTrust.digest, predecessorTrust.grant.rootArtifactId, predecessorTrust.grant.contentSha256, predecessorTrust.createdAt);
+  if (nextRevision === undefined) {
+    // A lifecycle retry must prove a fresh canonical trust declaration before
+    // it can become eligible again. This clear and the following bind happen
+    // in the caller's transaction, so no committed retry can expose a null or
+    // substituted trust document.
+    db.prepare(`UPDATE package_installations SET ${keepPredecessorState} generation = ?, desired_state = ?, lifecycle_state = 'staged', current_revision = NULL, trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ?`).run(generation, desiredState, at, installationId);
+    return;
+  }
   // Capture the old current revision before replacing the selected revision;
   // this is the durable old-to-new anchor for an updating generation.
-  const changed = db.prepare("UPDATE package_installations SET current_revision = revision, revision = ?, generation = ?, desired_state = ?, lifecycle_state = 'staged', trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ? AND generation < ?").run(nextRevision, generation, desiredState, at, installationId, generation).changes;
+  const changed = db.prepare(`UPDATE package_installations SET ${keepPredecessorState} current_revision = revision, revision = ?, generation = ?, desired_state = ?, lifecycle_state = 'staged', trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ? AND generation < ?`).run(nextRevision, generation, desiredState, at, installationId, generation).changes;
   if (changed !== 1) throw new Error("Package update predecessor changed during staging");
 };
 

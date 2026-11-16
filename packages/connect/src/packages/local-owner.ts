@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import type { OwnerConfirmationV1, PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1, PackageResultV1 } from "../contracts/types.js";
-import { findPackageRevision, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
+import { findPackageRevision, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, restorePackageInstallationPredecessor, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
@@ -31,7 +31,7 @@ export interface PackageOwnerContext {
   readonly projectionInPlace: (installationId: string) => readonly PackageProjectionReceiptV1[];
   /** The record of each copy Connect has in place now. */
   readonly copiesInPlace: (installationId: string) => readonly PackageProjectionIntentV1[];
-  readonly settleRolledBackGeneration: (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]) => "enabled" | "disabled";
+  readonly settleRolledBackGeneration: (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]) => "enabled" | "disabled" | "failed";
   /** A digest of a Package's installation generation and the copies Connect has in place for it. A plan applies only while it is unchanged. */
   readonly stateOf: (packageId: string) => Promise<string | undefined>;
 }
@@ -107,17 +107,22 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
    * Every target of the change is back where it started, so the installation goes back too:
    * an update to the revision it started from, any other change to the state it had before.
    */
-  const settleRolledBackGeneration = (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]): "enabled" | "disabled" => {
+  const settleRolledBackGeneration = (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]): "enabled" | "disabled" | "failed" => {
     const updatingGeneration = installation.currentRevision !== undefined && installation.currentRevision !== installation.revision;
-    // Only a change from enabled removes a target or rewrites a copy Connect already holds, which rollback puts back.
-    const startedEnabled = intents.some((intent) => intent.installationGeneration === installation.generation && (intent.desiredState === "absent" || intent.preimageState === "present"));
-    // An update goes back to the state its predecessor had, which is the one written below.
-    const lifecycleState = updatingGeneration ? installation.desiredState : startedEnabled ? "enabled" : "disabled";
     // A Package turned on before Connect kept target choices goes back to the harnesses this change was for, not to every one.
     const changed = intents.filter((intent) => intent.installationGeneration === installation.generation);
     if (changed.length > 0 && findPackageTargetChoice(options.database, installation.installationId) === undefined) recordPackageTargetChoice(options.database, installation.installationId, heldAgents(changed), clock());
-    if (updatingGeneration) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
-    else setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
+    // An update goes back to the state its predecessor had, which is the one it staged.
+    if (updatingGeneration) {
+      settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState, clock(), installation.generation);
+      return installation.desiredState;
+    }
+    // The staged change kept the state and trust it found, and those are put back.
+    const restored = restorePackageInstallationPredecessor(options.database, installation.installationId, installation.generation, clock());
+    if (restored !== undefined) return restored;
+    // A row staged before Connect kept that state: only a change from enabled removes a target or rewrites a copy Connect already holds.
+    const lifecycleState = changed.some((intent) => intent.desiredState === "absent" || intent.preimageState === "present") ? "enabled" : "disabled";
+    setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;
   };
   // What a plan was made against: the installation and each copy in place, with whether the owner has edited it, looked at now.

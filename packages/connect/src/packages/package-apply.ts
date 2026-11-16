@@ -263,7 +263,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
         if (installationTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, installationTrust, clock())) throw new Error("Package executable trust binding was rejected");
       } else {
         const stagedDesiredState = lifecycleCommand?.kind === "uninstall" ? existing?.desiredState ?? desiredState : desiredState;
-        stagePackageInstallationTransition(options.database, installationId, generation, stagedDesiredState, clock(), chosen !== undefined ? revision : undefined, chosen !== undefined ? existingTrust : undefined);
+        stagePackageInstallationTransition(options.database, installationId, generation, stagedDesiredState, clock(), chosen !== undefined ? revision : undefined, existingTrust);
         // Turning the Package on again writes to the harnesses the owner chose, or to those holding copies when it was turned off.
         if (chosen !== undefined) recordPackageTargetChoice(options.database, installationId, chosen, clock());
         else if (lifecycleCommand.kind === "disable" && existing?.lifecycleState === "enabled") recordPackageTargetChoice(options.database, installationId, heldAgents(copiesInPlace(installationId)), clock());
