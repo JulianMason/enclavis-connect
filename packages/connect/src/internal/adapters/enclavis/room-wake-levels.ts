@@ -55,6 +55,29 @@ export const resolveLevels = (levels: RoomWakeAgentLevelsV1, works: readonly Wor
 /** The stored levels as a report names them, with no teammate names. */
 export const reportedLevels = ({ teammates, own, rules }: RoomWakeAgentLevelsV1) => ({ teammates: { work: teammates.work, finish: teammates.finish }, own: { work: own.work, finish: own.finish }, rules: Object.values(rules).map(({ accountId, work, finish }) => ({ accountId, work, finish })) });
 
+export const roomWakeLowerIdPattern = /^[A-Za-z0-9._:-]{1,128}$/;
+export interface RoomWakeLowerV1 { readonly lowerId: string; readonly agentKey: string; readonly audience: string; readonly work?: Work; readonly finish?: Finish; readonly pause: boolean }
+const lowerKeys = new Set(["schema", "lowerId", "agentId", "audience", "work", "finish", "pause"]);
+/** Reads the server's request to lower one agent's level or pause it, or nothing when any part is malformed. */
+export const readLower = (value: unknown): RoomWakeLowerV1 | undefined => {
+  if (!record(value) || value.schema !== "RoomWakeLevelsLowerV1" || Object.keys(value).some((key) => !lowerKeys.has(key))) return undefined;
+  const { lowerId, agentId, audience, work, finish, pause } = value;
+  const account = record(audience) && Object.keys(audience).length === 1 && typeof audience.accountId === "string" && accountIdPattern.test(audience.accountId) ? `account:${audience.accountId}` : undefined;
+  const group = audience === "teammates" || audience === "own" ? audience : account;
+  if (typeof lowerId !== "string" || !roomWakeLowerIdPattern.test(lowerId) || typeof agentId !== "string" || !roomWakeLowerIdPattern.test(agentId) || group === undefined) return undefined;
+  if ((work !== undefined && !isWork(work)) || (finish !== undefined && !isFinish(finish)) || (pause !== undefined && pause !== true) || (work === undefined && finish === undefined && pause === undefined)) return undefined;
+  return { lowerId, agentKey: agentId, audience: group, ...(work === undefined ? {} : { work }), ...(finish === undefined ? {} : { finish }), pause: pause === true };
+};
+/** The levels after a lower, nothing when only a pause was asked, or why it is refused. Every value given must be at or below the stored one. */
+export const lowerLevels = (current: RoomWakeAgentLevelsV1, lower: RoomWakeLowerV1): Levels | "unknown_rule" | "would_raise" | undefined => {
+  const accountId = lower.audience.startsWith("account:") ? lower.audience.slice("account:".length) : undefined;
+  const stored = accountId === undefined ? lower.audience === "own" ? current.own : current.teammates : Object.hasOwn(current.rules, accountId) ? current.rules[accountId] : undefined;
+  if (stored === undefined) return "unknown_rule";
+  if (lower.work === undefined && lower.finish === undefined) return undefined;
+  const work = lower.work ?? stored.work; const finish = lower.finish ?? stored.finish;
+  return workOrder.indexOf(work) > workOrder.indexOf(stored.work) || finishes.indexOf(finish) > finishes.indexOf(stored.finish) ? "would_raise" : { work, finish };
+};
+
 /** Teammates may propose changes when any teammate level lets the agent change files. */
 export const allowsProposals = (levels: RoomWakeAgentLevelsV1): boolean => [levels.teammates, ...Object.values(levels.rules)].some((item) => item.work !== "read");
 

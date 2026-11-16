@@ -6,7 +6,7 @@ import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabil
 import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { RemoteChannel } from "./remote-channel.js";
-import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, readLevels, reportedLevels, resolveLevels, roomWakeStateVersion, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
+import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
 import { commitMessage, decideProposal, finishCheckout, landChange, linkFolder, prepareCheckout, roomWakeProjectId, sweepCheckouts, undoLanding, type RoomWakeChangeV1, type RoomWakeCheckoutV1, type RoomWakeLinkV1, type RoomWakeProposalV1 } from "./room-wake-project.js";
 
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
@@ -334,6 +334,73 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     if (lease === undefined || channel.snapshot().state === "idle") { const previous = lease; lease = channel.acquireLease(); previous?.(); return; }
     if (channel.snapshot().state === "ready" && channel.negotiated(roomWakeCapabilityV1)) await report();
   };
+  const applyChange = async (change: RoomWakeChangeV1): Promise<string | undefined> => {
+    if ("projects" in change) { await listProjects().catch(() => undefined); return undefined; }
+    if ("agentKey" in change) {
+      if (!agents.some((agent) => agent.agentKey === change.agentKey)) return "That harness is not on this Mac.";
+      const current = levelsOf(change.agentKey);
+      if ("enabled" in change) state.enabled = { ...state.enabled, [change.agentKey]: change.enabled };
+      else if ("allowProposals" in change) {
+        // The old switch: off makes every teammate read only, on gives teammates the agent's usual level.
+        const work = change.allowProposals ? defaultLevels(change.agentKey, true).teammates.work : "read";
+        state.levels = { ...state.levels, [change.agentKey]: { ...current, teammates: { ...current.teammates, work }, ...(change.allowProposals ? {} : { rules: Object.fromEntries(Object.entries(current.rules).map(([id, rule]) => [id, { ...rule, work: "read" }])) }) } };
+      } else {
+        const known = (id: string): string | undefined => teammates().find((item) => item.accountId === id)?.name;
+        const next = changeLevels(current, worksOf(change.agentKey, change.audience === "own"), nameOf(change.agentKey), change.audience, "remove" in change ? null : { work: change.work, finish: change.finish }, "confirmed" in change && change.confirmed === true, known);
+        if (typeof next === "string") return next;
+        state.levels = { ...state.levels, [change.agentKey]: next };
+      }
+    } else if ("seen" in change) {
+      state.landings = state.landings.map((item) => item.landingId === change.landingId ? { ...item, seen: true } : item);
+    } else if ("landingId" in change) {
+      const landing = state.landings.find((item) => item.landingId === change.landingId);
+      if (landing === undefined || landing.undone !== undefined) return "That change was already undone or is no longer listed.";
+      const link = linkOf(landing.projectId);
+      if (link === undefined) return `${landing.projectName} is no longer linked to a folder on this Mac.`;
+      const undone = await undoLanding(link, landing);
+      if ("refused" in undone) return undone.refused;
+      state.landings = state.landings.map((item) => item.landingId === landing.landingId ? { ...item, undone: undone.undone } : item);
+      console.error(JSON.stringify({ event: "room_wake_landing_undone", landingId: landing.landingId, wakeId: landing.wakeId, undone: undone.undone }));
+    } else if ("folder" in change) {
+      if (change.folder === null) { const { [change.projectId]: _removed, ...rest } = state.links; state.links = rest; }
+      else {
+        if (!projects.some((project) => project.projectId === change.projectId)) await listProjects().catch(() => undefined);
+        const project = projects.find((candidate) => candidate.projectId === change.projectId);
+        if (project === undefined) return "That Project is not one your Enclavis account can open. Sign in, then try again.";
+        const linked = await linkFolder(change.folder);
+        if ("refused" in linked) return linked.refused;
+        state.links = { ...state.links, [project.projectId]: { name: project.name, folder: linked.root } };
+      }
+    } else {
+      const proposal = state.proposals.find((candidate) => candidate.proposalId === change.proposalId);
+      if (proposal === undefined) return "That proposal is no longer waiting.";
+      const refused = await decideProposal(root, proposal, linkOf(proposal.projectId), change.decision === "accept");
+      if (refused !== undefined) return refused;
+      state.proposals = state.proposals.filter((candidate) => candidate.proposalId !== proposal.proposalId);
+      const accepted = change.decision === "accept";
+      if (proposal.wakeId !== undefined && proposal.own !== true) queueOutcome(proposal.wakeId, accepted ? "accepted" : "discarded", proposal.files.length);
+    }
+    save();
+    void sendOutcomes().catch(() => undefined);
+    if (options.accountReady() && channel.negotiated(roomWakeCapabilityV1)) await report().catch(() => undefined);
+    return undefined;
+  };
+  // The owner's Enclavis account may lower a level or pause a harness through the owner's own change, never raise, clear or unpause.
+  const lower = async (payload: JsonV1): Promise<void> => {
+    const input = readLower(payload);
+    const agentKey = agents.find((agent) => agent.agentKey === input?.agentKey)?.agentKey;
+    const before = agentKey === undefined ? undefined : levelsOf(agentKey);
+    const next = input === undefined || before === undefined ? undefined : lowerLevels(before, input);
+    let reason = input === undefined ? "malformed" : agentKey === undefined ? "unknown_agent" : typeof next === "string" ? next : undefined;
+    if (reason === undefined && input !== undefined && agentKey !== undefined) {
+      if (next !== undefined && typeof next !== "string" && await applyChange({ agentKey, audience: input.audience, ...next }) !== undefined) reason = "unsupported_level";
+      if (reason === undefined && input.pause) await applyChange({ agentKey, enabled: false });
+    }
+    const lowerId = object(payload) && typeof payload.lowerId === "string" && roomWakeLowerIdPattern.test(payload.lowerId) ? payload.lowerId : undefined;
+    const after = reason === undefined && agentKey !== undefined ? { levels: reportedLevels(levelsOf(agentKey)), canWake: enabled(agentKey) } : undefined;
+    console.error(JSON.stringify({ event: reason === undefined ? "room_wake_levels_lowered" : "room_wake_levels_lower_refused", source: "enclavis_account", lowerId: lowerId ?? null, agentKey: input?.agentKey ?? null, audience: input?.audience ?? null, work: input?.work ?? null, finish: input?.finish ?? null, pause: input?.pause ?? null, ...(reason === undefined ? { before: before === undefined ? null : reportedLevels(before), ...(after ?? {}) } : { reason }) }));
+    await channel.request("levels.ack", { schema: "RoomWakeLevelsAckV1", ...(lowerId === undefined ? {} : { lowerId }), ...(input === undefined ? {} : { agentId: input.agentKey }), status: reason === undefined ? "lowered" : "refused", ...(reason === undefined ? after ?? {} : { reason }) }).catch(() => undefined);
+  };
   channel.onRoomWake({
     ready: () => { reported = undefined; void options.deviceName().catch(() => undefined).then((name) => { device = name; }).then(listProjects).catch(() => undefined).then(() => report(true)).then(settleOrphans).catch(() => undefined).then(sendOutcomes).catch(() => undefined); },
     offer: (payload) => {
@@ -350,6 +417,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       if (wake === undefined || (wake.status !== "claiming" && wake.status !== "running")) return;
       cancelled.add(payload.wakeId); runningWakes.get(payload.wakeId)?.abort();
     },
+    lower: (payload) => { if (!closed) void lower(payload).catch(() => undefined); },
   });
   const poller = setInterval(() => { void tick().catch(() => undefined); }, pollMs); poller.unref();
   void tick().catch(() => undefined);
@@ -363,57 +431,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
         return { agentKey: agent.agentKey, displayName: agent.displayName, enabled: enabled(agent.agentKey), online: live && reportedKeys.has(agent.agentKey), running: running.has(agent.agentKey), folder: join(root, agent.agentKey), allowProposals: allowsProposals(levels), works: worksOf(agent.agentKey, false), ownWorks: worksOf(agent.agentKey, true), teammates: levels.teammates, own: levels.own, rules: Object.values(levels.rules), ...(last === undefined ? {} : { lastWake: { requestedBy: last.requestedBy ?? "", status: last.status as EnclavisRoomWakeV1["status"], startedAt: last.startedAt, ...(last.endedAt === undefined ? {} : { endedAt: last.endedAt }), ...(last.message === undefined ? {} : { message: last.message }), ...(last.signedOut === true ? { signedOut: true } : {}) } }) };
       }) };
     },
-    change: async (change) => {
-      if ("projects" in change) { await listProjects().catch(() => undefined); return undefined; }
-      if ("agentKey" in change) {
-        if (!agents.some((agent) => agent.agentKey === change.agentKey)) return "That harness is not on this Mac.";
-        const current = levelsOf(change.agentKey);
-        if ("enabled" in change) state.enabled = { ...state.enabled, [change.agentKey]: change.enabled };
-        else if ("allowProposals" in change) {
-          // The old switch: off makes every teammate read only, on gives teammates the agent's usual level.
-          const work = change.allowProposals ? defaultLevels(change.agentKey, true).teammates.work : "read";
-          state.levels = { ...state.levels, [change.agentKey]: { ...current, teammates: { ...current.teammates, work }, ...(change.allowProposals ? {} : { rules: Object.fromEntries(Object.entries(current.rules).map(([id, rule]) => [id, { ...rule, work: "read" }])) }) } };
-        } else {
-          const known = (id: string): string | undefined => teammates().find((item) => item.accountId === id)?.name;
-          const next = changeLevels(current, worksOf(change.agentKey, change.audience === "own"), nameOf(change.agentKey), change.audience, "remove" in change ? null : { work: change.work, finish: change.finish }, "confirmed" in change && change.confirmed === true, known);
-          if (typeof next === "string") return next;
-          state.levels = { ...state.levels, [change.agentKey]: next };
-        }
-      } else if ("seen" in change) {
-        state.landings = state.landings.map((item) => item.landingId === change.landingId ? { ...item, seen: true } : item);
-      } else if ("landingId" in change) {
-        const landing = state.landings.find((item) => item.landingId === change.landingId);
-        if (landing === undefined || landing.undone !== undefined) return "That change was already undone or is no longer listed.";
-        const link = linkOf(landing.projectId);
-        if (link === undefined) return `${landing.projectName} is no longer linked to a folder on this Mac.`;
-        const undone = await undoLanding(link, landing);
-        if ("refused" in undone) return undone.refused;
-        state.landings = state.landings.map((item) => item.landingId === landing.landingId ? { ...item, undone: undone.undone } : item);
-        console.error(JSON.stringify({ event: "room_wake_landing_undone", landingId: landing.landingId, wakeId: landing.wakeId, undone: undone.undone }));
-      } else if ("folder" in change) {
-        if (change.folder === null) { const { [change.projectId]: _removed, ...rest } = state.links; state.links = rest; }
-        else {
-          if (!projects.some((project) => project.projectId === change.projectId)) await listProjects().catch(() => undefined);
-          const project = projects.find((candidate) => candidate.projectId === change.projectId);
-          if (project === undefined) return "That Project is not one your Enclavis account can open. Sign in, then try again.";
-          const linked = await linkFolder(change.folder);
-          if ("refused" in linked) return linked.refused;
-          state.links = { ...state.links, [project.projectId]: { name: project.name, folder: linked.root } };
-        }
-      } else {
-        const proposal = state.proposals.find((candidate) => candidate.proposalId === change.proposalId);
-        if (proposal === undefined) return "That proposal is no longer waiting.";
-        const refused = await decideProposal(root, proposal, linkOf(proposal.projectId), change.decision === "accept");
-        if (refused !== undefined) return refused;
-        state.proposals = state.proposals.filter((candidate) => candidate.proposalId !== proposal.proposalId);
-        const accepted = change.decision === "accept";
-        if (proposal.wakeId !== undefined && proposal.own !== true) queueOutcome(proposal.wakeId, accepted ? "accepted" : "discarded", proposal.files.length);
-      }
-      save();
-      void sendOutcomes().catch(() => undefined);
-      if (options.accountReady() && channel.negotiated(roomWakeCapabilityV1)) await report().catch(() => undefined);
-      return undefined;
-    },
+    change: applyChange,
     close: () => { closed = true; clearInterval(poller); for (const controller of running.values()) controller.abort(); lease?.(); lease = undefined; },
   };
 };

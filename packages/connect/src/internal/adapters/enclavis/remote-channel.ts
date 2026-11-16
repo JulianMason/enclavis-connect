@@ -32,7 +32,7 @@ export interface RemoteChannel {
   /** Room wake hears each opted in handshake and each server pushed offer and cancel. */
   onRoomWake(handler: RoomWakeChannelHandlerV1): void;
 }
-export interface RoomWakeChannelHandlerV1 { ready(): void; offer(payload: JsonV1): void; cancel(payload: JsonV1): void }
+export interface RoomWakeChannelHandlerV1 { ready(): void; offer(payload: JsonV1): void; cancel(payload: JsonV1): void; lower(payload: JsonV1): void }
 
 const maximumQueue = 256;
 const maximumPriorityQueue = 32;
@@ -257,6 +257,7 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     }
     if (incoming.kind === "wake.offer") { if (state === "ready") roomWake?.offer(incoming.payload); return; }
     if (incoming.kind === "wake.cancel") { roomWake?.cancel(incoming.payload); return; }
+    if (incoming.kind === "levels.lower") { if (state === "ready" && negotiated.has(roomWakeLevelsCapabilityV1)) roomWake?.lower(incoming.payload); return; }
     if (incoming.requestId !== undefined) {
       const waiter = waiters.get(incoming.requestId); if (waiter === undefined || waiter.generation !== actorGeneration) return;
       waiters.delete(incoming.requestId); clearTimeout(waiter.timer); completedRequests = increment(completedRequests);
