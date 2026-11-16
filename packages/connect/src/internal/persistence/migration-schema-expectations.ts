@@ -229,6 +229,7 @@ const v71Expectation: SchemaExpectation = { ...v66Expectation, version: 71, tabl
 const v75Expectation: SchemaExpectation = { ...v71Expectation, version: 75, tables: [...v71Expectation.tables, { name: "connection_checks", columns: ["connection_id", "checked_at"] }, { name: "package_target_choices", columns: ["installation_id", "agent_ids_json", "updated_at"] }, { name: "attach_skill_follow_ups", columns: ["plan_id", "agent_id", "direction", "skills_json", "confirmation_context", "created_at"] }, { name: "attachment_repairs", columns: ["plan_id", "plan_digest", "attachment_id", "generation", "state", "before_json", "after_json", "source_bytes", "attempted", "result_json", "created_at", "settled_at"] }] };
 const v76Expectation: SchemaExpectation = { ...v75Expectation, version: 76, tables: v75Expectation.tables.map((table) => table.name === "package_installations" ? { ...table, columns: [...table.columns, "predecessor_lifecycle_state", "predecessor_desired_state"] } : table) };
 const v77Expectation: SchemaExpectation = { ...v76Expectation, version: 77, tables: v76Expectation.tables.map((table) => table.name === "package_installations" ? { ...table, columns: [...table.columns, "staged_operation"] } : table) };
+const v78Expectation: SchemaExpectation = { ...v77Expectation, version: 78, tables: v77Expectation.tables.map((table) => table.name === "connection_checks" ? { ...table, columns: [...table.columns, "outcome"] } : table) };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -502,6 +503,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v75Expectation,
   v76Expectation,
   v77Expectation,
+  v78Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

@@ -182,6 +182,8 @@ export interface ConnectionModelDetailProjectionV1 {
   readonly revision: number;
   readonly eligibility: ModelEligibilityProjectionV1;
   readonly identity: ConnectionIdentityProjectionV1;
+  /** Present only when the last check of this connection failed: the provider did not answer or refused its key or sign in. */
+  readonly lastCheckFailed?: "no_answer" | "credential_rejected";
   readonly modelCount: number;
   readonly models: readonly ConnectionModelDetailV1[];
   readonly subscriptionProfile?: OAuthSubscriptionProfile;

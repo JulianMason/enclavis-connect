@@ -9,8 +9,8 @@ export interface Place {
 }
 
 /** Which page a number key asks for. The three run in the order the nodes sit
- *  in, so the number under a finger is the node the eye is on. Skills and
- *  packages are reached through Connections and have no key of their own. */
+ *  in, so the number under a finger is the node the eye is on. Packages are
+ *  reached through Connections and have no key of their own. */
 export const HITS: Record<string, SectionKey | "usage"> = {
-  1: "models", 2: "agents", 3: "connections", 4: "usage",
+  1: "models", 2: "agents", 3: "connections", 4: "usage", 5: "skills",
 };

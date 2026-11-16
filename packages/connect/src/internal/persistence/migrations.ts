@@ -580,6 +580,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 76, statements: ["ALTER TABLE package_installations ADD COLUMN predecessor_lifecycle_state TEXT CHECK (predecessor_lifecycle_state IS NULL OR predecessor_lifecycle_state IN ('enabled', 'disabled', 'failed'))", "ALTER TABLE package_installations ADD COLUMN predecessor_desired_state TEXT CHECK (predecessor_desired_state IS NULL OR predecessor_desired_state IN ('enabled', 'disabled'))"] },
   // The kind of change a Package row staged, so recovery tells an uninstall from a disable or a change of harnesses.
   { version: 77, statements: ["ALTER TABLE package_installations ADD COLUMN staged_operation TEXT CHECK (staged_operation IS NULL OR staged_operation IN ('update', 'retarget', 'set_targets', 'enable', 'disable', 'uninstall'))"] },
+  // How a connection's last check ended, so a provider that stopped answering does not read as ready.
+  { version: 78, statements: ["ALTER TABLE connection_checks ADD COLUMN outcome TEXT CHECK (outcome IS NULL OR outcome IN ('answered', 'no_answer', 'credential_rejected'))"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

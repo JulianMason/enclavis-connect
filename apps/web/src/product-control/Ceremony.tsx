@@ -17,6 +17,7 @@ import { UninstallHeld } from "./UninstallHeld";
 import { SignInWait, type SignInWaiting } from "./SignInWait";
 import { Workspaces } from "./Workspaces";
 import { plain, planRefusal, rolledBack } from "./plain";
+import { policyFor } from "./tool-words";
 import { mayHaveRun } from "./transport";
 import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
@@ -37,7 +38,7 @@ export type WorkspaceHarness = { readonly agentId: string; readonly label: strin
 
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
-  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly unavailableReason?: string }
+  | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; readonly unavailableReason?: string }
   | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
@@ -104,12 +105,6 @@ const plannedOf = (pending: Pending): Planned => {
   return { ...pending, changes: Array.isArray(lines) ? lines.filter((line): line is string => typeof line === "string") : [], expiresAtMs: Number.isFinite(expiresAt) ? expiresAt : 0 };
 };
 const authorityOf = (intent: ProductIntent): AuthorityId => "authorityId" in intent ? intent.authorityId ?? "local" : "local";
-const readOperation = (action: AccessTarget["actions"][number]): boolean => /^(read|list|search|get|fetch|view|watch|count|describe|explain|preview|export)\b/i.test(`${action.label} ${action.operationKey}`);
-const policyFor = (limit: Limit, action: AccessTarget["actions"][number]): "allow" | "require_approval" | "block" => {
-  if (limit === "read") return readOperation(action) ? "allow" : "block";
-  if (limit === "ask") return readOperation(action) ? "allow" : "require_approval";
-  return "allow";
-};
 const safeRuleId = (value: string): string => `access-${value.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 110)}`;
 const targetKey = (target: AccessTarget): string => `${target.authorityId}:${target.connectionId}`;
 const packageSourceInput = (source: { readonly kind: string; readonly locator: string }): PackageSourceInputV1 | undefined => {
@@ -274,6 +269,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const [source, setSource] = useState(intent.kind === "add_tool_source" ? intent.source ?? "" : "");
   const [secret, setSecret] = useState("");
   const [way, setWay] = useState<"plan" | "key">(intent.kind === "add_model" && intent.signIn ? "plan" : "key");
+  const [more, setMore] = useState(false);
   const [agentId, setAgentId] = useState(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
   const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});
   const [accessLimits, setAccessLimits] = useState<Record<string, Limit>>({});
@@ -308,7 +304,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     } else {
       setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
     }
-    setSecret(""); setWay(intent.kind === "add_model" && intent.signIn ? "plan" : "key");
+    setSecret(""); setWay(intent.kind === "add_model" && intent.signIn ? "plan" : "key"); setMore(false);
   }, [intent]);
 
   /* A harness change lists the lines it writes before it is confirmed, so its
@@ -568,6 +564,12 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
   const removeNext = intent.kind === "package_action" && intent.thenRemove && onSwitch ? (({ target: _target, agentIds: _targets, thenRemove: _then, ...rest }) => ({ ...rest, command: "uninstall" as const }))(intent) : undefined;
   const select = (id: string, text: string, value: string, set: (value: string) => void, options: readonly (readonly [string, string])[]) =>
     <Box id={id} label={text}><Select value={value} onValueChange={set}><SelectTrigger id={id}><SelectValue /></SelectTrigger><SelectContent>{options.map(([key, word]) => <SelectItem key={key} value={key}>{word}</SelectItem>)}</SelectContent></Select></Box>;
+  /* A provider or service picked from the list already has its address and
+     name, so its sheet asks for the key alone and keeps the rest one press away. */
+  const listed = (intent.kind === "add_model" && Boolean(intent.endpoint)) || (intent.kind === "add_tool_source" && Boolean(intent.source));
+  const unfolded = !listed || more;
+  const keyBox = <Box id="cer-key" label={intent.kind === "add_model" && intent.needsKey ? "API key" : "API key (optional)"} note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>;
+  const keyFirst = listed ? <>{keyBox}<button type="button" className="a-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer options" : "More options"}</button></> : null;
 
   if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} onPlanAgain={() => { setWaiting(null); return go(); }} /></Sheet>;
@@ -595,18 +597,24 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
       </section> : <form className="scroll" onSubmit={submit}>
         {keychainSay ? <WarnNote role="status"><strong>{keychainSay.what}</strong> {keychainSay.todo}<span className="unavailable-code">{keychainSay.code}</span></WarnNote> : null}
         {blocked ? null : intent.kind === "add_model" ? intent.unavailableReason ? warn(intent.unavailableReason) : <>
-          {intent.signIn ? select("cer-way", "How to connect", way, (value) => setWay(value as "plan" | "key"), [["plan", `Sign in with ${intent.signIn.plan}`], ["key", "Use an API key"]]) : null}
+          {intent.signIn ? <div className="field"><label id="cer-way">How to connect</label><div className="seg" role="group" aria-labelledby="cer-way">{([["plan", `Sign in with ${intent.signIn.plan}`], ["key", "API key"]] as const).map(([key, word]) => <button key={key} type="button" aria-pressed={way === key} onClick={() => setWay(key)}>{word}</button>)}</div></div> : null}
           {signIn ? say(`Connect opens ${new URL(signIn.authorizationEndpoint).host} in your browser. Sign in there, then come back here. The sign in stays on this Mac.`) : <>
-            <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
-            <Box id="cer-endpoint" label="Address"><input id="cer-endpoint" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://api.example.com/v1" autoComplete="url" spellCheck={false} /></Box>
+            {keyFirst}
+            {unfolded ? <>
+              <Box id="cer-provider" label="Provider"><input id="cer-provider" value={provider} onChange={(event) => setProvider(event.target.value)} placeholder="For example, OpenAI" autoComplete="off" /></Box>
+              <Box id="cer-endpoint" label="Address"><input id="cer-endpoint" value={endpoint} onChange={(event) => setEndpoint(event.target.value)} placeholder="https://api.example.com/v1" autoComplete="url" spellCheck={false} /></Box>
+            </> : null}
           </>}
-          <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
+          {signIn || unfolded ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
         </> : intent.kind === "add_tool_source" ? <>
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
-            {select("cer-kind", "Kind", protocol, (value) => setProtocol(value as ToolProtocolV1), [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Find it from its address"], ["website", "Website"], ["custom", "Custom"]])}
-            <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} placeholder={protocol === "openapi" ? "https://example.com/openapi.json" : "https://example.com/mcp"} autoComplete="url" spellCheck={false} /></Box>
+            {keyFirst}
+            {unfolded ? <>
+              {select("cer-kind", "Kind", protocol, (value) => setProtocol(value as ToolProtocolV1), [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Find it from its address"], ["website", "Website"], ["custom", "Custom"]])}
+              <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} placeholder={protocol === "openapi" ? "https://example.com/openapi.json" : "https://example.com/mcp"} autoComplete="url" spellCheck={false} /></Box>
+            </> : null}
             {elsewhere(source, intent.domain)}
-            <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box>
+            {unfolded ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
           </>}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say(intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
@@ -651,8 +659,8 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
             ]) : null}
           </>}
         {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
-          {select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]])}
-          <Box id="cer-key" label="API key (optional)" note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>
+          {unfolded ? select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]]) : null}
+          {listed ? null : keyBox}
         </> : null}
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}

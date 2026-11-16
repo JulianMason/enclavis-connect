@@ -126,6 +126,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const doctor = open === "diagnostics";
   const activity = open === "activity";
   const worries = open === "attention";
+  /* With no skills yet, one way in leads: bring them from the harnesses on this Mac, or else add a folder. */
+  const skillsLead = listOf(world, "skills").length ? undefined : (world.agents.rows ?? world.agents.marks).some((thing) => thing.agentControl?.installed) ? "import" : "folder";
   const wants = orderWants([...askAttends(world), ...worriesOf(stage), ...accountWorry(mood, world)]);
   const loose = usage || account || doctor || worries || activity;
   const index = NAV.findIndex((n) => n.key === open);
@@ -537,7 +539,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           />
         ) : worries ? (
           <div className="panel" key="attention">
-            <div className="body-top"><h3>Needs you<span className="count num">{wants.length}</span></h3></div>
+            <div className="body-top"><h3>Needs attention<span className="count num">{wants.length}</span></h3></div>
             <Attention list={wants} onGo={onAttend} still={still} all />
           </div>
         ) : doctor ? (
@@ -585,7 +587,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
               {section.key === "connections" || section.key === "models"
                 || section.key === "agents" ? null : (
                 <button
-                  className="add"
+                  className={`add${readOnly && section.key === "skills" && skillsLead === "folder" ? " lead" : ""}`}
                   onClick={() => readOnly && section.key === "skills" ? importSkillFolder() : start(addFlow(section.key))}
                 >{readOnly && section.key === "skills" ? "Add a skill folder" : body.add}</button>
               )}
@@ -673,6 +675,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                 world={world}
                 available={readOnly ? [] : undefined}
                 onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
+                importLead={readOnly && skillsLead === "import"}
                 onSkill={(name) => openThing("skills", name)}
                 onHarness={readOnly ? onProductIntent : undefined}
                 onSwitch={(row, on) => {

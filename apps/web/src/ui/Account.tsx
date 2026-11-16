@@ -235,7 +235,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
             </> : null}
             {roomWake ? <Landings landings={roomWake.landings} agentName={agentName} busy={busy} hidden={(item) => hiddenId(item.projectId, item.projectName)} run={live ? run : undefined} /> : null}
 
-            <h4 className="a-head">Your harnesses in Enclavis rooms</h4>
+            <h4 className="a-head">Harnesses in Enclavis rooms</h4>
             {roomWake && !ready ? <p className="acct-note warn">{ICONS["offline"]}<span>Rooms cannot reach this Mac right now. Your harnesses answer again once Connect reconnects.</span></p> : null}
             {noteAt("agents")}
             {roomWake?.deviceName ? <p className="acct-say">Teammates see this Mac as {roomWake.deviceName}.</p> : null}
@@ -262,7 +262,7 @@ export function Account({ mood, who, account: given, note, world, onSignIn, onCa
               {live ? <button type="button" className="add acct-more" onClick={(event) => void openFolders(event.currentTarget)}>Add a Project folder</button> : null}
             </> : null}
 
-            <h4 className="a-head">What Enclavis can use from this Mac</h4>
+            <h4 className="a-head">Enclavis on this Mac</h4>
             <dl className="fields flat">
               {models > 0 ? <div><dt>Models</dt><dd>{plural(models, `${HOST} model`)} in your Models list</dd><button className="field-act" onClick={() => onThing("models", "")}>Open Models</button></div> : null}
               {connections > 0 ? <div><dt>Connections</dt><dd>{plural(connections, `${HOST} connection`)} in your Connections list</dd><button className="field-act" onClick={() => onThing("connections", "")}>Open Connections</button></div> : null}

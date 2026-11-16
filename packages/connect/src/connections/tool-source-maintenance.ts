@@ -71,7 +71,7 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
       || secret !== undefined && secret.length >= 8 && (JSON.stringify(discovered.tools).includes(secret) || discovered.tools.some((tool) => tool.appResource?.bytes.includes(Buffer.from(secret, "utf8"))))
       || discovered.tools.some((tool) => tool.appResource !== undefined && (artifacts === undefined || !isMcpAppDocument(tool.appResource.bytes, tool.appResource.mediaType)))) {
       markToolSourceUnavailable(database, source, stamp);
-      recordConnectionCheck(database, source.connectionId, stamp);
+      recordConnectionCheck(database, source.connectionId, stamp, "no_answer");
       return "no_answer";
     }
     const current = listCatalogueTools(database).filter((tool) => tool.connectionId === source.connectionId && tool.connectionGeneration === source.generation);
@@ -85,7 +85,7 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
       appArtifactId: tool.appResource === undefined ? undefined : storeMcpAppBundle(artifacts!, tool.appResource.bytes, tool.appResource.mediaType, `${source.label}: ${tool.label}`, stamp),
     })), stamp);
     trace("tool_snapshot_applied", bytes);
-    recordConnectionCheck(database, source.connectionId, stamp);
+    recordConnectionCheck(database, source.connectionId, stamp, "answered");
     return "answered";
 };
 

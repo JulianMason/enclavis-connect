@@ -19,7 +19,7 @@ type ModelCheckParts = { readonly database: DatabaseSync; readonly credentials: 
  * provider that does not answer keeps its last complete list.
  */
 export const checkModelConnection = async ({ database, credentials, oauth, probe, now }: ModelCheckParts, row: ModelConnectionRow): Promise<ConnectionCheckOutcome> => {
-  const checked = (outcome: ConnectionCheckOutcome): ConnectionCheckOutcome => { recordConnectionCheck(database, row.connectionId, now().toISOString()); return outcome; };
+  const checked = (outcome: ConnectionCheckOutcome): ConnectionCheckOutcome => { if (outcome !== "not_checked") recordConnectionCheck(database, row.connectionId, now().toISOString(), outcome); return outcome; };
   if (isOAuthAccountLabel(row.accountLabel) && row.credentialLocator !== undefined) {
     if (oauth === undefined) return "not_checked";
     const maintained = await oauth.maintain({ connectionId: row.connectionId, grantLocator: { kind: "oauth_grant", account: row.credentialLocator } }).catch(() => undefined);
@@ -57,10 +57,10 @@ export const recheckConnection = (parts: ModelCheckParts & ToolCheckParts, conne
     else if (tool !== undefined && on) outcome = await checkToolSource(parts, tool);
   } catch {
     outcome = "no_answer";
-    recordConnectionCheck(parts.database, connectionId, parts.now().toISOString());
+    recordConnectionCheck(parts.database, connectionId, parts.now().toISOString(), "no_answer");
   }
   projectionChanged(parts.database);
-  const lastChecked = connectionChecks(parts.database).get(connectionId);
+  const lastChecked = connectionChecks(parts.database).get(connectionId)?.at;
   const notChecked = outcome === "not_checked" ? await whyNotChecked((model ?? tool)!.label, on) : {};
   return { schema: "ConnectionRecheckV1", connectionId, outcome, ...(lastChecked === undefined ? {} : { lastChecked }), ...notChecked };
 });

@@ -13,6 +13,9 @@
 .field:has(+ .field-note) { margin-bottom: 8px; }
 .field-note { max-width: 430px; margin: 0 0 22px; font-size: 11.5px; color: var(--ink3); }
 .field-note + .cta { margin-top: 4px; }
+/* The rest of a listed provider's details fold under the key. */
+.field-note + .a-more { margin: -8px 0 22px; }
+.field .seg { width: fit-content; }
 
 .field { display: flex; flex-direction: column; gap: 9px; max-width: 430px; margin-bottom: 22px; }
 .field label { font-size: 11.5px; color: var(--ink3); }

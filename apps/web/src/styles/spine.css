@@ -42,6 +42,8 @@
 .body-top .count { margin-left: 0.62em; font-size: 0.46em; letter-spacing: 0; color: var(--ink3); }
 .add { flex: none; height: 34px; padding: 0 15px; border-radius: 17px; border: 1px solid var(--line); font-size: 12.5px; white-space: nowrap; }
 .add:hover { border-color: var(--ink3); }
+/* The one way in that leads, where a page offers two. */
+.add.lead { background: var(--ink); border-color: var(--ink); color: var(--bg); }
 /* The way back carries no border, so it never competes with Add. */
 .add.quiet { border-color: transparent; color: var(--ink3); padding-right: 0; }
 .add.quiet:hover { border-color: transparent; color: var(--ink); }

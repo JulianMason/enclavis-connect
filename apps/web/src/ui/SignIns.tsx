@@ -30,7 +30,7 @@ export function SignIns({ thing, onRemove }: { thing: Thing; onRemove?: (one: Th
 function SignInRow({ row, onRemove }: { row: Row; onRemove?: (named: string) => void }) {
   const named = `the ${row.way} sign in${row.added ? ` added ${row.added}` : ""}`;
   const local = row.control.authorityId === "local";
-  const { busy, said, check, when } = useRecheck(row.control.connectionId, row.label, row.control.lastChecked);
+  const { busy, said, check, when } = useRecheck(row.control.connectionId, row.label, row.control.lastChecked, row.control.lastCheckFailed);
   const tail = [row.way, row.added ? `added ${row.added}` : "", local ? (when ? `checked ${when}` : "not checked yet") : ""].filter(Boolean).join(", ");
   return (
     <li>

@@ -24,11 +24,12 @@ export const toolDoorOf = (option: Option) => {
 
 export function useProductionIntents({ world, readOnly, desktop, onProductIntent }: { world: World; readOnly: boolean; desktop: boolean; onProductIntent?: (intent: ProductIntent) => void }) {
   const modelIntent = (option: Option): ProductIntent => {
-    const place = option as Option & Pick<Place, "address" | "wire" | "signIn" | "plan" | "unavailable">;
+    const place = option as Option & Pick<Place, "address" | "wire" | "signIn" | "plan" | "unavailable" | "local" | "noKey">;
     return {
       kind: "add_model", provider: option.name, label: option.name,
       ...(place.address ? { endpoint: place.address } : {}),
       ...(place.wire ? { wireProfile: place.wire } : {}),
+      ...(place.address && !place.local && !place.noKey ? { needsKey: true as const } : {}),
       ...(place.signIn && place.plan ? { signIn: { profile: place.signIn, plan: place.plan } } : {}),
       ...(place.unavailable ? { unavailableReason: `${place.unavailable} Choose another provider to add.` } : {}),
     };

@@ -84,6 +84,8 @@ export function Home({
      Connect drives perfectly well can still have no pane certified for it. */
   const ready = marksOf(world, "agents").some(canOpenPane);
 
+  /* Harnesses on this Mac that are not attached yet, so an empty Harnesses circle can say how many wait. */
+  const found = (world.agents.rows ?? world.agents.marks).filter((thing) => thing.agentControl?.installed && !thing.agentControl.attached).length;
   const nudge = nudgeOf(world);
   /* A suggestion is for someone who is missing a piece. Somebody with a list
      of real problems does not also need advice. */
@@ -105,6 +107,8 @@ export function Home({
         const seat = layout.seat(i, box);
         const all = homeMarks(world, nav.key);
         const section = world[nav.key];
+        const waiting = nav.key === "agents" && !all.length && found > 0;
+        const act = waiting ? `Attach ${found} found` : section.act;
         return (
           <div key={nav.key}>
             {/* The action, always under its own set. Empty, it is the whole
@@ -116,17 +120,17 @@ export function Home({
               style={{ left: seat.left + seat.size / 2, top: actTop(seat), opacity: shown && !down ? 1 : 0 }}
               tabIndex={shown && !down ? 0 : -1}
               disabled={down}
-              title={section.act}
-              aria-label={section.act}
+              title={act}
+              aria-label={act}
               onMouseEnter={() => setHover(nav.key)}
               onMouseLeave={() => setHover(null)}
-              onClick={() => onAct(nav.key)}
+              onClick={() => (waiting ? onList(nav.key) : onAct(nav.key))}
             >
               {ICONS["plus"]}
               {/* Empty, the node wears the product's own words for the action,
                   so all four are readable without being touched. Full, it
                   shrinks to a plus and lets the inventory speak. */}
-              <span>{all.length ? "Add" : section.act}</span>
+              <span>{all.length ? "Add" : act}</span>
             </button>
           </div>
         );

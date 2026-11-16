@@ -23,14 +23,14 @@ import { Deeds, type Deed } from "./Deeds";
 /** One row: the service, the account under it, where it stands on the right. */
 export const ThingRow = ({ row, on }: { row: Thing; on: () => void }) => {
   const link = !!row.link;
-  const under = link ? underOf(row) : null;
+  const under = link ? underOf(row) : row.typed ? row.name : null;
   return (
     <li className="go">
       <button type="button" className="go-btn" onClick={on} onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}>
         <div className="row-face">
           <Face item={row} />
           <div className="row-said">
-            <h4>{link ? titleOf(row) : row.name}<Authority of={row.authority} /></h4>
+            <h4>{link ? titleOf(row) : row.typed ?? row.name}<Authority of={row.authority} /></h4>
             {under ? <span className="row-under">{under}</span> : null}
           </div>
         </div>

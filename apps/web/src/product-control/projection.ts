@@ -5,7 +5,7 @@ import { agentHurt, detachNeed, onThisMac } from "../data/agent-state";
 import { keychainSaid } from "./keychain";
 import { packageBusy, packageOn, packageTrouble } from "./package-truth";
 import { plain, refusalSays } from "./plain";
-import { operationName, plainToolNames } from "./tool-words";
+import { operationName, plainToolNames, policyFor } from "./tool-words";
 import { PLACES } from "../data/places";
 import { dayName } from "../data/say";
 import { homeForm } from "../ui/FolderPath";
@@ -102,7 +102,7 @@ const selfFromStatus = (status: ControlStatusV1, staleForMs: number): Self => {
 };
 const modelState = (model: ControlStatusV1["product"]["connections"]["models"][number]): string => {
   const health = model.detail?.health;
-  if (health === "verification_required") return "Needs attention";
+  if (health === "verification_required" || model.detail?.lastCheckFailed) return "Needs attention";
   if (model.detail?.eligibility.status !== undefined && model.detail.eligibility.status !== "eligible") return "Needs attention";
   if (health === "disabled" || !model.enabled) return "Disabled";
   if (health === "staging") return "Connecting";
@@ -169,11 +169,13 @@ const actionFor = (toolkit: AccessControl["toolkit"], authorityId: "local" | "en
   return selected?.action ?? toolkit.defaultAction;
 };
 const effectiveAction = (toolkitAction: "allow" | "require_approval" | "block", sourceMinimum: "allow" | "require_approval" | undefined): "allow" | "require_approval" | "block" => sourceMinimum === "require_approval" && toolkitAction === "allow" ? "require_approval" : toolkitAction;
-const limitForActions = (actions: readonly { readonly policy: "allow" | "require_approval" | "block" }[]): Limit => {
-  if (actions.some((action) => action.policy === "allow")) return "write";
-  if (actions.some((action) => action.policy === "require_approval")) return "ask";
-  return "read";
-};
+type Ruled = { readonly operationKey: string; readonly label: string; readonly policy: "allow" | "require_approval" | "block"; readonly sourceFloor?: "allow" | "require_approval" };
+/* A level is read back by the same rule that wrote it, so a saved Read only reads as read only.
+   Where more than one level gives the same rules, the narrowest says what the harness can do. */
+const asLevel = (limit: Limit, action: Ruled): boolean => action.policy === effectiveAction(policyFor(limit, action), action.sourceFloor);
+const levelOf = (actions: readonly Ruled[]): Limit | undefined => (["read", "ask", "write"] as const).find((limit) => actions.every((action) => asLevel(limit, action)));
+const limitForActions = (actions: readonly Ruled[]): Limit => levelOf(actions)
+  ?? (actions.some((action) => action.policy === "allow" && !asLevel("ask", action)) ? "write" : actions.some((action) => action.policy === "require_approval") ? "ask" : "read");
 const toolkitFor = (toolkits: ControlStatusV1["product"]["toolkits"]["toolkits"], toolkitId: string | undefined) => toolkitId === undefined
   ? toolkits.find((toolkit) => toolkit.toolkitId === "default")
   : toolkits.find((toolkit) => toolkit.toolkitId === toolkitId);
@@ -203,7 +205,7 @@ const targetFor = (source: ControlStatusV1["product"]["connections"]["toolSource
     label: source.label,
     selected: actions.some((action) => action.policy !== "block"),
     limit: limitForActions(actions),
-    ...(actions.length > 1 && new Set(actions.map((action) => action.policy)).size > 1 ? { mixed: true } : {}),
+    ...(actions.some((action) => action.policy !== "block") && levelOf(actions) === undefined ? { mixed: true } : {}),
     actions,
     ...(disabledReason === undefined ? {} : { disabledReason }),
     ...(toolkit === undefined ? {} : { toolkit }),
@@ -308,7 +310,6 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
     ["Kind", kindText(source.protocol)],
     ["Address", source.detail === undefined ? UNKNOWN : addressText(source.detail.source)],
     ["Sign in", credentialText(source.detail?.credentialMethod)],
-    ["Status", toolState(source)],
     ...factField("Account", source.detail?.identity.account),
     ...factField("Workspace", source.detail?.identity.workspace),
     ...factField("Profile", source.detail?.identity.profile),
@@ -316,10 +317,16 @@ const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSourc
     ...(source.detail?.operations.length && source.detail.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval")
       ? [["Actions", source.detail.operations.map(operationName).join(", "), "Manage"] as Field]
       : [["Actions", source.detail === undefined ? UNKNOWN : source.detail.operations.length === 0 ? "None found yet" : source.detail.operations.map(operationName).join(", ")] as Field]),
-    ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : access.targets.every((target) => target.selected) ? "Every attached harness" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} harnesses`, "Change"] as Field] : []),
+    ...(access ? [["Harness access", access.targets.length === 0 ? "No harness attached yet" : accessWords(access, "No harness"), "Change"] as Field] : []),
     ...(source.hostedProvider ? [["Provider", "AgentCard"] as Field, ["Setup", "Finish setup to use it"] as Field] : []),
   ),
 });
+
+/** Each chosen target by name with the level it was saved at, as the access sheet shows it. */
+const accessWords = (access: AccessControl, none: string): string => {
+  const chosen = access.targets.filter((target) => target.selected);
+  return chosen.length === 0 ? none : chosen.map((target) => `${target.label}: ${target.mixed ? "mixed" : target.limit === "read" ? "read only" : target.limit === "ask" ? "ask first" : "can make changes"}`).join(", ");
+};
 
 const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean, access?: AccessControl, paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }): Thing => {
   const install = item.installed ? item.supported === false ? "Unsupported" : "Installed" : "Not installed";
@@ -343,10 +350,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     usageControl: { kind: "agent" as const, agentId: item.agentId },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
-      ["Installed", item.installed ? "Yes" : "No"],
-      ["Attached", item.attached ? "Yes" : "No"],
-      ...(version ? [["Version", version] as Field] : []),
-      ...(access ? [["Tool access", access.targets.filter((target) => target.selected).length === 0 ? "No connection yet" : access.targets.filter((target) => target.selected).length === access.targets.length ? "Every connection" : `${access.targets.filter((target) => target.selected).length} of ${access.targets.length} connections`, "Change"] as Field] : []),
+      ...(access ? [["Tool access", accessWords(access, "No connection yet"), "Change"] as Field] : []),
     ),
   };
 };
@@ -463,6 +467,10 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   for (const landing of product.enclavisAccount.roomWake?.landings ?? []) if (landing.fellBack !== undefined && landing.seen !== true && landing.undone === undefined) add(`room-wake-landing-${landing.landingId}`, `A change to ${landing.projectName} was not merged`, `Connect added it as a new branch because ${landing.fellBack}.`, "Waiting", "account");
   const refusal = product.enclavisAccount.state === "ready" ? product.enclavisAccount.channel?.refusal : undefined;
   if (refusal) { const says = refusalSays(refusal.code, product.agentAccess.agents.filter((item) => refusal.attachmentIds.includes(item.attachmentId ?? "")).map((item) => item.displayName)); add("enclavis-refused", says.title, says.body, "Degraded", "account"); }
+  /* On a new install the first useful step comes before the pane: a model, then a harness already on this Mac. */
+  const found = product.agentAccess.agents.filter((item) => item.installed && !item.attached);
+  if (product.connections.models.length + product.enclavisConnections.models.length === 0) items.push({ id: "first-model", title: "Add a model", body: "Nothing can answer yet. Add a model provider, and your harnesses can use it.", level: "Waiting", act: "Add", to: { open: "models" } });
+  else if (found.length > 0 && !product.agentAccess.agents.some((item) => item.attached)) items.push({ id: "first-harness", title: found.length === 1 ? `Attach ${found[0]!.displayName}` : "Attach a harness", body: found.length === 1 ? `${found[0]!.displayName} is on this Mac. Attach it to use your models through Connect.` : `${found.length} harnesses are on this Mac. Attach one to use your models through Connect.`, level: "Waiting", act: "Attach", to: { open: "agents" } });
   if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available")) {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : "update" as const;
     items.push({
@@ -528,9 +536,10 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     const ways = [...new Set(connections.map(signInWord))];
     const modelKeys = new Set(connections.flatMap((item) => item.detail?.models.map((model) => model.operationKey) ?? []));
     const modelCount = modelKeys.size || Math.max(0, ...connections.map((item) => item.detail?.modelCount ?? 0));
-    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}) });
+    const control = (item: ModelConnection) => ({ authorityId: item.authorityId === "enclavis" ? "enclavis" as const : "local" as const, connectionId: item.connectionId, ...(factValue(item.detail?.identity.lastChecked) ? { lastChecked: factValue(item.detail?.identity.lastChecked) } : {}), ...(item.detail?.lastCheckFailed ? { lastCheckFailed: item.detail.lastCheckFailed } : {}) });
     return {
       name: providerName(first),
+      ...(connections.length === 1 && first.label !== providerName(first) ? { typed: first.label } : {}),
       icon: "models",
       ...providerFace(first),
       state,

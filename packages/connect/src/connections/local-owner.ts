@@ -156,7 +156,7 @@ const snapshotWithPending = (snapshot: ConnectionSnapshotV1, pendingAuthorizatio
 const snapshotOf = (database: DatabaseSync, state: AuthorityState, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[] = []): ConnectionSnapshotV1 => state.models.length === 0 && state.toolSources.length === 0 ? snapshotWithPending(EMPTY_CONNECTIONS, pendingAuthorizations) : (() => {
   const checks = connectionChecks(database);
   const models = state.models.map((row) => modelSummary(row, modelDetail(row, listCatalogueModelsForConnection(database, row.connectionId, row.generation), checks.get(row.connectionId))));
-  const toolSources = state.toolSources.map((row) => toolSourceSummary(row, toolSourceDetail(row, listCatalogueToolsForConnection(database, row.connectionId, row.generation), checks.get(row.connectionId))));
+  const toolSources = state.toolSources.map((row) => toolSourceSummary(row, toolSourceDetail(row, listCatalogueToolsForConnection(database, row.connectionId, row.generation), checks.get(row.connectionId)?.at)));
   const common = { schema: "ConnectionSnapshotV1" as const, authorityId: "local" as const, models, toolSources, generation: authorityRevision(state) };
   const snapshot = state.toolSources.some((source) => source.lifecycleState === "verification_required") ? { ...common, status: "degraded" as const, degradation: "source_unavailable" as const } : { ...common, status: "ready" as const };
   return snapshotWithPending(snapshot, pendingAuthorizations);

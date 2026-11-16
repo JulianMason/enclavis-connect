@@ -27,7 +27,7 @@ const answerSaid = (label: string, answer: ConnectionRecheckV1): Said => {
 /* One press asks a connection's service once more. The time is the service's
    last answer as Connect stored it; a check Connect could not send changes
    nothing and says why in the daemon's own words. */
-export function useRecheck(connectionId: string, label: string, stored: string | undefined) {
+export function useRecheck(connectionId: string, label: string, stored: string | undefined, failed?: "no_answer" | "credential_rejected") {
   const transport = useMemo(() => createControlTransport(), []);
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<Said | null>(null);
@@ -42,12 +42,13 @@ export function useRecheck(connectionId: string, label: string, stored: string |
       setSaid({ text: error instanceof Error && error.message.includes(" ") ? error.message : `Connect could not check ${label}. Try again. If it happens again, open the log.`, bad: true });
     } finally { setBusy(false); }
   };
-  return { busy, said, check, when: checkedWhen(later(stored, asked)) };
+  /* A failed last check says so until a new check answers, so the page never reads as fine when it is not. */
+  return { busy, said: said ?? (failed && !busy ? answerSaid(label, { schema: "ConnectionRecheckV1", connectionId, outcome: failed }) : null), check, when: checkedWhen(later(stored, asked)) };
 }
 
 /** The Checked line on a connection's page: when its service last answered, and a way to ask again. */
-export function ConnectionCheck({ connectionId, label, lastChecked }: { connectionId: string; label: string; lastChecked?: string }) {
-  const { busy, said, check, when } = useRecheck(connectionId, label, lastChecked);
+export function ConnectionCheck({ connectionId, label, lastChecked, failed }: { connectionId: string; label: string; lastChecked?: string; failed?: "no_answer" | "credential_rejected" }) {
+  const { busy, said, check, when } = useRecheck(connectionId, label, lastChecked, failed);
   return (
     <div>
       <dt>Checked</dt>

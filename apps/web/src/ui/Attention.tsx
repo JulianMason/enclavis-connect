@@ -35,7 +35,7 @@ export function Attention({ list, onGo, onAll, still, all = false }: {
   const rest = list.length - seen.length;
   return (
     <section className={`attend${still ? " still" : ""}`} aria-label="Needs attention">
-      {all ? null : <h2>{list.length === 1 ? "One thing needs you" : `${list.length} things need you`}</h2>}
+      {all ? null : <h2>{list.length === 1 ? "Needs attention" : `${list.length} need attention`}</h2>}
       <ul>
         {seen.map((item) => (
           /* The same three parts every row in this app has: whose it is, what

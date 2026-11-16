@@ -31,8 +31,8 @@ export function Bell({ list, open, onOpen }: {
     <button
       className={`bell ${worst}${open ? " on" : ""}`}
       aria-expanded={open}
-      title={list.length === 1 ? "One thing needs you" : `${list.length} things need you`}
-      aria-label={list.length === 1 ? "One thing needs you" : `${list.length} things need you`}
+      title={list.length === 1 ? "Needs attention" : `${list.length} need attention`}
+      aria-label={list.length === 1 ? "Needs attention" : `${list.length} need attention`}
       onClick={onOpen}
     >
       {ICONS["bell"]}

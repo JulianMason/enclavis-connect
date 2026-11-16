@@ -33,6 +33,8 @@ export function Sheet({ label, onBack, onClose, children }: SheetProps) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      /* An open list inside the sheet closes on its own first. */
+      if (e.target instanceof Element && e.target.closest("[role=listbox],[role=menu]")) return;
       e.stopPropagation();
       if (onBack) onBack(); else onClose();
     };
@@ -48,7 +50,7 @@ export function Sheet({ label, onBack, onClose, children }: SheetProps) {
       {/* The dialog takes the keyboard when it opens, so the first tab lands
           inside it rather than in the list it covers, Tab goes round inside it,
           and closing hands the keyboard back to whatever opened it. */}
-      <FocusScope asChild loop trapped onMountAutoFocus={(e) => { e.preventDefault(); card.current?.focus(); }}>
+      <FocusScope asChild loop trapped onMountAutoFocus={(e) => { e.preventDefault(); (card.current?.querySelector<HTMLElement>("input:not([type=hidden]):not([readonly]):not([disabled]), textarea") ?? card.current)?.focus(); }}>
         <div className={`sheet${onBack ? " stepped" : ""}`} role="dialog" aria-modal={true} aria-label={label} tabIndex={-1} ref={card}>
           {onBack ? (
             <button type="button" className="sheet-back" title="Back" aria-label="Back" onClick={onBack}>

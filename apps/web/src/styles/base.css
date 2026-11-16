@@ -111,3 +111,18 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
    it. A heading takes focus only from code, after a move, so a screen reader
    starts at the new page; nobody tabbed to it, so it draws nothing. */
 .body-top h3[tabindex]:focus { outline: none; }
+
+/* Small targets keep their drawn size but take the pointer over at least
+   28px, through an invisible layer that reaches past the edge only on a side
+   that is short. Position stays whatever each control already sets. */
+:where(.seg button, .get, .add, .node-act, .more-acts button, .nudge button, .fresh button,
+  .shelf-name, .see-all, .a-more, .field-act, .pill, .sw, .switch, .check, .go-btn,
+  button.row-face, .thing-do .quiet, button.danger, button.well) { position: relative; }
+:where(.seg button, .get, .add, .node-act, .more-acts button, .nudge button, .fresh button,
+  .shelf-name, .see-all, .a-more, .field-act, .pill, .sw, .switch, .check, .go-btn,
+  button.row-face, .thing-do .quiet, button.danger, button.well)::before {
+  content: ""; position: absolute;
+  inset: min(0px, calc((100% - 28px) / 2)) min(0px, calc((100% - 28px) / 2));
+}
+/* The last link in a panel sits on the scroll edge, so its layer reaches up only. */
+button.danger::before { top: min(0px, calc(100% - 28px)); bottom: 0; }

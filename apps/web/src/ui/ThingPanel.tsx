@@ -418,7 +418,7 @@ export function ThingPanel({
             );
           })}
           {(section.key === "connections" || section.key === "models") && thing.control?.authorityId === "local"
-            ? <ConnectionCheck key={thing.control.connectionId} connectionId={thing.control.connectionId} label={thing.name} lastChecked={thing.control.lastChecked} />
+            ? <ConnectionCheck key={thing.control.connectionId} connectionId={thing.control.connectionId} label={thing.name} lastChecked={thing.control.lastChecked} failed={thing.control.lastCheckFailed} />
             : null}
           {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one, keeps) => onConnectionIntent("disconnect", one, keeps) : undefined} /> : null}
         </dl>

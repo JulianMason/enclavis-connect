@@ -157,7 +157,7 @@ export function Spine({
             keyboard the same as the mouse. */}
         <button
           type="button"
-          className="node core" style={coreStyle} onClick={onCore} title="Connect"
+          className="node core" style={coreStyle} onClick={onCore} title="Connect" aria-label="Home"
           onKeyDown={(e) => { if (e.key === " ") e.preventDefault(); }}
         ></button>
       </Liquid.Item>

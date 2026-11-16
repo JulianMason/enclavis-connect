@@ -44,7 +44,7 @@ const sourceOf = (row: Thing): string => {
   return `From ${row.who ?? "Enclavis"}`;
 };
 
-export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, onImport, available }: {
+export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, onImport, importLead, available }: {
   world: World;
   onSkill: (name: string) => void;
   onDeed: (thing: Thing) => void;
@@ -56,6 +56,8 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
   onAdd: (name: string) => void;
   /** Production brings in the skills the owner's harnesses already use. */
   onImport?: () => void;
+  /** Import is the one leading way in, while there are no skills and harnesses are on this Mac. */
+  importLead?: boolean;
   /** Production passes owner-projected rows only. Undefined retains the scenario catalogue. */
   available?: readonly { readonly name: string; readonly said: string; readonly who: string }[];
 }) {
@@ -240,7 +242,7 @@ export function SkillList({ world, onSkill, onDeed, onSwitch, onHarness, onAdd, 
           placeholder="Search skills" spellCheck={false} autoComplete="off"
           onChange={(e) => setText(e.target.value)}
         />
-        {onImport ? <button type="button" className="add" onClick={onImport}>Import from your harnesses</button> : null}
+        {onImport ? <button type="button" className={`add${importLead ? " lead" : ""}`} onClick={onImport}>Import from your harnesses</button> : null}
       </div>
       <div className="shelves agents">
         {mine.length ? (
