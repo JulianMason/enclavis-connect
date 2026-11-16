@@ -8,7 +8,7 @@ import { controlSocketPath } from "../internal/control/control-client.js";
 import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { attachmentRepairRequired } from "../internal/persistence/attachment-repair-store.js";
-import { findLiveAttachment, nextAttachmentGeneration } from "../internal/persistence/attachment-store.js";
+import { findLiveAttachment, lastAttachmentGeneration, nextAttachmentGeneration } from "../internal/persistence/attachment-store.js";
 import type { Toolkits } from "../toolkits/index.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import type { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
@@ -244,7 +244,9 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     // keeps that pass and its generation. A harness already running holds the
     // helper's arguments it read at start, and they then stay true. A harness
     // that needs repair gets a new generation, so only full checks clear it.
+    // So does a harness put back after a later generation failed: that number is spent.
     const keepsPass = command.kind === "repair" && live?.lifecycleState === "attached" && adapter.attachmentCredentialLeaf !== undefined && credentials !== undefined && live.verifierDigest !== undefined
+      && lastAttachmentGeneration(database, command.agentId) === live.generation
       && !attachmentRepairRequired(database, live.attachmentId, live.generation)
       && selectedToolkitId === live.toolkitId && surface.modelKey === live.credentialModelKey && surface.toolKey === live.credentialToolKey
       && await readAttachmentCredential(credentials, live.attachmentId, live.generation, live.verifierDigest) !== undefined;
