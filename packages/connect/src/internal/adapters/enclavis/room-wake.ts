@@ -397,7 +397,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       else {
         if (!projects.some((project) => project.projectId === change.projectId)) await listProjects().catch(() => undefined);
         const project = projects.find((candidate) => candidate.projectId === change.projectId);
-        if (project === undefined) return "That Project is not one your Enclavis account can open. Sign in, then try again.";
+        if (project === undefined) return options.accountReady() ? `No Project named ${change.projectId}. Projects you can open: ${projects.map((item) => item.name).join(", ") || "none"}.` : "That Project is not one your Enclavis account can open. Sign in, then try again.";
         const linked = await linkFolder(change.folder);
         if ("refused" in linked) return linked.refused;
         state.links = { ...state.links, [project.projectId]: { name: project.name, folder: linked.root } };

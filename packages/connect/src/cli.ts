@@ -91,12 +91,28 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
     : verb === "levels" && first && second && third === "remove" ? { agentKey: first, audience: second, remove: true }
     : verb === "levels" && first && second && third && fourth ? { agentKey: first, audience: second, work: third, finish: fourth, ...(confirmed ? { confirmed: true } : {}) }
     : verb === "undo" && first ? { landingId: first, undo: true } : undefined;
+  // People know a Project by the name the web shows, so link and unlink take that name (any case) or the id.
+  const pickProject = (text: string, wake: EnclavisRoomWakeSnapshotV1, unlinking: boolean): { readonly projectId: string } | string => {
+    const known = [...wake.projects, ...(unlinking ? wake.links.filter((link) => !wake.projects.some((project) => project.projectId === link.projectId)) : [])];
+    const byId = known.find((project) => project.projectId === text);
+    const named = known.filter((project) => project.name.toLowerCase() === text.toLowerCase());
+    if (byId !== undefined || named.length === 1) return byId ?? named[0]!;
+    if (named.length > 1) return `More than one Project is named ${text}: ${named.map((project) => project.projectId).join(", ")}. Use the id instead.`;
+    return `No Project named ${text}. Projects you can open: ${wake.projects.map((project) => project.name).join(", ") || "none"}.`;
+  };
+  const projectChange = (verb === "link" || verb === "unlink") && change ? change as { readonly projectId: string; readonly folder: string | null } : undefined;
   if (change === undefined && verb !== "status" && verb !== "proposals" && !(verb === "levels" && first && !second)) {
-    console.error("Usage: enclavis-connect room-wake [status|proposals|on <harness>|off <harness>|proposals <harness> on|off|link <projectId> <folder>|unlink <projectId>|accept <proposalId>|discard <proposalId>|levels <harness>|levels <harness> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <harness> account:<id> remove|undo <landingId>]");
+    console.error("Usage: enclavis-connect room-wake [status|proposals|on <harness>|off <harness>|proposals <harness> on|off|link <project name or id> <folder>|unlink <project name or id>|accept <proposalId>|discard <proposalId>|levels <harness>|levels <harness> teammates|own|account:<id> read|edit|run|full ask|branch|merge [--yes]|levels <harness> account:<id> remove|undo <landingId>]");
     process.exitCode = 2;
   } else {
     try {
-      const account = (change ? await requestControl("enclavis.room_wake", "commit", change) : await requestControl("enclavis.account", "query", {})) as { readonly roomWake?: EnclavisRoomWakeSnapshotV1 };
+      type Account = { readonly state?: string; readonly roomWake?: EnclavisRoomWakeSnapshotV1 };
+      // The Project list is refreshed first, so a Project made on the web a moment ago resolves by name.
+      const refreshed = verb === "status" || projectChange !== undefined ? await requestControl("enclavis.room_wake", "commit", { projects: "refresh" }).catch(() => undefined) as Account | undefined : undefined;
+      const picked = projectChange !== undefined && refreshed?.state === "ready" && refreshed.roomWake !== undefined ? pickProject(projectChange.projectId, refreshed.roomWake, projectChange.folder === null) : undefined;
+      if (typeof picked === "string") throw new Error(picked);
+      const sent = picked === undefined ? change : { ...projectChange!, projectId: picked.projectId };
+      const account = (sent ? await requestControl("enclavis.room_wake", "commit", sent) : refreshed ?? await requestControl("enclavis.account", "query", {})) as Account;
       const wake = account.roomWake;
       if (wake === undefined) process.stdout.write("Room wake starts once Connect is signed in to Enclavis.\n");
       else if (verb === "levels") {
@@ -104,7 +120,16 @@ if (!["open", "status", "token", "run", "credential-helper", "install", "start",
         const line = (who: string, levels: { readonly work: string; readonly finish: string }) => `${who}: while it works ${levels.work}, when it finishes ${levels.finish}`;
         process.stdout.write(agent === undefined ? "That harness is not on this Mac.\n" : `${[line("Teammates", agent.teammates), line("My own requests", agent.own), ...agent.rules.map((rule) => line(`${rule.name} (account:${rule.accountId})`, rule))].join("\n")}\nLevels this harness can use for teammates: ${agent.works.join(", ")}\nLevels this harness can use for my own requests: ${agent.ownWorks.join(", ")}\n`);
       } else if (verb === "proposals") process.stdout.write(wake.proposals.length === 0 ? "No proposals are waiting.\n" : wake.proposals.map((proposal) => `Proposal ${proposal.proposalId} in ${proposal.projectName} from ${proposal.requestedBy || "a teammate"} on branch ${proposal.branch}\nChanged files: ${proposal.files.join(", ")}\n\n${proposal.diff}\n`).join("\n"));
-      else process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
+      else {
+        const linked = (projectId: string): string => wake.links.find((link) => link.projectId === projectId)?.folder ?? "not linked";
+        if (projectChange !== undefined) {
+          const id = (sent as { readonly projectId: string }).projectId; const link = wake.links.find((item) => item.projectId === id);
+          const name = link?.name ?? wake.projects.find((project) => project.projectId === id)?.name ?? id;
+          process.stdout.write(link === undefined ? `${name} is not linked to a folder on this Mac.\n` : `Linked ${name} to ${link.folder}\n`);
+        }
+        if (verb === "status") process.stdout.write(wake.projects.length === 0 ? "Projects you can open: none\n" : `Projects you can open:\n${wake.projects.map((project) => `  ${project.name} (id ${project.projectId}): ${linked(project.projectId)}`).join("\n")}\n`);
+        process.stdout.write(`${JSON.stringify({ ...wake, proposals: wake.proposals.map(({ diff: _diff, ...proposal }) => proposal) }, null, 2)}\n`);
+      }
     } catch (error) {
       const text = error instanceof Error ? error.message : "connectd room wake failed";
       const refused = /"message":"((?:[^"\\]|\\.)*)"/.exec(text);
