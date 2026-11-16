@@ -11,6 +11,7 @@ import { jsonMemberLines } from "./json-lines.js";
 import { addressOnThisMachine } from "./local-address.js";
 import { readOwnedFile, replaceOwnedFile, shownPath, whereAndUndo } from "./owned-file.js";
 import { packagedHelperCommand } from "../attachment-credentials.js";
+import { controlSocketPath } from "../../control/control-client.js";
 
 const agentId = "opencode";
 const displayName = "OpenCode";
@@ -281,11 +282,16 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const key = ownerClash(held);
     return key === undefined ? undefined : { file: installation.configPath, key };
   };
-  const removeManagedFragment = (_installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
+  const removeManagedFragment = (installation: AgentInstallationV1, source: string | undefined, options_: ManagedRemovalOptionsV1): ManagedRemovalV1 | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config); if (!prior || !held || !record(held.provider)) return undefined;
     const modelKeys = ownedProviderShape(held.provider[ownName]);
     const ownsMcp = record(held.mcp) && held.mcp[ownName] !== undefined && ownedMcpShape(held.mcp[ownName]);
     if (modelKeys === undefined || (record(held.mcp) && held.mcp[ownName] !== undefined && !ownsMcp)) return undefined;
+    // The plugin goes only when it is byte for byte the one this attachment wrote. A plugin the owner changed stays, and its pass already ends with the attachment.
+    const server = ownsMcp && record(held.mcp) ? held.mcp[ownName] : undefined;
+    const written = options_.generation === undefined ? undefined : pluginBytes({ modelOrigin: providerModel(held.provider[ownName])!.baseURL.slice(0, -"/v1".length), tokenEnvName: connectTokenEnvName, modelKey: "", ...(record(server) && typeof server.url === "string" ? { toolUrl: server.url } : {}), credentialLeaf: { ...attachmentCredentialLeaf, args: [...attachmentCredentialLeaf.args, "--generation", String(options_.generation), "--socket", controlSocketPath()] } });
+    const keptPlugin = prior.plugin !== undefined && prior.plugin !== written ? prior.plugin : undefined;
+    const pluginChanges = keptPlugin === undefined ? ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass."] : ["Takes out Connect's models and tools from OpenCode.", `Keeps the plugin at ${shownPath(pluginPathFor(installation))}, because it changed after Connect wrote it. Connect gives it no pass after this.`];
     if (options_.sourceMatchesManaged === true) return { bytes: options_.restoreBytes, redactedChanges: ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass.", "Puts back your OpenCode settings exactly as they were before Connect attached it."] };
     // A `model` naming Connect's provider is either one an older Connect set
     // in place of the owner's, or one the owner picked since. Restoring an old
@@ -297,7 +303,7 @@ export const createOpenCodeAdapter = (options: OpenCodeAdapterOptions = {}): Age
     const next: Record<string, unknown> = { ...held, provider: providers };
     if (Object.keys(providers).length === 0) delete next.provider;
     if (ownsMcp && record(held.mcp)) { const { [ownName]: _server, ...servers } = held.mcp; if (Object.keys(servers).length === 0) delete next.mcp; else next.mcp = servers; }
-    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin: undefined }), redactedChanges: ["Takes out Connect's models and tools from OpenCode, and the small plugin that got OpenCode its pass.", "Your own settings stay as they are."] };
+    return { bytes: sourceBytes({ config: pretty(next, prior.config), plugin: keptPlugin }), redactedChanges: [...pluginChanges, "Your own settings stay as they are."] };
   };
   const leftovers = (installation: AgentInstallationV1, source: string | undefined): ConnectLeftoversV1 | undefined => {
     const prior = sourceFrom(source); const held = parse(prior?.config);
