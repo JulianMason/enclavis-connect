@@ -3,6 +3,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { HeldRemovalKindV1 } from "../../contracts/types.js";
 import { holdRemoval, listHeldRemovals, PAUSED_TEXT, releaseHold, setConnectPaused, type HeldRemovalRow } from "../persistence/connect-hold-store.js";
 import { approvalRuleExists, forgetApprovalRule } from "../persistence/approval-rule-store.js";
+import { isBuiltToolsConnection } from "../persistence/built-tool-store.js";
+import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { refusePendingApprovals } from "../persistence/invocation-store.js";
 import { endHeldCall, listHeldCalls, UNDONE_TEXT } from "../persistence/held-call-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
@@ -64,6 +66,7 @@ export const createHeldRemovals = (database: DatabaseSync, run: (envelope: Envel
     const removal = removalOf[asked.kind];
     if (!removal.asks(asked.input)) return answer(400, { error: "invalid_control_input" });
     if (asked.kind === "approval_rule" && !approvalRuleExists(database, asked.itemId)) return answer(422, { error: "removal_refused", message: "Connect does not remember that approval." });
+    if (asked.kind === "connection" && listToolConnections(database).some((row) => row.connectionId === asked.input.connectionId && isBuiltToolsConnection(row))) return answer(422, { error: "removal_refused", message: "Built tools stays while a built tool is live. Retire its tools in Built tools instead." });
     const checked = asked.kind === "approval_rule" ? { status: 200, body: "{\"diagnostics\":[]}" } : await run({ actionId: removal.actionId, operation: "validate", input: asked.input });
     /* A degraded owner can still remove, as the confirmed removal could; only an input or item it does not know refuses here. */
     const said = record(checked.body);

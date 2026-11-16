@@ -34,7 +34,7 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { codeModeEgress } from "./code-mode-egress.js";
-import { proposalFrom, proposeBuiltTool, runBuiltTool, sendsHeld, type HttpGate } from "./built-tools.js";
+import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, sendsHeld, type HttpGate } from "./built-tools.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
@@ -360,6 +360,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       // publishes no tools at all, and "no such tool" would be the wrong answer
       // to give an owner who simply switched it off.
       const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
+      const notBuilt = builtToolUnavailable(database, address.connectionId, address.operationKey);
+      if (notBuilt !== undefined) return finish(failed(invocationId, "permission_denied", notBuilt));
       if (connection === undefined || connection.lifecycleState !== "connected" || connection.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const removed = removedUnder(database, connection);
@@ -608,6 +610,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           const childInput = called?.input === undefined ? {} : asRecord(called.input);
           if (address === undefined || !Number.isSafeInteger(revision) || childInput === undefined) throw new Error("invoke needs an address, catalogueRevision and object input");
           refuseOutsideScope(address);
+          const notBuilt = builtToolUnavailable(database, address.connectionId, address.operationKey);
+          if (notBuilt !== undefined) throw Object.assign(new Error(notBuilt), { name: "ConnectRefusal" });
           admittedResource(address, Number(revision));
           const child: InvocationRequestV1 = {
             schema: "InvocationRequestV1",

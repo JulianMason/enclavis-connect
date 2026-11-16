@@ -4,6 +4,7 @@ import { agentDisplayName } from "../agents/agent-adapter.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../agents/external-mcp-client.js";
 import { policyForToolRecipe } from "../catalogue/tool-policy.js";
 import { listApprovalRules } from "../persistence/approval-rule-store.js";
+import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection } from "../persistence/built-tool-store.js";
 import { frozenInvocation } from "../persistence/invocation-store.js";
 import { listCatalogueTools, listToolConnections } from "../persistence/tool-connection-store.js";
 
@@ -41,10 +42,18 @@ const fieldsOf = (schema: Record<string, unknown> | undefined, input: Record<str
 /** Names a tool and its connection the way the owner sees them in Connect. */
 const namer = (database: DatabaseSync) => {
   const tools = listCatalogueTools(database);
-  const connections = new Map(listToolConnections(database).map((row) => [row.connectionId, row.label]));
+  const rows = listToolConnections(database);
+  const connections = new Map(rows.map((row) => [row.connectionId, row.label]));
+  const built = new Set(rows.filter(isBuiltToolsConnection).map((row) => row.connectionId));
   return {
     tool: (connectionId: string, operationKey: string) => tools.find((row) => row.connectionId === connectionId && row.operationKey === operationKey),
     connection: (connectionId: string) => connections.get(connectionId),
+    /* A built tool is the tool, and the services it sends to are where the call goes. Built tools itself is only where it is filed. */
+    built: (connectionId: string, recipe: string | undefined) => {
+      const pinned = built.has(connectionId) ? builtToolRecipe(recipe) : undefined;
+      const tool = pinned === undefined ? undefined : findBuiltTool(database, pinned.name, pinned.version);
+      return tool === undefined ? undefined : { version: tool.version, sendsTo: tool.connections.map((use) => connections.get(use.connectionId) ?? "Removed connection").join(", ") };
+    },
   };
 };
 
@@ -69,8 +78,10 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     }
     const tool = names.tool(address.connectionId, address.operationKey);
     const fields = fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {});
-    const connection = names.connection(address.connectionId);
-    const card: ApprovalCardV1 = { harness, tool: tool?.label ?? humanised(address.operationKey), ...(connection === undefined ? {} : { connection }), fields, remember: true, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow" };
+    const built = names.built(address.connectionId, tool?.deliveryRecipe);
+    const connection = built === undefined ? names.connection(address.connectionId) : undefined;
+    const label = tool?.label ?? humanised(address.operationKey);
+    const card: ApprovalCardV1 = { harness, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember: true, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow" };
     return { ...approval, card };
   });
 };

@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConnectionCommandV1, ConnectionCredentialInputV1, ModelRoutePolicyV1, ModelRouteTargetV1, ModelWireProfile, OAuthSubscriptionProfile, RedactedConnectionCommandV1 } from "../contracts/types.js";
 import { normalizeOAuthAudience, oauthAccountLabel, isOAuthAccountLabel } from "../internal/credentials/oauth-audience.js";
 import { normalizeOAuthSubscriptionProfile, oauthSubscriptionDefinition } from "../internal/credentials/oauth-profile.js";
+import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { listCatalogueModels, listStagedModelConnections } from "../internal/persistence/model-connection-store.js";
 import { nextModelRouteGeneration, validateModelRouteDefinition } from "../internal/persistence/model-route-store.js";
 import { type ProtocolRegistry } from "../internal/protocols/registry.js";
@@ -104,7 +105,8 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
     const model = state.models.find((row) => row.connectionId === command.connectionId);
     const source = state.toolSources.find((row) => row.connectionId === command.connectionId);
     const draft: DisconnectDraft | undefined = model !== undefined ? { kind: "model", row: model } : source !== undefined ? { kind: "tool_source", row: source } : undefined;
-    if (draft === undefined) return { reason: "invalid_command" };
+    /* Built tools is where Connect files the tools the owner made live. It goes when they retire the last one, never on its own. */
+    if (draft === undefined || source !== undefined && isBuiltToolsConnection(source)) return { reason: "invalid_command" };
     const held = draft.row.credentialKind === "api_key" ? "remove its API key from the macOS credential store" : "no credential was stored";
     return {
       change: { kind: "disconnect", draft }, command: { kind: "disconnect", connectionId: command.connectionId },

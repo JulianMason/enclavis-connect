@@ -1,7 +1,7 @@
 /** Where a built tool may put a connection's sealed key: a header, a query value or a top level JSON body field. */
 export interface BuiltToolPlacementV1 { readonly in: "header" | "query" | "body"; readonly name: string }
-/** A connection whose key a built tool gets, and where the key may go. */
-export interface BuiltToolConnectionV1 { readonly connectionId: string; readonly placements: readonly BuiltToolPlacementV1[] }
+/** A connection whose key a built tool gets, the alias its program names it by, and where the key may go. */
+export interface BuiltToolConnectionV1 { readonly alias: string; readonly connectionId: string; readonly placement: BuiltToolPlacementV1 }
 
 /**
  * One version of a tool a harness built for itself. Nothing runs until the
@@ -25,9 +25,9 @@ export interface BuiltToolV1 {
 }
 
 export type BuiltToolDecisionV1 = "make_live" | "decline" | "rollback" | "retire";
-export type BuiltToolEventKindV1 = "proposed" | "made_live" | "declined" | "rolled_back" | "retired" | "ran";
+export type BuiltToolEventKindV1 = "proposed" | "made_live" | "declined" | "rolled_back" | "retired" | "ran" | "allow_ended";
 
-/** Every version with its source, for the review view. Labels name the proposer and each connection. */
+/** Every version with its source, for the review view. Labels name the proposer and each connection, keyed by its alias. */
 export interface BuiltToolsReadV1 {
   readonly schema: "BuiltToolsReadV1";
   readonly tools: readonly (BuiltToolV1 & { readonly proposerLabel: string; readonly connectionLabels: Readonly<Record<string, string>> })[];

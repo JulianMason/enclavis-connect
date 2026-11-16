@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import type { BuiltToolDecisionV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
@@ -29,8 +30,14 @@ const fieldsOf = (schema: string): string => {
     return names.length === 0 ? "None" : names.join("\n");
   } catch { return "None"; }
 };
-const keysOf = (version: Version): string[] => version.connections.map((use) =>
-  `${version.connectionLabels[use.connectionId] ?? "Removed connection"}, in the ${use.placements.map((place) => `${place.name} ${SPOT[place.in]}`).join(" or ")}`);
+const labelOf = (version: Version, alias: string): string => version.connectionLabels[alias] ?? "Removed connection";
+const keysOf = (version: Version): string[] => version.connections.map((use) => `${use.alias}: ${labelOf(version, use.alias)}, in the ${use.placement.name} ${SPOT[use.placement.in]}`);
+
+/* A long line wraps under its own code, two places in, so every character shows and the indentation still reads. */
+const hang = (text: string): { paddingLeft: string; textIndent: string } => {
+  const lead = /^[ \t]*/.exec(text)![0].replace(/\t/g, "  ").length + 2;
+  return { paddingLeft: `calc(28px + ${lead}ch)`, textIndent: `calc(-28px - ${lead}ch)` };
+};
 
 /* A line diff by longest common run. A source too long to compare shows whole. */
 const lineDiff = (from: string, to: string): Line[] | undefined => {
@@ -52,7 +59,7 @@ const lineDiff = (from: string, to: string): Line[] | undefined => {
 
 /* What a new version changes about reach first: what it may do, where it may send, whose keys it gets. */
 const reachChanges = (live: Version, next: Version): string[] => {
-  const keys = (version: Version) => version.connections.map((use) => version.connectionLabels[use.connectionId] ?? "Removed connection");
+  const keys = (version: Version) => version.connections.map((use) => labelOf(version, use.alias));
   const gone = (from: readonly string[], to: readonly string[]) => from.filter((item) => !to.includes(item));
   return [
     live.class === next.class ? "" : `Was ${CLASS[live.class].toLowerCase()}. Now ${CLASS[next.class].toLowerCase()}.`,
@@ -60,7 +67,7 @@ const reachChanges = (live: Version, next: Version): string[] => {
     ...gone(live.hosts, next.hosts).map((host) => `No longer reaches ${host}`),
     ...gone(keys(next), keys(live)).map((label) => `Now gets the key for ${label}`),
     ...gone(keys(live), keys(next)).map((label) => `No longer gets the key for ${label}`),
-    JSON.stringify(live.connections) === JSON.stringify(next.connections) || gone(keys(next), keys(live)).length + gone(keys(live), keys(next)).length > 0 ? "" : "Puts its keys in different places",
+    JSON.stringify(keysOf(live)) === JSON.stringify(keysOf(next)) || gone(keys(next), keys(live)).length + gone(keys(live), keys(next)).length > 0 ? "" : "Puts its keys in different places",
     live.description === next.description ? "" : "Has a new description",
     live.inputSchema === next.inputSchema ? "" : "Takes different input",
   ].filter(Boolean);
@@ -109,12 +116,10 @@ function Review({ versions, control, onDone, onClose }: { versions: readonly Ver
             <div><dt>Gets keys for</dt><dd className="said-value">{keysOf(version).join("\n")}</dd></div>
             <div><dt>Input</dt><dd className="said-value">{fieldsOf(version.inputSchema)}</dd></div>
           </dl>
-          <section className="acct-diff" aria-label="Program">
+          <section className="acct-diff wraps" aria-label="Program">
             <h4>{against ? `Program, against version ${against.version}` : "Program"}</h4>
-            <pre>{lines ? lines.map((line, at) => (
-              <span key={at} className={`acct-line is-${line.kind}`}><span className="acct-sign">{MARK[line.kind]}</span>{line.text || " "}{"\n"}</span>
-            )) : version.source.split("\n").map((text, at) => (
-              <span key={at} className="acct-line is-same"><span className="acct-sign"> </span>{text || " "}{"\n"}</span>
+            <pre>{(lines ?? version.source.split("\n").map((text): Line => ({ kind: "same", text }))).map((line, at) => (
+              <span key={at} className={`acct-line is-${line.kind}`} style={hang(line.text)}><span className="acct-sign">{MARK[line.kind]}</span>{line.text || " "}{"\n"}</span>
             ))}</pre>
           </section>
         </div>
@@ -188,9 +193,10 @@ export function BuiltTools({ control }: { control?: BuiltToolControl }) {
             })}
           </ul>
         )}
-        <p className="a-note">A harness can propose a tool for itself. It runs only after you make it live, only on the addresses it names, and it never sees a key.</p>
+        <p className="a-note after">A harness can propose a tool for itself. It runs only after you make it live, only on the addresses it names, and it never sees a key.</p>
       </div>
-      {control && opened.length > 0 ? <Review key={open} versions={opened} control={control} onDone={() => setTick((value) => value + 1)} onClose={() => setOpen(null)} /> : null}
+      {/* The dialog sits over the whole window, as the Approval dialog does. Inside the panel its scrim and blur stop at the panel edge. */}
+      {control && opened.length > 0 ? createPortal(<Review key={open} versions={opened} control={control} onDone={() => setTick((value) => value + 1)} onClose={() => setOpen(null)} />, document.body) : null}
     </div>
   );
 }

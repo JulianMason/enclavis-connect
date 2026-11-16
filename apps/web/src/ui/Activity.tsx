@@ -22,7 +22,7 @@ const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
 };
 /* What happened to a tool a harness built, said where a call says how it ended. */
 const BUILT: Record<Exclude<NonNullable<Entry["builtTool"]>["event"], "ran">, string> = {
-  proposed: "Proposed", made_live: "Made live", declined: "Declined", rolled_back: "Rolled back", retired: "Retired",
+  proposed: "Proposed", made_live: "Made live", declined: "Declined", rolled_back: "Rolled back", retired: "Retired", allow_ended: "Asks again",
 };
 const PAGE = 100;
 
@@ -60,6 +60,7 @@ const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
           <h4>{toolCallName(entry.tool)}</h4>
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
           {entry.failure && !denied ? <span className="s">{plain(entry.failure.reason)}</span> : null}
+          {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended because version {entry.builtTool.version} is live. {entry.agent.label} asks you again before each call.</span> : null}
         </span>
       </span>
       <span className="end">

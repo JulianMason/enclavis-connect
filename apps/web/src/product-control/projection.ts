@@ -300,14 +300,18 @@ const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "l
 const catalogueName = (label: string, row: ReturnType<CatalogueRowAt>): string =>
   row !== undefined && (label === row.name || label.toLowerCase() === row.dom?.split(".")[0]) ? row.reaches ?? row.name : label;
 
-const toolSource = (source: ControlStatusV1["product"]["connections"]["toolSources"][number], access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
+type ToolSourceStatus = ControlStatusV1["product"]["connections"]["toolSources"][number];
+/* Connect files the tools the owner made live here. It is not something they added, so it cannot be removed, and with no live tool it is not shown. */
+const builtTools = (source: ToolSourceStatus): boolean => source.authorityId === "local" && source.protocol === "custom" && source.detail?.source === "connect://built-tools";
+
+const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: ReturnType<CatalogueRowAt>): Thing => ({
   name: source.label,
   ...catalogueFace(row),
   state: toolState(source),
   warn: toolState(source) === "Needs attention",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
-  control: { authorityId: source.authorityId, connectionId: source.connectionId, signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token"), ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
+  control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token"), ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: row?.reaches ?? row?.name ?? source.label,
   accessControl: access && access.kind === "connection" ? access : undefined,
@@ -502,7 +506,9 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   for (const authorization of product.enclavisConnections.pendingAuthorizations ?? []) {
     add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for you to sign in`, authorization.state === "authorized" ? "You signed in. Connect is finishing the setup." : "Finish signing in in your browser, then come back to Connect.", "Waiting", "connections", authorization.label);
   }
-  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${approval.card.tool}` : "A harness is waiting for your approval", body: approval.card ? `The call waits until you answer. Allow it, or deny it${approval.card.connection ? ` before it reaches ${approval.card.connection}` : ""}.` : plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
+  const built = status.builtToolsWaiting ?? 0;
+  if (built > 0) items.push({ id: "built-tools-waiting", title: built === 1 ? "A built tool waits for you" : `${built} built tools wait for you`, body: "A harness proposed a tool for itself. It runs only after you make it live.", level: "Waiting", act: "Review", to: { open: "built" } });
+  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${approval.card.tool}` : "A harness is waiting for your approval", body: approval.card ? `The call waits until you answer. Allow it, or deny it${approval.card.connection ?? approval.card.sendsTo ? ` before it reaches ${approval.card.connection ?? approval.card.sendsTo}` : ""}.` : plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
   return items;
 };
 
@@ -521,7 +527,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     asks: [],
   };
   const models = [...product.connections.models, ...product.enclavisConnections.models];
-  const tools = [...product.connections.toolSources, ...product.enclavisConnections.toolSources].map((source) => ({ ...source, label: catalogueName(source.label, source.detail && rowAt?.(source.detail.source)) }));
+  const tools = [...product.connections.toolSources, ...product.enclavisConnections.toolSources].filter((source) => !builtTools(source) || (source.detail?.operations.length ?? 0) > 0).map((source) => ({ ...source, label: catalogueName(source.label, source.detail && rowAt?.(source.detail.source)) }));
   /* One provider per name, however many times it was signed in to. Its page
      lists each sign in when there is more than one. */
   const providers = new Map<string, ModelConnection[]>();

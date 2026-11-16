@@ -18,7 +18,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       tools: listBuiltTools(database).map((tool) => ({
         ...tool,
         proposerLabel: agentLabelFor(snapshot, tool.proposerAgent),
-        connectionLabels: Object.fromEntries(tool.connections.map((use) => [use.connectionId, connectionLabels.get(use.connectionId) ?? "Removed connection"])),
+        connectionLabels: Object.fromEntries(tool.connections.map((use) => [use.alias, connectionLabels.get(use.connectionId) ?? "Removed connection"])),
       })),
     };
     return { status: 200, body: JSON.stringify(read) };

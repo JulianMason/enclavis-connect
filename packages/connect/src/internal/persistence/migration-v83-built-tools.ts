@@ -21,7 +21,7 @@ export const builtToolLiveIndex = "CREATE UNIQUE INDEX built_tool_versions_live 
 
 export const builtToolEventsTable = `CREATE TABLE built_tool_events (
   seq           INTEGER PRIMARY KEY,
-  kind          TEXT NOT NULL CHECK (kind IN ('proposed', 'made_live', 'declined', 'rolled_back', 'retired', 'ran')),
+  kind          TEXT NOT NULL CHECK (kind IN ('proposed', 'made_live', 'declined', 'rolled_back', 'retired', 'ran', 'allow_ended')),
   name          TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 64),
   version       INTEGER NOT NULL CHECK (version >= 1),
   actor         TEXT NOT NULL CHECK (length(actor) BETWEEN 1 AND 256),

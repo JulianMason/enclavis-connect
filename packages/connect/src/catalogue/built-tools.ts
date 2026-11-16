@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequestV1, BuiltToolProposalV1 } from "../contracts/built-tool-types.js";
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
-import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
+import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection, listBuiltTools, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
@@ -19,16 +19,16 @@ const maximumSourceBytes = 32 * 1024;
 const namePattern = /^[a-z][a-z0-9_]{0,62}$/;
 const placementName = /^[a-z0-9_-]{1,64}$/;
 const loopback = new Set(["127.0.0.1", "[::1]", "localhost"]);
-const defaultPlacements: readonly BuiltToolPlacementV1[] = [{ in: "header", name: "authorization" }, { in: "header", name: "x-api-key" }];
+const aliasPattern = /^[a-z][a-z0-9_]{0,31}$/;
+const defaultPlacement: BuiltToolPlacementV1 = { in: "header", name: "authorization" };
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const parsed = (text: string): unknown => { try { return JSON.parse(text) as unknown; } catch { return undefined; } };
 const urlOf = (text: string): URL | undefined => { try { return new URL(text.includes("://") ? text : `https://${text}`); } catch { return undefined; } };
+const refusal = (message: string): Error => Object.assign(new Error(message), { name: "ConnectRefusal" });
 const refused = (message: string): BuiltToolProposalV1 => ({ schema: "BuiltToolProposalV1", status: "refused", message });
-const placementsOf = (value: unknown): readonly BuiltToolPlacementV1[] | undefined => {
-  if (value === undefined) return defaultPlacements;
-  if (!Array.isArray(value) || value.length === 0 || value.length > 4) return undefined;
-  const placements = value.map((item) => isObject(item) && (item.in === "header" || item.in === "query" || item.in === "body") && typeof item.name === "string" && placementName.test(item.name.toLowerCase()) ? { in: item.in, name: item.name.toLowerCase() } : undefined);
-  return placements.every((item) => item !== undefined) ? placements as BuiltToolPlacementV1[] : undefined;
+const placementOf = (value: unknown): BuiltToolPlacementV1 | undefined => {
+  if (value === undefined) return defaultPlacement;
+  return isObject(value) && (value.in === "header" || value.in === "query" || value.in === "body") && typeof value.name === "string" && placementName.test(value.name.toLowerCase()) ? { in: value.in, name: value.name.toLowerCase() } : undefined;
 };
 
 /** A proposal as a harness sent it, bound to the caller Connect knows, never to an id in the input. */
@@ -54,19 +54,22 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
   if (inputSchema === undefined || inputSchema.length > 65_536) return refused("inputSchema must be a JSON schema for an object.");
   if (request.class !== "read" && request.class !== "write") return refused("class must be read or write. A read tool may only send GET or HEAD.");
   const reads = request.class === "read";
-  if (!Array.isArray(request.connections) || request.connections.length === 0 || request.connections.length > 8) return refused("connections must name 1 to 8 connections whose keys the tool needs, as { connectionId, placements }.");
+  if (!Array.isArray(request.connections) || request.connections.length === 0 || request.connections.length > 8) return refused("connections must list 1 to 8 entries of { alias, connection, placement }: alias is the short name the program passes, connection is the connectionId from search.");
   const connected = listToolConnections(database).filter((row) => row.lifecycleState === "connected" && !isBuiltToolsConnection(row));
   const connections: BuiltToolConnectionV1[] = [];
   const reachable = new Set<string>();
   for (const item of request.connections) {
-    const connection = isObject(item) ? connected.find((row) => row.connectionId === item.connectionId) : undefined;
-    if (!isObject(item) || connection === undefined) return refused(`${isObject(item) ? String(item.connectionId) : "A connection"} is not a connected connection. Use the connectionId from search.`);
+    if (!isObject(item) || typeof item.alias !== "string" || !aliasPattern.test(item.alias)) return refused("Each connection needs an alias such as notes: a lower case letter, then letters, digits or underscores, at most 32. The program passes it as catalogue.fetch({ connection: alias, ... }).");
+    const alias = item.alias;
+    const connection = connected.find((row) => row.connectionId === item.connection);
+    if (connection === undefined) return refused(`${alias}: ${String(item.connection)} is not a connected connection. Set connection to the connectionId from search.`);
+    if (connections.some((known) => known.alias === alias)) return refused(`The alias ${alias} is used twice.`);
     if (connections.some((known) => known.connectionId === connection.connectionId)) return refused(`${connection.label} is named twice.`);
     const why = gate(request.attachmentId, reads)(connection);
     if (why !== undefined) return refused(`${connection.label}: ${why}`);
-    const placements = placementsOf(item.placements);
-    if (placements === undefined) return refused("placements must be 1 to 4 of { in: header, query or body, name }.");
-    connections.push({ connectionId: connection.connectionId, placements });
+    const placement = placementOf(item.placement);
+    if (placement === undefined) return refused(`${alias}: placement must be { in: header, query or body, name }, such as { in: "header", name: "authorization" }.`);
+    connections.push({ alias, connectionId: connection.connectionId, placement });
     for (const host of declaredHosts(database, connection)) reachable.add(host);
   }
   if (!Array.isArray(request.hosts) || request.hosts.length === 0 || request.hosts.length > 16) return refused("hosts must list 1 to 16 addresses the tool calls, such as https://api.example.com.");
@@ -81,6 +84,20 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
   const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString());
   if (!saved.again) projectionChanged(database);
   return { schema: "BuiltToolProposalV1", status: "saved", name, version: saved.version, message: `Saved ${name} version ${saved.version}. It waits for the person to review it in Enclavis Connect. Nobody can call it until they make it live.` };
+};
+
+const notLive: Record<string, string> = {
+  proposed: "This tool waits for the person to make it live in Enclavis Connect. It cannot run until then.",
+  declined: "The person declined this tool. Propose a new version if you still need it.",
+  retired: "The person retired this tool. It does not run now.",
+};
+/** Why a built tool cannot run, in words a harness can act on, when its name has no live version. */
+export const builtToolUnavailable = (database: DatabaseSync, connectionId: string, name: string): string | undefined => {
+  const connection = listToolConnections(database).find((row) => row.connectionId === connectionId);
+  if (connection === undefined || !isBuiltToolsConnection(connection)) return undefined;
+  const versions = listBuiltTools(database).filter((tool) => tool.name === name);
+  if (versions.some((tool) => tool.status === "live")) return undefined;
+  return versions.length === 0 ? "No built tool has this name. Search again for the tools you can use." : notLive[versions[0]!.status];
 };
 
 /** A send by a built tool waits for Undo when Built tools holds sends, or when any connection it sends through does. */
@@ -113,24 +130,38 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, attach
   if (pinned === undefined || tool === undefined || egress === undefined || pinned.readOnly !== (tool.class === "read")) return { outcome: "refused", message: "This built tool version is not available." };
   const reads = tool.class === "read";
   const uses = new Map(tool.connections.map((use) => [use.connectionId, use]));
+  const aliases = new Map(tool.connections.map((use) => [use.alias, use]));
+  /* The program names a connection only by an alias it declared. Anything else, an id included, is refused before it reaches the egress owner. */
+  const declared = (input: unknown): Readonly<Record<string, unknown>> => {
+    const record = isObject(input) ? input : {};
+    const use = typeof record.connection === "string" ? aliases.get(record.connection) : undefined;
+    if (use === undefined) throw refusal(`Name a connection by its alias: ${[...aliases.keys()].join(", ")}. This tool declared no other.`);
+    return { ...Object.fromEntries(Object.entries(record).filter(([key]) => key !== "connection")), connectionId: use.connectionId };
+  };
   const allowed = new Set(tool.hosts.map((origin) => new URL(origin).host));
   const timeoutMs = Math.max(100, Math.min(budgetMs ?? 10_000, 30_000));
   const http = codeModeEgress({
     database, credentials, egress, runId: invocationId, deadlineAtMs: Date.now() + timeoutMs,
     gate: (connection) => uses.has(connection.connectionId) ? gate(attachmentId, reads)(connection) : "this tool did not declare this connection, so it cannot use it",
-    limit: (connection, hosts) => ({ hosts: hosts.filter((host) => allowed.has(host)), placements: uses.get(connection.connectionId)?.placements ?? [], readOnly: reads, readOnlyReason: "This is a read tool, so Connect sends only GET or HEAD for it. A tool that changes something must be proposed as write." }),
+    limit: (connection, hosts) => ({ hosts: hosts.filter((host) => allowed.has(host)), placements: [uses.get(connection.connectionId)!.placement], readOnly: reads, readOnlyReason: "This is a read tool, so Connect sends only GET or HEAD for it. A tool that changes something must be proposed as write." }),
   });
   let changed = false;
+  const standIns = async (request: unknown): Promise<unknown> => {
+    const named = isObject(request) ? request.connection : undefined;
+    const answer = await http.credentials(declared(request));
+    return { connection: named, fields: isObject(answer) ? answer.fields : [] };
+  };
   const fetch = async (request: unknown): Promise<unknown> => {
     const method = isObject(request) && typeof request.method === "string" ? request.method.toUpperCase() : "GET";
-    const answer = await http.fetch(request);
+    if (!isObject(request) || typeof request.url !== "string") throw refusal("fetch needs { connection: alias, url, method?, headers?: { name: text }, body?: text }.");
+    const answer = await http.fetch(declared(request));
     if (method !== "GET" && method !== "HEAD") changed = true;
     return answer;
   };
   recordBuiltToolEvent(database, "ran", tool.name, tool.version, findAttachedById(database, attachmentId)?.agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
     const { runConductor } = await loadConductorRuntime();
-    const result = await runConductor({ code: tool.source, input, timeoutMs, maxToolCalls: 100, maxOutputBytes: 256 * 1024 }, { credentials: http.credentials, fetch });
+    const result = await runConductor({ code: tool.source, input, timeoutMs, maxToolCalls: 100, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch });
     if (result.status === "completed") return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } };
     const message = result.status === "failed" ? result.message : "The tool stopped.";
     return changed ? { outcome: "uncertain", message: `The tool sent a change and then stopped: ${message}` } : { outcome: "refused", message };

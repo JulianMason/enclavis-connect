@@ -329,7 +329,7 @@ export function ThingPanel({
           {thing.control.signsInAgain ? <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
             {ICONS["who"]}<span>Sign in again</span>
           </button> : null}
-          <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Remove</button>
+          {thing.control.fixed ? null : <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Remove</button>}
         </div>
       ) : null}
       {section.key === "connections" && thing.control?.authorityId === "local" ? <HoldSendsRow connectionId={thing.control.connectionId} name={thing.name} /> : null}

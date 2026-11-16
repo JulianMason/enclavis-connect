@@ -28,3 +28,11 @@ export const approvalRuleExists = (db: DatabaseSync, ruleId: string): boolean =>
   db.prepare("SELECT 1 AS hit FROM approval_rules WHERE rule_id = ?").get(ruleId) !== undefined;
 
 export const forgetApprovalRule = (db: DatabaseSync, ruleId: string): void => { db.prepare("DELETE FROM approval_rules WHERE rule_id = ?").run(ruleId); };
+
+/** Ends every "Always allow" for one tool, including any whose Forget waits for Undo. Answers the harnesses that had one in force. */
+export const endApprovalRules = (db: DatabaseSync, connectionId: string, operationKey: string): readonly string[] => {
+  const ended = (db.prepare(`SELECT agent_id FROM approval_rules r WHERE connection_id = ? AND operation_key = ? AND ${live} ORDER BY created_at, rule_id`).all(connectionId, operationKey) as Array<{ agent_id: string }>).map((row) => row.agent_id);
+  db.prepare("DELETE FROM held_removals WHERE kind = 'approval_rule' AND item_id IN (SELECT rule_id FROM approval_rules WHERE connection_id = ? AND operation_key = ?)").run(connectionId, operationKey);
+  db.prepare("DELETE FROM approval_rules WHERE connection_id = ? AND operation_key = ?").run(connectionId, operationKey);
+  return ended;
+};
