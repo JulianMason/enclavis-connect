@@ -114,6 +114,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
      attach settles, and whenever Connect sees a live attachment whose files are not current: one made from the
      command line with no app open, one from before a restart, one from before an update. Each attachment
      generation gets one try on its own, so a failed install is reported and left for Repair, never repeated.
+     Files found current count as that try, so a later edit by the owner is reported until a Repair.
      A Repair keeps the generation, so a change the owner confirms forgets that try and makes another. */
   const installs = new Map<number, OpenCodeIntegrationInstall>();
   const attempts = new Map<number, Promise<void>>();
@@ -124,7 +125,7 @@ export const createHerdrHost = (options: { readonly panes: ReadonlyMap<string, A
     const running = attempts.get(generation);
     if (running !== undefined) return running;
     const attempt = (async () => {
-      if (await hasCurrentOpenCodeIntegration(leaf)) return;
+      if (await hasCurrentOpenCodeIntegration(leaf)) { installs.set(generation, { status: "settled", written: [] }); return; }
       installs.set(generation, await installCurrentOpenCodeIntegration(binaryPath, leaf));
       snapshotCache = undefined;
     })().finally(() => attempts.delete(generation));
