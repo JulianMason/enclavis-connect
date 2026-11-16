@@ -163,9 +163,10 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   };
   const nameOf = (agentKey: string): string => agents.find((agent) => agent.agentKey === agentKey)?.displayName ?? agentKey;
 
+  // Enclavis answers these, the report and the levels acknowledgement at once, so they go ahead of slow catalogue and snapshot reads here too.
   const exchange = async (kind: "wake.claim" | "wake.output" | "wake.settle", payload: JsonV1): Promise<JsonV1> => {
     for (let attempt = 0; ; attempt += 1) {
-      try { return await channel.request(kind, payload); }
+      try { return await channel.request(kind, payload, undefined, true); }
       catch (error) { if (closed || attempt >= 20) throw error; await delay(2_000); }
     }
   };
@@ -176,7 +177,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     const payload = { schema: "RoomWakeAgentsReportV1", installationIdentity: options.installationIdentity, agents: agents.slice(0, roomWakeLimitsV1.agents).map((agent) => ({ levels: withLevels ? reportLevels(agent.agentKey) : undefined, agent })).map(({ levels, agent }) => ({ agentKey: agent.agentKey, displayName: agent.displayName.slice(0, roomWakeLimitsV1.displayName), version: agent.version.slice(0, roomWakeLimitsV1.version), canWake: enabled(agent.agentKey), ...(withProjects ? { allowProposals: allowsProposals(levelsOf(agent.agentKey)) } : {}), ...(levels === undefined ? {} : { levels }) })), ...(withProjects ? { projectIds: Object.keys(state.links).slice(0, 200) } : {}), ...(withDevice ? { deviceName: device } : {}) };
     const key = JSON.stringify(payload);
     if (!force && key === reported) return;
-    const result = await channel.request("agents.report", payload);
+    const result = await channel.request("agents.report", payload, undefined, true);
     const code = refusal(result);
     if (code !== undefined) { console.error(JSON.stringify({ event: "room_wake_report_refused", code })); return; }
     reported = key; reportedDevice = withDevice ? device : undefined; reportedKeys = new Set(payload.agents.filter((agent) => agent.canWake).map((agent) => agent.agentKey));
@@ -197,7 +198,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     for (const wakeId of [...orphans]) {
       const wake = recordFor(wakeId); if (wake === undefined) { orphans.delete(wakeId); continue; }
       const message = `${nameOf(wake.agentKey)} stopped when Enclavis Connect restarted on this Mac. Ask again.`;
-      try { await channel.request("wake.settle", { schema: "RoomWakeSettleV1", wakeId, status: "failed", errorText: message }); }
+      try { await channel.request("wake.settle", { schema: "RoomWakeSettleV1", wakeId, status: "failed", errorText: message }, undefined, true); }
       catch { return; }
       orphans.delete(wakeId); write({ ...wake, status: "failed", endedAt: new Date().toISOString(), message });
     }
@@ -215,7 +216,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     for (const item of [...state.outcomes]) {
       if (closed || !channel.negotiated(roomWakeOutcomeCapabilityV1)) return;
       let answer: JsonV1 | undefined;
-      try { answer = await channel.request("wake.outcome", { schema: "RoomWakeOutcomeV1", wakeId: item.wakeId, decision: item.decision, ...(item.filesChanged === undefined ? {} : { filesChanged: item.filesChanged }) }); } catch { answer = undefined; }
+      try { answer = await channel.request("wake.outcome", { schema: "RoomWakeOutcomeV1", wakeId: item.wakeId, decision: item.decision, ...(item.filesChanged === undefined ? {} : { filesChanged: item.filesChanged }) }, undefined, true); } catch { answer = undefined; }
       const code = answer === undefined ? undefined : refusal(answer);
       const acked = object(answer) && answer.schema === "RoomWakeOutcomeResultV1" && answer.wakeId === item.wakeId;
       const attempts = item.attempts + 1;
@@ -432,7 +433,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     // The server matches an answer by its lowerId, so a request without a readable one gets none.
     if (lowerId !== undefined && lowerAcks < maxLowerAcks * 2) {
       lowerAcks += 1;
-      void channel.request("levels.ack", { schema: "RoomWakeLevelsAckV1", lowerId, ...(reason === undefined && levels !== undefined ? { status: "lowered", levels } : { status: "refused", reason: reason ?? "malformed" }) }, lowerAckMs).catch(() => undefined).finally(() => { lowerAcks -= 1; });
+      void channel.request("levels.ack", { schema: "RoomWakeLevelsAckV1", lowerId, ...(reason === undefined && levels !== undefined ? { status: "lowered", levels } : { status: "refused", reason: reason ?? "malformed" }) }, lowerAckMs, true).catch(() => undefined).finally(() => { lowerAcks -= 1; });
     }
     if (changed && options.accountReady() && channel.negotiated(roomWakeCapabilityV1)) reportSoon();
   };

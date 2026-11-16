@@ -11,7 +11,7 @@ export interface RemoteRegistrationRefusalV1 { readonly code: string; readonly r
 export interface RemoteStreamResultV1 { readonly streamId: string; readonly terminal: JsonV1 }
 type Waiter = { readonly generation: number; readonly resolve: (value: JsonV1) => void; readonly reject: (error: Error) => void; readonly timer: NodeJS.Timeout };
 type Stream = { generation: number; readonly streamId: string; readonly cancelKind: "invocation.cancel" | "artifact.cancel"; lastSequence: number; readonly digests: Map<number, string>; readonly onEvent: (value: JsonV1) => void; readonly resolve: (value: RemoteStreamResultV1) => void; readonly reject: (error: Error) => void };
-type Queued = { readonly generation: number; readonly bytes: string };
+type Queued = { readonly generation: number; readonly requestId: string; readonly bytes: string };
 
 export interface RemoteChannel {
   snapshot(): RemoteChannelSnapshotV1;
@@ -140,14 +140,16 @@ export const createRemoteChannel = (account: EnclavisAccountSession, releaseId: 
     const queue = important ? priority : ordinary;
     const limit = important ? maximumPriorityQueue : maximumQueue;
     if (queue.length >= limit) throw new Error(important ? "Enclavis priority queue is full" : "Enclavis request queue is full");
-    queue.push({ generation: frame.socketGeneration, bytes: encodeRemoteAuthorityClientEnvelopeV1(frame) }); observeQueue(); flush();
+    queue.push({ generation: frame.socketGeneration, requestId: frame.requestId, bytes: encodeRemoteAuthorityClientEnvelopeV1(frame) }); observeQueue(); flush();
   };
+  // A request that timed out while still queued is never sent, so it neither holds a slot nor skews the in flight count.
+  const unqueue = (requestId: string): void => { for (const queue of [ordinary, priority]) { const index = queue.findIndex((entry) => entry.requestId === requestId); if (index >= 0) queue.splice(index, 1); } };
   const frame = (kind: RemoteAuthorityRequestKindV1, payload: JsonV1, requestId = randomBytes(24).toString("base64url")): RemoteAuthorityClientEnvelopeV1 => ({ schema: "RemoteAuthorityClientEnvelopeV1", protocolVersion: remoteAuthorityProtocolVersionV1, socketGeneration: generation, requestId, kind, payload });
   const exchangeReady = (kind: RemoteAuthorityRequestKindV1, payload: JsonV1, timeout = requestTimeoutMs, important = false): Promise<JsonV1> => {
     if (waiters.size >= maximumWaiters) return Promise.reject(new Error("Enclavis has too many requests in flight"));
     const requestId = randomBytes(24).toString("base64url"); const actorGeneration = generation;
     return new Promise<JsonV1>((resolve, reject) => {
-      const timer = setTimeout(() => { const current = waiters.get(requestId); if (current?.generation !== actorGeneration) return; waiters.delete(requestId); reject(new Error("Enclavis remote authority request timed out")); }, timeout); timer.unref();
+      const timer = setTimeout(() => { const current = waiters.get(requestId); if (current?.generation !== actorGeneration) return; waiters.delete(requestId); unqueue(requestId); reject(new Error("Enclavis remote authority request timed out")); }, timeout); timer.unref();
       waiters.set(requestId, { generation: actorGeneration, resolve, reject, timer }); observeQueue();
       try { enqueue(frame(kind, payload, requestId), important); } catch (error) { waiters.delete(requestId); clearTimeout(timer); reject(error); }
     });

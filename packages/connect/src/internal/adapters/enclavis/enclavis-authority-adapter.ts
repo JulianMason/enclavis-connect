@@ -10,6 +10,7 @@ import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
 import type { RoomWakeChangeV1 } from "./room-wake-project.js";
 
 const allowAttempts = 5;
+const readTimeoutMs = 10_000; const lastGoodLimit = 32;
 // After Allow, Connect asks again on its own: every 5 seconds for 10 minutes, then every minute for a day, until the agent is allowed.
 const allowFastMs = 5_000; const allowSlowMs = 60_000; const allowFastFor = 10 * 60_000; const allowWatchFor = 24 * 60 * 60_000;
 const object = (value: JsonV1): value is { readonly [key: string]: JsonV1 } => value !== null && !Array.isArray(value) && typeof value === "object";
@@ -57,6 +58,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
   let roomWake: RoomWakeOwner | undefined;
   const unanswered = new Set<string>();
+  const lastGood = new Map<string, JsonV1>();
   let allowWatch: NodeJS.Timeout | undefined; let shut = false;
   const watchAllow = (since = Date.now()): void => {
     if (allowWatch !== undefined) clearTimeout(allowWatch);
@@ -67,26 +69,33 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   };
   const synchronizeRegistrations = async (): Promise<void> => channel.replaceRegistrations(account.snapshot().state === "ready" ? desiredRegistrations : []);
   // Signing in again declares this Mac's agents for the new account without a restart.
-  account.onSignedIn(() => { unanswered.clear(); void synchronizeRegistrations().catch(() => undefined); });
+  account.onSignedIn(() => { unanswered.clear(); lastGood.clear(); void synchronizeRegistrations().catch(() => undefined); });
   // A call Enclavis refuses because the owner has not allowed this agent, or stopped it, puts the agent back to waiting.
   const refusedCall = (attachmentId: unknown, terminal: JsonV1): void => {
     if (typeof attachmentId !== "string" || !object(terminal)) return;
     let error: unknown; try { error = typeof terminal.bodyBase64 === "string" ? (JSON.parse(Buffer.from(terminal.bodyBase64, "base64").toString("utf8")) as { error?: unknown } | null)?.error : undefined; } catch { error = undefined; }
     if (terminal.code === "hosted_grant_required" || terminal.status === 403 && error === "hosted_grant_required") channel.refuse(attachmentId, "hosted_grant_required");
   };
-  const remote = async <Result>(kind: Parameters<RemoteChannel["request"]>[0], payload: JsonV1): Promise<Result> => {
+  const remote = async <Result>(kind: Parameters<RemoteChannel["request"]>[0], payload: JsonV1, timeoutMs?: number): Promise<Result> => {
     await synchronizeRegistrations();
-    return channel.request(kind, payload, undefined, kind === "invocation.cancel" || kind === "artifact.cancel").then((value) => value as unknown as Result);
+    return channel.request(kind, payload, timeoutMs, kind === "invocation.cancel" || kind === "artifact.cancel").then((value) => value as unknown as Result);
   };
   // A read Enclavis answered with an error or an unknown shape. The account says Enclavis is not answering until a good answer comes back.
   // A lost line is not counted here: the channel state already says that.
+  // A read Enclavis refuses, overloads or answers late shows the last good answer to the same question, and gives up well inside the window's own 30 second wait.
   const read = async <Result extends JsonV1>(kind: "connections.snapshot" | "catalogue.search", payload: JsonV1, valid: (value: JsonV1) => value is Result, fallback: Result): Promise<Result> => {
-    const answer = await remote<JsonV1>(kind, payload).catch(() => undefined);
-    if (answer === undefined) return fallback;
-    if (valid(answer)) { unanswered.delete(kind); return answer; }
+    const key = `${kind} ${JSON.stringify(payload)}`;
+    const known = (): Result => (lastGood.get(key) as Result | undefined) ?? fallback;
+    const answer = await remote<JsonV1>(kind, payload, readTimeoutMs).catch(() => undefined);
+    if (answer === undefined) return known();
+    if (valid(answer)) {
+      unanswered.delete(kind); lastGood.delete(key); lastGood.set(key, answer);
+      if (lastGood.size > lastGoodLimit) lastGood.delete(lastGood.keys().next().value as string);
+      return answer;
+    }
     if (!unanswered.has(kind)) console.error(JSON.stringify({ event: "enclavis_answer_unusable", kind, ...(object(answer) && answer.schema === "RemoteAuthorityErrorV1" && typeof answer.message === "string" ? { code: answer.message.slice(0, 120) } : {}) }));
     unanswered.add(kind);
-    return fallback;
+    return known();
   };
   const connections: Connections = {
     // Shared reads degrade instead of throwing, so an Enclavis outage never reads as a local one.
@@ -117,7 +126,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     catalogue,
     accountSnapshot: () => { const snapshot = account.snapshot(); const transport = channel.snapshot(); return { ...snapshot, ...(snapshot.state === "ready" && unanswered.size > 0 ? { state: "unavailable", reason: "enclavis_not_answering" } as const : {}), channel: { poolId: transport.poolId, state: transport.state, socketGeneration: transport.socketGeneration, registrations: transport.registrations, reconnects: transport.reconnects, registrationReplayCycles: transport.registrationReplayCycles, acknowledgedRegistrations: transport.acknowledgedRegistrations, ...(transport.refusal === undefined ? {} : { refusal: transport.refusal }), queue: transport.queue, stream: transport.stream, ...(transport.roundTripMs === undefined ? {} : { roundTripMs: transport.roundTripMs }) }, ...(roomWake === undefined ? {} : { roomWake: roomWake.snapshot() }) }; },
     beginSignIn: () => account.beginSignIn(),
-    signOut: () => channel.signOut(),
+    signOut: () => { lastGood.clear(); return channel.signOut(); },
     cancelSignIn: () => account.cancelSignIn(),
     retryRefused: () => channel.retryRefused(),
     allowRefused: async (agentName) => {
