@@ -1,7 +1,8 @@
 /* The config a Herdr window Connect opens reads when the owner has none. */
-import { access, mkdir, writeFile } from "node:fs/promises";
+import { access, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { dataDirectory } from "../persistence/owner-database.js";
+import { writePrivateFile } from "../persistence/private-file.js";
 
 /**
  * Herdr 0.9.5 shows its first run setup in a client whose config has no
@@ -21,9 +22,7 @@ export const connectClientConfig = async (environment: NodeJS.ProcessEnv): Promi
   try {
     const directory = join(dataDirectory(), "runtime");
     await mkdir(directory, { recursive: true, mode: 0o700 });
-    const path = join(directory, "herdr-client.toml");
-    await writeFile(path, "onboarding = false\n", { mode: 0o600 });
-    return path;
+    return writePrivateFile(directory, "herdr-client.toml", "onboarding = false\n", 0o600);
   } catch {
     return undefined;
   }

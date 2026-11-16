@@ -1,8 +1,9 @@
-import { chmodSync, existsSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, unlinkSync } from "node:fs";
 import { Agent as InsecureAgent } from "node:http";
 import { Agent as SecureAgent } from "node:https";
 import { join } from "node:path";
 import { dataDirectory } from "../persistence/owner-database.js";
+import { writePrivateFile } from "../persistence/private-file.js";
 
 /** The owner's proxy for outbound calls. It replaces HTTPS_PROXY, HTTP_PROXY and NO_PROXY when set. */
 export interface OutboundProxySettingV1 { readonly proxy: string; readonly bypass?: string }
@@ -81,12 +82,7 @@ export const outboundProxyStatus = (): OutboundProxyStatusV1 => {
 export const setOutboundProxySetting = (value: OutboundProxySettingV1 | undefined): OutboundProxyStatusV1 => {
   const path = settingPath();
   if (value === undefined) { if (existsSync(path)) unlinkSync(path); }
-  else {
-    const staged = `${path}.tmp-${process.pid}`;
-    writeFileSync(staged, `${JSON.stringify(value)}\n`, { mode: 0o600 });
-    chmodSync(staged, 0o600);
-    renameSync(staged, path);
-  }
+  else writePrivateFile(dataDirectory(), "network.json", `${JSON.stringify(value)}\n`, 0o600);
   setting = value;
   loaded = true;
   return outboundProxyStatus();

@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
@@ -116,7 +116,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     try { const value = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>; return { enabled: map(value.enabled), levels: readLevels(value), links: map(value.links), proposals: list(value.proposals), wakes: list(value.wakes), outcomes: list(value.outcomes), landings: list(value.landings) }; }
     catch { return { enabled: {}, levels: {}, links: {}, proposals: [], wakes: [], outcomes: [], landings: [] }; }
   })();
-  const save = (): void => { mkdirSync(root, { recursive: true, mode: 0o700 }); const temporary = `${statePath}.${process.pid}.tmp`; writeFileSync(temporary, JSON.stringify({ version: roomWakeStateVersion, ...state }), { mode: 0o600 }); renameSync(temporary, statePath); };
+  const save = (): void => { mkdirSync(root, { recursive: true, mode: 0o700 }); const temporary = `${statePath}.${randomBytes(12).toString("hex")}.tmp`; try { writeFileSync(temporary, JSON.stringify({ version: roomWakeStateVersion, ...state }), { mode: 0o600, flag: "wx" }); renameSync(temporary, statePath); } catch (error) { rmSync(temporary, { force: true }); throw error; } };
   // A decision report saved before the age limit existed starts its 7 days now, once.
   if (state.outcomes.some((item) => item.queuedAt === undefined)) { state.outcomes = state.outcomes.map((item) => ({ ...item, queuedAt: item.queuedAt ?? new Date().toISOString() })); save(); }
   const write = (next: WakeRecord): void => { state.wakes = [...state.wakes.filter((wake) => wake.wakeId !== next.wakeId), next].slice(-keptWakes); save(); };

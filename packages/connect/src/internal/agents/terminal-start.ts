@@ -1,9 +1,10 @@
-import { chmod, mkdir, writeFile } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { AgentTerminalStartV1 } from "../../contracts/workbench-types.js";
 import { openTerminalRunning } from "../host/herdr-server.js";
 import { dataDirectory } from "../persistence/owner-database.js";
+import { writePrivateFile } from "../persistence/private-file.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { packagedHelperCommand, shellArg } from "./attachment-credentials.js";
 
@@ -27,8 +28,7 @@ export const startInTerminal = async (agentId: string, attached: boolean): Promi
   const lines = ["#!/bin/sh", ...Object.entries(settings).flatMap(([key, value]) => value === undefined ? [] : [`export ${key}=${shellArg(value)}`]), `exec ${shellArg(sidecar)} run ${shellArg(agentId)}`, ""];
   try {
     await mkdir(folder, { recursive: true, mode: 0o700 });
-    await writeFile(launcher, lines.join("\n"), { mode: 0o700 });
-    await chmod(launcher, 0o700);
+    writePrivateFile(folder, agentId, lines.join("\n"), 0o700);
   } catch { return refused("launcher_unwritable", `Connect could not prepare the Terminal window for ${name}.`, "Try again. If it happens again, open the log."); }
   const window = await openTerminalRunning(launcher);
   if (window.opened === "unconfirmed") return refused("terminal_unconfirmed", `Connect asked Terminal to start ${name}, but could not see its window open.`, `Look for a Terminal window running ${name} first. If there is none, start it again.`);
