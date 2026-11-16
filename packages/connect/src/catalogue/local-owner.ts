@@ -43,6 +43,7 @@ import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-lo
 import { hostedProviderSettlement } from "../connections/hosted-provider-effect.js";
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 import { cursorPayload, cursorSignature, decodeConductorResourceAddress, decodeConductorSearchQuery, parseCursor, parsedSchema, prepareInput, type MutableSearchQueryV1 } from "./catalogue-input.js";
+import { hostedProjection, hostedProjectionReceipt, isHostedProjectionReceipt, parseHostedProjectionReceipt, type ConductorHostedProjectionReceiptV1, type HostedProjectionV1 } from "./hosted-projection.js";
 import { frozenAttachmentBound, frozenPolicyAction, frozenPolicyDigest, noToolkitPolicyContext, policyContext, type AttachmentPolicyV1 } from "./frozen-policy.js";
 
 /**
@@ -109,73 +110,6 @@ const removedUnder = (database: DatabaseSync, connection: { readonly connectionI
 const failed = (invocationId: string, reason: InvocationFailedV1["reason"], message: string): InvocationFailedV1 =>
   ({ schema: "InvocationResultV1", status: "failed", invocationId, reason, message });
 
-interface ConductorHostedProjectionReceiptV1 {
-  readonly schema: "ConductorHostedProjectionReceiptV1";
-  readonly version: 1;
-  readonly scope: "callback" | "program";
-  readonly operation: "search" | "describe" | "run";
-  readonly queryDigest: string;
-  readonly contentDigest: string;
-  readonly stableProjection: unknown;
-}
-interface HostedProjectionV1 { readonly stableProjection: unknown; readonly stableCanonical: string; readonly contentDigest: string; }
-
-/** Resource summaries have no schema tag, so recognise their full address-bearing shape. */
-const isHostedSummary = (value: unknown): boolean => {
-  const record = asRecord(value);
-  if (record === undefined) return false;
-  const address = asRecord(record.address);
-  return typeof record.label === "string" && typeof record.description === "string" && address?.schema === "ResourceAddressV1" && address.authorityId === "enclavis";
-};
-const hasHostedSummaryPlaceholder = (value: unknown): boolean => {
-  const pending: unknown[] = [value]; let remaining = 100_000;
-  while (pending.length > 0 && remaining-- > 0) {
-    const current = pending.pop();
-    if (Array.isArray(current)) { pending.push(...current); continue; }
-    const record = asRecord(current);
-    if (record === undefined) continue;
-    if (record.schema === "ConductorHostedSummaryPlaceholderV1" && Object.keys(record).length === 1) return true;
-    pending.push(...Object.values(record));
-  }
-  return false;
-};
-const hostedProjection = (canonical: string): HostedProjectionV1 | undefined => {
-  let parsed: unknown;
-  try { parsed = JSON.parse(canonical) as unknown; } catch { return undefined; }
-  const hosted: unknown[] = [];
-  let remaining = 100_000;
-  const project = (value: unknown): unknown => {
-    if (remaining-- <= 0) throw new Error("hosted projection exceeds the bounded canonical value limit");
-    if (isHostedSummary(value)) { hosted.push(value); return { schema: "ConductorHostedSummaryPlaceholderV1" }; }
-    if (Array.isArray(value)) return value.map(project);
-    const record = asRecord(value);
-    if (record === undefined) return value;
-    const projected: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(record)) {
-      if (record.schema === "SearchPageV1" && (key === "authorityRevision" || key === "nextCursor")) continue;
-      projected[key] = project(item);
-    }
-    return projected;
-  };
-  let stableProjection: unknown;
-  try { stableProjection = project(parsed); } catch { return undefined; }
-  if (hosted.length === 0) return undefined;
-  const stableCanonical = canonicalJson(stableProjection); const hostedCanonical = canonicalJson(hosted);
-  return stableCanonical === undefined || hostedCanonical === undefined ? undefined : { stableProjection, stableCanonical, contentDigest: digest(hostedCanonical) };
-};
-const hostedProjectionReceipt = (scope: ConductorHostedProjectionReceiptV1["scope"], operation: ConductorHostedProjectionReceiptV1["operation"], queryDigest: string, projection: HostedProjectionV1): string => {
-  const receipt = canonicalJson({ schema: "ConductorHostedProjectionReceiptV1", version: 1, scope, operation, queryDigest, contentDigest: projection.contentDigest, stableProjection: projection.stableProjection });
-  if (receipt === undefined) throw new Error("Connect could not encode a hosted projection receipt");
-  return receipt;
-};
-const parseHostedProjectionReceipt = (value: unknown): ConductorHostedProjectionReceiptV1 | undefined => {
-  const record = asRecord(value); const keys = record === undefined ? [] : Object.keys(record).sort();
-  if (keys.join(",") !== "contentDigest,operation,queryDigest,schema,scope,stableProjection,version" || record?.schema !== "ConductorHostedProjectionReceiptV1" || record.version !== 1 || (record.scope !== "callback" && record.scope !== "program") || (record.operation !== "search" && record.operation !== "describe" && record.operation !== "run") || typeof record.queryDigest !== "string" || !/^[0-9a-f]{64}$/.test(record.queryDigest) || typeof record.contentDigest !== "string" || !/^[0-9a-f]{64}$/.test(record.contentDigest)) return undefined;
-  const stableCanonical = canonicalJson(record.stableProjection);
-  if (stableCanonical === undefined || !hasHostedSummaryPlaceholder(record.stableProjection) || hostedProjection(stableCanonical) !== undefined) return undefined;
-  return { schema: "ConductorHostedProjectionReceiptV1", version: 1, scope: record.scope === "callback" ? "callback" : "program", operation: record.operation === "search" ? "search" : record.operation === "describe" ? "describe" : "run", queryDigest: record.queryDigest, contentDigest: record.contentDigest, stableProjection: record.stableProjection };
-};
-const isHostedProjectionReceipt = (value: unknown): boolean => asRecord(value)?.schema === "ConductorHostedProjectionReceiptV1";
 type StoredInlineOutput = { readonly status: "valid"; readonly value: unknown } | { readonly status: "not_inline" } | { readonly status: "invalid" };
 const storedInlineOutput = (database: DatabaseSync, outcome: InvocationOutcomeV1): StoredInlineOutput => {
   if (outcome.status !== "completed" || outcome.output.kind !== "inline_json") return { status: "not_inline" };
@@ -464,6 +398,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const removedSince = removedUnder(database, still);
       if (removedSince !== undefined) return finish(failed(invocationId, "permission_denied", `${removedSince} was removed.`));
+      // A call that waited for the owner's yes or for its Undo runs only if the harness may still use this tool now.
+      const outOfScopeSince = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policies) === "allow");
+      if (outOfScopeSince !== undefined) return finish(failed(invocationId, "permission_denied", outOfScopeSince));
       const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
       const delivered = await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
@@ -607,6 +544,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           return replayCallback(settleInvocation(database, failed(childInvocationId, "dispatch_failed", message), new Date().toISOString()));
         }
       };
+      // A tool outside this harness's scope fails inside the program with the same sentence a direct call gets, so the harness knows not to retry it.
+      let refusal: string | undefined;
+      const refuseOutsideScope = (address: ResourceAddressV1): void => {
+        refusal = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policiesFor(listCatalogueTools(database))) === "allow");
+        if (refusal !== undefined) throw Object.assign(new Error(refusal), { name: "ConnectRefusal" });
+      };
       const { runConductor } = await loadConductor();
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
         search: async (input) => {
@@ -636,6 +579,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           const revision = described?.catalogueRevision;
           if (address === undefined || !Number.isSafeInteger(revision)) throw new Error("describe needs an address and catalogueRevision");
           const catalogueRevision = Number(revision);
+          refuseOutsideScope(address);
           const admitted = admittedResource(address, catalogueRevision);
           const identityDescription = { schema: "ConductorDescribeCallbackIdentityV1", addressDigest: admitted.addressDigest, projectionDigest: admitted.projectionDigest };
           return readCallback("describe", identityDescription, () => (authorityCatalogue?.() ?? owner).describe(address, catalogueRevision, request.attachmentId));
@@ -647,6 +591,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           const revision = called?.catalogueRevision;
           const childInput = called?.input === undefined ? {} : asRecord(called.input);
           if (address === undefined || !Number.isSafeInteger(revision) || childInput === undefined) throw new Error("invoke needs an address, catalogueRevision and object input");
+          refuseOutsideScope(address);
           admittedResource(address, Number(revision));
           const child: InvocationRequestV1 = {
             schema: "InvocationRequestV1",
@@ -673,6 +618,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         }, new Date().toISOString());
         return paused.status === "pending" ? paused.continuation : finish(failed(invocationId, "dispatch_failed", "Connect could not pause this program for owner approval"));
       }
+      if (result.status === "failed" && refusal !== undefined && result.message === refusal && parentReplayReceipt === undefined) return finish(failed(invocationId, "permission_denied", refusal));
       if (result.status === "failed") return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", `Conductor program failed: ${result.message}`)) : failed(invocationId, "dispatch_failed", `Conductor program replay failed: ${result.message}`);
       const canonical = canonicalJson(result.value);
       if (canonical === undefined) return parentReplayReceipt === undefined ? finish(failed(invocationId, "dispatch_failed", "code returned a value this product cannot write as JSON")) : failed(invocationId, "dispatch_failed", "the hosted projection replay returned a value this product cannot write as JSON");

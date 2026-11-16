@@ -8,7 +8,8 @@ import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
-import { ToolScopeRows } from "../ui/ToolScope";
+import { scopeKey, ToolScopeRows, type ScopeDraft } from "../ui/ToolScope";
+import { useHolds } from "./Holds";
 import { useOnce } from "../ui/use-once";
 import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
@@ -278,6 +279,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const [accessSelected, setAccessSelected] = useState<Record<string, boolean>>({});
   const [accessLimits, setAccessLimits] = useState<Record<string, Limit>>({});
   const [accessLimitChoice, setAccessLimitChoice] = useState<Limit | "mixed">("ask");
+  /* Tool scopes picked in this sheet apply with Save, like the rest of it; Cancel lets them go. */
+  const [scopeDraft, setScopeDraft] = useState<ScopeDraft>({});
+  const holds = useHolds();
   const [continuation, setContinuation] = useState<Record<string, unknown> | null>(null);
   const [planned, setPlanned] = useState<Planned | null>(null);
   /* The harness opened, but macOS kept its Terminal from coming forward. */
@@ -308,6 +312,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     } else {
       setAccessSelected({}); setAccessLimits({}); setAccessLimitChoice("ask");
     }
+    setScopeDraft({});
     setSecret(""); setWay(intent.kind === "add_model" && intent.signIn ? "plan" : "key"); setMore(false);
   }, [intent]);
 
@@ -525,6 +530,13 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       setWaiting({ actionId: pending.actionId, planId: pending.planId, planDigest: pending.planDigest, label: label.trim() || pending.label, ...(intent.kind === "reauthorize" ? { connectionId: intent.connectionId } : {}) });
       return;
     }
+    if (decision === "approve" && intent.kind === "access_change" && disposition(result).kind === "success") {
+      for (const target of intent.access.targets) {
+        const agentId = intent.access.kind === "agent" ? intent.access.ownerId : target.agentId;
+        const picked = agentId === undefined ? undefined : scopeDraft[scopeKey(agentId, target.connectionId)];
+        if (agentId !== undefined && picked !== undefined) await holds?.setToolScope(agentId, target.connectionId, picked.kind, picked.names);
+      }
+    }
     await settle(result, decision === "deny");
   };
   const direct = async (decision?: Decision, remember?: true) => {
@@ -644,7 +656,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
               setAccessLimitChoice(value as Limit | "mixed");
               if (value !== "mixed") setAccessLimits((current) => Object.fromEntries(Object.keys(current).map((key) => [key, value as Limit])));
             }, [["mixed", "Keep each as it is"], ["read", "Read only"], ["ask", "Ask first before changes"], ["write", "Make changes"]])}
-            <ToolScopeRows control={intent.access} />
+            <ToolScopeRows control={{ ...intent.access, targets: intent.access.targets.map((target) => ({ ...target, selected: accessSelected[targetKey(target)] ?? target.selected, limit: accessLimits[targetKey(target)] ?? target.limit })) }} draft={scopeDraft} onDraft={setScopeDraft} />
           </>
           : intent.kind === "resume_approval" ? intent.card ? <ApprovalCard card={intent.card} /> : say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))

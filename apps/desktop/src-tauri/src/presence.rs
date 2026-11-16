@@ -26,12 +26,13 @@ mod key {
 /// Holds the sealed tag while the owner has turned Touch ID for approvals off.
 fn off_marker() -> Result<PathBuf, String> { Ok(crate::data_dir()?.join("touch-id-off")) }
 
-/// On unless the marker holds the tag that only this app's keychain key can make.
+/// On unless the marker holds the tag that only this build's keychain key can make. A marker
+/// an earlier build sealed does not match after an update, so Touch ID is on and this build
+/// makes its own key, ready for one Touch ID confirm to turn it off.
 fn on() -> bool {
-    match off_marker().and_then(|path| std::fs::read_to_string(path).map_err(|error| error.to_string())) {
-        Ok(marker) => !key::matches(&marker),
-        Err(_) => { key::ensure(); true }
-    }
+    let off = off_marker().and_then(|path| std::fs::read_to_string(path).map_err(|error| error.to_string())).is_ok_and(|marker| key::matches(&marker));
+    if !off { key::ensure(); }
+    !off
 }
 
 /// What macOS shows after "Enclavis Connect is trying to", when this yes needs Touch ID.

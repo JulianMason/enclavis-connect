@@ -7,6 +7,14 @@
 //! first in the search list cannot hand the app a key of its own. Reads never
 //! show a keychain dialog: a key this app cannot read counts as no key, and
 //! Touch ID stays on.
+//!
+//! Each build keeps its own key, named by its code hash. A preview build is
+//! signed ad hoc, so an update has a new code hash, and macOS will not let it
+//! read or delete the key the old build wrote without a dialog. The new build
+//! never asks: the old marker does not match, Touch ID is on, and the new build
+//! makes its own key, so one Touch ID confirm can turn it off again. Keys of
+//! other builds are deleted when macOS allows it with no dialog, and left
+//! unread otherwise.
 
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -15,9 +23,9 @@ use core_foundation::data::CFData;
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::string::{CFString, CFStringRef};
 use sha2::{Digest, Sha256};
+use std::sync::OnceLock;
 
 const SERVICE: &str = "com.enclavis.connect.touch-id";
-const ACCOUNT: &str = "off-seal";
 const LABEL: &[u8] = b"touch-id-off";
 
 #[link(name = "Security", kind = "framework")]
@@ -30,6 +38,12 @@ unsafe extern "C" {
     static kSecReturnData: CFStringRef;
     static kSecUseKeychain: CFStringRef;
     static kSecMatchSearchList: CFStringRef;
+    static kSecReturnAttributes: CFStringRef;
+    static kSecMatchLimit: CFStringRef;
+    static kSecMatchLimitAll: CFStringRef;
+    static kSecCodeInfoUnique: CFStringRef;
+    fn SecCodeCopySelf(flags: u32, code: *mut CFTypeRef) -> i32;
+    fn SecCodeCopySigningInformation(code: CFTypeRef, flags: u32, information: *mut CFDictionaryRef) -> i32;
     fn SecKeychainOpen(path: *const std::ffi::c_char, keychain: *mut CFTypeRef) -> i32;
     fn SecItemAdd(attributes: CFDictionaryRef, result: *mut CFTypeRef) -> i32;
     fn SecItemCopyMatching(query: CFDictionaryRef, result: *mut CFTypeRef) -> i32;
@@ -38,25 +52,49 @@ unsafe extern "C" {
     fn SecKeychainSetUserInteractionAllowed(state: u8) -> i32;
 }
 
+fn hex(bytes: &[u8]) -> String { bytes.iter().map(|byte| format!("{byte:02x}")).collect() }
+
+/// This build's code hash, or the hash of its file when macOS cannot say.
+fn identity() -> &'static str {
+    static IDENTITY: OnceLock<String> = OnceLock::new();
+    IDENTITY.get_or_init(|| {
+        let mut code: CFTypeRef = std::ptr::null();
+        let signed = (unsafe { SecCodeCopySelf(0, &mut code) } == 0 && !code.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(code) }).and_then(|code| {
+            let mut information: CFDictionaryRef = std::ptr::null();
+            // kSecCSSigningInformation
+            if unsafe { SecCodeCopySigningInformation(code.as_CFTypeRef(), 1 << 1, &mut information) } != 0 || information.is_null() { return None; }
+            let information: CFDictionary<CFString, CFType> = unsafe { CFDictionary::wrap_under_create_rule(information) };
+            information.find(unsafe { CFString::wrap_under_get_rule(kSecCodeInfoUnique) })?.downcast::<CFData>().map(|unique| hex(unique.bytes()))
+        });
+        signed.unwrap_or_else(|| hex(&Sha256::digest(std::env::current_exe().and_then(std::fs::read).unwrap_or_default())))
+    })
+}
+
+fn account() -> String { format!("off-seal-{}", identity()) }
+
 fn login_keychain() -> Option<CFType> {
     let path = std::ffi::CString::new(format!("{}/Library/Keychains/login.keychain-db", std::env::var("HOME").ok()?)).ok()?;
     let mut keychain: CFTypeRef = std::ptr::null();
     (unsafe { SecKeychainOpen(path.as_ptr(), &mut keychain) } == 0 && !keychain.is_null()).then(|| unsafe { CFType::wrap_under_create_rule(keychain) })
 }
 
-/// The key's item in the login keychain only: `kSecUseKeychain` to add, `kSecMatchSearchList` otherwise.
-fn query(adding: bool, extra: &[(CFStringRef, CFType)]) -> Option<CFDictionary<CFType, CFType>> {
+fn name(key: CFStringRef) -> CFType { unsafe { CFString::wrap_under_get_rule(key) }.as_CFType() }
+
+/// One build's item in the login keychain only: `kSecUseKeychain` to add, `kSecMatchSearchList` otherwise.
+/// With no account it matches the items of every build.
+fn query_for(account: Option<&str>, adding: bool, extra: &[(CFStringRef, CFType)]) -> Option<CFDictionary<CFType, CFType>> {
     let keychain = login_keychain()?;
-    let name = |key: CFStringRef| unsafe { CFString::wrap_under_get_rule(key) }.as_CFType();
     let mut pairs = vec![
         (name(unsafe { kSecClass }), name(unsafe { kSecClassGenericPassword })),
         (name(unsafe { kSecAttrService }), CFString::new(SERVICE).as_CFType()),
-        (name(unsafe { kSecAttrAccount }), CFString::new(ACCOUNT).as_CFType()),
     ];
+    pairs.extend(account.map(|account| (name(unsafe { kSecAttrAccount }), CFString::new(account).as_CFType())));
     pairs.push(if adding { (name(unsafe { kSecUseKeychain }), keychain) } else { (name(unsafe { kSecMatchSearchList }), CFArray::from_CFTypes(&[keychain]).as_CFType()) });
     pairs.extend(extra.iter().map(|(key, value)| (name(*key), value.clone())));
     Some(CFDictionary::from_CFType_pairs(&pairs))
 }
+
+fn query(adding: bool, extra: &[(CFStringRef, CFType)]) -> Option<CFDictionary<CFType, CFType>> { query_for(Some(&account()), adding, extra) }
 
 /// Runs a keychain call with dialogs switched off for this process.
 fn quietly<T>(call: impl FnOnce() -> T) -> T {
@@ -84,11 +122,25 @@ fn add() -> Option<Vec<u8>> {
 fn tag(key: &[u8]) -> String {
     let pad = |byte: u8| key.iter().copied().chain(std::iter::repeat(0).take(64 - key.len())).map(move |k| k ^ byte).collect::<Vec<u8>>();
     let inner = Sha256::new().chain_update(pad(0x36)).chain_update(LABEL).finalize();
-    Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+    hex(&Sha256::new().chain_update(pad(0x5c)).chain_update(inner).finalize())
 }
 
-/// Makes the key while Touch ID is on, so it already belongs to this app before anyone could plant one.
-pub(crate) fn ensure() { if read().is_none() { let _ = add(); } }
+/// Deletes the keys other builds left, by name only, so nothing is read. macOS refuses
+/// with no dialog when a key belongs to a build it does not trust, and that key stays.
+fn clear_other_builds() {
+    let own = account();
+    let Some(request) = query_for(None, false, &[(unsafe { kSecReturnAttributes }, CFBoolean::true_value().as_CFType()), (unsafe { kSecMatchLimit }, name(unsafe { kSecMatchLimitAll }))]) else { return };
+    let mut found: CFTypeRef = std::ptr::null();
+    if quietly(|| unsafe { SecItemCopyMatching(request.as_concrete_TypeRef(), &mut found) }) != 0 || found.is_null() { return; }
+    let items: CFArray<CFDictionary<CFString, CFType>> = unsafe { CFArray::wrap_under_create_rule(found as _) };
+    let others: Vec<String> = items.iter().filter_map(|item| item.find(unsafe { CFString::wrap_under_get_rule(kSecAttrAccount) })?.downcast::<CFString>().map(|account| account.to_string())).filter(|account| *account != own).collect();
+    for other in others {
+        if let Some(old) = query_for(Some(&other), false, &[]) { quietly(|| unsafe { SecItemDelete(old.as_concrete_TypeRef()) }); }
+    }
+}
+
+/// Makes this build's key while Touch ID is on, so it already belongs to this build before anyone could plant one.
+pub(crate) fn ensure() { if read().is_none() && add().is_some() { clear_other_builds(); } }
 
 fn remove() { if let Some(old) = query(false, &[]) { quietly(|| unsafe { SecItemDelete(old.as_concrete_TypeRef()) }); } }
 

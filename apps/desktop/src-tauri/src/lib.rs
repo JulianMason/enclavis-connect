@@ -498,8 +498,9 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(420);
 /// status reads beside it keep answering while it waits.
 #[tauri::command]
 async fn connect_control(app: AppHandle, envelope: serde_json::Value, at: Option<input_gate::At>) -> Result<serde_json::Value, String> {
-    if input_gate::says_yes(&envelope) && !input_gate::pressed_by_hand(at) { return Err("approval_needs_your_press".to_string()); }
-    tauri::async_runtime::spawn_blocking(move || if input_gate::says_yes(&envelope) && presence::reason_for(&envelope).is_some_and(|reason| !presence::confirm(&reason)) { Err("approval_needs_touch_id".to_string()) } else { control(app, envelope) }).await.map_err(|_| "Connect stopped before it answered.".to_string())?
+    let yes = input_gate::says_yes(&envelope);
+    let press = if yes { input_gate::take() } else { None };
+    tauri::async_runtime::spawn_blocking(move || if yes { input_gate::admit(&envelope, press, at) } else { Ok(()) }.and_then(|()| control(app, envelope))).await.map_err(|_| "Connect stopped before it answered.".to_string())?
 }
 
 fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Value, String> {

@@ -1,4 +1,4 @@
-import { CodeMode, Tool } from "@opencode-ai/codemode"
+import { CodeMode, Tool, toolError } from "@opencode-ai/codemode"
 import { Effect } from "effect"
 
 export type ConductorHost = {
@@ -44,7 +44,8 @@ const tool = (name: string, execute: (input: unknown) => Promise<unknown>) => To
   description: `Call the Connect catalogue ${name} operation.`,
   input: jsonObject,
   output: jsonObject,
-  execute: (input: unknown) => Effect.tryPromise({ try: () => execute(input), catch: (error) => error }),
+  // A refusal from Connect reaches the program as its own sentence; any other host error stays the interpreter's generic failure.
+  execute: (input: unknown) => Effect.tryPromise({ try: () => execute(input), catch: (error) => error instanceof Error && error.name === "ConnectRefusal" ? toolError(error.message) : error }),
 })
 
 /**

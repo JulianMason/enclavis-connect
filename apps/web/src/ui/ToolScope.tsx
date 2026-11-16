@@ -4,6 +4,9 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Switch } from "./Switch";
 
 type Kind = "all" | "read" | "selected";
+/** A scope picked in a sheet but not saved yet, keyed by harness and connection. */
+export type ScopeDraft = Readonly<Record<string, { readonly kind: Kind; readonly names: readonly string[] }>>;
+export const scopeKey = (agentId: string, connectionId: string): string => `${agentId}\u0000${connectionId}`;
 const KINDS: readonly (readonly [Kind, string])[] = [["all", "All tools"], ["read", "Read only"], ["selected", "Selected tools"]];
 
 /* A tool reads when Connect knows it does. A tool it cannot tell about counts as one that makes changes. */
@@ -22,8 +25,9 @@ const canNow = (who: string, where: string, kind: Kind, names: readonly string[]
 
 /* Which tools of a connection a harness may use, set beside what it may do with them.
    One choice in the list makes it read only. A harness that went 30 days without
-   using the connection has no access until one press gives it back. */
-export function ToolScopeRows({ control }: { control: AccessControl }) {
+   using the connection has no access until one press gives it back. On a detail
+   page a pick applies at once; in a sheet it waits in the draft for Save. */
+export function ToolScopeRows({ control, draft, onDraft }: { control: AccessControl; draft?: ScopeDraft; onDraft?: (next: ScopeDraft) => void }) {
   const holds = useHolds();
   const targets = control.targets.filter((target) => target.selected && target.disabledReason === undefined && target.authorityId === "local");
   if (!holds || targets.length === 0) return null;
@@ -34,10 +38,16 @@ export function ToolScopeRows({ control }: { control: AccessControl }) {
         if (agentId === undefined) return null;
         const who = control.kind === "agent" ? control.ownerLabel : target.label;
         const where = control.kind === "agent" ? target.label : control.ownerLabel;
-        const scope = holds.toolScope(agentId, target.connectionId);
+        const key = scopeKey(agentId, target.connectionId);
+        const saved = holds.toolScope(agentId, target.connectionId);
+        const drafted = draft?.[key];
+        const scope = drafted === undefined ? saved : { ...drafted, ended: false };
         const kind: Kind = scope?.kind ?? "all";
         const names = scope?.names ?? [];
-        const set = (next: Kind, chosen: readonly string[] = names) => void holds.setToolScope(agentId, target.connectionId, next, chosen);
+        const set = (next: Kind, chosen: readonly string[] = names) => {
+          if (draft !== undefined && onDraft !== undefined) onDraft({ ...draft, [key]: { kind: next, names: [...chosen] } });
+          else void holds.setToolScope(agentId, target.connectionId, next, chosen);
+        };
         const pick = (next: string) => set(next as Kind, next === "selected" && kind !== "selected" ? (kind === "all" ? target.actions : reads(target)).map((action) => action.operationKey) : names);
         return <li key={`${agentId}-${target.connectionId}`}>
           <div className="k">
