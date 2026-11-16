@@ -6,7 +6,7 @@ import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabil
 import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { RemoteChannel } from "./remote-channel.js";
-import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
+import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, workOrder, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
 import { commitMessage, decideProposal, finishCheckout, landChange, linkFolder, prepareCheckout, roomWakeProjectId, sweepCheckouts, undoLanding, type RoomWakeChangeV1, type RoomWakeCheckoutV1, type RoomWakeLinkV1, type RoomWakeProposalV1 } from "./room-wake-project.js";
 
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
@@ -24,6 +24,10 @@ const keepAliveMs = 30_000;
 const keptWakes = 200;
 const outcomeAttempts = 20;
 const outcomeMaxAgeMs = 7 * 24 * 60 * 60 * 1000;
+/** Enclavis keeps one lower in flight per harness and waits 15 seconds for its ack, so an honest server stays far below these. */
+const maxLowerAcks = 8;
+const lowerAckMs = 15_000;
+const recentLowerIds = 64;
 // Below full access the agent skips the owner's settings, so a sign in kept only there is not seen.
 const signedOutSay = (agentKey: string, name: string): string => `${name} could not sign in at this level on this Mac. The owner can ${agentKey === "codex" ? "sign in to Codex itself" : "set the key in the environment Enclavis Connect starts with"}, or give it full access.`;
 const chunks = (text: string): string[] => {
@@ -165,7 +169,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       catch (error) { if (closed || attempt >= 20) throw error; await delay(2_000); }
     }
   };
-  const report = (force = false): Promise<void> => queue(async () => {
+  const sendReport = async (force: boolean): Promise<void> => {
     const withProjects = channel.negotiated(roomWakeProjectCapabilityV1);
     const withDevice = channel.negotiated(roomWakeDeviceCapabilityV1) && device !== undefined;
     const withLevels = channel.negotiated(roomWakeLevelsCapabilityV1);
@@ -176,7 +180,11 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     const code = refusal(result);
     if (code !== undefined) { console.error(JSON.stringify({ event: "room_wake_report_refused", code })); return; }
     reported = key; reportedDevice = withDevice ? device : undefined; reportedKeys = new Set(payload.agents.filter((agent) => agent.canWake).map((agent) => agent.agentKey));
-  });
+  };
+  const report = (force = false): Promise<void> => queue(() => sendReport(force));
+  // Many changes in a row wait behind one report, which reads the state when it starts.
+  let reportWaiting = false;
+  const reportSoon = (): void => { if (reportWaiting) return; reportWaiting = true; void queue(() => { reportWaiting = false; return sendReport(false); }).catch(() => undefined); };
   const listProjects = async (): Promise<void> => {
     if (!channel.negotiated(roomWakeProjectCapabilityV1)) return;
     const result = await channel.request("projects.list", { schema: "RoomWakeProjectsListV1" });
@@ -392,24 +400,41 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     if (options.accountReady() && channel.negotiated(roomWakeCapabilityV1)) await report().catch(() => undefined);
     return undefined;
   };
-  // The owner's Enclavis account may lower a level or pause a harness through the owner's own change, never raise, clear or unpause.
-  const lower = async (payload: JsonV1): Promise<void> => {
-    const input = readLower(payload);
-    const known = (accountId: string): boolean => teammates().some((item) => item.accountId === accountId);
+  // The owner's Enclavis account may lower a level or pause a harness, never raise, clear or unpause. A lower is decided and
+  // stored in one step before anything goes to the server, so a pause holds before the next offer and the ack names what is stored.
+  // Acks waiting on the server are capped: past the cap a lower is refused busy, and past twice the cap it gets no ack at all.
+  let lowerAcks = 0;
+  const recentLowers = new Set<string>();
+  const lower = (payload: JsonV1): void => {
+    const lowerId = object(payload) && typeof payload.lowerId === "string" && roomWakeLowerIdPattern.test(payload.lowerId) ? payload.lowerId : undefined;
+    if (lowerId !== undefined && recentLowers.has(lowerId)) return;
+    const input = lowerAcks >= maxLowerAcks ? undefined : readLower(payload);
     const agentKey = agents.find((agent) => agent.agentKey === input?.agentKey)?.agentKey;
     const before = agentKey === undefined ? undefined : levelsOf(agentKey);
-    const next = input === undefined || before === undefined ? undefined : lowerLevels(before, input, known);
-    let reason = input === undefined ? "malformed" : agentKey === undefined ? "unknown_agent" : typeof next === "string" ? next : undefined;
-    if (reason === undefined && input !== undefined && agentKey !== undefined) {
-      if (next !== undefined && typeof next !== "string" && await applyChange({ agentKey, audience: input.audience, ...next, confirmed: true }) !== undefined) reason = "unsupported_level";
-      if (reason === undefined && input.pause) await applyChange({ agentKey, enabled: false });
+    const next = input === undefined || before === undefined || agentKey === undefined ? undefined : lowerLevels(before, input, (id) => teammates().some((item) => item.accountId === id), worksOf(agentKey, input.audience === "own"));
+    let reason = lowerAcks >= maxLowerAcks ? "busy" : input === undefined ? "malformed" : agentKey === undefined ? "unknown_agent" : typeof next === "string" ? next : undefined;
+    let changed = false;
+    if (reason === undefined && input !== undefined && agentKey !== undefined && before !== undefined && typeof next !== "string") {
+      // The lower path already checked the level, so changeLevels only builds the stored shape here.
+      const levels = next === undefined ? before : changeLevels(before, workOrder, nameOf(agentKey), input.audience, next, true, (id) => teammates().find((item) => item.accountId === id)?.name);
+      if (typeof levels === "string") reason = "unsupported_level";
+      else if (JSON.stringify(levels) !== JSON.stringify(before) || (input.pause && enabled(agentKey))) {
+        const kept = { levels: state.levels, enabled: state.enabled };
+        state.levels = { ...state.levels, [agentKey]: levels };
+        if (input.pause) state.enabled = { ...state.enabled, [agentKey]: false };
+        try { save(); changed = true; } catch { Object.assign(state, kept); reason = "not_saved"; }
+      }
     }
-    const lowerId = object(payload) && typeof payload.lowerId === "string" && roomWakeLowerIdPattern.test(payload.lowerId) ? payload.lowerId : undefined;
+    // A repeat of a lower already answered is dropped; one refused busy may come again with the same id.
+    if (lowerId !== undefined && reason !== "busy") { recentLowers.add(lowerId); if (recentLowers.size > recentLowerIds) recentLowers.delete(recentLowers.values().next().value!); }
     const levels = reason === undefined && agentKey !== undefined ? reportedLevels(levelsOf(agentKey)) : undefined;
-    console.error(JSON.stringify({ event: reason === undefined ? "room_wake_levels_lowered" : "room_wake_levels_lower_refused", source: "enclavis_account", lowerId: lowerId ?? null, agentKey: input?.agentKey ?? null, audience: input?.audience ?? null, work: input?.work ?? null, finish: input?.finish ?? null, pause: input?.pause ?? null, ...(reason === undefined ? { before: before === undefined ? null : reportedLevels(before), levels: levels ?? null, canWake: agentKey === undefined ? null : enabled(agentKey) } : { reason }) }));
+    console.error(JSON.stringify({ event: reason === undefined ? "room_wake_levels_lowered" : "room_wake_levels_lower_refused", source: "enclavis_account", lowerId: lowerId ?? null, agentKey: input?.agentKey ?? null, audience: input?.audience ?? null, work: input?.work ?? null, finish: input?.finish ?? null, pause: input?.pause ?? null, ...(reason === undefined ? { before: before === undefined ? null : reportedLevels(before), levels: levels ?? null, canWake: agentKey === undefined ? null : enabled(agentKey), stored: changed } : { reason }) }));
     // The server matches an answer by its lowerId, so a request without a readable one gets none.
-    if (lowerId === undefined) return;
-    await channel.request("levels.ack", { schema: "RoomWakeLevelsAckV1", lowerId, ...(reason === undefined && levels !== undefined ? { status: "lowered", levels } : { status: "refused", reason: reason ?? "malformed" }) }).catch(() => undefined);
+    if (lowerId !== undefined && lowerAcks < maxLowerAcks * 2) {
+      lowerAcks += 1;
+      void channel.request("levels.ack", { schema: "RoomWakeLevelsAckV1", lowerId, ...(reason === undefined && levels !== undefined ? { status: "lowered", levels } : { status: "refused", reason: reason ?? "malformed" }) }, lowerAckMs).catch(() => undefined).finally(() => { lowerAcks -= 1; });
+    }
+    if (changed && options.accountReady() && channel.negotiated(roomWakeCapabilityV1)) reportSoon();
   };
   channel.onRoomWake({
     ready: () => { reported = undefined; void options.deviceName().catch(() => undefined).then((name) => { device = name; }).then(listProjects).catch(() => undefined).then(() => report(true)).then(settleOrphans).catch(() => undefined).then(sendOutcomes).catch(() => undefined); },
@@ -427,7 +452,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
       if (wake === undefined || (wake.status !== "claiming" && wake.status !== "running")) return;
       cancelled.add(payload.wakeId); runningWakes.get(payload.wakeId)?.abort();
     },
-    lower: (payload) => { if (!closed) void lower(payload).catch(() => undefined); },
+    lower: (payload) => { if (!closed) lower(payload); },
   });
   const poller = setInterval(() => { void tick().catch(() => undefined); }, pollMs); poller.unref();
   void tick().catch(() => undefined);

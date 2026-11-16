@@ -73,8 +73,9 @@ export const readLower = (value: unknown): RoomWakeLowerV1 | undefined => {
 };
 /** The levels after a lower, nothing when only a pause was asked, or why it is refused. Every value given must be at or below the stored one.
  * A named teammate without a rule is measured against the teammates level, and a rule is made for them only when Connect knows them.
- * An agent with more rules than a report may carry is refused, because the answer must name all its levels. */
-export const lowerLevels = (current: RoomWakeAgentLevelsV1, lower: RoomWakeLowerV1, known: (accountId: string) => boolean): Levels | "unknown_teammate" | "too_many_rules" | "would_raise" | undefined => {
+ * An agent with more rules than a report may carry is refused, because the answer must name all its levels.
+ * Only a work level the lower changes must be one the agent can do; a stored value it leaves alone never blocks it. */
+export const lowerLevels = (current: RoomWakeAgentLevelsV1, lower: RoomWakeLowerV1, known: (accountId: string) => boolean, works: readonly Work[]): Levels | "unknown_teammate" | "too_many_rules" | "would_raise" | "unsupported_level" | undefined => {
   if (Object.keys(current.rules).length > maxRules) return "too_many_rules";
   const accountId = lower.audience.startsWith("account:") ? lower.audience.slice("account:".length) : undefined;
   const rule = accountId !== undefined && Object.hasOwn(current.rules, accountId) ? current.rules[accountId] : undefined;
@@ -83,7 +84,8 @@ export const lowerLevels = (current: RoomWakeAgentLevelsV1, lower: RoomWakeLower
   if (accountId !== undefined && rule === undefined && !known(accountId)) return "unknown_teammate";
   if (accountId !== undefined && rule === undefined && Object.keys(current.rules).length >= maxRules) return "too_many_rules";
   const work = lower.work ?? stored.work; const finish = lower.finish ?? stored.finish;
-  return workOrder.indexOf(work) > workOrder.indexOf(stored.work) || finishes.indexOf(finish) > finishes.indexOf(stored.finish) ? "would_raise" : { work, finish };
+  if (workOrder.indexOf(work) > workOrder.indexOf(stored.work) || finishes.indexOf(finish) > finishes.indexOf(stored.finish)) return "would_raise";
+  return work !== stored.work && !works.includes(work) ? "unsupported_level" : { work, finish };
 };
 
 /** Teammates may propose changes when any teammate level lets the agent change files. */
