@@ -13,6 +13,9 @@ export interface Holds {
   pause(paused: boolean): Promise<void>;
   /** Removes at once; answers Connect's reason when it did not. */
   remove(request: HoldRequest): Promise<string | undefined>;
+  /** Whether sends through this connection wait for an Undo. */
+  holdsSends(connectionId: string): boolean;
+  setHoldsSends(connectionId: string, on: boolean): Promise<void>;
 }
 
 const HoldContext = createContext<Holds | null>(null);
@@ -26,7 +29,31 @@ const said = (error: unknown): string => error instanceof Error && error.message
    middle of one shows the rest of it, and a hold that ended goes away. */
 export function useHoldControl(transport: ControlTransport, status: ControlStatusV1 | null, refresh: () => Promise<void>): Holds {
   const shown = useRef(new Set<string>());
+  const shownCalls = useRef(new Set<string>());
   const held = status?.held;
+  const heldCalls = status?.heldCalls;
+  const holding = status?.holdingSends;
+  /* A held send has the same toast: its Undo cancels the call before it runs. */
+  useEffect(() => {
+    if (heldCalls === undefined) return;
+    const live = new Set(heldCalls.map((item) => item.invocationId));
+    for (const id of shownCalls.current) if (!live.has(id)) { toast.dismiss(id); shownCalls.current.delete(id); }
+    for (const item of heldCalls) {
+      const left = Date.parse(item.runAt) - Date.now();
+      if (shownCalls.current.has(item.invocationId) || left < 500) continue;
+      shownCalls.current.add(item.invocationId);
+      toast(`${item.label} is on hold`, {
+        id: item.invocationId,
+        duration: left,
+        action: {
+          label: "Undo",
+          onClick: () => void transport.action({ schema: "connect.control.v1", actionId: "calls.undo", operation: "commit", input: { invocationId: item.invocationId } })
+            .catch((error: unknown) => { toast(said(error)); })
+            .finally(() => void refresh()),
+        },
+      });
+    }
+  }, [heldCalls, refresh, transport]);
   useEffect(() => {
     if (held === undefined) return;
     const live = new Set(held.map((item) => item.holdId));
@@ -60,5 +87,11 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       catch (error) { return said(error); }
       finally { await refresh(); }
     },
-  }), [status?.paused, held, refresh, transport]);
+    holdsSends: (connectionId) => holding?.includes(connectionId) === true,
+    setHoldsSends: async (connectionId, on) => {
+      try { await transport.action({ schema: "connect.control.v1", actionId: "connections.hold_sends", operation: "commit", input: { connectionId, on } }); }
+      catch (error) { toast(said(error)); }
+      finally { await refresh(); }
+    },
+  }), [status?.paused, held, holding, refresh, transport]);
 }

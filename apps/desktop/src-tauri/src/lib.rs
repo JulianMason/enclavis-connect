@@ -4,6 +4,9 @@ const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test fe
 mod authorization;
 mod control_client;
 mod deep_link;
+mod input_gate;
+mod presence;
+pub mod peer_check;
 mod reveal_folder;
 mod room_folder;
 mod skill_import;
@@ -494,8 +497,9 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(420);
 /// start), so it runs off the main thread: the window keeps drawing and the
 /// status reads beside it keep answering while it waits.
 #[tauri::command]
-async fn connect_control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || control(app, envelope)).await.map_err(|_| "Connect stopped before it answered.".to_string())?
+async fn connect_control(app: AppHandle, envelope: serde_json::Value, at: Option<input_gate::At>) -> Result<serde_json::Value, String> {
+    if input_gate::says_yes(&envelope) && !input_gate::pressed_by_hand(at) { return Err("approval_needs_your_press".to_string()); }
+    tauri::async_runtime::spawn_blocking(move || if input_gate::says_yes(&envelope) && presence::reason_for(&envelope).is_some_and(|reason| !presence::confirm(&reason)) { Err("approval_needs_touch_id".to_string()) } else { control(app, envelope) }).await.map_err(|_| "Connect stopped before it answered.".to_string())?
 }
 
 fn control(app: AppHandle, envelope: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -650,6 +654,7 @@ pub fn run() {
             let window = app.get_webview_window("main").ok_or_else(|| std::io::Error::other("Connect window is unavailable"))?;
             deep_link::listen(app.handle());
             control_client::hold_seat();
+            input_gate::watch(&window);
             if let Err(error) = tray::install(app.handle()) { eprintln!("Connect could not add its menu bar item: {error}"); }
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
                 if let Err(error) = invoke_sidecar(&app.handle(), &["start"]) {
@@ -675,7 +680,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, terminal_window::connect_show_terminal, deep_link::connect_take_link, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, presence::connect_touch_id, presence::connect_set_touch_id, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, terminal_window::connect_show_terminal, deep_link::connect_take_link, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }

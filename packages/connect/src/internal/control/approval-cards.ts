@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ApprovalCardV1, ApprovalRuleV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../agents/external-mcp-client.js";
+import { policyForToolRecipe } from "../catalogue/tool-policy.js";
 import { listApprovalRules } from "../persistence/approval-rule-store.js";
 import { frozenInvocation } from "../persistence/invocation-store.js";
 import { listCatalogueTools, listToolConnections } from "../persistence/tool-connection-store.js";
@@ -63,13 +64,13 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     const harness = harnessOf(database, frozen.attachment_id);
     const address = record(parsed(frozen.resource_address));
     if (address?.schema !== "ResourceAddressV1" || typeof address.connectionId !== "string" || typeof address.operationKey !== "string") {
-      const card: ApprovalCardV1 = { harness, tool: "Program", fields: frozen.request_inline === null ? [] : [{ label: "Code", value: shown("code", frozen.request_inline) }], remember: false };
+      const card: ApprovalCardV1 = { harness, tool: "Program", fields: frozen.request_inline === null ? [] : [{ label: "Code", value: shown("code", frozen.request_inline) }], remember: false, sends: true };
       return { ...approval, card };
     }
     const tool = names.tool(address.connectionId, address.operationKey);
     const fields = fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {});
     const connection = names.connection(address.connectionId);
-    const card: ApprovalCardV1 = { harness, tool: tool?.label ?? humanised(address.operationKey), ...(connection === undefined ? {} : { connection }), fields, remember: true };
+    const card: ApprovalCardV1 = { harness, tool: tool?.label ?? humanised(address.operationKey), ...(connection === undefined ? {} : { connection }), fields, remember: true, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow" };
     return { ...approval, card };
   });
 };

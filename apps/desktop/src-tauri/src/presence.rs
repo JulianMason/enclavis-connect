@@ -1,0 +1,87 @@
+//! Touch ID before an approval answer that matters.
+//!
+//! "Always allow", and Allow once on a call that sends or changes something
+//! outside, reach connectd only after macOS confirms the owner is here: Touch
+//! ID, or the login password when Touch ID cannot answer. The call's harness,
+//! tool and kind are read from connectd, not from the web view, and the
+//! answer goes on with the seat key only after the check passes. Reads stay
+//! one click and Deny never asks.
+
+use std::path::PathBuf;
+
+#[cfg(all(feature = "presence-stub", any(feature = "shipping", not(debug_assertions))))]
+const PRESENCE_STUB_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the presence stub must never be enabled in a shipping or non-debug build";
+
+/// Present while the owner has turned Touch ID for approvals off.
+fn off_marker() -> Result<PathBuf, String> { Ok(crate::data_dir()?.join("touch-id-off")) }
+
+fn on() -> bool { off_marker().map(|path| !path.exists()).unwrap_or(true) }
+
+/// What macOS shows after "Enclavis Connect is trying to", when this yes needs Touch ID.
+pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
+    if !on() { return None; }
+    let input = envelope.get("input")?;
+    let always = input.get("remember").and_then(serde_json::Value::as_bool) == Some(true);
+    let invocation = input.get("invocationId").and_then(serde_json::Value::as_str);
+    let status = serde_json::json!({ "schema": "connect.control.v1", "actionId": "product.status", "operation": "query", "input": {} }).to_string();
+    let card = crate::control_client::post_request("/v1/control/action", &status)
+        .and_then(|request| crate::control_client::request_within(&request, std::time::Duration::from_secs(10)))
+        .ok()
+        .and_then(|status| status.get("pendingApprovals")?.as_array()?.iter().find(|approval| approval.get("invocationId").and_then(serde_json::Value::as_str) == invocation)?.get("card").cloned());
+    // A call Connect cannot name counts as one that sends.
+    let sends = card.as_ref().and_then(|card| card.get("sends")?.as_bool()).unwrap_or(true);
+    if !always && !sends { return None; }
+    let named = card.as_ref().and_then(|card| Some((card.get("harness")?.as_str()?.to_string(), card.get("tool")?.as_str()?.to_string())));
+    let use_of = named.map_or_else(|| "a waiting call".to_string(), |(harness, tool)| format!("{harness} to use {tool}"));
+    Some(if always { format!("always allow {use_of}") } else { format!("allow {use_of}") })
+}
+
+/// Asks macOS whether the owner is here. Blocks until they answer.
+#[cfg(all(target_os = "macos", not(feature = "presence-stub")))]
+pub(crate) fn confirm(reason: &str) -> bool {
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2_foundation::{NSError, NSString};
+
+    #[link(name = "LocalAuthentication", kind = "framework")]
+    unsafe extern "C" {}
+    // LAPolicyDeviceOwnerAuthentication: Touch ID, with the login password when it cannot answer.
+    const DEVICE_OWNER: isize = 2;
+    let Some(class) = AnyClass::get(c"LAContext") else { return false };
+    let context: Retained<AnyObject> = unsafe { objc2::msg_send![class, new] };
+    let (sender, answer) = std::sync::mpsc::channel();
+    let reply = RcBlock::new(move |passed: Bool, _error: *mut NSError| { let _ = sender.send(passed.as_bool()); });
+    let reason = NSString::from_str(reason);
+    let () = unsafe { objc2::msg_send![&*context, evaluatePolicy: DEVICE_OWNER, localizedReason: &*reason, reply: &*reply] };
+    answer.recv().unwrap_or(false)
+}
+
+#[cfg(all(not(target_os = "macos"), not(feature = "presence-stub")))]
+pub(crate) fn confirm(_reason: &str) -> bool { false }
+
+/// Dev builds only: answers from ENCLAVIS_CONNECT_PRESENCE_STUB and logs each reason asked.
+#[cfg(feature = "presence-stub")]
+pub(crate) fn confirm(reason: &str) -> bool {
+    use std::io::Write;
+    let passed = std::env::var("ENCLAVIS_CONNECT_PRESENCE_STUB").as_deref() == Ok("pass");
+    if let Ok(mut log) = std::fs::OpenOptions::new().create(true).append(true).open(crate::data_dir().unwrap_or_default().join("presence-stub.log")) {
+        let _ = writeln!(log, "asked: {reason} -> {}", if passed { "pass" } else { "fail" });
+    }
+    passed
+}
+
+#[tauri::command]
+pub(crate) fn connect_touch_id() -> bool { on() }
+
+/// Turning it off needs Touch ID itself; turning it on never does.
+#[tauri::command]
+pub(crate) async fn connect_set_touch_id(on: bool) -> Result<bool, String> {
+    let marker = off_marker()?;
+    if on { return std::fs::remove_file(&marker).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error.to_string()) }).map(|()| true); }
+    if marker.exists() { return Ok(false); }
+    let confirmed = tauri::async_runtime::spawn_blocking(|| confirm("turn off Touch ID for approvals")).await.unwrap_or(false);
+    if !confirmed { return Err("approval_needs_touch_id".to_string()); }
+    std::fs::write(&marker, b"").map_err(|error| error.to_string())?;
+    Ok(false)
+}

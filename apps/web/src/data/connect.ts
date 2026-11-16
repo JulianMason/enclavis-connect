@@ -115,10 +115,10 @@ export const TROUBLE: Record<string, Trouble> = {
     id: "offline",
     title: "This Mac is offline",
     works: "Connect is running, and every model on this Mac answers as usual.",
-    lost: "Providers, connections and the Enclavis account cannot be reached.",
+    lost: "Providers and connections on the internet cannot be reached.",
     safe: "Nothing is wrong and nothing is lost. This is not a fault in Connect.",
     act: "Check again",
-    tech: "No route to api.anthropic.com, api.openai.com or enclavis.ai. The local endpoint at 127.0.0.1:11434 answers normally.",
+    tech: "No route to api.anthropic.com or api.openai.com. The local endpoint at 127.0.0.1:11434 answers normally.",
     level: "Degraded", icon: "offline", run: "network",
   },
   "part-unhealthy": {

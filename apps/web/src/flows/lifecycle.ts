@@ -200,6 +200,8 @@ export interface Action {
   update?: boolean;
   /** Opens the three choices of Auto, Light and Dark beside the row. */
   appearance?: boolean;
+  /** Turns Touch ID for approvals on or off. The row says "Touch ID" and its state; the full name is its accessible name. */
+  touchId?: boolean;
   /** Not something a browser tab can do to the app on your Mac. */
   host?: boolean;
   danger?: boolean;
@@ -225,6 +227,7 @@ export const menuFor = (health: Health, signed: SignedState, who?: string): Acti
   { label: "Restart Connect", icon: "restart", run: "Restart Connect", host: true },
   { label: "Activity", icon: "activity", go: "activity" },
   { label: "Appearance", icon: "appearance", appearance: true },
+  { label: "Touch ID for approvals", icon: "touch", touchId: true, host: true },
   { label: "Check for updates", icon: "fresh", update: true, host: true },
   { label: "Diagnostics", icon: "doctor", go: "diagnostics" },
   { label: "Remove Connect", icon: "bin", run: "Remove Connect", host: true, danger: true },

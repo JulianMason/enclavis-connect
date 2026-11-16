@@ -247,13 +247,15 @@ const subjectOf = (intent: ProductIntent): string | undefined => {
 const waitingOf = (intent: ProductIntent): SignInWaiting | null => intent.kind === "finish_sign_in" ? { actionId: "connections.add", planId: intent.planId, planDigest: intent.planDigest, label: intent.label, connectionId: intent.connectionId } : null;
 
 /** A focused owner-plan sheet. It never chooses a mutation on the user's behalf. */
-export function Ceremony({ intent, transport, connections, keychain, refresh, onClose, onLifecycle, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; keychain?: KeychainSaid | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void; onSwitch?: (intent: ProductIntent) => void }) {
+export function Ceremony({ intent, transport, connections, account, heldCalls, keychain, refresh, onClose, onLifecycle, onSwitch }: { intent: ProductIntent; transport: ControlTransport; connections?: ConnectionSnapshotV1 | undefined; /** Whether the owner has an Enclavis account to keep things on. */ account?: boolean; /** Calls waiting out their hold before sending. */ heldCalls?: readonly string[] | undefined; keychain?: KeychainSaid | undefined; refresh: () => Promise<void>; onClose: () => void; onLifecycle?: (health: "Ready" | "Stopped") => void; onSwitch?: (intent: ProductIntent) => void }) {
   const [pending, setPending] = useState<Pending | null>(null);
   const [raised, setRaised] = useState<string[] | null>(null);
   const [going, setGoing] = useState(false);
   const [waiting, setWaiting] = useState<SignInWaiting | null>(() => waitingOf(intent));
   const [message, setMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /* An allowed call that holds before sending is in its Undo toast now, so its card has nothing left to wait for. */
+  useEffect(() => { if (intent.kind === "resume_approval" && heldCalls?.includes(intent.invocationId)) onClose(); }, [heldCalls, intent, onClose]);
   /* A package change that failed leaves its plan behind: the package settled somewhere new, so the page offers the next step, not this sheet. */
   const [spent, setSpent] = useState(false);
   /* A plan that ran out or went stale is made again, so the one button says that. It keeps the reason, since a detach Connect left as it was is named for the detach. */
@@ -662,7 +664,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
             ]) : null}
           </>}
         {!blocked && ((intent.kind === "add_model" && !intent.unavailableReason && signIn === undefined) || (intent.kind === "add_tool_source" && !intent.unavailableReason)) ? <>
-          {unfolded ? select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]]) : null}
+          {unfolded && account ? select("cer-where", "Keep it on", authorityId, (value) => setAuthorityId(value as AuthorityId), [["local", "This Mac"], ["enclavis", "Your Enclavis account"]]) : null}
           {listed ? null : keyBox}
         </> : null}
         <div className="note-acts">

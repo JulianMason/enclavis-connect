@@ -19,7 +19,7 @@ import type { AgentImports } from "../agents/agent-imports.js";
 import { parseWireObject } from "../agents/wire-value.js";
 import type { ProductState } from "./product-state.js";
 import type { DatabaseSync } from "node:sqlite";
-import { awaitProjectionChange, type ProductChangeAfterV1 } from "../persistence/projection-changes.js";
+import { awaitProjectionChange, projectionChanged, type ProductChangeAfterV1 } from "../persistence/projection-changes.js";
 import { switchModels, type ModelSwitchV1 } from "../persistence/model-switch-store.js";
 import type { ControlStatusV1 } from "../../contracts/types.js";
 import type { UsageQueryV1, UsageReportV1 } from "../../contracts/usage-types.js";
@@ -28,6 +28,7 @@ import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-cal
 import { dispatchProductControl } from "./product-control.js";
 import { rememberApproval } from "../persistence/approval-rule-store.js";
 import { connectPaused } from "../persistence/connect-hold-store.js";
+import { setHoldsSends } from "../persistence/held-call-store.js";
 import { outboundProxyStatus, setOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
@@ -94,12 +95,14 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/approvals/remember"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/hold-sends", "/approvals/remember"].includes(path)) return undefined;
     if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); rememberApproval(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
     if (path === "/pause") return held === undefined ? unavailable("pause_unavailable") : held.pause((JSON.parse(raw) as { paused: boolean }).paused);
     if (path === "/removals/hold") return held === undefined ? unavailable("removals_unavailable") : held.hold(JSON.parse(raw) as HeldRemovalRequestV1);
     if (path === "/removals/undo") return held === undefined ? unavailable("removals_unavailable") : held.undo((JSON.parse(raw) as { holdId: string }).holdId);
+    if (path === "/calls/undo") return held === undefined ? unavailable("removals_unavailable") : held.undoCall((JSON.parse(raw) as { invocationId: string }).invocationId);
+    if (path === "/connections/hold-sends") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { connectionId: string; on: boolean }; setHoldsSends(database, asked.connectionId, asked.on, new Date().toISOString()); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "HoldSendsV1", ...asked }) }; }
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if ((path === "/workbench/open" || path === "/agents/start-in-terminal") && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };

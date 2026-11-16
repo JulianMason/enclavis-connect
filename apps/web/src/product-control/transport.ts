@@ -194,17 +194,21 @@ const browserTransport = (): ControlTransport => {
 };
 
 type TauriInvoke = (command: string, args?: Record<string, unknown>) => Promise<unknown>;
-const tauriInvoke = (): TauriInvoke | undefined => {
+export const tauriInvoke = (): TauriInvoke | undefined => {
   const candidate = (window as Window & { __TAURI__?: { core?: { invoke?: TauriInvoke } } }).__TAURI__?.core?.invoke;
   return typeof candidate === "function" ? candidate : undefined;
 };
+
+/* The last button pressed; the desktop shell checks a yes to an approval against a real press there. */
+let pressed: { x: number; y: number; width: number; height: number } | undefined;
+if (typeof document !== "undefined") document.addEventListener("click", (event) => { const box = (event.target instanceof Element ? event.target.closest("button") : null)?.getBoundingClientRect(); pressed = box && { x: box.x, y: box.y, width: box.width, height: box.height }; }, true);
 
 const tauriTransport = (): ControlTransport => {
   const invoke = tauriInvoke();
   if (!invoke) throw new ControlTransportFailure("unsupported_host", "The desktop control bridge is unavailable.");
   const answer = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
-    try { return await Promise.race([invoke("connect_control", { envelope }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
+    try { return await Promise.race([invoke("connect_control", { envelope, ...(envelope.actionId === "invocations.resume" && pressed ? { at: pressed } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
     catch (error) {
       if (error instanceof ControlTransportFailure) throw error;
       if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length));

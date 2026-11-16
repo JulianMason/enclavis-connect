@@ -19,6 +19,7 @@ import { createPostAuthenticationCommandDispatcher } from "./command-dispatcher.
 import type { AgentImports } from "../agents/agent-imports.js";
 import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
+import { peerIsConnectWindow } from "./window-peer.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
@@ -215,10 +216,8 @@ export const startControlServer = async ({
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
   // The Connect window holds one open connection here for as long as it runs,
   // and only a request carrying that seat's key may answer an approval. One
-  // holder at a time: a second asker is refused while the first stays.
-  // ponytail: any process of this user can take a free seat while no window
-  // runs; closing that needs the peer's code signature, which a Unix socket
-  // does not give here.
+  // holder at a time: a second asker is refused while the first stays. The
+  // seat goes only to the Connect app's own signed code (window-peer.ts).
   let windowSeat: Buffer | undefined;
   const holdsSeat = (req: IncomingMessage): boolean => {
     const asked = req.headers["x-connect-window"];
@@ -313,12 +312,17 @@ export const startControlServer = async ({
     if (req.method === "POST" && routeIs(req.url, "/v1/control/window-seat")) {
       req.resume();
       if (windowSeat !== undefined) { res.writeHead(409, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "window_seat_taken" })); return; }
-      const key = randomBytes(32).toString("base64url");
-      const seat = Buffer.from(key);
-      windowSeat = seat;
-      res.once("close", () => { if (windowSeat === seat) windowSeat = undefined; });
-      res.writeHead(200, { "cache-control": "no-store", "x-connect-window": key });
-      res.flushHeaders();
+      void peerIsConnectWindow(req.socket).then((isWindow) => {
+        if (res.destroyed) return;
+        if (!isWindow) { res.writeHead(403, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "window_seat_refused" })); return; }
+        if (windowSeat !== undefined) { res.writeHead(409, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "window_seat_taken" })); return; }
+        const key = randomBytes(32).toString("base64url");
+        const seat = Buffer.from(key);
+        windowSeat = seat;
+        res.once("close", () => { if (windowSeat === seat) windowSeat = undefined; });
+        res.writeHead(200, { "cache-control": "no-store", "x-connect-window": key });
+        res.flushHeaders();
+      });
       return;
     }
     // The socket is mode 0600, so its only reachable caller is this user. It

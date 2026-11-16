@@ -4,6 +4,7 @@ import type { HeldRemovalKindV1 } from "../../contracts/types.js";
 import { holdRemoval, listHeldRemovals, PAUSED_TEXT, releaseHold, setConnectPaused, type HeldRemovalRow } from "../persistence/connect-hold-store.js";
 import { approvalRuleExists, forgetApprovalRule } from "../persistence/approval-rule-store.js";
 import { refusePendingApprovals } from "../persistence/invocation-store.js";
+import { endHeldCall, listHeldCalls, UNDONE_TEXT } from "../persistence/held-call-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
 
@@ -85,9 +86,15 @@ export const createHeldRemovals = (database: DatabaseSync, run: (envelope: Envel
     const at = new Date().toISOString();
     setConnectPaused(database, paused, at);
     // A pause refuses what is waiting for the owner too, so nothing runs the moment Connect resumes.
-    if (paused) refusePendingApprovals(database, PAUSED_TEXT, at);
+    if (paused) { refusePendingApprovals(database, PAUSED_TEXT, at); for (const call of listHeldCalls(database)) endHeldCall(database, call.invocationId, "permission_denied", PAUSED_TEXT, at); }
     projectionChanged(database);
     return answer(200, { schema: "ConnectPauseV1", paused });
   };
-  return { hold, undo, pause };
+  /* Undo on a held call is a no, like deny, so it needs no more than the owner's own click. */
+  const undoCall = (invocationId: string): CommandResponse => {
+    if (!endHeldCall(database, invocationId, "cancelled", UNDONE_TEXT, new Date().toISOString())) return answer(404, { error: "hold_ended", message: "That call already ran or ended, so there is nothing to undo." });
+    projectionChanged(database);
+    return answer(200, { schema: "HeldCallUndoneV1", invocationId });
+  };
+  return { hold, undo, undoCall, pause };
 };

@@ -38,6 +38,7 @@ import type { UsageQuery } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
 import { ConnectionCheck } from "./ConnectionCheck";
+import { useHolds } from "../product-control/Holds";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { SkillCopies } from "./SkillCopies";
 import { StartInTerminal } from "./StartInTerminal";
@@ -330,6 +331,7 @@ export function ThingPanel({
           <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Remove</button>
         </div>
       ) : null}
+      {section.key === "connections" && thing.control?.authorityId === "local" ? <HoldSendsRow connectionId={thing.control.connectionId} name={thing.name} /> : null}
       {section.key === "agents" && thing.agentControl && onAgentAction ? (
         <div className="thing-do">
           {thing.agentControl.updateAvailable && thing.agentControl.attached ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
@@ -544,6 +546,19 @@ export function ThingPanel({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/* Sends and changes through this connection wait a few seconds with an Undo. Reads never wait. */
+function HoldSendsRow({ connectionId, name }: { connectionId: string; name: string }) {
+  const holds = useHolds();
+  if (!holds) return null;
+  const on = holds.holdsSends(connectionId);
+  return (
+    <div className="thing-do mdl-own">
+      <button type="button" className="sw" aria-pressed={on} aria-label={`Hold before sending through ${name}`} onClick={() => void holds.setHoldsSends(connectionId, !on)} />
+      <span>{on ? "Hold before sending is on. Sends and changes wait 8 seconds so you can undo them." : "Hold before sending is off. Sends and changes run at once."}</span>
     </div>
   );
 }

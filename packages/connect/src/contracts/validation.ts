@@ -106,10 +106,9 @@ export const validateProductProjection = (input: unknown): input is ProductProje
   // An empty product is one they have not used yet, so what counts here is an
   // agent they attached, not an agent they happen to have.
   const anyAttached = projection.agentAccess.agents.some((agent) => record(agent) && agent.attached === true);
-  // Keep the empty-mode account condition identical to ProductProjection: an
-  // in-flight or live hosted account is product activity even before it has
-  // projected any catalogue entries or connections.
-  const empty = connectionsEmpty && projection.enclavisAccount.state === "signed_out" && catalogueEmpty && projection.packages.packages.length === 0 && !anyAttached && channels.status === "empty";
+  // Empty reads only what is on this Mac, the same as ProductProjection: an
+  // Enclavis account alone is not something the owner set up here.
+  const empty = connectionsEmpty && catalogueEmpty && projection.packages.packages.length === 0 && !anyAttached && channels.status === "empty";
   const connectionItems = projection.connections.models.length + projection.connections.toolSources.length;
   const catalogueItems = projection.catalogue.models.length + projection.catalogue.tools.length;
   const staleEmptyCatalogue = projection.catalogue.status === "degraded"

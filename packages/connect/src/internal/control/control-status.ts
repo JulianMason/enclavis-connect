@@ -4,6 +4,7 @@ import { inspectCredentialStore } from "../credentials/store-status.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import { listPendingInvocationApprovals } from "../persistence/invocation-store.js";
 import { connectPaused, listHeldRemovals } from "../persistence/connect-hold-store.js";
+import { connectionsHoldingSends, listHeldCalls } from "../persistence/held-call-store.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { approvalRulesShown, withApprovalCards } from "./approval-cards.js";
@@ -21,7 +22,7 @@ export const createControlStatus = async (
   agent: AgentOrigin,
   catalogue?: Catalogue,
 ): Promise<ControlStatusV1> => {
-  // Both wait on an Enclavis round trip, so they share one wait instead of two in a row.
+  // Signed in, both may wait on Enclavis, so they share one wait. Signed out, neither leaves this Mac.
   const [product, hostedApprovals] = await Promise.all([
     projection.snapshot(),
     catalogue === undefined ? [] : catalogue.inspect({ schema: "InvocationInspectRequestV1", authorityId: "enclavis" }).then((inspection) => inspection.continuations.map((continuation) => ({ ...continuation, authorityId: "enclavis" as const }))).catch(() => []),
@@ -40,5 +41,7 @@ export const createControlStatus = async (
     paused: connectPaused(database.database),
     approvalRules: approvalRulesShown(database.database),
     held: listHeldRemovals(database.database).map(({ actionId: _actionId, input: _input, ...shown }) => shown),
+    heldCalls: listHeldCalls(database.database),
+    holdingSends: connectionsHoldingSends(database.database),
   };
 };

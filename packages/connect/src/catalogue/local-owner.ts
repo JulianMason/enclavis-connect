@@ -22,6 +22,8 @@ import { findAttachedById, findLiveAttachment } from "../internal/persistence/at
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { heldLabel } from "../internal/persistence/connect-hold-store.js";
+import { holdsSends } from "../internal/persistence/held-call-store.js";
+import { heldCallOutcome, holdThenRun, runHeldAfterRestart } from "./held-calls.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
 import { beginInvocation, cancelInvocationApproval, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
@@ -229,6 +231,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): boolean => address.resourceKind !== "tool" || policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities)).action !== "block";
 
   /** Private lineage cannot be forged by a request arriving through MCP. */
+  /* Calls whose hold ended in an earlier run of Connect; they run now without a second hold. */
+  const afterHold = new Set<string>();
   const conductorInvocationLineage = new Map<string, { readonly parentInvocationId: string; readonly childOrdinal: number }>(); const lineageKey = (request: InvocationRequestV1): string => `${request.attachmentId}\u0000${request.clientRequestId}`;
 
   const owner: Catalogue = {
@@ -435,6 +439,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (approval.status === "settled") return approval.outcome;
         if (approval.status === "invalid") return finish(failed(invocationId, "dispatch_failed", "Connect could not record this approval"));
       }
+      // A send to a connection that holds sends waits for its Undo. Reads never wait, and a tool that does not say it only reads is a send.
+      if (!afterHold.delete(invocationId) && holdsSends(database, connection.connectionId) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, `${offered.label} on ${connection.label}`)) return heldCallOutcome(database, invocationId);
       if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
       const wantsKey = needsConnectionSecret(connection);
       if (isOAuthAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined) {
@@ -775,5 +781,6 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     },
     result: async (invocationId, continuationId, attachmentId): Promise<InvocationOutcomeV1> => replayInvocationForAttachment(database, invocationId, continuationId, attachmentId) ?? failed(invocationId, "invalid_request", "this invocation result is not available to this attachment"),
   };
+  runHeldAfterRestart(database, (invocationId, request) => { afterHold.add(invocationId); return owner.invoke(request); });
   return owner;
 };

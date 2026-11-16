@@ -11,6 +11,7 @@ import { faceOf, type Recency } from "./faces";
 import { menuKeys } from "./menuKeys";
 import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./Menu";
 import { APPEARANCES, useAppearance } from "./theme";
+import { useTouchId } from "./touchId";
 
 /** What the unavailable rows point at, named once so the rows and the note
  *  cannot drift apart. */
@@ -67,6 +68,7 @@ export function Spine({
   /* The circle under the pointer, whose folded marks open out. */
   const [zoom, setZoom] = useState<string | null>(null);
   const [appearance, setAppearance] = useAppearance();
+  const [touchId, flipTouchId] = useTouchId();
 
   /* Before the mark is whole every structure node is a 9px bead inside the
      core, so the whole group reads as one circle. They fly out from it.
@@ -275,9 +277,10 @@ export function Spine({
               style={actStyle(i)}
               aria-disabled={action.off ? true : undefined}
               aria-describedby={action.off ? OFF_NOTE : undefined}
-              onClick={() => { if (!action.off) shut(); onAction(action); }}
+              aria-label={action.touchId && touchId !== undefined ? `${action.label}: ${touchId ? "On" : "Off"}` : undefined}
+              onClick={() => { if (action.touchId && !action.off) { flipTouchId(); return; } if (!action.off) shut(); onAction(action); }}
             >
-              <span className="act-face">{ICONS[action.icon]}<span>{action.label}</span></span>
+              <span className="act-face">{ICONS[action.icon]}<span>{action.touchId ? "Touch ID" : action.label}</span>{action.touchId && touchId !== undefined ? <span className="act-value">{touchId ? "On" : "Off"}</span> : null}</span>
             </button>
           </Liquid.Item>
         ))}

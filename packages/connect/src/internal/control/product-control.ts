@@ -86,7 +86,7 @@ type InvocationRetryV1 = InvocationInspectRequestV1 & { readonly kind: "invocati
 type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string; readonly authorityId?: "local" | "enclavis"; readonly sha256?: string; readonly mediaType?: string; readonly size?: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] };
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
-type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string };
+type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "hold_sends"; readonly connectionId: string; readonly on: boolean };
 type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
@@ -153,6 +153,8 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "product.pause", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit", "query"], inputContract: "ConnectPauseV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/pause" },
   { actionId: "removals.hold", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "HeldRemovalRequestV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/removals/hold" },
   { actionId: "removals.undo", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "HeldRemovalUndoV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/removals/undo" },
+  { actionId: "calls.undo", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["commit"], inputContract: "HeldCallUndoV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/calls/undo" },
+  { actionId: "connections.hold_sends", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "HoldSendsV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/connections/hold-sends" },
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
   { actionId: "models.set_enabled", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ModelSwitchV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/models/switch" },
   { actionId: "product.network", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "OutboundProxySettingV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/network" },
@@ -320,6 +322,8 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "product.pause" && operation === "commit" && exact(item, ["paused"]) && typeof item.paused === "boolean") return { kind: "connect_pause", paused: item.paused };
   if (id === "removals.hold" && operation === "commit" && exact(item, ["kind", "itemId", "label", "input"]) && HELD_REMOVAL_KINDS.includes(item.kind as HeldRemovalKindV1) && boundedId(item.itemId) && isWireText(item.label) && item.label.length > 0 && item.label.length <= 200 && isWireObject(item.input)) return { kind: "removal_hold", hold: { kind: item.kind as HeldRemovalKindV1, itemId: item.itemId, label: item.label, input: item.input } };
   if (id === "removals.undo" && operation === "commit" && exact(item, ["holdId"]) && boundedId(item.holdId)) return { kind: "removal_undo", holdId: item.holdId };
+  if (id === "calls.undo" && operation === "commit" && exact(item, ["invocationId"]) && typeof item.invocationId === "string" && /^[0-9a-f]{64}$/.test(item.invocationId)) return { kind: "call_undo", invocationId: item.invocationId };
+  if (id === "connections.hold_sends" && operation === "commit" && exact(item, ["connectionId", "on"]) && boundedId(item.connectionId) && typeof item.on === "boolean") return { kind: "hold_sends", connectionId: item.connectionId, on: item.on };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
   if (id === "packages.inspect_copies" && operation === "query" && exact(item, [])) return { kind: "skill_copies_inspect" };
@@ -396,8 +400,10 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (!humanCaller) return error(403, "local_user_required");
     return (await execute(typed.kind === "agent_import" ? "/agent-imports/apply" : "/agent-imports/preview", JSON.stringify(typed.kind === "agent_import" ? { itemIds: typed.itemIds } : {}))) ?? error(404, "not_found");
   }
-  if (typed.kind === "connect_pause" || typed.kind === "removal_hold" || typed.kind === "removal_undo") {
+  if (typed.kind === "connect_pause" || typed.kind === "removal_hold" || typed.kind === "removal_undo" || typed.kind === "call_undo" || typed.kind === "hold_sends") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
+    if (typed.kind === "call_undo") return (await execute("/calls/undo", JSON.stringify({ invocationId: typed.invocationId }))) ?? error(404, "not_found");
+    if (typed.kind === "hold_sends") return (await execute("/connections/hold-sends", JSON.stringify({ connectionId: typed.connectionId, on: typed.on }))) ?? error(404, "not_found");
     return (await execute(typed.kind === "connect_pause" ? "/pause" : typed.kind === "removal_hold" ? "/removals/hold" : "/removals/undo", JSON.stringify(typed.kind === "connect_pause" ? { paused: typed.paused } : typed.kind === "removal_hold" ? typed.hold : { holdId: typed.holdId }))) ?? error(404, "not_found");
   }
   if (descriptor.actionId === "product.update" && !(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");

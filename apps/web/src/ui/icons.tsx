@@ -42,6 +42,7 @@ export const ICONS: Record<string, ReactNode> = {
   power: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6 V11.4" /><path d="M17.6 6.6 A8 8 0 1 1 6.4 6.6" /></svg>,
   /* Auto, Light or Dark: one disc, half lit. */
   appearance: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4" /><path d="M12 3.6 V20.4" /><path d="M12 7.2 H15.6" /><path d="M12 10.8 H18.6" /><path d="M12 14.4 H18.4" /><path d="M12 18 H15.4" /></svg>,
+  touch: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.6 9 A7.2 7.2 0 0 1 18.8 11.2 V13.2" /><path d="M8.6 19.4 A10 10 0 0 0 9.4 14.6 V12 A2.6 2.6 0 0 1 14.6 12 V14 A12 12 0 0 1 13.6 19.6" /><path d="M5.2 12.6 V14.2 A10 10 0 0 1 4.6 16.8" /><path d="M17.6 17.4 A14 14 0 0 0 18.4 15.6" /></svg>,
   restart: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12 A8 8 0 1 1 17.2 5.9" /><path d="M20 4.4 V10 H14.4" /></svg>,
   who: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.4" r="3.6" /><path d="M5.2 20 A7.2 7.2 0 0 1 18.8 20" /></svg>,
   doctor: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.4 12 H8 L10.2 6.6 L13.8 17.4 L16 12 H20.6" /></svg>,

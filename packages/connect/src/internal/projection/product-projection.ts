@@ -120,7 +120,7 @@ export const createProductProjection = (control: ProductControlQuery, runtime: P
     // never heard of Connect, and that laptop is still empty. What counts is
     // an agent the owner attached.
     const anyAttached = agentSnapshot.agents.some((agent) => agent.attached);
-    const isEmpty = connectionSnapshot.status === "empty" && enclavisAccount.state === "signed_out" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached && channels.status === "empty";
+    const isEmpty = connectionSnapshot.status === "empty" && modelPage.status === "empty" && toolPage.status === "empty" && packageSnapshot.packages.length === 0 && !anyAttached && channels.status === "empty";
     const daemon = daemonDiagnostics(runtime, await runtime.credentialStore(), connectionSnapshot, enclavisConnections, agentSnapshot);
     return {
       schema: "ProductProjectionV1",

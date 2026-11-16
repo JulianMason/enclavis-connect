@@ -3,6 +3,7 @@ import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenT
 import { workspacesColumns } from "./migration-v66-workspaces.js";
 import { connectPauseColumns, heldRemovalsColumns } from "./migration-v79-pause-and-holds.js";
 import { approvalRulesColumns } from "./migration-v80-approval-rules.js";
+import { connectionsHoldingSendsColumns, heldCallsColumns } from "./migration-v81-held-calls.js";
 
 interface TableExpectation {
   readonly name: string;
@@ -234,6 +235,7 @@ const v77Expectation: SchemaExpectation = { ...v76Expectation, version: 77, tabl
 const v78Expectation: SchemaExpectation = { ...v77Expectation, version: 78, tables: v77Expectation.tables.map((table) => table.name === "connection_checks" ? { ...table, columns: [...table.columns, "outcome"] } : table) };
 const v79Expectation: SchemaExpectation = { ...v78Expectation, version: 79, tables: [...v78Expectation.tables, { name: "connect_pause", columns: [...connectPauseColumns] }, { name: "held_removals", columns: [...heldRemovalsColumns] }] };
 const v80Expectation: SchemaExpectation = { ...v79Expectation, version: 80, tables: [...v79Expectation.tables, { name: "approval_rules", columns: [...approvalRulesColumns] }] };
+const v81Expectation: SchemaExpectation = { ...v80Expectation, version: 81, tables: [...v80Expectation.tables, { name: "connections_holding_sends", columns: [...connectionsHoldingSendsColumns] }, { name: "held_calls", columns: [...heldCallsColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -510,6 +512,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v78Expectation,
   v79Expectation,
   v80Expectation,
+  v81Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);
