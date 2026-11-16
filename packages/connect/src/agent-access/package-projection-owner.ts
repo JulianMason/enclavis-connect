@@ -1,4 +1,4 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import { dirname } from "node:path";
 import type { DatabaseSync } from "node:sqlite";
 import type { PackageManifestV1, PackageSkillReaderV1 } from "../contracts/types.js";
@@ -30,8 +30,12 @@ interface PackageProjectionOwnerOptions {
   readonly newId: () => string;
 }
 
-/** A Skill root by its real path, so a link and its target compare equal; a root not made yet compares by name. */
-export const realRoot = (root: string): string => existsSync(root) ? realpathSync(root) : root;
+/**
+ * A Skill root by its real path, so a link and its target compare equal. A root
+ * not made yet, or gone or unreadable as it is read, compares by name. Roots are
+ * compared only to name who else sees a copy, never to decide where one is written.
+ */
+export const realRoot = (root: string): string => { try { return realpathSync(root); } catch { return root; } };
 
 export const createPackageProjectionOwner = ({ database, byId, initialDiscovery, newId }: PackageProjectionOwnerOptions) => {
   const pendingPackageProjections = new Map<string, { readonly command: SealedPackageProjectionCommandV1; readonly effect: PackageProjectionEffectV1; readonly prepared?: Awaited<ReturnType<PackageProjectionEffectV1["prepare"]>>; readonly plan: SealedPackageProjectionPlanV1; readonly untilMs: number }>();
