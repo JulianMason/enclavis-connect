@@ -104,9 +104,14 @@ const signWithStableIdentity = () => {
     run("security", ["list-keychains", "-d", "user", "-s", keychain], { env });
     const searched = execFileSync("security", ["list-keychains", "-d", "user"], { encoding: "utf8", env: { ...process.env, ...env } });
     if (!searched.includes(keychain)) throw new Error("the signing keychain could not be put on the signing search list");
-    const sign = (path, extra) => run("codesign", ["--force", "--options", "runtime", "--timestamp=none", "--keychain", keychain, "--sign", identity, ...extra, path], { env });
-    sign(appSidecar, ["--identifier", "com.enclavis.connect.connectd"]);
-    sign(app, ["--entitlements", join(root, "apps/desktop/src-tauri/entitlements.plist")]);
+    // codesign words its own default requirement as "certificate leaf" or "certificate root" by itself, so each item names its signer explicitly.
+    const listed = execFileSync("security", ["find-identity", "-p", "codesigning", keychain], { encoding: "utf8", env: { ...process.env, ...env } });
+    const hashes = new Set([...listed.matchAll(/^\s*\d+\) ([0-9A-F]{40}) "(.*)"/gm)].filter((match) => match[2] === identity).map((match) => match[1].toLowerCase()));
+    if (hashes.size !== 1) throw new Error(`the signing keychain must hold exactly one code signing identity named ${identity}, found ${hashes.size}`);
+    const [certificate] = hashes;
+    const sign = (path, identifier, extra) => run("codesign", ["--force", "--options", "runtime", "--timestamp=none", "--keychain", keychain, "--sign", certificate, "--requirements", `=designated => identifier "${identifier}" and certificate leaf = H"${certificate}"`, ...extra, path], { env });
+    sign(appSidecar, "com.enclavis.connect.connectd", ["--identifier", "com.enclavis.connect.connectd"]);
+    sign(app, "com.enclavis.connect", ["--entitlements", join(root, "apps/desktop/src-tauri/entitlements.plist")]);
   } finally { rmSync(home, { recursive: true, force: true }); }
   run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", app]);
 };
