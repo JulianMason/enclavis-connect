@@ -353,8 +353,8 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     type ReadyProjectionPlan = Extract<import("../internal/agents/package-projection.js").SealedPackageProjectionPlanV1, { readonly status: "ready" }>;
     const additionalPrepared: { readonly plan: ReadyProjectionPlan; readonly desiredState: "enabled" | "disabled" }[] = [];
     try {
-      // An uninstall stops the tool before any copy changes, so a host that fails puts the whole Package back.
-      if (plan.command.kind === "uninstall") await syncExecutionHost();
+      // A change that turns the Package off stops its tool before any copy changes, so a host that fails puts the whole Package back.
+      if (plan.command.kind === "disable" || plan.command.kind === "uninstall") await syncExecutionHost();
       const readsPriorProjection = isUpdatingTransition || plan.command.kind === "disable" || plan.command.kind === "uninstall";
       const priorIntents = readsPriorProjection && existing !== undefined ? listPackageProjectionIntents(options.database, existing.installationId) : [];
       const intentForReceipt = (receipt: PackageProjectionReceiptV1): typeof priorIntents[number] | undefined => priorIntents.find((intent) => intent.targetId === receipt.attachmentId && intent.contributionId === receipt.contributionId && intent.canonicalTarget.canonicalTargetId === receipt.canonicalTargetId);
