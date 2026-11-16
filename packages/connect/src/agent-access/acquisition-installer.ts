@@ -344,7 +344,7 @@ export const createAgentAcquisitionManager = ({ database, root: requestedRoot, n
       const source = receiptRecord(root, current.receipt);
       try { if (source === undefined || acquisitionVersion(source) !== entry.previous.version) throw new Error(); await verifyOwnedTarget(root, current.receipt, source); }
       catch { return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict" }; }
-    }
+    } else if (currentAgentInstallation(database, record.agentId) !== undefined) return { schema: "AgentResultV1", status: "rejected", planId, reason: "generation_conflict" };
     try {
       directory(root, true);
       directory(join(root, record.agentId), true);
