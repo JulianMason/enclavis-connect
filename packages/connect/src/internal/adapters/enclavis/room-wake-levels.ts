@@ -72,8 +72,10 @@ export const readLower = (value: unknown): RoomWakeLowerV1 | undefined => {
   return { lowerId, agentKey: agentId, audience: group, ...(work === undefined ? {} : { work }), ...(finish === undefined ? {} : { finish }), pause: pause === true };
 };
 /** The levels after a lower, nothing when only a pause was asked, or why it is refused. Every value given must be at or below the stored one.
- * A named teammate without a rule is measured against the teammates level, and a rule is made for them only when Connect knows them. */
+ * A named teammate without a rule is measured against the teammates level, and a rule is made for them only when Connect knows them.
+ * An agent with more rules than a report may carry is refused, because the answer must name all its levels. */
 export const lowerLevels = (current: RoomWakeAgentLevelsV1, lower: RoomWakeLowerV1, known: (accountId: string) => boolean): Levels | "unknown_teammate" | "too_many_rules" | "would_raise" | undefined => {
+  if (Object.keys(current.rules).length > maxRules) return "too_many_rules";
   const accountId = lower.audience.startsWith("account:") ? lower.audience.slice("account:".length) : undefined;
   const rule = accountId !== undefined && Object.hasOwn(current.rules, accountId) ? current.rules[accountId] : undefined;
   const stored = accountId === undefined ? lower.audience === "own" ? current.own : current.teammates : rule ?? current.teammates;
