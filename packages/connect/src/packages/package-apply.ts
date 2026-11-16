@@ -36,7 +36,7 @@ const hasReferencedExecutableConnection = (database: DatabaseSync, installation:
 
 /** Applies a Package plan the owner confirmed: records the change, writes or removes each copy through AgentAccess, and settles or recovers it. */
 export const createPackageApply = (ctx: PackageOwnerContext) => {
-  const { options, clock, plans, closePlan, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, stateOf } = ctx;
+  const { options, clock, plans, closePlan, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, uninstalling, stateOf } = ctx;
   /**
    * Lets go of each copy and removes its records before the next, so a stop part way names what is let go and what Connect still
    * manages. The mark comes out inside the transaction that removes the records, and goes back if they stay, so the folder and the
@@ -139,7 +139,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           settle({ ...settled, canonicalTargetId: receipt.canonicalTargetId }, choice === "rollback_original_generation" ? "rolled_back" : settled.status);
           updatePackageProjectionIntentInspection(options.database, intentKey, choice === "rollback_original_generation" ? "not_applied" : "settled_exact", clock());
         }
-        const uninstallingGeneration = installation.desiredState === "enabled" && intents.length > 0 && intents.every((intent) => intent.desiredState === "absent");
+        const uninstallingGeneration = uninstalling(installation, intents);
         const lifecycleState = choice === "rollback_original_generation" ? settleRolledBackGeneration(installation, intents) : installation.desiredState;
         if (choice === "complete_original_generation" && uninstallingGeneration) {
           setPackageInstallationState(options.database, installation.installationId, "disabled", installation.revision, clock());
@@ -261,12 +261,10 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
       } else if (lifecycleCommand.kind === "update") {
         insertPackageRevision(options.database, { packageId: manifest.packageId, revision, manifest, rootSha256: manifest.rootSha256, sourceLocator: manifest.source.locator, license: manifest.license, rootArtifactId }, clock());
         insertPackageRevisionFiles(options.database, manifest.packageId, revision, snapshotFiles, clock());
-        stagePackageInstallationTransition(options.database, installationId, generation, desiredState, clock(), revision, existingTrust);
+        stagePackageInstallationTransition(options.database, installationId, generation, "update", desiredState, clock(), revision, existingTrust);
         if (installationTrust !== undefined && !bindPackageInstallationTrust(options.database, installationId, installationTrust, clock())) throw new Error("Package executable trust binding was rejected");
       } else {
-        // An uninstall with copies keeps its wish so recovery can tell it from a disable; one with none asks the host to stop its tool.
-        const stagedDesiredState = lifecycleCommand?.kind === "uninstall" && hasProjection ? existing?.desiredState ?? desiredState : desiredState;
-        stagePackageInstallationTransition(options.database, installationId, generation, stagedDesiredState, clock(), chosen !== undefined ? revision : undefined, existingTrust);
+        stagePackageInstallationTransition(options.database, installationId, generation, lifecycleCommand.kind, desiredState, clock(), chosen !== undefined ? revision : undefined, existingTrust);
         // Turning the Package on again writes to the harnesses the owner chose, or to those holding copies when it was turned off.
         if (chosen !== undefined) recordPackageTargetChoice(options.database, installationId, chosen, clock());
         else if (lifecycleCommand.kind === "disable" && existing?.lifecycleState === "enabled") recordPackageTargetChoice(options.database, installationId, heldAgents(copiesInPlace(installationId)), clock());

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
 import type { OwnerConfirmationV1, PackageConnectionRecipeContributionV1, PackageContributionSummaryV1, PackageManifestV1, PackageRecipeIdentityV1, PackageRecipeRefV1, PackageRequirementSummaryV1, PackageSnapshotV1, PackageSourceSummaryV1, PackageSummaryV1, ReadyPackagePlanV1, SkillCopiesInspectionV1, PackageResultV1 } from "../contracts/types.js";
-import { findPackageInstallationTrust, findPackageRevision, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, restorePackageInstallationPredecessor, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
+import { findPackageInstallationTrust, findPackageRevision, findPackageStagedOperation, findPackageTargetChoice, listPackageInstallations, listPackageRevisionFiles, recordPackageTargetChoice, restorePackageInstallationPredecessor, settlePackageInstallationRollback, setPackageInstallationState, updatePackageProjectionIntentInspection } from "../internal/persistence/package-store.js";
 import type { Packages } from "./index.js";
 import { createPlanSupersede } from "../internal/plan-supersede.js";
 import { createPlanLifecycle } from "../internal/plan-lifecycle.js";
@@ -32,6 +32,8 @@ export interface PackageOwnerContext {
   /** The record of each copy Connect has in place now. */
   readonly copiesInPlace: (installationId: string) => readonly PackageProjectionIntentV1[];
   readonly settleRolledBackGeneration: (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]) => "enabled" | "disabled" | "failed";
+  /** Whether the change this row staged is an uninstall, which finishes with the Package gone rather than turned off. */
+  readonly uninstalling: (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]) => boolean;
   /** A digest of a Package's installation generation and the copies Connect has in place for it. A plan applies only while it is unchanged. */
   readonly stateOf: (packageId: string) => Promise<string | undefined>;
 }
@@ -125,6 +127,11 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     setPackageInstallationState(options.database, installation.installationId, lifecycleState, installation.revision, clock(), lifecycleState);
     return lifecycleState;
   };
+  const uninstalling = (installation: PackageInstallationRowV1, intents: readonly PackageProjectionIntentV1[]): boolean => {
+    const operation = findPackageStagedOperation(options.database, installation.installationId);
+    // A row staged before Connect kept its change: only an uninstall kept the wish to be on while it took every copy out.
+    return operation === "uninstall" || (operation === undefined && installation.desiredState === "enabled" && intents.length > 0 && intents.every((intent) => intent.desiredState === "absent"));
+  };
   // What a plan was made against: the installation and each copy in place, with whether the owner has edited it, looked at now.
   const stateOf = async (packageId: string): Promise<string | undefined> => {
     const installation = listPackageInstallations(options.database).find((row) => row.packageId === packageId && row.lifecycleState !== "uninstalled");
@@ -133,7 +140,7 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
     const copies = copiesInPlace(installation.installationId).map((intent) => [intent.targetId, intent.contributionId, intent.canonicalTarget.canonicalTargetId, intent.packageRevision, intent.installationGeneration, intent.inspectionState].join("\u0000")).sort();
     return createHash("sha256").update(JSON.stringify([installation.installationId, installation.generation, installation.revision, copies])).digest("hex");
   };
-  const ctx: PackageOwnerContext = { options, clock, plans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, stateOf };
+  const ctx: PackageOwnerContext = { options, clock, plans, closePlan, dropExpired, supersede, inspectIntent, reinspect, projectionInPlace, copiesInPlace, settleRolledBackGeneration, uninstalling, stateOf };
   const prepare = createPackagePrepare(ctx);
   const apply = createPackageApply(ctx);
   const snapshot = async (): Promise<PackageSnapshotV1> => ({
@@ -179,22 +186,22 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
   const reconcile = async (): Promise<void> => {
     for (const installation of listPackageInstallations(options.database)) {
       const revision = findPackageRevision(options.database, installation.packageId, installation.revision);
-      if (revision === undefined) continue;
+      // An uninstalled row is finished: it stays only as the record of its copies taken out.
+      if (revision === undefined || installation.lifecycleState === "uninstalled") continue;
       const receipts = listPackageProjectionReceipts(options.database, installation.installationId).filter((receipt) => receipt.installationGeneration === installation.generation);
       // An earlier generation's settled target is not part of the change this row records.
       const intents = listPackageProjectionIntents(options.database, installation.installationId).filter((intent) => intent.installationGeneration === installation.generation);
-      const hasExecutable = revision.manifest.contributions.some((entry) => entry.kind === "executable_integration");
-      // A process can stop after durable staging but before host publication.
-      // Executable-only transitions have no AgentAccess receipt to inspect, so
-      // settle the staged enablement or restore its predecessor explicitly;
-      // rehydrate then sees exactly one enabled, trusted generation.
-      if (hasExecutable && intents.length === 0 && (installation.lifecycleState === "staged" || installation.lifecycleState === "applying" || installation.lifecycleState === "updating")) {
+      // A change can stop after it is recorded and before any copy is, for every kind of Package. Nothing changed on disk,
+      // so the row goes back to what it was: an update to the revision it started from, any other change to the state it found.
+      if (intents.length === 0 && (installation.lifecycleState === "staged" || installation.lifecycleState === "applying" || installation.lifecycleState === "updating")) {
         try {
-          // An uninstall staged with its wish but without its trust goes back to the state it found, or off when none was kept.
-          const uninstalling = installation.desiredState === "enabled" && findPackageInstallationTrust(options.database, installation.installationId) === undefined;
           if (installation.lifecycleState === "updating" && installation.currentRevision !== undefined) settlePackageInstallationRollback(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", clock(), installation.generation, installation.desiredState);
-          else if (!uninstalling) setPackageInstallationState(options.database, installation.installationId, installation.desiredState === "enabled" ? "enabled" : "disabled", installation.revision, clock());
-          else if (restorePackageInstallationPredecessor(options.database, installation.installationId, installation.generation, clock()) === undefined) setPackageInstallationState(options.database, installation.installationId, "disabled", installation.revision, clock());
+          else if (restorePackageInstallationPredecessor(options.database, installation.installationId, installation.generation, clock()) === undefined) {
+            // A first install has nothing to go back to. A Skill without its copies failed; any other Package settles as asked, on only once its tool is trusted.
+            const hasProjection = revision.manifest.contributions.some((entry) => entry.kind === "skill" || entry.kind === "engine_extension");
+            const trusted = !revision.manifest.contributions.some((entry) => entry.kind === "executable_integration") || findPackageInstallationTrust(options.database, installation.installationId) !== undefined;
+            setPackageInstallationState(options.database, installation.installationId, hasProjection ? "failed" : installation.desiredState === "enabled" && trusted ? "enabled" : "disabled", installation.revision, clock());
+          }
         } catch { /* preserve the durable staged row for a later recovery attempt */ }
         continue;
       }
@@ -236,7 +243,8 @@ export const createLocalPackages = (options: PackageOwnerOptions): Packages => {
       // finished either: only every target settled on it records the new revision.
       if (!settledAll || rolledBackCount > 0) setPackageInstallationState(options.database, installation.installationId, "recovery_required", installation.currentRevision ?? installation.revision, clock());
       // A settled row already says what the owner chose: copies that settled exactly do not turn an off Package back on.
-      else if (installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled") setPackageInstallationState(options.database, installation.installationId, intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
+      // An uninstall that took every copy out is finished as the change itself would have finished it.
+      else if (installation.lifecycleState !== "enabled" && installation.lifecycleState !== "disabled") setPackageInstallationState(options.database, installation.installationId, uninstalling(installation, intents) ? "uninstalled" : intents.some((intent) => intent.desiredState === "present") ? "enabled" : "disabled", installation.revision, clock());
     }
   };
   const lookOnce = async (): Promise<SkillCopiesInspectionV1> => {

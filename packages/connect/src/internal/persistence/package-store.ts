@@ -582,8 +582,17 @@ export const restorePackageInstallationPredecessor = (db: DatabaseSync, installa
   }
 };
 
+/** The changes a Package row stages on top of an installation it already has. */
+export type PackageStagedOperation = "update" | "retarget" | "set_targets" | "enable" | "disable" | "uninstall";
+/** The change the row staged last, or undefined for a first install or a row staged before Connect kept it. */
+export const findPackageStagedOperation = (db: DatabaseSync, installationId: string): PackageStagedOperation | undefined => {
+  // SAFETY: the one selected column is CHECKed to the PackageStagedOperation values or NULL.
+  const row = db.prepare("SELECT staged_operation FROM package_installations WHERE installation_id = ?").get(installationId) as { staged_operation?: PackageStagedOperation | null } | undefined;
+  return row?.staged_operation ?? undefined;
+};
+
 /** Stage a state transition without creating a second visible installation row. */
-export const stagePackageInstallationTransition = (db: DatabaseSync, installationId: string, generation: number, desiredState: PackageDesiredStateV1, at: string, nextRevision?: number, predecessorTrust?: PackageInstallationTrustV1): void => {
+export const stagePackageInstallationTransition = (db: DatabaseSync, installationId: string, generation: number, operation: PackageStagedOperation, desiredState: PackageDesiredStateV1, at: string, nextRevision?: number, predecessorTrust?: PackageInstallationTrustV1): void => {
   projectionChanged(db);
   if (nextRevision !== undefined) {
     const predecessor = findPackageInstallation(db, installationId);
@@ -604,12 +613,12 @@ export const stagePackageInstallationTransition = (db: DatabaseSync, installatio
     // it can become eligible again. This clear and the following bind happen
     // in the caller's transaction, so no committed retry can expose a null or
     // substituted trust document.
-    db.prepare(`UPDATE package_installations SET ${keepPredecessorState} generation = ?, desired_state = ?, lifecycle_state = 'staged', current_revision = NULL, trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ?`).run(generation, desiredState, at, installationId);
+    db.prepare(`UPDATE package_installations SET ${keepPredecessorState} generation = ?, staged_operation = ?, desired_state = ?, lifecycle_state = 'staged', current_revision = NULL, trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ?`).run(generation, operation, desiredState, at, installationId);
     return;
   }
   // Capture the old current revision before replacing the selected revision;
   // this is the durable old-to-new anchor for an updating generation.
-  const changed = db.prepare(`UPDATE package_installations SET ${keepPredecessorState} current_revision = revision, revision = ?, generation = ?, desired_state = ?, lifecycle_state = 'staged', trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ? AND generation < ?`).run(nextRevision, generation, desiredState, at, installationId, generation).changes;
+  const changed = db.prepare(`UPDATE package_installations SET ${keepPredecessorState} current_revision = revision, revision = ?, generation = ?, staged_operation = ?, desired_state = ?, lifecycle_state = 'staged', trust_document_json = NULL, trust_digest = NULL, trust_package_revision = NULL, trust_root_artifact_id = NULL, trust_content_sha256 = NULL, trust_created_at = NULL, updated_at = ? WHERE installation_id = ? AND generation < ?`).run(nextRevision, generation, operation, desiredState, at, installationId, generation).changes;
   if (changed !== 1) throw new Error("Package update predecessor changed during staging");
 };
 
