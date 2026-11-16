@@ -188,6 +188,8 @@ export const createAttachSkills = (agents: AgentAccess, packages: Packages, data
     const planDigest = digestOf(prepared.planDigest, skills, direction);
     const holderName = (await agents.snapshot({})).agents.find((agent) => agent.agentId === agentId)?.displayName ?? agentId;
     const kept = skills.flatMap((skill) => (skill.keptBy ?? []).map((reader) => `${reader.displayName} reads ${skill.label} from ${holderName}'s folder, so Connect writes ${reader.displayName} its own copy first. ${reader.displayName} keeps ${skill.label} in its own folder.`));
+    // A newer plan from the same window can replace this one while the Skills are read; the late older one then expires and keeps nothing.
+    if (agents.planOpen?.(prepared.planId) === false) return { schema: "AgentPlanV1", planId: prepared.planId, status: "expired", reason: "expired", expiredAt: new Date().toISOString() };
     shown.set(prepared.planId, { agentId, direction, skills, untilMs: Date.parse(prepared.expiresAt), attachDigest: prepared.planDigest, planDigest, applying: false });
     if (shown.size > shownLimit) { const [oldest, held] = shown.entries().next().value!; drop(oldest, held); }
     const changeSummary = kept.length === 0 ? prepared.changeSummary : { ...prepared.changeSummary, redactedChanges: [...prepared.changeSummary.redactedChanges, ...kept] };
