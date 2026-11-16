@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { WorkspaceHarnessV1, WorkspaceListV1, WorkspaceOpenResultV1, WorkspacePaneOutcomeV1, WorkspaceV1 } from "../../../../packages/connect/src/contracts/workbench-types";
 import type { Thing } from "../data/types";
@@ -8,7 +8,7 @@ import { WarnNote } from "../ui/Note";
 import { useOnce } from "../ui/use-once";
 import { onDesktop } from "../ui/account-live";
 import { chooseWorkspaceFolder, type ChosenFolder, listWorkspaces, revealWorkspaceFolder, showTerminal, workspacesChanged } from "../ui/workspaces-live";
-import { onAnsweredAgain } from "./transport";
+import { mayHaveRun, onAnsweredAgain } from "./transport";
 import type { ProductIntent, WorkspaceHarness } from "./Ceremony";
 import type { ControlTransport } from "./types";
 
@@ -25,7 +25,7 @@ type View = { readonly kind: "new" } | { readonly kind: "all" } | { readonly kin
 const nameOk = (value: string): boolean => { const name = value.replace(/\s+/g, " ").trim(); return name.length >= 1 && name.length <= 120 && !/\p{Cc}/u.test(name); };
 const said = (error: unknown): string => error instanceof Error ? error.message : "Connect stopped before it finished and did not say why. Try again. If it happens again, restart Connect.";
 const settled = (pane: WorkspacePaneOutcomeV1): boolean => pane.status === "started" || pane.status === "running";
-const STATUS: Record<WorkspacePaneOutcomeV1["status"], string> = { started: "Started", running: "Already open", waiting: "Needs you", failed: "Did not start", skipped: "Skipped" };
+const STATUS: Record<WorkspacePaneOutcomeV1["status"], string> = { started: "Started", running: "Already open", waiting: "Needs you", failed: "Not ready", skipped: "Skipped" };
 
 /** The marks of a workspace's harnesses, with how many panes each runs in when more than one. */
 export function WorkspaceMarks({ harnesses, thingOf }: { harnesses: readonly WorkspaceHarnessV1[]; thingOf: (agentId: string) => Thing | undefined }) {
@@ -52,6 +52,8 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   const [name, setName] = useState("");
   const [counts, setCounts] = useState<Readonly<Record<string, number>>>(() => eligible.length === 1 ? { [eligible[0]!.agentId]: 1 } : {});
   const [renaming, setRenaming] = useState<{ readonly workspaceId: string; readonly name: string } | null>(null);
+  /* A rename that got no answer may have run, so its field closes once Connect answers and the list shows the true name. */
+  const renameUnsure = useRef(false);
   const total = Object.values(counts).reduce((sum, count) => sum + count, 0);
 
   const act = async <T,>(actionId: string, operation: "query" | "commit", input: Record<string, unknown>): Promise<T> =>
@@ -84,7 +86,11 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
   }, [intent, transport]);
 
   /* An open, rename or remove that got no answer may have run, so the list is read again once Connect answers. */
-  useEffect(() => onAnsweredAgain(() => { workspacesChanged(); return listWorkspaces(transport).then(setList, () => undefined); }), [transport]);
+  useEffect(() => onAnsweredAgain(() => {
+    workspacesChanged();
+    if (renameUnsure.current) { renameUnsure.current = false; setRenaming(null); }
+    return listWorkspaces(transport).then(setList, () => undefined);
+  }), [transport]);
 
   const choose = async () => {
     setMessage(null);
@@ -101,7 +107,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
     if (renaming === null || !nameOk(renaming.name)) return;
     setMessage(null);
     try { setList(await act<WorkspaceListV1>("workspaces.rename", "commit", { workspaceId: renaming.workspaceId, name: renaming.name })); setRenaming(null); workspacesChanged(); }
-    catch (error) { setMessage(said(error)); }
+    catch (error) { renameUnsure.current = mayHaveRun(error); setMessage(said(error)); }
   };
   const remove = async (workspaceId: string) => {
     setMessage(null);
@@ -149,7 +155,7 @@ export function Workspaces({ intent, transport, onSwitch, onDone }: { intent: Wo
             ? <button key="show" className={view.result.panes.every(settled) ? "cta" : "pill"} type="button" disabled={busy} onClick={() => once(async () => { const shown = await showTerminal(terminalPid); setView({ ...view, behind: shown === false }); })}>Show Terminal</button>
             : null,
           view.workspaceId && view.result.panes.some((pane) => pane.status === "failed" && pane.next === "retry")
-            ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => { const retried = view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry"); once(() => open({ workspaceId: view.workspaceId, ordinals: retried.map((pane) => pane.ordinal) }, view.title, view.back, harnessCounts(retried))); }}>Retry the ones that failed</button>
+            ? <button key="retry" className="cta" type="button" disabled={busy} onClick={() => { const retried = view.result.panes.filter((pane) => pane.status === "failed" && pane.next === "retry"); once(() => open({ workspaceId: view.workspaceId, ordinals: retried.map((pane) => pane.ordinal) }, view.title, view.back, harnessCounts(retried))); }}>Retry the ones not ready</button>
             : null,
           view.result.status === "refused" && view.workspaceId && list?.workspaces.some((workspace) => workspace.workspaceId === view.workspaceId && workspace.folderState === "missing")
             ? <button key="remove" className="pill" type="button" disabled={busy} onClick={() => { const workspaceId = view.workspaceId!; once(() => remove(workspaceId)); setView({ kind: "all" }); }}>Remove from the list</button>
