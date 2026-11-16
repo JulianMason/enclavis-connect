@@ -68,6 +68,13 @@ const fileDigests = async (path: string): Promise<{ sha256: string; blake2b512: 
   return { sha256: sha.digest("hex"), blake2b512: blake.digest() };
 };
 const isLink = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink() === true;
+/** The app at a path by its name, version and signed code, or undefined when it is a link or cannot be read. */
+const appIdentity = async (path: string): Promise<{ readonly identifier: string; readonly version: string; readonly code: string } | undefined> => {
+  if (isLink(path)) return undefined;
+  const identity = await bundleIdentity(path);
+  const code = await codeDirectoryHash(path);
+  return identity === undefined || code === undefined ? undefined : { ...identity, code };
+};
 
 const extractApp = async (dmg: string, work: string): Promise<string> => {
   const mount = join(work, "mount");
@@ -105,7 +112,7 @@ const healthProblem = async (path: string, version: string, previousPath: string
 
 export const createAppUpdater = ({ database, dataDirectory }: { readonly database: DatabaseSync; readonly dataDirectory: string }): AppUpdater => {
   /** The download stays in `work` until the owner answers. Nothing opened from it before then is used. */
-  type HeldPlan = { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly planDigest: string; readonly config: AppUpdateConfigV1; readonly work: string; readonly signature: string; readonly updateCode: string };
+  type HeldPlan = { readonly plan: Extract<AppUpdatePlanV1, { status: "ready" }>; readonly planDigest: string; readonly config: AppUpdateConfigV1; readonly work: string; readonly signature: string; readonly updateCode: string; readonly installedCode: string };
   const plans = createPlanLifecycle<HeldPlan, AppUpdateResultV1>({ failed: () => result("failed", "Connect could not finish the update. The previous version is still installed.") });
   const root = join(dataDirectory, "updates");
   const preparing = new Set<string>();
@@ -143,7 +150,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
   /** Swaps the held update in. */
   const install = async (held: HeldPlan): Promise<AppUpdateResultV1> => {
     busy = true;
-    const { plan, config, work, signature, updateCode } = held;
+    const { plan, config, work, signature, updateCode, installedCode } = held;
     const previous = join(work, `previous-${basename(config.installPath)}`);
     const backup = join(work, "connect.sqlite");
     try {
@@ -158,8 +165,10 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       rmSync(dmg, { force: true });
       const stagedProblem = isLink(staged) ? "The update was refused because it is a link to another app." : await bundleProblem(staged, plan.toVersion, config.installPath) ?? (await codeDirectoryHash(staged) !== updateCode ? "The update is not the app Connect checked." : undefined);
       if (stagedProblem !== undefined) return result("failed", `${stagedProblem} Nothing was replaced. Check for updates again.`);
-      if (isLink(config.installPath) || (await bundleIdentity(config.installPath))?.version !== plan.fromVersion) return result("failed", "The installed app changed since the update was checked. Nothing was replaced.");
       if (!copyDatabaseInto(database, backup)) return result("failed", "Connect could not make a sound copy of its data. Nothing was replaced.");
+      // The app to be replaced is the one that was checked, read again just before it moves.
+      const current = await appIdentity(config.installPath);
+      if (current?.identifier !== bundleIdentifier || current.version !== plan.fromVersion || current.code !== installedCode) { rmSync(backup, { force: true }); return result("failed", "The installed app changed since the update was checked. Nothing was replaced. Check for updates again."); }
       renameSync(config.installPath, previous);
       renameSync(staged, config.installPath);
       rmSync(fresh, { recursive: true, force: true });
@@ -187,7 +196,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
       const configured = appUpdateConfig();
       if (configured.status !== "ready") return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: configured.reason, ...(configured.reasonCode === undefined ? {} : { reasonCode: configured.reasonCode }) };
       const { config } = configured;
-      const installed = await bundleIdentity(config.installPath);
+      const installed = await appIdentity(config.installPath);
       if (installed?.identifier !== bundleIdentifier || !isVersion(installed.version)) return { schema: "ConnectUpdatePlanV1", status: "unavailable", reason: "Connect could not read the installed app's version." };
       const planId = randomUUID();
       const work = join(root, planId);
@@ -217,7 +226,7 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
         const checks = ["The download matches the update list.", "The update is signed with Connect's update key.", sameSigner ? "The new app is signed by the same certificate as the app you have." : "The new app's signature is intact. The app you have is a test build, so its signer was not compared."];
         const base = { planId, expiresAt: new Date(Date.now() + planLifetimeMs).toISOString(), fromVersion: installed.version, toVersion: manifest.version, artifactSha256: manifest.sha256, releaseMode: config.releaseMode, checks };
         const plan = { schema: "ConnectUpdatePlanV1" as const, status: "ready" as const, ...base, planDigest: createHash("sha256").update(JSON.stringify({ ...base, installPath: config.installPath })).digest("hex") };
-        plans.open(planId, { plan, planDigest: plan.planDigest, config, work, signature: manifest.signature, updateCode });
+        plans.open(planId, { plan, planDigest: plan.planDigest, config, work, signature: manifest.signature, updateCode, installedCode: installed.code });
         setTimeout(() => discard(planId), planLifetimeMs).unref();
         holdNewest(session, [], planId);
         return plan;
