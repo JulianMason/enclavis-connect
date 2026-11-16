@@ -30,6 +30,7 @@ import { Authority } from "./Authority";
 import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
 import { SkillFolders } from "./SkillFolders";
+import { AlwaysAllowed } from "./AlwaysAllowed";
 import { KeptCopies } from "./KeptCopies";
 import type { ProductIntent } from "../product-control/Ceremony";
 import { repairSaid } from "../product-control/repair-said";
@@ -346,6 +347,7 @@ export function ThingPanel({
           ? <StartInTerminal agentId={thing.agentControl.agentId} name={thing.name} cause={thing.agentControl.paneRefusal.cause} />
           : <p className="thing-pane-note">Not in the Harness Orchestration Pane. {thing.agentControl.paneRefusal.cause} {thing.agentControl.paneRefusal.fix}</p>
       ) : null}
+      {section.key === "agents" && thing.agentControl?.alwaysAllowed ? <AlwaysAllowed rules={thing.agentControl.alwaysAllowed} /> : null}
       {section.key === "agents" && thing.agentControl && onPackageIntent ? <KeptCopies rows={listOf(world, "skills")} agentId={thing.agentControl.agentId} onIntent={onPackageIntent} /> : null}
       {section.key === "models" && onSwitch ? <ModelSwitchRow thing={thing} onSwitch={onSwitch} /> : null}
       <div className="scroll">

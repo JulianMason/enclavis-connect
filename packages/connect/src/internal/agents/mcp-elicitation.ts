@@ -1,8 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Catalogue } from "../../catalogue/index.js";
-import type { InvocationOutcomeV1, ResourceDescriptionV1 } from "../../contracts/types.js";
-import { createApprovalResume } from "../../contracts/validation.js";
+import type { ResourceDescriptionV1 } from "../../contracts/types.js";
 
 /** The client's answer to one form elicitation, as MCP 2025-06-18 defines it. */
 export type ElicitationAnswer =
@@ -26,7 +24,9 @@ const maximumWaitMs = 10 * 60_000;
 /**
  * Carries server to client form elicitation over the streamable HTTP answer
  * to the tools/call that needs it. Only a client that declared elicitation in
- * its initialize request is asked; every other client keeps the owner path.
+ * its initialize request is asked, and only for inputs a call left out. An
+ * approval is never asked of the client: the client is the caller, and a
+ * caller cannot answer for the owner.
  */
 export const createElicitationBroker = () => {
   // Each client that declared elicitation, with how to tell its pass is still live: one whose pass ended goes at the next initialize.
@@ -41,7 +41,7 @@ export const createElicitationBroker = () => {
       if (elicitation === undefined || (elicitation.form === undefined && elicitation.url !== undefined)) declared.delete(principal);
       else declared.set(principal, isCurrent);
     },
-    /** A client's response to an elicitation arrives as its own POST. */
+    /** A client's response to an elicitation arrives as its own POST. Only input forms wait for one. */
     settles(principal: string, message: unknown): boolean {
       const envelope = record(message);
       if (envelope === undefined || envelope.method !== undefined || typeof envelope.id !== "string" || (!("result" in envelope) && !("error" in envelope))) return false;
@@ -81,21 +81,6 @@ export const createElicitationBroker = () => {
       };
     },
   };
-};
-
-/**
- * Asks the client to decide an approval pause. Accept approves, decline
- * denies, and cancel or no answer leaves the pause for the owner in Connect.
- */
-export const decideByElicitation = async (catalogue: Catalogue, elicit: Elicit | undefined, first: InvocationOutcomeV1): Promise<InvocationOutcomeV1> => {
-  let outcome = first;
-  for (let asked = 0; elicit !== undefined && asked < 16 && outcome.status === "continuation" && outcome.continuationKind === "approval"; asked += 1) {
-    const answer = await elicit(`${outcome.prompt}\n\nAccept to allow this call. Decline to refuse it. Cancel leaves the decision to the owner in Enclavis Connect.`, { type: "object", properties: {} });
-    if (answer === undefined || answer.action === "cancel") return outcome;
-    const { invocationId, continuationId } = outcome;
-    outcome = await catalogue.resume({ schema: "ResumeRequestV1", ...(outcome.authorityId === undefined ? {} : { authorityId: outcome.authorityId }), invocationId, continuationId, completion: createApprovalResume({ invocationId, continuationId, decision: answer.action === "accept" ? "approve" : "deny" }) });
-  }
-  return outcome;
 };
 
 const primitive = (schema: unknown): schema is Record<string, unknown> => {

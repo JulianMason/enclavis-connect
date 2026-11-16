@@ -497,6 +497,15 @@ export const pendingConductorChildInvocation = (db: DatabaseSync, parentInvocati
   return rows.length === 1 ? rows[0] : undefined;
 };
 export const frozenInvocation = (db: DatabaseSync, invocationId: string): Pick<InvocationRow, "attachment_id" | "client_request_id" | "resource_address" | "catalogue_revision" | "request_inline" | "policy_context"> | undefined => { const value = row(db, invocationId); return value === undefined ? undefined : value; };
+/** How a waiting approval ended; nothing while it still waits or its approved call still runs. */
+export const answeredApproval = (db: DatabaseSync, invocationId: string): InvocationOutcomeV1 | undefined => {
+  const value = row(db, invocationId);
+  return value === undefined || ["approval_pending", "accepted", "dispatching"].includes(value.lifecycle_state) ? undefined : replay(value);
+};
+/** Refuses approvals nobody can answer any more: one call or program with its waiting step, or every one this Connect holds. */
+export const refusePendingApprovals = (db: DatabaseSync, message: string, at: string, invocationId?: string): number =>
+  Number(db.prepare(`UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ? WHERE lifecycle_state = 'approval_pending'${invocationId === undefined ? "" : " AND (invocation_id = ? OR parent_invocation_id = ?)"}`)
+    .run(message, at, ...(invocationId === undefined ? [] : [invocationId, invocationId])).changes);
 /** The owner projection exposes only redacted, content-bound pending approvals. */
 export const listPendingInvocationApprovals = (db: DatabaseSync): readonly PendingInvocationApprovalV1[] => (db.prepare("SELECT invocation_id, continuation_id, continuation_digest, continuation_prompt FROM invocations WHERE lifecycle_state = 'approval_pending' ORDER BY created_at, invocation_id").all() as Array<{ invocation_id: string; continuation_id: string; continuation_digest: string; continuation_prompt: string }>).map((value) => ({ schema: "PendingInvocationApprovalV1", invocationId: value.invocation_id, continuationId: value.continuation_id, decisionDigest: value.continuation_digest, prompt: value.continuation_prompt }));
 

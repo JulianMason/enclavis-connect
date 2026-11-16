@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { InvocationOutcomeV1, ResourceAddressV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
-import { completeInputByElicitation, decideByElicitation, type Elicit } from "./mcp-elicitation.js";
+import { completeInputByElicitation, type Elicit } from "./mcp-elicitation.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -15,7 +15,8 @@ import { completeInputByElicitation, decideByElicitation, type Elicit } from "./
  * This speaks streamable HTTP without a session. There is one address, one
  * message per POST, and no state to carry between calls, so there is no session
  * to expire, leak or confuse after a restart. A client that declared
- * elicitation may be asked a question on the stream of the call that needs it.
+ * elicitation may be asked for a missing input on the stream of the call that
+ * needs it. An approval is never asked here: the owner answers it in Connect.
  */
 export const mcpProtocolVersion = "2025-06-18";
 const serverName = "Enclavis Connect";
@@ -155,7 +156,7 @@ const catalogueTools = [
   { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to. Use text for discovery; omit sourceLabel unless the exact configured label is known or copied from a previous result. When the exact configured label is known, pass it verbatim as sourceLabel.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, sourceLabel: { type: "string" }, cursor: { type: "string" } }, additionalProperties: false } },
   { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
   { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
-  { name: "resume", description: "Resume a call that paused for approval. Pass the invocationId and continuationId from the paused answer. Returns the completed result once the call is decided, or the same pause while it still waits. When your client supports elicitation Connect asks you to decide here; otherwise the owner decides in Enclavis Connect. This never re-runs work.", inputSchema: { type: "object", required: ["invocationId", "continuationId"], properties: { invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
+  { name: "resume", description: "Resume a call that paused for approval. Pass the invocationId and continuationId from the paused answer. Waits while the owner decides in Enclavis Connect, then returns the result. Only the owner can decide; this never re-runs work.", inputSchema: { type: "object", required: ["invocationId", "continuationId"], properties: { invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
   { name: "result", description: "Read the durable result of a paused call without asking for a decision. Use resume to continue a paused call. This never approves, denies, or re-runs work.", inputSchema: { type: "object", required: ["invocationId", "continuationId"], properties: { invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
   { name: "skills", description: "Read named guidance for Connect's catalogue, artifacts, and bounded composition tools. This is read-only guidance; it cannot grant access or change Toolkit policy.", inputSchema: { type: "object", properties: { name: { enum: ["catalogue", "artifacts", "composition"] } }, additionalProperties: false } },
   { name: "execute", description: "Run one bounded JavaScript program. Its only API is catalogue.search(input), catalogue.describe({ address, catalogueRevision }), and catalogue.invoke({ address, catalogueRevision, input }); use those exact names. catalogue.search(...) returns { items, authorityRevision, ... }; pass address: page.items[n].address and catalogueRevision: page.authorityRevision to describe/invoke. Its child calls are durably replayable.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 } }, additionalProperties: false } },
@@ -219,7 +220,7 @@ const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined 
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -278,7 +279,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const continuationId = arguments_.continuationId;
       if (typeof invocationId !== "string" || !/^[0-9a-f]{64}$/.test(invocationId) || typeof continuationId !== "string" || !/^[0-9a-f]{64}$/.test(continuationId)) return error(id, -32602, `${asked} arguments are invalid.`);
       const read = await catalogue.result(invocationId, continuationId, attachmentId);
-      const outcome = asked === "resume" ? await decideByElicitation(catalogue, elicit, read) : read;
+      const outcome = asked === "resume" ? await waitForOwner(read) : read;
       return content(id, outcome, outcome.status !== "completed");
     }
     if (asked === "skills") {
@@ -295,7 +296,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const clientRequestId = arguments_.clientRequestId;
       const code = arguments_.code;
       if (typeof code !== "string" || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "execute arguments are invalid.");
-      const outcome = await decideByElicitation(catalogue, elicit, await catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs));
+      const outcome = await waitForOwner(await catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs));
       onInvocationOutcome?.(outcome);
       if (outcome.status !== "completed") return content(id, outcome, true);
       onCompletedInvocation?.();
@@ -322,7 +323,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     if (toolInput === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
     const input = elicit === undefined ? toolInput : await completeInputByElicitation(elicit, await catalogue.describe(address, catalogueRevision, attachmentId), toolInput);
     if (input === undefined) return toolTrouble(id, "The missing input was not given, so nothing ran.");
-    const outcome = await decideByElicitation(catalogue, elicit, await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input }), attachmentId, address, catalogueRevision, input }, budgetMs));
+    const outcome = await waitForOwner(await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input }), attachmentId, address, catalogueRevision, input }, budgetMs));
     onInvocationOutcome?.(outcome);
     if (outcome.status !== "completed") return content(id, outcome, true);
     onCompletedInvocation?.();

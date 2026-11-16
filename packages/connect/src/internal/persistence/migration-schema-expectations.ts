@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable } from "./migration-schema-definitions.js";
 import { workspacesColumns } from "./migration-v66-workspaces.js";
 import { connectPauseColumns, heldRemovalsColumns } from "./migration-v79-pause-and-holds.js";
+import { approvalRulesColumns } from "./migration-v80-approval-rules.js";
 
 interface TableExpectation {
   readonly name: string;
@@ -232,6 +233,7 @@ const v76Expectation: SchemaExpectation = { ...v75Expectation, version: 76, tabl
 const v77Expectation: SchemaExpectation = { ...v76Expectation, version: 77, tables: v76Expectation.tables.map((table) => table.name === "package_installations" ? { ...table, columns: [...table.columns, "staged_operation"] } : table) };
 const v78Expectation: SchemaExpectation = { ...v77Expectation, version: 78, tables: v77Expectation.tables.map((table) => table.name === "connection_checks" ? { ...table, columns: [...table.columns, "outcome"] } : table) };
 const v79Expectation: SchemaExpectation = { ...v78Expectation, version: 79, tables: [...v78Expectation.tables, { name: "connect_pause", columns: [...connectPauseColumns] }, { name: "held_removals", columns: [...heldRemovalsColumns] }] };
+const v80Expectation: SchemaExpectation = { ...v79Expectation, version: 80, tables: [...v79Expectation.tables, { name: "approval_rules", columns: [...approvalRulesColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -507,6 +509,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v77Expectation,
   v78Expectation,
   v79Expectation,
+  v80Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

@@ -15,6 +15,7 @@ import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-g
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { anthropicToChatCompletion, chatToAnthropic, speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
+import { waitForOwner } from "./approval-wait.js";
 import { chatRequestToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasResponsesTerminal, responsesToChatCompletion, responsesToChatCompletions } from "./codex-chat-compat.js";
 import { chatToMessage, chatToMessages, chatToResponse, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, type ModelConversionFailure, type ModelConversionState } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
@@ -290,7 +291,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
 
       // While the owner has Connect paused, or has just detached this harness, it gets the reason and nothing else.
       const stopped = connectPaused(database) ? { text: PAUSED_TEXT, code: "connect_paused" } : principal.agentId !== undefined && isHeld(database, "harness", principal.agentId) ? { text: "This harness was detached from Connect.", code: "harness_detached" } : undefined;
-      if (stopped !== undefined && !isMcpRequest) { send(response, 403, failure(stopped.text, stopped.code)); return; }
+      // Listing models runs nothing, and Codex drops the body of a refused model list, so a paused harness still lists them and hears the pause on its first real call.
+      const listsModels = request.method === "GET" && (path === "/v1/models" || path === "/v1beta/models");
+      if (stopped !== undefined && !isMcpRequest && !(listsModels && stopped.code === "connect_paused")) { send(response, 403, failure(stopped.text, stopped.code)); return; }
 
       const artifact = /^\/artifacts\/([0-9a-f-]{36})$/.exec(path);
       if (artifact !== null && request.method === "GET") {
@@ -324,6 +327,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (carrying >= maximumCallsAtOnce) { send(response, 503, { jsonrpc: "2.0", id: null, error: { code: -32000, message: "Connect is carrying as many calls as it can. Ask again in a moment." } }); return; }
         carrying += 1;
         const stream = elicitations.open(principalKey, request, response, headers, mcpProtocolVersion, principal.budgetMs);
+        let gone = false;
+        response.once("close", () => { gone = true; });
         let answer: McpAnswer;
         let completedInvocation = false;
         let invocationOutcome: string | undefined;
@@ -338,7 +343,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // The grant owner is the endpoint's authenticated agent identity. Use
           // its current durable attachment for Toolkit policy resolution; the
           // old literal was only a pre-Toolkit compatibility fallback.
-          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); }, stream.elicit);
+          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); }, stream.elicit, async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone));
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC

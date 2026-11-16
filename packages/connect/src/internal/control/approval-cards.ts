@@ -1,0 +1,86 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { ApprovalCardV1, ApprovalRuleV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
+import { agentDisplayName } from "../agents/agent-adapter.js";
+import { externalMcpAgentId, externalMcpDisplayName } from "../agents/external-mcp-client.js";
+import { listApprovalRules } from "../persistence/approval-rule-store.js";
+import { frozenInvocation } from "../persistence/invocation-store.js";
+import { listCatalogueTools, listToolConnections } from "../persistence/tool-connection-store.js";
+
+const secretKey = /pass(word)?|secret|token|api[_ -]?key|auth|credential|private[_ -]?key|cookie|session/i;
+const secretValue = /^(sk-|ghp_|gho_|github_pat_|xox[abpr]-|eyJ)|^[A-Za-z0-9_\-+/=]{40,}$/;
+const longestValue = 4_000;
+
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+const parsed = (text: string | null | undefined): unknown => { try { return text == null ? undefined : JSON.parse(text) as unknown; } catch { return undefined; } };
+const humanised = (key: string): string => {
+  const words = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase();
+  return words.length === 0 ? key : words[0]!.toUpperCase() + words.slice(1);
+};
+const shown = (key: string, value: unknown): string => {
+  const text = typeof value === "string" ? value : Array.isArray(value) && value.every((item) => typeof item !== "object" || item === null) ? value.join(", ") : JSON.stringify(value) ?? "";
+  if (secretKey.test(key) || secretValue.test(text.trim())) return "••••••••";
+  return text.length > longestValue ? `${text.slice(0, longestValue)}…` : text;
+};
+
+/* Each argument in schema order, with its schema title. An object argument opens into its own fields, so a request body reads as fields too. */
+const fieldsOf = (schema: Record<string, unknown> | undefined, input: Record<string, unknown>, parent?: string): { label: string; value: string }[] => {
+  const properties = record(schema?.properties) ?? {};
+  const keys = [...Object.keys(properties).filter((key) => key in input), ...Object.keys(input).filter((key) => !(key in properties))];
+  return keys.flatMap((key) => {
+    const title = record(properties[key])?.title;
+    const own = typeof title === "string" && title.length > 0 ? title : humanised(key);
+    const label = parent === undefined ? own : `${parent} ${own.toLowerCase()}`;
+    const inner = record(input[key]);
+    if (inner !== undefined && parent === undefined && !secretKey.test(key)) return fieldsOf(record(properties[key]), inner, /^(body|request ?body)$/i.test(key) ? undefined : label);
+    return [{ label, value: shown(key, input[key]) }];
+  });
+};
+
+/** Names a tool and its connection the way the owner sees them in Connect. */
+const namer = (database: DatabaseSync) => {
+  const tools = listCatalogueTools(database);
+  const connections = new Map(listToolConnections(database).map((row) => [row.connectionId, row.label]));
+  return {
+    tool: (connectionId: string, operationKey: string) => tools.find((row) => row.connectionId === connectionId && row.operationKey === operationKey),
+    connection: (connectionId: string) => connections.get(connectionId),
+  };
+};
+
+const harnessOf = (database: DatabaseSync, attachmentId: string): string => {
+  const agent = database.prepare("SELECT agent_id FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agent_id: string } | undefined;
+  if (agent?.agent_id === externalMcpAgentId) return externalMcpDisplayName;
+  return (agent === undefined ? undefined : agentDisplayName(agent.agent_id)) ?? "A harness";
+};
+
+/** Builds the card for each local approval from the frozen call: who asks, which tool, and each argument as label and value. */
+export const withApprovalCards = (database: DatabaseSync, approvals: readonly PendingInvocationApprovalV1[]): readonly PendingInvocationApprovalV1[] => {
+  if (approvals.length === 0) return approvals;
+  const names = namer(database);
+  return approvals.map((approval) => {
+    const frozen = frozenInvocation(database, approval.invocationId);
+    if (frozen === undefined) return approval;
+    const harness = harnessOf(database, frozen.attachment_id);
+    const address = record(parsed(frozen.resource_address));
+    if (address?.schema !== "ResourceAddressV1" || typeof address.connectionId !== "string" || typeof address.operationKey !== "string") {
+      const card: ApprovalCardV1 = { harness, tool: "Program", fields: frozen.request_inline === null ? [] : [{ label: "Code", value: shown("code", frozen.request_inline) }], remember: false };
+      return { ...approval, card };
+    }
+    const tool = names.tool(address.connectionId, address.operationKey);
+    const fields = fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {});
+    const connection = names.connection(address.connectionId);
+    const card: ApprovalCardV1 = { harness, tool: tool?.label ?? humanised(address.operationKey), ...(connection === undefined ? {} : { connection }), fields, remember: true };
+    return { ...approval, card };
+  });
+};
+
+/** Every "Always allow" the owner has not forgotten, named for the harness detail. */
+export const approvalRulesShown = (database: DatabaseSync): readonly ApprovalRuleV1[] => {
+  const rules = listApprovalRules(database);
+  if (rules.length === 0) return [];
+  const names = namer(database);
+  return rules.map((rule) => {
+    const connection = names.connection(rule.connectionId);
+    return { ruleId: rule.ruleId, agentId: rule.agentId, tool: names.tool(rule.connectionId, rule.operationKey)?.label ?? humanised(rule.operationKey), ...(connection === undefined ? {} : { connection }) };
+  });
+};

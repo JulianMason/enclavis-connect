@@ -37,7 +37,7 @@ export type {
   ControlStatusV1,
   RuntimeIdentityV1,
   RuntimeIdentityBindingV1,
-  PendingInvocationApprovalV1,
+  PendingInvocationApprovalV1, ApprovalCardV1, ApprovalRuleV1,
   BrowserOpenReceiptV1,
   PackageSourceCandidateRecordV1,
   PackageSourceCandidateDescriptorV1,

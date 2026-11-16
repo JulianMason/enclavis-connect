@@ -36,7 +36,7 @@ import { createGraphqlProtocolAdapter } from "../protocols/graphql.js";
 import { createGoogleDiscoveryProtocolAdapter } from "../protocols/google-discovery.js";
 import { createCustomManifestProtocolAdapter } from "../protocols/custom-manifest.js";
 import { createGovernedWebsiteProtocolAdapter } from "../protocols/website.js";
-import { rejectPendingForReleasedAttachments, settleInterruptedDispatches, settleStrandedLegacyPrograms } from "../persistence/invocation-store.js";
+import { refusePendingApprovals, rejectPendingForReleasedAttachments, settleInterruptedDispatches, settleStrandedLegacyPrograms } from "../persistence/invocation-store.js";
 import { createArtifactStore } from "../artifacts/local-owner.js";
 import type { Packages } from "../../packages/index.js";
 import { createLocalPackages } from "../../packages/local-owner.js";
@@ -318,6 +318,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const interrupted = settleInterruptedDispatches(database.database, daemonStartedAt, new Date().toISOString());
     if (interrupted > 0) console.error(`Connect stopped while ${interrupted === 1 ? "one call was" : `${interrupted} calls were`} running. Check whether ${interrupted === 1 ? "it" : "they"} finished before running ${interrupted === 1 ? "it" : "them"} again.`);
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
+    // A waiting approval belongs to the call that waited for it, and no call outlives the daemon.
+    refusePendingApprovals(database.database, "Connect restarted before anyone answered this approval, so the call did not run.", new Date().toISOString());
     await packages.reconcile?.();
     // An attach approved before the stop still owes its harness the Skills it named.
     await recoverAttachSkills(ownerAgentAccess, packages, database.database).catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })));

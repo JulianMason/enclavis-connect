@@ -73,6 +73,7 @@ const SAID: Record<string, string> = {
   packages_unavailable: "Packages are not ready in Connect yet, so this was not imported. Restart Connect, then import it again.",
   import_failed: "Connect could not import it. Try again. If it fails again, restart Connect first.",
   unsupported_host: "Only the Connect app can do that, not a browser. Open the Connect app on this Mac and do it there.",
+  connect_window_required: "Answer this in the Connect app on this Mac. Only you can answer it there.",
   local_user_required: "Connect only lets the person using this Mac do this. Open Connect on this Mac, then try again.",
   catalogue_unavailable: "The list Connect reads from is not answering, so Connect cannot show it now. Try again in a moment.",
   connection_not_found: "Connect could not find that connection. It may have been removed. Refresh, then try again.",

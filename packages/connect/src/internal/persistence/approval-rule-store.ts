@@ -1,0 +1,30 @@
+import { randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+
+/** One "Always allow": this harness may call this tool on this connection with no card. */
+export interface ApprovalRuleRow { readonly ruleId: string; readonly agentId: string; readonly connectionId: string; readonly operationKey: string; readonly createdAt: string }
+
+/* A rule whose Forget waits for its Undo already counts as forgotten. */
+const live = "NOT EXISTS (SELECT 1 FROM held_removals h WHERE h.kind = 'approval_rule' AND h.item_id = r.rule_id)";
+
+/** Remembers the harness, tool and connection of one waiting call. A program has no such key, so it is never remembered. */
+export const rememberApproval = (db: DatabaseSync, invocationId: string, at: string): void => {
+  db.prepare(`INSERT INTO approval_rules (rule_id, agent_id, connection_id, operation_key, created_at)
+    SELECT ?, a.agent_id, json_extract(i.resource_address, '$.connectionId'), json_extract(i.resource_address, '$.operationKey'), ?
+    FROM invocations i JOIN attachments a ON a.attachment_id = i.attachment_id
+    WHERE i.invocation_id = ? AND i.lifecycle_state = 'approval_pending' AND json_extract(i.resource_address, '$.schema') = 'ResourceAddressV1'
+    ON CONFLICT (agent_id, connection_id, operation_key) DO NOTHING`).run(randomUUID(), at, invocationId);
+};
+
+/** Whether the owner always allows this call from the harness behind this attachment. */
+export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string): boolean =>
+  db.prepare(`SELECT 1 AS hit FROM approval_rules r JOIN attachments a ON a.agent_id = r.agent_id WHERE a.attachment_id = ? AND r.connection_id = ? AND r.operation_key = ? AND ${live}`).get(attachmentId, connectionId, operationKey) !== undefined;
+
+export const listApprovalRules = (db: DatabaseSync): readonly ApprovalRuleRow[] =>
+  (db.prepare(`SELECT rule_id, agent_id, connection_id, operation_key, created_at FROM approval_rules r WHERE ${live} ORDER BY created_at, rule_id`).all() as Array<{ rule_id: string; agent_id: string; connection_id: string; operation_key: string; created_at: string }>)
+    .map((row) => ({ ruleId: row.rule_id, agentId: row.agent_id, connectionId: row.connection_id, operationKey: row.operation_key, createdAt: row.created_at }));
+
+export const approvalRuleExists = (db: DatabaseSync, ruleId: string): boolean =>
+  db.prepare("SELECT 1 AS hit FROM approval_rules WHERE rule_id = ?").get(ruleId) !== undefined;
+
+export const forgetApprovalRule = (db: DatabaseSync, ruleId: string): void => { db.prepare("DELETE FROM approval_rules WHERE rule_id = ?").run(ruleId); };

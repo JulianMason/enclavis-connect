@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { HeldRemovalKindV1 } from "../../contracts/types.js";
-import { holdRemoval, listHeldRemovals, releaseHold, setConnectPaused, type HeldRemovalRow } from "../persistence/connect-hold-store.js";
+import { holdRemoval, listHeldRemovals, PAUSED_TEXT, releaseHold, setConnectPaused, type HeldRemovalRow } from "../persistence/connect-hold-store.js";
+import { approvalRuleExists, forgetApprovalRule } from "../persistence/approval-rule-store.js";
+import { refusePendingApprovals } from "../persistence/invocation-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 /** How long the owner has to undo a removal before Connect runs it. */
 export const UNDO_WINDOW_MS = 8_000;
-export const HELD_REMOVAL_KINDS: readonly HeldRemovalKindV1[] = ["provider", "connection", "skill", "harness", "folder", "package"];
+export const HELD_REMOVAL_KINDS: readonly HeldRemovalKindV1[] = ["provider", "connection", "skill", "harness", "folder", "package", "approval_rule"];
 export interface HeldRemovalRequestV1 { readonly kind: HeldRemovalKindV1; readonly itemId: string; readonly label: string; readonly input: Record<string, unknown> }
 
 /* Each kind runs one owner's own removal, so a held removal can only ever be the removal the owner asked for. */
@@ -18,6 +20,8 @@ const removalOf: Record<HeldRemovalKindV1, { readonly actionId: string; readonly
   skill: { actionId: "packages.install", asks: (input) => input.kind === "uninstall" },
   package: { actionId: "packages.install", asks: (input) => input.kind === "uninstall" },
   folder: { actionId: "enclavis.room_wake", asks: (input) => input.folder === null },
+  /* A remembered approval is the owner's own row: forgetting it is a store delete, never an action a caller could ask for. */
+  approval_rule: { actionId: "approval_rules.forget", asks: () => true },
 };
 
 type Envelope = { readonly actionId: string; readonly operation: "prepare" | "commit" | "validate"; readonly input: Record<string, unknown> };
@@ -39,6 +43,7 @@ export const createHeldRemovals = (database: DatabaseSync, run: (envelope: Envel
     timers.delete(held.holdId);
     purging.add(held.holdId);
     try {
+      if (held.kind === "approval_rule") { forgetApprovalRule(database, held.itemId); return; }
       if (held.kind === "folder") { await run({ actionId: held.actionId, operation: "commit", input: held.input }); return; }
       const plan = record((await run({ actionId: held.actionId, operation: "prepare", input: held.input })).body);
       if (typeof plan.planId !== "string" || typeof plan.planDigest !== "string") { console.error(JSON.stringify({ event: "held_removal_refused", kind: held.kind, reason: typeof plan.reason === "string" ? plan.reason : "no_plan" })); return; }
@@ -57,7 +62,8 @@ export const createHeldRemovals = (database: DatabaseSync, run: (envelope: Envel
   const hold = async (asked: HeldRemovalRequestV1): Promise<CommandResponse> => {
     const removal = removalOf[asked.kind];
     if (!removal.asks(asked.input)) return answer(400, { error: "invalid_control_input" });
-    const checked = await run({ actionId: removal.actionId, operation: "validate", input: asked.input });
+    if (asked.kind === "approval_rule" && !approvalRuleExists(database, asked.itemId)) return answer(422, { error: "removal_refused", message: "Connect does not remember that approval." });
+    const checked = asked.kind === "approval_rule" ? { status: 200, body: "{\"diagnostics\":[]}" } : await run({ actionId: removal.actionId, operation: "validate", input: asked.input });
     /* A degraded owner can still remove, as the confirmed removal could; only an input or item it does not know refuses here. */
     const said = record(checked.body);
     const blocking = Array.isArray(said.diagnostics) ? said.diagnostics.filter((item: unknown) => typeof item !== "object" || item === null || (item as { code?: unknown }).code !== "owner_degraded") : [true];
@@ -76,7 +82,10 @@ export const createHeldRemovals = (database: DatabaseSync, run: (envelope: Envel
     return answer(200, { schema: "HeldRemovalUndoneV1", holdId });
   };
   const pause = (paused: boolean): CommandResponse => {
-    setConnectPaused(database, paused, new Date().toISOString());
+    const at = new Date().toISOString();
+    setConnectPaused(database, paused, at);
+    // A pause refuses what is waiting for the owner too, so nothing runs the moment Connect resumes.
+    if (paused) refusePendingApprovals(database, PAUSED_TEXT, at);
     projectionChanged(database);
     return answer(200, { schema: "ConnectPauseV1", paused });
   };

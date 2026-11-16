@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 
-import type { ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ApprovalCardV1, ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
 
 import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
@@ -11,6 +11,7 @@ import { Sheet } from "../ui/Sheet";
 import { useOnce } from "../ui/use-once";
 import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
+import { ApprovalCard } from "./ApprovalCard";
 import type { KeychainSaid } from "./keychain";
 import { ProductUpdate } from "./ProductUpdate";
 import { UninstallHeld } from "./UninstallHeld";
@@ -45,7 +46,7 @@ export type ProductIntent =
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string }
   | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string; readonly repairWhy?: string }
   | { readonly kind: "access_change"; readonly access: AccessControl }
-  | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string }
+  | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string; readonly card?: ApprovalCardV1 }
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
   | { readonly kind: "workspace"; readonly view: "new" | "all" | "resume"; readonly workspaceId?: string; readonly harnesses: readonly WorkspaceHarness[]; readonly unavailableReason?: string }
   | { readonly kind: "workbench_update"; readonly operation?: "install" | "update" | "repair"; readonly targetVersion?: string; readonly unavailableReason?: string }
@@ -147,7 +148,7 @@ const intentTitle = (intent: ProductIntent): string => {
     case "disconnect": return `Remove ${intent.label}`;
     case "agent_action": return `${intent.command === "detach" ? "Detach" : intent.command === "update" ? "Update" : intent.command === "repair" ? "Repair" : intent.command === "attach_model" ? "Attach models to" : "Attach"} ${intent.label}`;
     case "access_change": return `${intent.access.ownerLabel} · ${intent.access.kind === "agent" ? "Tool access" : "Harness access"}`;
-    case "resume_approval": return "A harness is asking";
+    case "resume_approval": return "Approval";
     case "workbench_open": return intent.label ? `Open ${intent.label}` : "Open in the Harness Orchestration Pane";
     case "workspace": return intent.view === "all" ? "All workspaces" : intent.view === "new" ? "New workspace" : "Open a workspace";
     case "workbench_update": return intent.operation === "install" ? "Install the Harness Orchestration Pane" : intent.operation === "repair" ? "Repair the Harness Orchestration Pane" : "Update the Harness Orchestration Pane";
@@ -169,7 +170,7 @@ const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS 
     case "add_tool_source": return "Connect";
     case "reauthorize": return "Sign in again";
     case "access_change": return "Save";
-    case "resume_approval": return "Approve";
+    case "resume_approval": return "Allow once";
     case "workbench_open": return "Open";
     case "skill_import": return "Choose folder";
     /* The title already names which sign in, so the button stays short. */
@@ -195,7 +196,7 @@ const workingLabel = (intent: ProductIntent): string => {
     case "reauthorize": return "Opening your browser…";
     case "disconnect": return "Removing…";
     case "access_change": return "Saving…";
-    case "resume_approval": return "Approving…";
+    case "resume_approval": return "Allowing…";
     case "workbench_open": return "Opening…";
     case "workbench_update": return intent.operation === "install" ? "Installing…" : intent.operation === "repair" ? "Repairing…" : "Updating…";
     case "lifecycle": return { stop: "Stopping…", start: "Starting…", restart: "Restarting…" }[intent.action];
@@ -523,9 +524,9 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
     }
     await settle(result, decision === "deny");
   };
-  const direct = async (decision?: Decision) => {
+  const direct = async (decision?: Decision, remember?: true) => {
     if (intent.kind === "resume_approval") {
-      const result = await run("invocations.resume", "resume", { authorityId: intent.authorityId, invocationId: intent.invocationId, continuationId: intent.continuationId, decision });
+      const result = await run("invocations.resume", "resume", { authorityId: intent.authorityId, invocationId: intent.invocationId, continuationId: intent.continuationId, decision, ...(remember ? { remember } : {}) });
       await refresh(); await settle(result, decision === "deny"); return;
     }
     if (intent.kind === "workbench_open") {
@@ -641,7 +642,7 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
               if (value !== "mixed") setAccessLimits((current) => Object.fromEntries(Object.keys(current).map((key) => [key, value as Limit])));
             }, [["mixed", "Keep each as it is"], ["read", "Read only"], ["ask", "Ask first before changes"], ["write", "Make changes"]])}
           </>
-          : intent.kind === "resume_approval" ? say(intent.prompt)
+          : intent.kind === "resume_approval" ? intent.card ? <ApprovalCard card={intent.card} /> : say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))
           : intent.kind === "workbench_update" ? <>{note(intent.unavailableReason, intent.operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window. Connect installs it on this Mac." : intent.operation === "repair" ? "Connect repairs how OpenCode opens in the Harness Orchestration Pane." : `Connect updates the Harness Orchestration Pane${intent.targetVersion ? ` to version ${intent.targetVersion}` : ""}.`)}{changeLines}</>
           : intent.kind === "skill_import" ? note(intent.unavailableReason, "Choose a folder with a SKILL.md file in it. Connect checks it and names the skill before you add it.")
@@ -667,8 +668,10 @@ export function Ceremony({ intent, transport, connections, keychain, refresh, on
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
           {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
+          {intent.kind === "resume_approval" && intent.card?.remember ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("approve", true))}>Always allow</button> : null}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
-          <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent ? "Close" : "Cancel"}</button>
+          {/* An approval has three answers. Closing it is not one, so the way out shows only once Connect says why an answer did not land. */}
+          {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
         </div>
       </form>}
     </div>

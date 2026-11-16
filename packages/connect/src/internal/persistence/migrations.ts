@@ -9,6 +9,7 @@ export interface MigrationStep {
 import { maximumSafeInteger, invocationsTable, invocationsWithConductorChildrenTable, invocationsWithApprovalTable, invocationsWithToolkitPolicyTable, invocationsWithCancellationTable, invocationsWithModelRouteRequestCapacityTable, invocationsWithModelRouteTable, invocationsWithModelRouteV35Table, modelConnectionsTable, modelConnectionsRevision, toolConnectionsTable, toolConnectionsTableWithPackageRef, toolCatalogueTable, toolCanaryCandidatesTable, toolCanaryCandidatesTableWithSourceBinding, modelCatalogueTable, attachmentsTable, attachmentsModelFirstTable, attachmentsMcpOnlyWithToolkitTable, artifactsTable, oauthOperationsTable, packageRevisionsTable, packageInstallationsTable, packageInstallationsTrustBindingTrigger, packageInstallationPredecessorTrustTable, packageInstallationPredecessorTrustBindingTrigger, packageInstallationPredecessorTrustImmutableTrigger, packageProjectionReceiptsTable, packageProjectionReceiptsByFolderTable, packageProjectionIntentsByFolderTable, packageRevisionFilesTable, packageProjectionIntentsTable, packageRevisionsTrustImmutableTrigger, artifactsTrustImmutableTrigger, agentInstallationsTable, invocationsWithArtifactsTable, disconnectedRowsFreeTheirUpstream, toolkitGenerationsTable, modelRouteGenerationsTable, channelDeliveriesTable, productStateGenerationsTable, connectInstallationTable, modelsSwitchedOffTable, providerLimitReadingsTable } from "./migration-schema-definitions.js";
 import { workspacesTable } from "./migration-v66-workspaces.js";
 import { connectPauseTable, heldRemovalsTable } from "./migration-v79-pause-and-holds.js";
+import { approvalRulesTable, heldRemovalsWithRulesStatements } from "./migration-v80-approval-rules.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -584,6 +585,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   // How a connection's last check ended, so a provider that stopped answering does not read as ready.
   { version: 78, statements: ["ALTER TABLE connection_checks ADD COLUMN outcome TEXT CHECK (outcome IS NULL OR outcome IN ('answered', 'no_answer', 'credential_rejected'))"] },  // Whether the owner paused Connect, and the removals held for the undo window, so both hold across a restart.
   { version: 79, statements: [connectPauseTable, heldRemovalsTable] },
+  // The calls the owner chose to always allow, and an Undo window for forgetting one.
+  { version: 80, statements: [approvalRulesTable, ...heldRemovalsWithRulesStatements] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

@@ -15,7 +15,7 @@ fn action(action_id: &str, operation: &str, input: serde_json::Value) -> Result<
 
 /// Whether the owner has Connect paused; nothing when connectd does not answer.
 fn paused() -> Option<bool> {
-    action("product.status", "query", serde_json::json!({})).ok().map(|status| status.get("paused").and_then(serde_json::Value::as_bool).unwrap_or(false))
+    action("product.pause", "query", serde_json::json!({})).ok().map(|status| status.get("paused").and_then(serde_json::Value::as_bool).unwrap_or(false))
 }
 
 /// The one row says what a click does next, and is off while connectd is not there to ask.

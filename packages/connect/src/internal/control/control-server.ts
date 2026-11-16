@@ -1,3 +1,4 @@
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { chmodSync, existsSync, unlinkSync } from "node:fs";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
@@ -212,6 +213,19 @@ export const startControlServer = async ({
   const detachedSince = (asked: { readonly agentId: string; readonly revokedBefore: bigint }): boolean =>
     grants.timesRevoked(asked.agentId) !== asked.revokedBefore;
   const routeIs = (url: string | undefined, path: string): boolean => new URL(url ?? "/", "http://connect.invalid").pathname === path;
+  // The Connect window holds one open connection here for as long as it runs,
+  // and only a request carrying that seat's key may answer an approval. One
+  // holder at a time: a second asker is refused while the first stays.
+  // ponytail: any process of this user can take a free seat while no window
+  // runs; closing that needs the peer's code signature, which a Unix socket
+  // does not give here.
+  let windowSeat: Buffer | undefined;
+  const holdsSeat = (req: IncomingMessage): boolean => {
+    const asked = req.headers["x-connect-window"];
+    if (windowSeat === undefined || typeof asked !== "string") return false;
+    const given = Buffer.from(asked);
+    return given.length === windowSeat.length && timingSafeEqual(given, windowSeat);
+  };
   const server = createServer({ maxHeaderSize: 16 * 1024, requireHostHeader: true }, (req, res) => {
     if (req.method === "GET" && routeIs(req.url, "/v1/health") && health !== undefined) { res.writeHead(200, { "content-type": "application/json" }); res.end(JSON.stringify(health())); return; }
     if (req.method === "GET" && routeIs(req.url, "/v1/control/credential-helper") && credentials !== undefined && attachmentCredential !== undefined) {
@@ -296,11 +310,22 @@ export const startControlServer = async ({
       });
       return;
     }
+    if (req.method === "POST" && routeIs(req.url, "/v1/control/window-seat")) {
+      req.resume();
+      if (windowSeat !== undefined) { res.writeHead(409, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "window_seat_taken" })); return; }
+      const key = randomBytes(32).toString("base64url");
+      const seat = Buffer.from(key);
+      windowSeat = seat;
+      res.once("close", () => { if (windowSeat === seat) windowSeat = undefined; });
+      res.writeHead(200, { "cache-control": "no-store", "x-connect-window": key });
+      res.flushHeaders();
+      return;
+    }
     // The socket is mode 0600, so its only reachable caller is this user. It
     // delegates only its authenticated command vocabulary; grants and browser
     // tickets above remain transport-specific.
     if (req.method === "POST" && req.url?.startsWith("/v1/control/")) {
-      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window", { kind: "local-control", ...req.headers["x-connect-surface"] === "desktop-window" ? { surface: "desktop-window" as const } : {} }), "invalid_control_envelope"); return; }
+      if (req.url === "/v1/control/action") { void answerCommand(req, res, (raw) => commands.executeEnvelope(raw, "desktop-window", { kind: "local-control", ...req.headers["x-connect-surface"] === "desktop-window" ? { surface: "desktop-window" as const } : {}, ...holdsSeat(req) ? { window: true as const } : {} }), "invalid_control_envelope"); return; }
       if (!["/v1/control/workbench/folder", "/v1/control/workbench/open"].includes(req.url)) { res.writeHead(404, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "not_found" })); return; }
       const path = req.url.slice("/v1/control".length);
       void answerCommand(req, res, (raw) => commands.execute(path, raw, "desktop-window", false, undefined), "invalid_control_command");

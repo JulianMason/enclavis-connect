@@ -328,7 +328,7 @@ const accessWords = (access: AccessControl, none: string): string => {
   return chosen.length === 0 ? none : chosen.map((target) => `${target.label}: ${target.mixed ? "mixed" : target.limit === "read" ? "read only" : target.limit === "ask" ? "ask first" : "can make changes"}`).join(", ");
 };
 
-const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean, access?: AccessControl, paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }): Thing => {
+const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number], workbenchEligible: boolean, access?: AccessControl, paneRefusal?: { cause: string; fix: string; startsInTerminal?: true }, alwaysAllowed: NonNullable<ControlStatusV1["approvalRules"]> = []): Thing => {
   const install = item.installed ? item.supported === false ? "Unsupported" : "Installed" : "Not installed";
   const attached = item.attached ? "Attached" : "Detached";
   const version = item.binaryVersion?.match(/\d+(\.\d+)+/)?.[0];
@@ -346,7 +346,7 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     drift: item.needsRepair,
     idle: !item.attached,
     warn: agentHurt(status),
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, ...(item.needsDetach === true ? { needsDetach: true as const } : {}), supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }) },
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, ...(item.needsDetach === true ? { needsDetach: true as const } : {}), supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }), ...(alwaysAllowed.length ? { alwaysAllowed } : {}) },
     usageControl: { kind: "agent" as const, agentId: item.agentId },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
@@ -496,7 +496,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   for (const authorization of product.enclavisConnections.pendingAuthorizations ?? []) {
     add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for you to sign in`, authorization.state === "authorized" ? "You signed in. Connect is finishing the setup." : "Finish signing in in your browser, then come back to Connect.", "Waiting", "connections", authorization.label);
   }
-  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: "A harness is waiting for your approval", body: plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt) } });
+  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${approval.card.tool}` : "A harness is waiting for your approval", body: approval.card ? `The call waits until you answer. Allow it, or deny it${approval.card.connection ? ` before it reaches ${approval.card.connection}` : ""}.` : plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
   return items;
 };
 
@@ -578,7 +578,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
   /* With no pane on this Mac, every harness is refused for the same reason. */
   const workbench = product.workbench;
   const paneRefusals = new Map<string, { readonly cause: string; readonly fix: string; readonly startsInTerminal?: true }>(workbench.status === "ready" ? workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : workbench.status === "unavailable" ? product.agentAccess.agents.map((item) => [item.agentId, { cause: plain(workbench.reason), fix: "" }] as const) : []);
-  world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId)));
+  world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId), status.approvalRules?.filter((rule) => rule.agentId === item.agentId)));
   world.agents.marks = world.agents.rows.filter(onThisMac);
   world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map((item) => packageRow(item, product.agentAccess.agents));
   world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));

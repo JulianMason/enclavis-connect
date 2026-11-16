@@ -6,6 +6,7 @@ import { listPendingInvocationApprovals } from "../persistence/invocation-store.
 import { connectPaused, listHeldRemovals } from "../persistence/connect-hold-store.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
+import { approvalRulesShown, withApprovalCards } from "./approval-cards.js";
 
 /** Where an attached agent sends its model calls. Metadata, never a secret. */
 export interface AgentOrigin { readonly origin: string }
@@ -20,10 +21,13 @@ export const createControlStatus = async (
   agent: AgentOrigin,
   catalogue?: Catalogue,
 ): Promise<ControlStatusV1> => {
-  const product = await projection.snapshot();
+  // Both wait on an Enclavis round trip, so they share one wait instead of two in a row.
+  const [product, hostedApprovals] = await Promise.all([
+    projection.snapshot(),
+    catalogue === undefined ? [] : catalogue.inspect({ schema: "InvocationInspectRequestV1", authorityId: "enclavis" }).then((inspection) => inspection.continuations.map((continuation) => ({ ...continuation, authorityId: "enclavis" as const }))).catch(() => []),
+  ]);
   if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
-  const localApprovals = listPendingInvocationApprovals(database.database);
-  const hostedApprovals = catalogue === undefined ? [] : await catalogue.inspect({ schema: "InvocationInspectRequestV1", authorityId: "enclavis" }).then((inspection) => inspection.continuations.map((continuation) => ({ ...continuation, authorityId: "enclavis" as const }))).catch(() => []);
+  const localApprovals = withApprovalCards(database.database, listPendingInvocationApprovals(database.database));
   return {
     schema: "ControlStatusV1",
     product,
@@ -34,6 +38,7 @@ export const createControlStatus = async (
     agent: { modelOrigin: agent.origin, transport: "loopback-grant" },
     pendingApprovals: [...localApprovals, ...hostedApprovals],
     paused: connectPaused(database.database),
+    approvalRules: approvalRulesShown(database.database),
     held: listHeldRemovals(database.database).map(({ actionId: _actionId, input: _input, ...shown }) => shown),
   };
 };

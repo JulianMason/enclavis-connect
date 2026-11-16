@@ -79,14 +79,14 @@ type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
 type ProductStateClearV1 = { kind: "product_state_clear"; authority?: string; expectedGeneration?: number };
 type ProductStateWriteV1 = ProductStatePatchV1 | ProductStateClearV1;
-type InvocationResumeV1 = { readonly kind: "invocation_resume"; readonly authorityId?: "local" | "enclavis"; readonly invocationId: string; readonly continuationId: string; readonly decision: "approve" | "deny" };
+type InvocationResumeV1 = { readonly kind: "invocation_resume"; readonly authorityId?: "local" | "enclavis"; readonly invocationId: string; readonly continuationId: string; readonly decision: "approve" | "deny"; readonly remember?: true };
 type InvocationInspectV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_inspect" };
 type InvocationCancelV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_cancel"; readonly invocationId: string; readonly continuationId: string };
 type InvocationRetryV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_retry"; readonly invocationId: string; readonly continuationId: string };
 type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string; readonly authorityId?: "local" | "enclavis"; readonly sha256?: string; readonly mediaType?: string; readonly size?: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] };
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
-type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string };
+type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string };
 type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
@@ -150,7 +150,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "invocations.retry", version: 1, effect: "owner.command", owner: "Catalogue", legalOperations: ["retry"], inputContract: "InvocationInspectRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/invocations" },
   { actionId: "mcp_apps.open", version: 1, effect: "presentation.intent", owner: "McpApps", legalOperations: ["present"], inputContract: "McpAppOpenV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
   { actionId: "mcp_apps.read", version: 1, effect: "owner.query", owner: "Artifacts", legalOperations: ["query"], inputContract: "McpAppReadV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/apps" },
-  { actionId: "product.pause", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "ConnectPauseV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/pause" },
+  { actionId: "product.pause", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit", "query"], inputContract: "ConnectPauseV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/pause" },
   { actionId: "removals.hold", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "HeldRemovalRequestV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/removals/hold" },
   { actionId: "removals.undo", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "HeldRemovalUndoV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/removals/undo" },
   { actionId: "product.lifecycle", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["commit"], inputContract: "LifecycleV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/lifecycle" },
@@ -307,7 +307,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "packages.recipe") { const parsed = parsePackageRecipeReference(JSON.stringify(value)); if (parsed === undefined) return undefined; return { kind: "package_recipe", packageId: parsed.reference.packageId, revision: parsed.reference.revision, contributionId: parsed.reference.contributionId, credential: parsed.credential }; }
   const item = object(value); if (item === undefined) return undefined;
   if (id === "invocations.inspect" && operation === "inspect") return inspectInvocation(value);
-  if (id === "invocations.resume" && operation === "resume" && exact(item, ["authorityId", "invocationId", "continuationId", "decision"]) && (item.authorityId === undefined || item.authorityId === "local" || item.authorityId === "enclavis") && invocationDigest(item.invocationId) && invocationDigest(item.continuationId) && (item.decision === "approve" || item.decision === "deny")) return { kind: "invocation_resume", ...(item.authorityId === undefined ? {} : { authorityId: item.authorityId }), invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision };
+  if (id === "invocations.resume" && operation === "resume" && exact(item, ["authorityId", "invocationId", "continuationId", "decision", "remember"]) && (item.authorityId === undefined || item.authorityId === "local" || item.authorityId === "enclavis") && invocationDigest(item.invocationId) && invocationDigest(item.continuationId) && (item.decision === "approve" || item.decision === "deny") && (item.remember === undefined || item.remember === true && item.decision === "approve" && item.authorityId !== "enclavis")) return { kind: "invocation_resume", ...(item.authorityId === undefined ? {} : { authorityId: item.authorityId }), invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision, ...(item.remember === true ? { remember: true as const } : {}) };
   if (id === "invocations.cancel" && operation === "cancel") return targetInvocation(value, "invocation_cancel");
   if (id === "invocations.retry" && operation === "retry") return targetInvocation(value, "invocation_retry");
   if (id === "mcp_apps.open" && operation === "present" && exact(item, ["artifactId", "authorityId", "sha256", "mediaType", "size", "mcpApp", "declaredArtifactIds"]) && boundedId(item.artifactId)) {
@@ -316,6 +316,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     return { kind: "mcp_app_open", artifactId: item.artifactId, authorityId: "enclavis", sha256: item.sha256, mediaType: item.mediaType, size: Number(item.size), mcpApp: true, declaredArtifactIds: item.declaredArtifactIds as string[] };
   }
   if (id === "mcp_apps.read" && operation === "query" && exact(item, ["bridgeToken", "artifactId"]) && boundedId(item.bridgeToken) && boundedId(item.artifactId)) return { kind: "mcp_app_read", bridgeToken: item.bridgeToken, artifactId: item.artifactId };
+  if (id === "product.pause" && operation === "query" && exact(item, [])) return { kind: "connect_paused" };
   if (id === "product.pause" && operation === "commit" && exact(item, ["paused"]) && typeof item.paused === "boolean") return { kind: "connect_pause", paused: item.paused };
   if (id === "removals.hold" && operation === "commit" && exact(item, ["kind", "itemId", "label", "input"]) && HELD_REMOVAL_KINDS.includes(item.kind as HeldRemovalKindV1) && boundedId(item.itemId) && isWireText(item.label) && item.label.length > 0 && item.label.length <= 200 && isWireObject(item.input)) return { kind: "removal_hold", hold: { kind: item.kind as HeldRemovalKindV1, itemId: item.itemId, label: item.label, input: item.input } };
   if (id === "removals.undo" && operation === "commit" && exact(item, ["holdId"]) && boundedId(item.holdId)) return { kind: "removal_undo", holdId: item.holdId };
@@ -415,7 +416,11 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     return { status: 200, body: JSON.stringify(result) };
   }
   if (typed.kind === "invocation_resume") {
+    // Only the owner answers an approval, in the Connect window. A harness, a script or a browser tab on this machine is the caller, never the answer.
+    if (!(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
     if (continuation === undefined) return error(503, "catalogue_unavailable");
+    // Remembered before the answer, while the call still waits: the rule keys on that waiting call.
+    if (typed.remember === true) await execute("/approvals/remember", JSON.stringify({ invocationId: typed.invocationId }));
     const result = await continuation.resume({ schema: "ResumeRequestV1", ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId, completion: createApprovalResume({ invocationId: typed.invocationId, continuationId: typed.continuationId, decision: typed.decision }) });
     return { status: 200, body: JSON.stringify(result) };
   }
@@ -439,6 +444,8 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
   if (typed.kind === "network_proxy_status" || typed.kind === "network_proxy_set") return (await execute(typed.kind === "network_proxy_status" ? "/network/query" : "/network/apply", JSON.stringify(typed.kind === "network_proxy_set" ? { setting: typed.setting } : {}))) ?? error(404, "not_found");
   if (typed.kind === "models_switch") return (await execute("/models/switch", JSON.stringify(typed.switch))) ?? error(404, "not_found");
+  // Just the pause, read from the owner database, so the menu bar row never waits on a full status.
+  if (typed.kind === "connect_paused") return (await execute("/paused", "{}")) ?? error(404, "not_found");
   if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
   if (typed.kind === "product_changes") return (await execute("/changes", JSON.stringify(typed.after ?? null))) ?? error(404, "not_found");
   if (typed.kind === "workspaces") return (await execute(typed.path, JSON.stringify(typed.input))) ?? error(404, "not_found");

@@ -649,6 +649,7 @@ pub fn run() {
             C0_UI_BUILD_SHA256.set(UI_BUILD_SHA256.to_string()).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             let window = app.get_webview_window("main").ok_or_else(|| std::io::Error::other("Connect window is unavailable"))?;
             deep_link::listen(app.handle());
+            control_client::hold_seat();
             if let Err(error) = tray::install(app.handle()) { eprintln!("Connect could not add its menu bar item: {error}"); }
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
                 if let Err(error) = invoke_sidecar(&app.handle(), &["start"]) {

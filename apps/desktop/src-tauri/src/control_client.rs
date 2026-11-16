@@ -1,8 +1,40 @@
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use super::socket_path;
+
+/// The key connectd gave this window for as long as its seat connection stays open.
+static SEAT: Mutex<Option<String>> = Mutex::new(None);
+
+/// Keeps this window's seat: connectd answers approvals only from requests that carry the key.
+pub(crate) fn hold_seat() {
+    std::thread::spawn(|| loop {
+        let _ = sit();
+        *SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+        std::thread::sleep(Duration::from_secs(2));
+    });
+}
+
+fn sit() -> Result<(), String> {
+    let mut stream = UnixStream::connect(socket_path()?).map_err(|error| error.to_string())?;
+    stream.write_all(b"POST /v1/control/window-seat HTTP/1.1\r\nHost: connectd\r\ncontent-length: 0\r\n\r\n").map_err(|error| error.to_string())?;
+    let (mut head, mut byte) = (Vec::new(), [0u8; 1]);
+    while !head.ends_with(b"\r\n\r\n") {
+        if head.len() > 4096 { return Err("connectd seat answer too long".to_string()); }
+        stream.read_exact(&mut byte).map_err(|error| error.to_string())?;
+        head.push(byte[0]);
+    }
+    let head = String::from_utf8_lossy(&head);
+    if !head.starts_with("HTTP/1.1 200") { return Err("connectd did not give the seat".to_string()); }
+    let key = head.lines().find_map(|line| line.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("x-connect-window")).map(|(_, value)| value.trim().to_string())).ok_or_else(|| "connectd gave no seat key".to_string())?;
+    *SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(key);
+    // The seat lasts while this connection is open; connectd ends it when it stops.
+    let mut sink = [0u8; 256];
+    while stream.read(&mut sink).map_err(|error| error.to_string())? > 0 {}
+    Ok(())
+}
 
 /// Sends one bounded request to the one local daemon and decodes its body.
 pub(crate) fn request_within(request: &[u8], timeout: Duration) -> Result<serde_json::Value, String> {
@@ -37,5 +69,6 @@ pub(crate) fn post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
     ) { return Err("unsupported connectd command path".to_string()); }
     if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
     // The service keeps this window's plans apart from those of other callers on the socket.
-    Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\nx-connect-surface: desktop-window\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
+    let seat = SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|key| format!("x-connect-window: {key}\r\n")).unwrap_or_default();
+    Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\nx-connect-surface: desktop-window\r\n{seat}content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())
 }
