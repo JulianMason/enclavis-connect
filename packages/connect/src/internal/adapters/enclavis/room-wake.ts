@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
+import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabilityV1, roomWakeLimitsV1, roomWakeOutcomeCapabilityV1, roomWakeProjectCapabilityV1, roomWakeWorksCapabilityV1, type JsonV1, type RoomWakeOutcomeV1, type RoomWakeSettleProjectV1 } from "@enclavis/connect-sdk/contracts";
 import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { RemoteChannel } from "./remote-channel.js";
@@ -154,12 +154,14 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   let closed = false;
   let serial: Promise<unknown> = Promise.resolve();
   const queue = <T>(work: () => Promise<T>): Promise<T> => { const next = serial.then(work, work); serial = next.catch(() => undefined); return next; };
+  // A server that opted in also hears which work levels the agent can do here, so it offers no level Connect would refuse.
+  const withWorks = <T extends object>(agentKey: string, levels: T) => channel.negotiated(roomWakeWorksCapabilityV1) ? { ...levels, works: { teammates: worksOf(agentKey, false), own: worksOf(agentKey, true) } } : levels;
   // A report names at most maxRules teammate rules; a stored file past that is left out of the report rather than cut short.
   const reportLevels = (agentKey: string) => {
     const levels = levelsOf(agentKey);
     const fits = Object.keys(levels.rules).length <= maxRules;
     if (!fits) console.error(JSON.stringify({ event: "room_wake_levels_unreported", agentKey, reason: "too_many_rules", rules: Object.keys(levels.rules).length }));
-    return fits ? reportedLevels(levels) : undefined;
+    return fits ? withWorks(agentKey, reportedLevels(levels)) : undefined;
   };
   const nameOf = (agentKey: string): string => agents.find((agent) => agent.agentKey === agentKey)?.displayName ?? agentKey;
 
@@ -428,7 +430,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     }
     // A repeat of a lower already answered is dropped; one refused busy may come again with the same id.
     if (lowerId !== undefined && reason !== "busy") { recentLowers.add(lowerId); if (recentLowers.size > recentLowerIds) recentLowers.delete(recentLowers.values().next().value!); }
-    const levels = reason === undefined && agentKey !== undefined ? reportedLevels(levelsOf(agentKey)) : undefined;
+    const levels = reason === undefined && agentKey !== undefined ? withWorks(agentKey, reportedLevels(levelsOf(agentKey))) : undefined;
     console.error(JSON.stringify({ event: reason === undefined ? "room_wake_levels_lowered" : "room_wake_levels_lower_refused", source: "enclavis_account", lowerId: lowerId ?? null, agentKey: input?.agentKey ?? null, audience: input?.audience ?? null, work: input?.work ?? null, finish: input?.finish ?? null, pause: input?.pause ?? null, ...(reason === undefined ? { before: before === undefined ? null : reportedLevels(before), levels: levels ?? null, canWake: agentKey === undefined ? null : enabled(agentKey), stored: changed } : { reason }) }));
     // The server matches an answer by its lowerId, so a request without a readable one gets none.
     if (lowerId !== undefined && lowerAcks < maxLowerAcks * 2) {

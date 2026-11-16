@@ -48,12 +48,14 @@ export const roomWakeDeviceCapabilityV1 = "room-wake.device.v1" as const;
 export const roomWakeOutcomeCapabilityV1 = "room-wake.outcome.v1" as const;
 /** Opts in to the owner's stored levels: each agent in a report carries ``levels``, and the server may send ``levels.lower``. */
 export const roomWakeLevelsCapabilityV1 = "room-wake.levels.v1" as const;
+/** Opts in to ``levels.works``: the work levels each agent can do on this Mac, for teammates and for the owner. Needs ``room-wake.levels.v1``. */
+export const roomWakeWorksCapabilityV1 = "room-wake.works.v1" as const;
 export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome" | "levels.ack";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });
 /** What a woken agent may do (read < edit < run < full) and what happens to its change (ask < branch < merge). */
 export interface RoomWakeLevelV1 { readonly work: "read" | "edit" | "run" | "full"; readonly finish: "ask" | "branch" | "merge" }
 /** The owner's stored levels for one agent, as stored on this Mac and not resolved for any room. */
-export interface RoomWakeAgentLevelsV1 { readonly teammates: RoomWakeLevelV1; readonly own: RoomWakeLevelV1; readonly rules: readonly (RoomWakeLevelV1 & { readonly accountId: string })[] }
+export interface RoomWakeAgentLevelsV1 { readonly teammates: RoomWakeLevelV1; readonly own: RoomWakeLevelV1; readonly rules: readonly (RoomWakeLevelV1 & { readonly accountId: string })[]; readonly works?: { readonly teammates: readonly RoomWakeLevelV1["work"][]; readonly own: readonly RoomWakeLevelV1["work"][] } }
 export interface RoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly canWake: boolean; readonly allowProposals?: boolean; readonly levels?: RoomWakeAgentLevelsV1 }
 /** The owner's Enclavis account lowers one agent's level or pauses its room wake. Nothing can raise, clear or unpause. */
 export interface RoomWakeLevelsLowerV1 { readonly schema: "RoomWakeLevelsLowerV1"; readonly lowerId: string; readonly agentId: string; readonly audience: "teammates" | "own" | { readonly accountId: string }; readonly work?: RoomWakeLevelV1["work"]; readonly finish?: RoomWakeLevelV1["finish"]; readonly pause?: true }

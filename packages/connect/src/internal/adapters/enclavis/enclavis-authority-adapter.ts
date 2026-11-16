@@ -78,7 +78,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   };
   const remote = async <Result>(kind: Parameters<RemoteChannel["request"]>[0], payload: JsonV1, timeoutMs?: number): Promise<Result> => {
     await synchronizeRegistrations();
-    return channel.request(kind, payload, timeoutMs, kind === "invocation.cancel" || kind === "artifact.cancel").then((value) => value as unknown as Result);
+    return channel.request(kind, payload, timeoutMs, kind === "invocation.cancel" || kind === "invocation.retry" || kind === "artifact.cancel").then((value) => value as unknown as Result);
   };
   // A read Enclavis answered with an error or an unknown shape. The account says Enclavis is not answering until a good answer comes back.
   // A lost line is not counted here: the channel state already says that.
