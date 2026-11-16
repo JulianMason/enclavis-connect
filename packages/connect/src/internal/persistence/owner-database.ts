@@ -69,6 +69,7 @@ export const plannedTableNames = [
   "approval_rules",
   "connections_holding_sends",
   "held_calls",
+  "tool_scopes",
 ] as const;
 
 const defaultDataDirectory = (): string =>

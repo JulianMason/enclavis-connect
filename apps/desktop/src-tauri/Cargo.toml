@@ -34,6 +34,7 @@ presence-stub = []
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"
+core-foundation = "0.10"
 objc2 = "0.6.4"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["block2", "libc", "objc2-core-graphics", "NSApplication", "NSEvent", "NSBitmapImageRep", "NSImage", "NSImageRep", "NSOpenPanel", "NSResponder", "NSRunningApplication", "NSSavePanel"] }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGEvent", "CGEventTypes"] }

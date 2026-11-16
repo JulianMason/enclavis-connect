@@ -25,6 +25,7 @@ import { heldLabel } from "../internal/persistence/connect-hold-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { heldCallOutcome, holdThenRun, runHeldAfterRestart } from "./held-calls.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
+import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { beginInvocation, cancelInvocationApproval, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
@@ -228,7 +229,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
   };
   const sourcePolicyFor = (address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>): ToolPolicy => policies?.get(toolIdentity(address)) ?? toolPolicy(undefined);
   const requiredCapabilityFor = (address: ResourceAddressV1, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): ToolkitCapabilityV1 | undefined => capabilities?.get(toolIdentity(address));
-  const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): boolean => address.resourceKind !== "tool" || policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities)).action !== "block";
+  const visibleToAttachment = (attachmentId: string | undefined, address: ResourceAddressV1, policies?: ReadonlyMap<string, ToolPolicy>, capabilities?: ReadonlyMap<string, ToolkitCapabilityV1>): boolean => address.resourceKind !== "tool" || (policyForAttachment(attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities)).action !== "block" && toolScopeRefusal(database, attachmentId, address, sourcePolicyFor(address, policies) === "allow") === undefined);
 
   /** Private lineage cannot be forged by a request arriving through MCP. */
   /* Calls whose hold ended in an earlier run of Connect; they run now without a second hold. */
@@ -419,6 +420,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
       if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
+      const outOfScope = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policies) === "allow", new Date().toISOString());
+      if (outOfScope !== undefined) return finish(failed(invocationId, "permission_denied", outOfScope));
       const inputError = prepareInput(input, offered.inputSchema);
       if (inputError !== undefined) return finish(failed(invocationId, "invalid_request", inputError));
       if (connection.source === "https://mcp.agentcard.sh/mcp" && offered.operationKey === "buy") {

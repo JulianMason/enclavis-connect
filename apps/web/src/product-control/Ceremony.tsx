@@ -8,6 +8,7 @@ import { Checkbox } from "../ui/Checkbox";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
+import { ToolScopeRows } from "../ui/ToolScope";
 import { useOnce } from "../ui/use-once";
 import { showTerminal } from "../ui/workspaces-live";
 import { AgentImport } from "./AgentImport";
@@ -643,6 +644,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
               setAccessLimitChoice(value as Limit | "mixed");
               if (value !== "mixed") setAccessLimits((current) => Object.fromEntries(Object.keys(current).map((key) => [key, value as Limit])));
             }, [["mixed", "Keep each as it is"], ["read", "Read only"], ["ask", "Ask first before changes"], ["write", "Make changes"]])}
+            <ToolScopeRows control={intent.access} />
           </>
           : intent.kind === "resume_approval" ? intent.card ? <ApprovalCard card={intent.card} /> : say(intent.prompt)
           : intent.kind === "workbench_open" ? (intent.unavailableReason ? warn(intent.unavailableReason) : intent.candidates ? select("cer-agent", "Harness", agentId, setAgentId, [["", "Choose an attached harness"], ...intent.candidates.map((candidate) => [candidate.agentId, candidate.label] as const)]) : say("Connect asks you for a folder, then opens the harness there."))

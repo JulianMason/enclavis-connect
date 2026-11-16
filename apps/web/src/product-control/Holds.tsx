@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 
-import type { ControlStatusV1 } from "../../../../packages/connect/src/contracts/types";
+import type { ControlStatusV1, ToolScopeV1 } from "../../../../packages/connect/src/contracts/types";
 import type { HoldRequest } from "./hold";
 import type { ControlTransport } from "./types";
 
@@ -16,6 +16,9 @@ export interface Holds {
   /** Whether sends through this connection wait for an Undo. */
   holdsSends(connectionId: string): boolean;
   setHoldsSends(connectionId: string, on: boolean): Promise<void>;
+  /** Which tools of a connection a harness may use; nothing means every tool. */
+  toolScope(agentId: string, connectionId: string): ToolScopeV1 | undefined;
+  setToolScope(agentId: string, connectionId: string, scope: ToolScopeV1["kind"], names: readonly string[]): Promise<void>;
 }
 
 const HoldContext = createContext<Holds | null>(null);
@@ -33,6 +36,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
   const held = status?.held;
   const heldCalls = status?.heldCalls;
   const holding = status?.holdingSends;
+  const scopes = status?.toolScopes;
   /* A held send has the same toast: its Undo cancels the call before it runs. */
   useEffect(() => {
     if (heldCalls === undefined) return;
@@ -93,5 +97,11 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       catch (error) { toast(said(error)); }
       finally { await refresh(); }
     },
-  }), [status?.paused, held, holding, refresh, transport]);
+    toolScope: (agentId, connectionId) => scopes?.find((scope) => scope.agentId === agentId && scope.connectionId === connectionId),
+    setToolScope: async (agentId, connectionId, scope, names) => {
+      try { await transport.action({ schema: "connect.control.v1", actionId: "connections.tool_scope", operation: "commit", input: { agentId, connectionId, scope, names: [...names] } }); }
+      catch (error) { toast(said(error)); }
+      finally { await refresh(); }
+    },
+  }), [status?.paused, held, holding, scopes, refresh, transport]);
 }

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useSonner } from "sonner";
 import { countOf, dropKeyIn, findThing, homeKeyIn, leaveWord, listOf, offerIn, rotateIn, ruleIn, turnIn } from "../data/world";
 import { titleOf, underOf } from "../data/links";
 import { ConnectedShelf, ThingRow } from "./LinkList";
@@ -104,6 +105,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   /** Told whether a page that shows Skill copies, Skills or Packages, is open. */
   onWatch?: (page: "skills" | "packages" | null) => void;
 }) {
+  /* A toast sits in the bottom corner, where the hint line runs, so the hint steps aside while one shows. */
+  const toasting = useSonner().toasts.length > 0;
   const [open, setOpen] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
   const [finding, setFinding] = useState(false);
@@ -754,7 +757,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         </Sheet>
       ) : null}
       <p
-        className={`hint${spine || menu || !ready || wants.length || stage.update || stage.progress !== undefined || stage.health === "Stopped" ? " fade-out" : ""}`}
+        className={`hint${toasting || spine || menu || !ready || wants.length || stage.update || stage.progress !== undefined || stage.health === "Stopped" ? " fade-out" : ""}`}
         /* On the line of the menu button in the corner, whose centre is
            48 from the floor, so the words keep clear of the window edge. */
         style={{ top: box.h - 48, translate: "0 -50%" }}

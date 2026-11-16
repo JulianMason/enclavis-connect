@@ -39,6 +39,7 @@ import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
 import { ConnectionCheck } from "./ConnectionCheck";
 import { useHolds } from "../product-control/Holds";
+import { ToolScopeRows } from "./ToolScope";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { SkillCopies } from "./SkillCopies";
 import { StartInTerminal } from "./StartInTerminal";
@@ -386,6 +387,7 @@ export function ThingPanel({
                       : <button className="field-act" onClick={act}>{action}</button>)
                     : <span></span>}
                 </div>
+                {(label === "Harness access" || label === "Tool access") && thing.accessControl ? <ToolScopeRows control={thing.accessControl} /> : null}
 
                 {/* What came off this place, under the line that counts it.
                     The models used to open the whole flat list of every model

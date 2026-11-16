@@ -240,3 +240,10 @@
 .fields dd .check-said { display: block; margin-top: 4px; font-size: 12px; color: var(--ink3); max-width: 52ch; }
 .fields dd .check-said.bad, .keys .check-said.bad { color: var(--bad); }
 .keys .check-said { display: block; padding: 0 0 8px; font-size: 12px; color: var(--ink3); max-width: 52ch; }
+
+/* Which tools a harness may use sits under the line that says who has access. */
+.tool-scope > ul > li + li { border-top: 1px solid var(--line); }
+.tool-scope .k-name { flex: 1; font-size: 13px; }
+.tool-scope .scope-pick { width: 150px; flex: none; }
+.tool-scope p.k-said { margin: 0 0 8px; }
+.tool-scope .scope-tools { padding-left: 12px; }

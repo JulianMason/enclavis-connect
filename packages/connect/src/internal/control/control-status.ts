@@ -5,6 +5,7 @@ import type { OwnerDatabase } from "../persistence/owner-database.js";
 import { listPendingInvocationApprovals } from "../persistence/invocation-store.js";
 import { connectPaused, listHeldRemovals } from "../persistence/connect-hold-store.js";
 import { connectionsHoldingSends, listHeldCalls } from "../persistence/held-call-store.js";
+import { listToolScopes } from "../persistence/tool-scope-store.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { approvalRulesShown, withApprovalCards } from "./approval-cards.js";
@@ -43,5 +44,6 @@ export const createControlStatus = async (
     held: listHeldRemovals(database.database).map(({ actionId: _actionId, input: _input, ...shown }) => shown),
     heldCalls: listHeldCalls(database.database),
     holdingSends: connectionsHoldingSends(database.database),
+    toolScopes: listToolScopes(database.database),
   };
 };

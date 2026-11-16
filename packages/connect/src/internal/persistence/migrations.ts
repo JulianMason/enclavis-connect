@@ -11,6 +11,7 @@ import { workspacesTable } from "./migration-v66-workspaces.js";
 import { connectPauseTable, heldRemovalsTable } from "./migration-v79-pause-and-holds.js";
 import { approvalRulesTable, heldRemovalsWithRulesStatements } from "./migration-v80-approval-rules.js";
 import { connectionsHoldingSendsTable, heldCallsTable } from "./migration-v81-held-calls.js";
+import { toolScopesBackfill, toolScopesTable } from "./migration-v82-tool-scopes.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -590,6 +591,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 80, statements: [approvalRulesTable, ...heldRemovalsWithRulesStatements] },
   // The connections whose sends wait for an Undo, and the calls waiting now, so a hold survives a restart.
   { version: 81, statements: [connectionsHoldingSendsTable, heldCallsTable] },
+  // Which tools of each connection a harness may use, and when it last used one, so an idle grant ends.
+  { version: 82, statements: [toolScopesTable, toolScopesBackfill] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

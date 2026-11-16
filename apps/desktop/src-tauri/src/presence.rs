@@ -12,10 +12,27 @@ use std::path::PathBuf;
 #[cfg(all(feature = "presence-stub", any(feature = "shipping", not(debug_assertions))))]
 const PRESENCE_STUB_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the presence stub must never be enabled in a shipping or non-debug build";
 
-/// Present while the owner has turned Touch ID for approvals off.
+#[cfg(target_os = "macos")]
+#[path = "touch_id_key.rs"]
+mod key;
+#[cfg(not(target_os = "macos"))]
+mod key {
+    pub(crate) fn ensure() {}
+    pub(crate) fn seal() -> Option<String> { None }
+    pub(crate) fn matches(_marker: &str) -> bool { false }
+    pub(crate) fn rotate() {}
+}
+
+/// Holds the sealed tag while the owner has turned Touch ID for approvals off.
 fn off_marker() -> Result<PathBuf, String> { Ok(crate::data_dir()?.join("touch-id-off")) }
 
-fn on() -> bool { off_marker().map(|path| !path.exists()).unwrap_or(true) }
+/// On unless the marker holds the tag that only this app's keychain key can make.
+fn on() -> bool {
+    match off_marker().and_then(|path| std::fs::read_to_string(path).map_err(|error| error.to_string())) {
+        Ok(marker) => !key::matches(&marker),
+        Err(_) => { key::ensure(); true }
+    }
+}
 
 /// What macOS shows after "Enclavis Connect is trying to", when this yes needs Touch ID.
 pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
@@ -74,14 +91,19 @@ pub(crate) fn confirm(reason: &str) -> bool {
 #[tauri::command]
 pub(crate) fn connect_touch_id() -> bool { on() }
 
-/// Turning it off needs Touch ID itself; turning it on never does.
+/// Turning it off needs Touch ID itself; turning it on never does, and it seals with a new key.
 #[tauri::command]
 pub(crate) async fn connect_set_touch_id(on: bool) -> Result<bool, String> {
     let marker = off_marker()?;
-    if on { return std::fs::remove_file(&marker).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error.to_string()) }).map(|()| true); }
-    if marker.exists() { return Ok(false); }
+    if on {
+        std::fs::remove_file(&marker).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error.to_string()) })?;
+        key::rotate();
+        return Ok(true);
+    }
+    if !self::on() { return Ok(false); }
     let confirmed = tauri::async_runtime::spawn_blocking(|| confirm("turn off Touch ID for approvals")).await.unwrap_or(false);
     if !confirmed { return Err("approval_needs_touch_id".to_string()); }
-    std::fs::write(&marker, b"").map_err(|error| error.to_string())?;
+    let sealed = key::seal().ok_or_else(|| "touch_id_key_unavailable".to_string())?;
+    std::fs::write(&marker, sealed).map_err(|error| error.to_string())?;
     Ok(false)
 }

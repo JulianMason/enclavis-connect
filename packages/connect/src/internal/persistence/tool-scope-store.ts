@@ -1,0 +1,57 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { ResourceAddressV1, ToolScopeV1 } from "../../contracts/types.js";
+import { findAttachedById } from "./attachment-store.js";
+
+/*
+ * The scope rule is ported from Executor (packages/authorization/src/contracts/policy.ts, scopeSelects).
+ * MIT License. Copyright (c) 2026 Rhys Sullivan.
+ * Permission is hereby granted, free of charge, to any person obtaining a copy of this software and
+ * associated documentation files (the "Software"), to deal in the Software without restriction,
+ * subject to the conditions of the MIT License; the above copyright notice and this permission
+ * notice shall be included in all copies or substantial portions of the Software.
+ *
+ * `all` and `read` take in tools added later. `read` takes only a tool Connect knows reads, so an
+ * unknown tool counts as one that makes changes. Chosen names are exact and never grow.
+ */
+export type ToolScopeKind = ToolScopeV1["kind"];
+export const IDLE_DAYS = 30;
+const idleMs = IDLE_DAYS * 24 * 60 * 60 * 1000;
+
+type Raw = { agent_id: string; connection_id: string; kind: ToolScopeKind; names_json: string; used_at: string };
+const shown = (raw: Raw, now: number): ToolScopeV1 => ({ agentId: raw.agent_id, connectionId: raw.connection_id, kind: raw.kind, names: JSON.parse(raw.names_json) as string[], usedAt: raw.used_at, ended: now - Date.parse(raw.used_at) > idleMs });
+
+export const listToolScopes = (db: DatabaseSync, now = Date.now()): readonly ToolScopeV1[] =>
+  (db.prepare("SELECT agent_id, connection_id, kind, names_json, used_at FROM tool_scopes ORDER BY agent_id, connection_id").all() as Raw[]).map((raw) => shown(raw, now));
+
+/* Choosing a scope also gives back access that ended, so the clock starts again. */
+export const setToolScope = (db: DatabaseSync, agentId: string, connectionId: string, kind: ToolScopeKind, names: readonly string[], at: string): void => {
+  db.prepare("INSERT INTO tool_scopes (agent_id, connection_id, kind, names_json, used_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT (agent_id, connection_id) DO UPDATE SET kind = excluded.kind, names_json = excluded.names_json, used_at = excluded.used_at")
+    .run(agentId, connectionId, kind, JSON.stringify(kind === "selected" ? [...new Set(names)] : []), at);
+};
+
+/* A pair Connect has not seen yet gets every tool, and its clock starts when the later of the harness and the connection arrived. */
+const scopeOf = (db: DatabaseSync, agentId: string, connectionId: string, now: number): ToolScopeV1 => {
+  const at = new Date(now).toISOString();
+  db.prepare(`INSERT INTO tool_scopes (agent_id, connection_id, kind, names_json, used_at)
+    SELECT ?, ?, 'all', '[]', max(coalesce((SELECT max(created_at) FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'), ?), coalesce((SELECT created_at FROM tool_connections WHERE connection_id = ?), ?))
+    ON CONFLICT (agent_id, connection_id) DO NOTHING`).run(agentId, connectionId, agentId, at, connectionId, at);
+  return shown(db.prepare("SELECT agent_id, connection_id, kind, names_json, used_at FROM tool_scopes WHERE agent_id = ? AND connection_id = ?").get(agentId, connectionId) as Raw, now);
+};
+
+/**
+ * Why this harness may not use this tool, or nothing when it may. The answer
+ * starts with its code, so a harness and a person read the same reason.
+ * `renewAt` marks a call that will run, which restarts the idle clock.
+ */
+export const toolScopeRefusal = (db: DatabaseSync, attachmentId: string | undefined, address: ResourceAddressV1, reads: boolean, renewAt?: string): string | undefined => {
+  if (attachmentId === undefined || address.resourceKind !== "tool" || address.authorityId !== "local") return undefined;
+  const attachment = findAttachedById(db, attachmentId);
+  if (attachment === undefined) return undefined;
+  const now = Date.now();
+  const scope = scopeOf(db, attachment.agentId, address.connectionId, now);
+  if (scope.ended) return `access_ended: this harness went ${IDLE_DAYS} days without using this connection, so its access ended. The owner can give it back in Connect.`;
+  const inScope = scope.kind === "all" || (scope.kind === "read" ? reads : scope.names.includes(address.operationKey));
+  if (!inScope) return `outside_tool_scope: the owner gave this harness only ${scope.kind === "read" ? "the tools of this connection that read" : "chosen tools of this connection"}, and this is not one of them.`;
+  if (renewAt !== undefined) db.prepare("UPDATE tool_scopes SET used_at = ? WHERE agent_id = ? AND connection_id = ?").run(renewAt, attachment.agentId, address.connectionId);
+  return undefined;
+};
