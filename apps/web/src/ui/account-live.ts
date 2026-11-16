@@ -33,6 +33,34 @@ export const revealSkillFolder = async (agentId: string): Promise<void> => {
   catch (error) { throw new Error(said(error, "Finder could not show that folder. It may have moved.")); }
 };
 
+/** Where an enclavis-connect:// link asked the window to go. The host already checked the link and keeps only this. */
+type DesktopLink = { readonly harness?: unknown };
+const takeLink = async (): Promise<DesktopLink | null> => {
+  try { const got = await invoke()?.("connect_take_link"); return typeof got === "object" && got !== null ? got : null; }
+  catch { return null; }
+};
+
+/** Follows a link to one harness's levels on Account. A harness this Mac does not have, or no harness, opens Home. */
+export function useDesktopLink(account: EnclavisAccountSnapshotV1 | undefined, open: string | null, go: (open: string | null) => void): void {
+  const [link, setLink] = useState<DesktopLink | null>(null);
+  useEffect(() => {
+    if (invoke() === undefined) return;
+    const take = () => void takeLink().then((got) => { if (got !== null) setLink(got); });
+    take();
+    window.addEventListener("connect-link", take);
+    return () => window.removeEventListener("connect-link", take);
+  }, []);
+  useEffect(() => {
+    if (link === null) return;
+    const harness = typeof link.harness === "string" ? link.harness : undefined;
+    if (harness !== undefined && account === undefined) return;
+    if (harness === undefined || !account?.roomWake?.agents.some((agent) => agent.agentKey === harness)) { setLink(null); if (open !== null) go(null); return; }
+    if (open !== "account") { go("account"); return; }
+    document.querySelector(`[data-harness="${CSS.escape(harness)}"]`)?.scrollIntoView({ block: "start" });
+    setLink(null);
+  });
+}
+
 const SIGNED_IN = new Set(["ready", "reauth_required", "unavailable"]);
 const POLL_MS = 5_000;
 

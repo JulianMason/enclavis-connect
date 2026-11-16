@@ -47,7 +47,7 @@ export function AgentRows({ agents, busy, onToggle, levels }: {
         const state = agentState(agent);
         const signIn = signedOut(agent);
         return (
-          <li key={agent.agentKey}>
+          <li key={agent.agentKey} data-harness={agent.agentKey}>
             <div className="acct-agent-top">
               <span className="row-face">
                 <AgentFace name={agent.displayName} />

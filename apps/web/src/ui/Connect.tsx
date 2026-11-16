@@ -30,7 +30,7 @@ import { SECTION_KEYS } from "../data/types";
 import type { Attend, Health, Rule, SectionKey, Spot, Stage, Thing, Turn, World } from "../data/types";
 import { AccountDoor } from "./AccountDoor";
 import type { AccountNote } from "./Account";
-import type { RoomWakeCommit } from "./account-live";
+import { useDesktopLink, type RoomWakeCommit } from "./account-live";
 import { accountWorry, moodOf, signedOf, type AccountMood, type Who } from "../data/enclavis";
 import { AgentList } from "./AgentList";
 import { SkillList } from "./SkillList";
@@ -187,6 +187,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const openThing = (key: SectionKey, name: string) => go({ open: key, detail: name, spot: null });
   const openList = (key: string) => go({ open: key, detail: null, spot: null });
+  useDesktopLink(accountSnapshot, open, (to) => go({ open: to, detail: null, spot: null }));
   const [sheet, setSheet] = useState(false);
   const offerModel = (name: string, offer: string[] | "all" | null) => setWorld((w) => offerIn(w, name, offer));
   const homeKey = (name: string, tail: string) => setWorld((w) => homeKeyIn(w, name, tail));

@@ -57,5 +57,8 @@ pub fn connect_open_log() -> Result<(), String> {
 /// Quits this window and opens it again.
 #[tauri::command]
 pub fn connect_relaunch(app: AppHandle) {
+    // The new window must not find this one still holding the single window lock and quit.
+    #[cfg(desktop)]
+    tauri_plugin_single_instance::destroy(&app);
     app.restart();
 }

@@ -3,6 +3,7 @@ const WDIO_TEST_FEATURE_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the wdio test fe
 
 mod authorization;
 mod control_client;
+mod deep_link;
 mod reveal_folder;
 mod room_folder;
 mod skill_import;
@@ -634,6 +635,10 @@ fn app_context() -> tauri::Context<tauri::Wry> {
 pub fn run() {
     configure_c0_arguments();
     let builder = tauri::Builder::default();
+    // A second launch, by hand or by a link, only brings the running window forward.
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| deep_link::show(app)));
+    let builder = builder.plugin(tauri_plugin_deep_link::init());
     #[cfg(all(debug_assertions, feature = "wdio"))]
     let builder = builder.plugin(tauri_plugin_wdio::init());
     #[cfg(all(debug_assertions, feature = "wdio"))]
@@ -642,6 +647,7 @@ pub fn run() {
         .setup(|app| {
             C0_UI_BUILD_SHA256.set(UI_BUILD_SHA256.to_string()).map_err(|_| std::io::Error::other("C0 UI build digest was initialized more than once"))?;
             let window = app.get_webview_window("main").ok_or_else(|| std::io::Error::other("Connect window is unavailable"))?;
+            deep_link::listen(app.handle());
             if sidecar_path(&app.handle()).map(|path| path.exists()).unwrap_or(false) {
                 if let Err(error) = invoke_sidecar(&app.handle(), &["start"]) {
                     eprintln!("Connect startup failed; showing the diagnostic window: {error}");
@@ -666,7 +672,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, terminal_window::connect_show_terminal, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, terminal_window::connect_show_terminal, deep_link::connect_take_link, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
