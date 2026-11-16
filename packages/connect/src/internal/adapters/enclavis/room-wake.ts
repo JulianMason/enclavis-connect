@@ -6,7 +6,7 @@ import { roomWakeCapabilityV1, roomWakeDeviceCapabilityV1, roomWakeLevelsCapabil
 import type { RoomWakeProcessV1, RoomWakeRunV1, RoomWakeWorksV1, RoomWakeWorkV1 } from "../../../agent-access/channel-wake.js";
 import type { EnclavisRoomWakeLandingV1, EnclavisRoomWakeSnapshotV1, EnclavisRoomWakeV1 } from "../../../contracts/types.js";
 import type { RemoteChannel } from "./remote-channel.js";
-import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
+import { accountIdPattern, allowsProposals, changeLevels, defaultLevels, lowerLevels, readLevels, maxRules, readLower, reportedLevels, resolveLevels, roomWakeLowerIdPattern, roomWakeStateVersion, type RoomWakeAgentLevelsV1 } from "./room-wake-levels.js";
 import { commitMessage, decideProposal, finishCheckout, landChange, linkFolder, prepareCheckout, roomWakeProjectId, sweepCheckouts, undoLanding, type RoomWakeChangeV1, type RoomWakeCheckoutV1, type RoomWakeLinkV1, type RoomWakeProposalV1 } from "./room-wake-project.js";
 
 export interface RoomWakeLocalAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly executablePath: string }
@@ -150,6 +150,13 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   let closed = false;
   let serial: Promise<unknown> = Promise.resolve();
   const queue = <T>(work: () => Promise<T>): Promise<T> => { const next = serial.then(work, work); serial = next.catch(() => undefined); return next; };
+  // A report names at most maxRules teammate rules; a stored file past that is left out of the report rather than cut short.
+  const reportLevels = (agentKey: string) => {
+    const levels = levelsOf(agentKey);
+    const fits = Object.keys(levels.rules).length <= maxRules;
+    if (!fits) console.error(JSON.stringify({ event: "room_wake_levels_unreported", agentKey, reason: "too_many_rules", rules: Object.keys(levels.rules).length }));
+    return fits ? reportedLevels(levels) : undefined;
+  };
   const nameOf = (agentKey: string): string => agents.find((agent) => agent.agentKey === agentKey)?.displayName ?? agentKey;
 
   const exchange = async (kind: "wake.claim" | "wake.output" | "wake.settle", payload: JsonV1): Promise<JsonV1> => {
@@ -162,7 +169,7 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
     const withProjects = channel.negotiated(roomWakeProjectCapabilityV1);
     const withDevice = channel.negotiated(roomWakeDeviceCapabilityV1) && device !== undefined;
     const withLevels = channel.negotiated(roomWakeLevelsCapabilityV1);
-    const payload = { schema: "RoomWakeAgentsReportV1", installationIdentity: options.installationIdentity, agents: agents.slice(0, roomWakeLimitsV1.agents).map((agent) => ({ agentKey: agent.agentKey, displayName: agent.displayName.slice(0, roomWakeLimitsV1.displayName), version: agent.version.slice(0, roomWakeLimitsV1.version), canWake: enabled(agent.agentKey), ...(withProjects ? { allowProposals: allowsProposals(levelsOf(agent.agentKey)) } : {}), ...(withLevels ? { levels: reportedLevels(levelsOf(agent.agentKey)) } : {}) })), ...(withProjects ? { projectIds: Object.keys(state.links).slice(0, 200) } : {}), ...(withDevice ? { deviceName: device } : {}) };
+    const payload = { schema: "RoomWakeAgentsReportV1", installationIdentity: options.installationIdentity, agents: agents.slice(0, roomWakeLimitsV1.agents).map((agent) => ({ levels: withLevels ? reportLevels(agent.agentKey) : undefined, agent })).map(({ levels, agent }) => ({ agentKey: agent.agentKey, displayName: agent.displayName.slice(0, roomWakeLimitsV1.displayName), version: agent.version.slice(0, roomWakeLimitsV1.version), canWake: enabled(agent.agentKey), ...(withProjects ? { allowProposals: allowsProposals(levelsOf(agent.agentKey)) } : {}), ...(levels === undefined ? {} : { levels }) })), ...(withProjects ? { projectIds: Object.keys(state.links).slice(0, 200) } : {}), ...(withDevice ? { deviceName: device } : {}) };
     const key = JSON.stringify(payload);
     if (!force && key === reported) return;
     const result = await channel.request("agents.report", payload);
@@ -388,18 +395,21 @@ export const createRoomWakeOwner = (options: { readonly channel: RemoteChannel; 
   // The owner's Enclavis account may lower a level or pause a harness through the owner's own change, never raise, clear or unpause.
   const lower = async (payload: JsonV1): Promise<void> => {
     const input = readLower(payload);
+    const known = (accountId: string): boolean => teammates().some((item) => item.accountId === accountId);
     const agentKey = agents.find((agent) => agent.agentKey === input?.agentKey)?.agentKey;
     const before = agentKey === undefined ? undefined : levelsOf(agentKey);
-    const next = input === undefined || before === undefined ? undefined : lowerLevels(before, input);
+    const next = input === undefined || before === undefined ? undefined : lowerLevels(before, input, known);
     let reason = input === undefined ? "malformed" : agentKey === undefined ? "unknown_agent" : typeof next === "string" ? next : undefined;
     if (reason === undefined && input !== undefined && agentKey !== undefined) {
-      if (next !== undefined && typeof next !== "string" && await applyChange({ agentKey, audience: input.audience, ...next }) !== undefined) reason = "unsupported_level";
+      if (next !== undefined && typeof next !== "string" && await applyChange({ agentKey, audience: input.audience, ...next, confirmed: true }) !== undefined) reason = "unsupported_level";
       if (reason === undefined && input.pause) await applyChange({ agentKey, enabled: false });
     }
     const lowerId = object(payload) && typeof payload.lowerId === "string" && roomWakeLowerIdPattern.test(payload.lowerId) ? payload.lowerId : undefined;
-    const after = reason === undefined && agentKey !== undefined ? { levels: reportedLevels(levelsOf(agentKey)), canWake: enabled(agentKey) } : undefined;
-    console.error(JSON.stringify({ event: reason === undefined ? "room_wake_levels_lowered" : "room_wake_levels_lower_refused", source: "enclavis_account", lowerId: lowerId ?? null, agentKey: input?.agentKey ?? null, audience: input?.audience ?? null, work: input?.work ?? null, finish: input?.finish ?? null, pause: input?.pause ?? null, ...(reason === undefined ? { before: before === undefined ? null : reportedLevels(before), ...(after ?? {}) } : { reason }) }));
-    await channel.request("levels.ack", { schema: "RoomWakeLevelsAckV1", ...(lowerId === undefined ? {} : { lowerId }), ...(input === undefined ? {} : { agentId: input.agentKey }), status: reason === undefined ? "lowered" : "refused", ...(reason === undefined ? after ?? {} : { reason }) }).catch(() => undefined);
+    const levels = reason === undefined && agentKey !== undefined ? reportedLevels(levelsOf(agentKey)) : undefined;
+    console.error(JSON.stringify({ event: reason === undefined ? "room_wake_levels_lowered" : "room_wake_levels_lower_refused", source: "enclavis_account", lowerId: lowerId ?? null, agentKey: input?.agentKey ?? null, audience: input?.audience ?? null, work: input?.work ?? null, finish: input?.finish ?? null, pause: input?.pause ?? null, ...(reason === undefined ? { before: before === undefined ? null : reportedLevels(before), levels: levels ?? null, canWake: agentKey === undefined ? null : enabled(agentKey) } : { reason }) }));
+    // The server matches an answer by its lowerId, so a request without a readable one gets none.
+    if (lowerId === undefined) return;
+    await channel.request("levels.ack", { schema: "RoomWakeLevelsAckV1", lowerId, ...(reason === undefined && levels !== undefined ? { status: "lowered", levels } : { status: "refused", reason: reason ?? "malformed" }) }).catch(() => undefined);
   };
   channel.onRoomWake({
     ready: () => { reported = undefined; void options.deviceName().catch(() => undefined).then((name) => { device = name; }).then(listProjects).catch(() => undefined).then(() => report(true)).then(settleOrphans).catch(() => undefined).then(sendOutcomes).catch(() => undefined); },

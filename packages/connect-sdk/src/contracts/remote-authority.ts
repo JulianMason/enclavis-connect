@@ -57,8 +57,8 @@ export interface RoomWakeAgentLevelsV1 { readonly teammates: RoomWakeLevelV1; re
 export interface RoomWakeAgentV1 { readonly agentKey: string; readonly displayName: string; readonly version: string; readonly canWake: boolean; readonly allowProposals?: boolean; readonly levels?: RoomWakeAgentLevelsV1 }
 /** The owner's Enclavis account lowers one agent's level or pauses its room wake. Nothing can raise, clear or unpause. */
 export interface RoomWakeLevelsLowerV1 { readonly schema: "RoomWakeLevelsLowerV1"; readonly lowerId: string; readonly agentId: string; readonly audience: "teammates" | "own" | { readonly accountId: string }; readonly work?: RoomWakeLevelV1["work"]; readonly finish?: RoomWakeLevelV1["finish"]; readonly pause?: true }
-export type RoomWakeLevelsRefusalV1 = "malformed" | "unknown_agent" | "unknown_rule" | "would_raise" | "unsupported_level";
-export interface RoomWakeLevelsAckV1 { readonly schema: "RoomWakeLevelsAckV1"; readonly lowerId?: string; readonly agentId?: string; readonly status: "lowered" | "refused"; readonly reason?: RoomWakeLevelsRefusalV1; readonly levels?: RoomWakeAgentLevelsV1; readonly canWake?: boolean }
+export type RoomWakeLevelsRefusalV1 = "malformed" | "unknown_agent" | "unknown_teammate" | "too_many_rules" | "would_raise" | "unsupported_level";
+export type RoomWakeLevelsAckV1 = { readonly schema: "RoomWakeLevelsAckV1"; readonly lowerId: string; readonly status: "lowered"; readonly levels: RoomWakeAgentLevelsV1 } | { readonly schema: "RoomWakeLevelsAckV1"; readonly lowerId: string; readonly status: "refused"; readonly reason: RoomWakeLevelsRefusalV1 };
 export interface RoomWakeAgentsReportV1 { readonly schema: "RoomWakeAgentsReportV1"; readonly installationIdentity: string; readonly agents: readonly RoomWakeAgentV1[]; readonly projectIds?: readonly string[]; readonly deviceName?: string }
 export type RoomWakeModeV1 = "act" | "propose" | "ask";
 export interface RoomWakeJobProjectV1 { readonly mode: RoomWakeModeV1; readonly projectId: string; readonly displayName: string }

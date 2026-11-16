@@ -15,6 +15,8 @@ const finishes: readonly Finish[] = ["ask", "branch", "merge"];
 export const isWork = (value: unknown): value is Work => workOrder.includes(value as Work);
 export const isFinish = (value: unknown): value is Finish => finishes.includes(value as Finish);
 export const accountIdPattern = /^[A-Za-z0-9._:@-]{1,128}$/;
+/** Enclavis takes at most this many named teammate rules per agent in a report. */
+export const maxRules = 64;
 
 /** What each agent did before levels existed: Claude Code edited files, Codex edited and ran inside its sandbox. */
 const usual = (agentKey: string): Work => agentKey === "codex" ? "run" : "edit";
@@ -55,7 +57,8 @@ export const resolveLevels = (levels: RoomWakeAgentLevelsV1, works: readonly Wor
 /** The stored levels as a report names them, with no teammate names. */
 export const reportedLevels = ({ teammates, own, rules }: RoomWakeAgentLevelsV1) => ({ teammates: { work: teammates.work, finish: teammates.finish }, own: { work: own.work, finish: own.finish }, rules: Object.values(rules).map(({ accountId, work, finish }) => ({ accountId, work, finish })) });
 
-export const roomWakeLowerIdPattern = /^[A-Za-z0-9._:-]{1,128}$/;
+export const roomWakeLowerIdPattern = /^[0-9a-f]{32}$/;
+const agentIdPattern = /^[A-Za-z0-9._:-]{1,128}$/;
 export interface RoomWakeLowerV1 { readonly lowerId: string; readonly agentKey: string; readonly audience: string; readonly work?: Work; readonly finish?: Finish; readonly pause: boolean }
 const lowerKeys = new Set(["schema", "lowerId", "agentId", "audience", "work", "finish", "pause"]);
 /** Reads the server's request to lower one agent's level or pause it, or nothing when any part is malformed. */
@@ -64,16 +67,19 @@ export const readLower = (value: unknown): RoomWakeLowerV1 | undefined => {
   const { lowerId, agentId, audience, work, finish, pause } = value;
   const account = record(audience) && Object.keys(audience).length === 1 && typeof audience.accountId === "string" && accountIdPattern.test(audience.accountId) ? `account:${audience.accountId}` : undefined;
   const group = audience === "teammates" || audience === "own" ? audience : account;
-  if (typeof lowerId !== "string" || !roomWakeLowerIdPattern.test(lowerId) || typeof agentId !== "string" || !roomWakeLowerIdPattern.test(agentId) || group === undefined) return undefined;
+  if (typeof lowerId !== "string" || !roomWakeLowerIdPattern.test(lowerId) || typeof agentId !== "string" || !agentIdPattern.test(agentId) || group === undefined) return undefined;
   if ((work !== undefined && !isWork(work)) || (finish !== undefined && !isFinish(finish)) || (pause !== undefined && pause !== true) || (work === undefined && finish === undefined && pause === undefined)) return undefined;
   return { lowerId, agentKey: agentId, audience: group, ...(work === undefined ? {} : { work }), ...(finish === undefined ? {} : { finish }), pause: pause === true };
 };
-/** The levels after a lower, nothing when only a pause was asked, or why it is refused. Every value given must be at or below the stored one. */
-export const lowerLevels = (current: RoomWakeAgentLevelsV1, lower: RoomWakeLowerV1): Levels | "unknown_rule" | "would_raise" | undefined => {
+/** The levels after a lower, nothing when only a pause was asked, or why it is refused. Every value given must be at or below the stored one.
+ * A named teammate without a rule is measured against the teammates level, and a rule is made for them only when Connect knows them. */
+export const lowerLevels = (current: RoomWakeAgentLevelsV1, lower: RoomWakeLowerV1, known: (accountId: string) => boolean): Levels | "unknown_teammate" | "too_many_rules" | "would_raise" | undefined => {
   const accountId = lower.audience.startsWith("account:") ? lower.audience.slice("account:".length) : undefined;
-  const stored = accountId === undefined ? lower.audience === "own" ? current.own : current.teammates : Object.hasOwn(current.rules, accountId) ? current.rules[accountId] : undefined;
-  if (stored === undefined) return "unknown_rule";
+  const rule = accountId !== undefined && Object.hasOwn(current.rules, accountId) ? current.rules[accountId] : undefined;
+  const stored = accountId === undefined ? lower.audience === "own" ? current.own : current.teammates : rule ?? current.teammates;
   if (lower.work === undefined && lower.finish === undefined) return undefined;
+  if (accountId !== undefined && rule === undefined && !known(accountId)) return "unknown_teammate";
+  if (accountId !== undefined && rule === undefined && Object.keys(current.rules).length >= maxRules) return "too_many_rules";
   const work = lower.work ?? stored.work; const finish = lower.finish ?? stored.finish;
   return workOrder.indexOf(work) > workOrder.indexOf(stored.work) || finishes.indexOf(finish) > finishes.indexOf(stored.finish) ? "would_raise" : { work, finish };
 };
@@ -94,6 +100,7 @@ export const changeLevels = (current: RoomWakeAgentLevelsV1, works: readonly Wor
   if (audience === "teammates" && next.work === "full") return "Full access is only for a teammate you name. Add a rule for that teammate instead.";
   const name = accountId === undefined ? undefined : current.rules[accountId]?.name ?? teammateName(accountId);
   if (accountId !== undefined && name === undefined) return "Connect only knows teammates who have asked your harnesses in a room.";
+  if (accountId !== undefined && current.rules[accountId] === undefined && Object.keys(current.rules).length >= maxRules) return `Connect keeps up to ${maxRules} teammate rules for each harness. Remove one first.`;
   const before = accountId !== undefined ? current.rules[accountId] : audience === "own" ? current.own : current.teammates;
   const risky = (next.work === "full" && before?.work !== "full") || (next.finish === "merge" && before?.finish !== "merge");
   if (risky && !confirmed) return "Confirm this level first. In the command line add --yes.";
