@@ -201,7 +201,10 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       // Whether the owner had this file before Connect wrote in it is recorded
       // in the attachment, and nowhere else. The adapter cannot see the past,
       // so the transition tells it.
-      const removal = adapter.removeManagedFragment(installation, source, {
+      // A row kept for repair has an earlier copy that leans on a cleared sign in, so only Connect's lines come out.
+      const removal = live !== undefined && adapter.restoreLeansOnClearedLogin?.(live.restoreBytes) === true
+        ? adapter.removeManagedFragment(installation, source, { fileExistedBefore: true, restoreBytes: undefined, sourceMatchesManaged: false, generation: live.generation })
+        : adapter.removeManagedFragment(installation, source, {
         fileExistedBefore: live?.restoreDigest !== sourceDigest(undefined),
         restoreBytes: live?.restoreBytes, generation: live?.generation,
         // A repair can be an ownership-only transition: the owner changed an
