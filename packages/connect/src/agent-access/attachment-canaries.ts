@@ -62,26 +62,24 @@ export const createAttachmentCanaries = ({ proves, grants, witness, surfaceNow, 
       // advance that boundary, so do not hand the subsequent tool
       // canary the address captured before the model ran. The generic
       // MCP server and the configured model must still be exactly the
-      // planned ones; only its safe, read-only probe is re-read.
+      // planned ones; only its safe, read-only probe is re-read. It is read
+      // once: every attempt calls that one tool, and only its own retry
+      // safety allows a second attempt.
+      const current = await surfaceNow(true, capabilities(adapter).model);
+      if (typeof current !== "object" || current.toolKey === undefined
+        || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
+        tally.detail.tool = "the current tool surface was unavailable before the harness check";
+        tally.tool = "fail";
+        return;
+      }
+      const toolSurface = { ...surface, toolKey: current.toolKey, toolInvocation: current.toolInvocation, toolCanaryRetrySafe: current.toolCanaryRetrySafe };
       const proveCurrentTool = async (): Promise<CanaryOutcomeV1> => {
-        const current = await surfaceNow(true, capabilities(adapter).model);
-        if (typeof current !== "object" || current.toolKey === undefined
-          || current.modelOrigin !== surface.modelOrigin || current.modelKey !== surface.modelKey) {
-          tally.detail.tool = "the current tool surface was unavailable before the harness check";
-          return "fail";
-        }
-        const toolSurface = {
-          ...surface,
-          toolKey: current.toolKey,
-          toolInvocation: current.toolInvocation,
-          toolCanaryRetrySafe: current.toolCanaryRetrySafe,
-        };
-        const proof = await prove("tool", current.toolKey, toolSurface);
+        const proof = await prove("tool", toolSurface.toolKey, toolSurface);
         if (proof.detail === undefined) delete tally.detail.tool; else tally.detail.tool = proof.detail;
         if (proof.stop === undefined) delete tally.stop.tool; else tally.stop.tool = proof.stop;
         return proof.outcome;
       };
-      tally.tool = await proveToolCanary(proveCurrentTool, surface.toolCanaryRetrySafe === true);
+      tally.tool = await proveToolCanary(proveCurrentTool, current.toolCanaryRetrySafe === true);
     }
     else if (surface.toolKey !== undefined) tally.tool = "skipped";
   };
