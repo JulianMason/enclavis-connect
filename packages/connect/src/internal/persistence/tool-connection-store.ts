@@ -270,7 +270,7 @@ export const replaceCatalogueTools = (db: DatabaseSync, connectionId: string, to
 export const rebuildCanaryCandidateProjection = (db: DatabaseSync): void => {
   db.prepare("DELETE FROM tool_canary_candidates").run();
   const bindings = new Map(listToolConnections(db).map((connection) => [`${connection.connectionId}\u0000${connection.generation}`, connection]));
-  for (const tool of listCatalogueTools(db)) {
+  for (const tool of listCatalogueTools(db, false)) {
     const binding = bindings.get(`${tool.connectionId}\u0000${tool.connectionGeneration}`);
     if (binding !== undefined) writeCanaryCandidate(db, tool, binding);
   }
@@ -298,13 +298,13 @@ export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConne
   } catch (error) { db.exec("ROLLBACK"); throw error; }
 };
 
-/** Everything every settled source offers, in one list, for the catalogue projection. */
-export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[] =>
+/** Everything every settled source offers, in one list, for the catalogue projection. A migration before schema v85 reads it without the person's notes. */
+export const listCatalogueTools = (db: DatabaseSync, withNotes = true): readonly CatalogueToolRow[] =>
   db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, connection_notes.description AS source_description, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
+    `SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, ${withNotes ? "connection_notes.description" : "NULL"} AS source_description, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id`
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
-    + " LEFT JOIN connection_notes ON connection_notes.connection_id = tool_connections.connection_id"
+    + (withNotes ? " LEFT JOIN connection_notes ON connection_notes.connection_id = tool_connections.connection_id" : "")
     + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
   ).all().map(catalogueRow);
