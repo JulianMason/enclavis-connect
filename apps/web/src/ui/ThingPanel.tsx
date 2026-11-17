@@ -302,8 +302,8 @@ export function ThingPanel({
       {/* What the state means, in a sentence, on the one page where somebody
           has stopped to ask. The word alone told people what to call it and
           not what it meant. */}
-      {section.key === "connections" && whyOf(thing) ? (
-        <p className="thing-why">{whyOf(thing)}</p>
+      {section.key === "connections" && (thing.fix ?? whyOf(thing)) ? (
+        <p className="thing-why">{thing.fix ?? whyOf(thing)}</p>
       ) : null}
       {(section.key === "skills" || section.key === "packages") && thing.packageControl?.trouble ? (
         <p className="thing-why">{thing.packageControl.trouble}</p>

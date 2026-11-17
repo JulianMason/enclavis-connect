@@ -27,6 +27,8 @@ export const ICONS: Record<string, ReactNode> = {
   engine: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.6" y="3.6" width="16.8" height="16.8" rx="4" /><rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.6" /></svg>,
   key: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3.8" /><path d="M11.7 11.7 L19 19" /><path d="M16.2 16.2 L14.4 18" /></svg>,
   gear: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.4 H10" /><path d="M14 8.4 H20" /><circle cx="12" cy="8.4" r="2.2" /><path d="M4 15.6 H8" /><path d="M12 15.6 H20" /><circle cx="10" cy="15.6" r="2.2" /></svg>,
+  /* The open web: a globe, ruled like the other round marks. */
+  browser: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4" /><path d="M3.6 12 H20.4" /><path d="M12 3.6 C8.6 7 8.6 17 12 20.4" /><path d="M12 3.6 C15.4 7 15.4 17 12 20.4" /></svg>,
   find: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.6" cy="10.6" r="5.6" /><path d="M14.8 14.8 L19.4 19.4" /></svg>,
   plus: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5.6 V18.4" /><path d="M5.6 12 H18.4" /></svg>,
   close: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 6.6 L17.4 17.4" /><path d="M17.4 6.6 L6.6 17.4" /></svg>,

@@ -7,6 +7,7 @@ import { packageBusy, packageOn, packageTrouble } from "./package-truth";
 import { plain, refusalSays } from "./plain";
 import { operationName, plainToolNames, policyFor } from "./tool-words";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
+import { BROWSE_BINARY_SHA256 } from "../../../../packages/connect/src/contracts/browser-setup";
 import { PLACES } from "../data/places";
 import { dayName } from "../data/say";
 import { homeForm } from "../ui/FolderPath";
@@ -312,6 +313,7 @@ const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: Retu
   warn: toolState(source) === "Needs attention",
   meta: kindText(source.protocol),
   authority: source.authorityId === "enclavis" ? "Enclavis" : undefined,
+  ...(source.authorityId === "local" && source.detail?.source.startsWith("stdio:") && source.detail.source.includes(BROWSE_BINARY_SHA256) ? { browser: true as const } : {}),
   control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token"), ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: row?.reaches ?? row?.name ?? source.label,

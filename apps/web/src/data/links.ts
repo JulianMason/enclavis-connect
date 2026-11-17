@@ -227,7 +227,7 @@ export const isLinkState = (state: string): state is LinkState =>
 export const wordOf = (thing: Thing): string => (thing.link?.off ? "Paused" : thing.state);
 
 export const toneOf = (thing: Thing): string =>
-  (thing.link?.off ? " idle" : linkTone(thing.state));
+  (thing.link?.off ? " idle" : linkTone(thing.state) || (thing.fix === undefined ? "" : thing.warn ? " warn" : " idle"));
 
 /* ---------------- how a connection reads ---------------- */
 

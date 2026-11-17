@@ -36,7 +36,7 @@ export const parseStdioSource = (source: string): StdioSourceV1 | undefined => {
 export const fileSha256 = async (path: string): Promise<string> => createHash("sha256").update(await readFile(path)).digest("hex");
 
 /** The imported environment. Only string values are carried, and only these. */
-const environmentOf = (secret: string | undefined): Record<string, string> => {
+export const environmentOf = (secret: string | undefined): Record<string, string> => {
   if (secret === undefined) return {};
   try {
     const value = JSON.parse(secret) as unknown;

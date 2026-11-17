@@ -354,6 +354,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const openSheet = (name: string) => { setDetail(name); setSheet(true); };
   const shutSheet = () => { setSheet(false); setFlow(null); setDetail(null); };
   const fromSheet = (run: () => void) => { setSheet(false); setFlow(null); run(); };
+  /* A thing removed while its sheet is open leaves the sheet with nothing to show, so it shuts. */
+  useEffect(() => { if (sheet && !flow && detail !== null && !thing) shutSheet(); }, [sheet, flow, detail, thing]);
   const hands = { world, openSheet, holdSheet: () => setSheet(true), start };
   const deedsFor = (o: Option) => readOnly
     ? (o.got ? [{ name: "Manage", run: () => openSheet(o.name) }] : null)
@@ -641,7 +643,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   act="Add"
                   menuFor={deedsFor}
                   onPick={(o) => (o.got ? openSheet(o.name) : addService(o))}
-                  head={<>{readOnly ? <BrowserSetup /> : null}{mine.length ? <ConnectedShelf list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} /> : null}</>}
+                  head={<>{readOnly ? <BrowserSetup onIntent={onProductIntent} /> : null}{mine.length ? <ConnectedShelf list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} /> : null}</>}
                   foot={byHandCount ? (
                     <button type="button" className="see-all by-hand" aria-pressed={showByHand} onClick={() => setShowByHand(!showByHand)}>
                       {showByHand ? "Hide" : "Show"} services without a known address ({commas(byHandCount)})

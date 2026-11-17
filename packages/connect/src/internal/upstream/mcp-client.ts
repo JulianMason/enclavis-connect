@@ -1,6 +1,6 @@
 import { carriesSecret } from "../agents/egress-guard.js";
 import { isMcpAppDocument } from "../artifacts/mcp-app.js";
-import { browseReads } from "./browse-pin.js";
+import { browsePathRefusal, browseReads } from "./browse-pin.js";
 import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
 import { openStdio, parseStdioSource, type StdioSession } from "./stdio-source.js";
 
@@ -334,6 +334,8 @@ const failureOf = (error: unknown): ToolCallResult => {
 export const createHttpToolCallChannel = (): ToolCallChannel => ({
   callTool: async (source, secret, operationKey, input, budgetMs) => {
     if (secret !== undefined && !mayCarry(source)) return { outcome: "refused", message: "this tool address cannot carry your key safely, so Connect did not call it" };
+    const outside = browsePathRefusal(source, secret, operationKey, input);
+    if (outside !== undefined) return { outcome: "refused", message: outside };
     const endsAt = budgetMs === undefined ? undefined : performance.now() + budgetMs;
     if (timeLeft(endsAt, toolCallTimeoutMs) <= 0) return { outcome: "refused", message: "the pass that started this call has run out, so Connect did not call the tool" };
     const talk: Conversation = { source, secret, negotiatedVersion: clientProtocolVersion, endsAt };

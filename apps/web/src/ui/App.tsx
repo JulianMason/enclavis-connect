@@ -25,6 +25,7 @@ import { Unavailable, type ServiceFailure } from "./Unavailable";
 import { useResolvedTheme } from "./theme";
 import { Toaster } from "./Sonner";
 import { holdOf, withoutHeld } from "../product-control/hold";
+import { askBrowser, useBrowser, withBrowser } from "../product-control/browser";
 import { HoldProvider, useHoldControl } from "../product-control/Holds";
 
 /* Only the deployment's own sign in page, as the daemon names it: exact origin, path and query keys. */
@@ -162,11 +163,15 @@ export function App() {
   }, [refresh, transport]);
   /* A removal applies at once and waits in Connect for its Undo, in place of a confirm. One Connect refuses opens its sheet, which says why. */
   const holds = useHoldControl(transport, status, refresh);
+  const browser = useBrowser(!SCENARIOS);
+  const world = useMemo(() => withBrowser(projection?.world, browser), [projection, browser]);
   const askIntent = useCallback((intent: ProductIntent) => {
+    /* Undo cannot put back what Browser takes off the browser, so its removal asks first. */
+    if (intent.kind === "disconnect" && intent.connectionId === browser?.connectionId) { setProductIntent({ ...intent, browser: true }); return; }
     const request = holdOf(intent, status);
     if (request === undefined) setProductIntent(intent);
     else void holds.remove(request).then((refusal) => { if (refusal !== undefined) setProductIntent(intent); });
-  }, [holds, status]);
+  }, [browser?.connectionId, holds, status]);
   const usageQuery = useCallback(async (query: UsageQueryV1) => transport.action<UsageReportV1>({ schema: "connect.control.v1", actionId: "invocations.usage", operation: "query", input: { ...query } }), [transport]);
   const toolCalls = useCallback(async (query: ToolCallLogQueryV1) => transport.action<ToolCallLogV1>({ schema: "connect.control.v1", actionId: "invocations.tool_calls", operation: "query", input: { ...query } }), [transport]);
   const builtTools = useMemo<BuiltToolControl>(() => ({
@@ -377,8 +382,8 @@ export function App() {
       </div>
 
       <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : projection?.world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} onWatch={SCENARIOS ? undefined : setWatching} />
-        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} account={status != null && status.product.enclavisAccount.state !== "signed_out"} heldCalls={status?.heldCalls?.map((call) => call.invocationId)} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
+        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} onWatch={SCENARIOS ? undefined : setWatching} />
+        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} account={status != null && status.product.enclavisAccount.state !== "signed_out"} heldCalls={status?.heldCalls?.map((call) => call.invocationId)} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={productIntent.kind === "disconnect" && productIntent.browser ? async () => { await askBrowser("browser.status"); await refresh(); } : refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
         {starting ? (
           <p className="lifting">
             <span>Starting Connect…</span>

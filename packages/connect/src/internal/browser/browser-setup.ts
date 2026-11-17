@@ -32,13 +32,10 @@ export interface BrowserSetup {
 }
 
 // Name, app bundle, user data folder under ~/Library/Application Support (browse/src/browsers.rs:38-58).
-const known = [
-  ["Google Chrome", "Google Chrome", "Google/Chrome"], ["Google Chrome Beta", "Google Chrome Beta", "Google/Chrome Beta"],
-  ["Google Chrome Canary", "Google Chrome Canary", "Google/Chrome Canary"], ["Chromium", "Chromium", "Chromium"],
-  ["Microsoft Edge", "Microsoft Edge", "Microsoft Edge"], ["Brave", "Brave Browser", "BraveSoftware/Brave-Browser"],
-  ["Opera", "Opera", "com.operasoftware.Opera"], ["Vivaldi", "Vivaldi", "Vivaldi"], ["Helium", "Helium", "net.imput.helium"],
-  ["Arc", "Arc", "Arc/User Data"], ["Dia", "Dia", "Dia/User Data"], ["Comet", "Comet", "Comet"],
-] as const;
+// Only the browsers whose whole route was proved: Browse supports more, Connect offers them once proved.
+const known = [["Google Chrome", "Google Chrome", "Google/Chrome"]] as const;
+// A paired extension dials a new relay back within its 15 s backoff and 30 s alarm (browse wire.ts:61-65).
+const graceMs = 30_000;
 const programOf = (app: string): string | undefined => ["/Applications", join(homedir(), "Applications")]
   .map((folder) => join(folder, `${app}.app/Contents/MacOS/${app}`)).find((path) => existsSync(path));
 const installed = () => known.filter(([, app]) => programOf(app) !== undefined);
@@ -46,26 +43,27 @@ const names = (): string[] => installed().map(([name]) => name);
 const userData = (folder: string) => join(homedir(), "Library/Application Support", folder);
 const label = "Browser";
 
-type Shown = Omit<BrowserStatusV1, "setUp">;
+type Shown = Omit<BrowserStatusV1, "setUp" | "paired" | "connectionId">;
 interface Pairing { readonly child: ChildProcess; code?: string; opened?: string }
-interface SetupRecord { readonly browser: string; readonly files: string[]; readonly folders: string[] }
+interface SetupRecord { readonly browser: string; readonly files: string[]; readonly folders: string[]; readonly paired?: boolean }
 
 export const createBrowserSetup = (connections: Connections): BrowserSetup => {
   const root = () => join(dataDirectory(), "browser");
   const program = () => join(root(), "browse");
   const recordPath = () => join(root(), "setup.json");
-  const env = () => ({ PATH: "/usr/bin:/bin", HOME: homedir(), OPENCODE_BROWSER_HOME: join(root(), "home"), OPENCODE_BROWSER_TOOLS: "plain", OPENCODE_BROWSER_AUTO_UPDATE: "off" });
+  const env = () => ({ PATH: "/usr/bin:/bin", HOME: homedir(), OPENCODE_BROWSER_HOME: join(root(), "home"), OPENCODE_BROWSER_FILE_ROOTS: join(root(), "files"), OPENCODE_BROWSER_TOOLS: "plain", OPENCODE_BROWSER_AUTO_UPDATE: "off" });
   const source = () => stdioSource({ command: program(), args: ["mcp"], sha256: BROWSE_PIN.binarySha256 });
   let busy = false;
   let failure: Shown | undefined;
   let pair: Pairing | undefined;
+  let since: number | undefined;
 
   const readRecord = async (): Promise<SetupRecord | undefined> => JSON.parse(await readFile(recordPath(), "utf8").catch(() => "null")) as SetupRecord | undefined ?? undefined;
   // A degraded snapshot may leave sources out, so it never counts as removed.
   const connection = async () => { const snapshot = await connections.snapshot({ authorityId: "local" }); return { known: snapshot.status !== "degraded", id: snapshot.toolSources.find((item) => item.detail?.source === source())?.connectionId }; };
   const connectionId = async () => (await connection()).id;
   const confirm = (plan: { readonly planId: string; readonly planDigest: string }, context: string) => createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext: context, confirmedAt: new Date().toISOString() });
-  const relay = async (): Promise<{ pairingState?: string; relay?: { endpoint?: string; pid?: number } }> => {
+  const relay = async (): Promise<{ pairingState?: string; relay?: { endpoint?: string; pid?: number; running?: boolean } }> => {
     const { stdout } = await promisify(execFile)(program(), ["status", "--json"], { env: env(), timeout: 10_000 });
     return JSON.parse(stdout) as { pairingState?: string };
   };
@@ -85,7 +83,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     child.on("error", () => { if (pair === held) pair = undefined; });
     return (pair = held);
   };
-  const stopPairing = () => { pair?.child.kill(); pair = undefined; };
+  const stopPairing = () => { pair?.child.kill(); pair = undefined; since = undefined; };
   const unavailable = (browsers: string[], browser: string | undefined, reason: string, cause: string, fix: string, state: BrowserStateV1 = "unavailable"): Shown => ({ schema: "BrowserSetupStatusV1", state, browsers, ...(browser === undefined ? {} : { browser }), problem: { reason, cause, fix } });
 
   const fetchProgram = async (): Promise<void> => {
@@ -135,25 +133,40 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
   };
 
   const alive = (pid: number): boolean => { try { process.kill(pid, 0); return true; } catch { return false; } };
-  const status = async (): Promise<BrowserStatusV1> => ({ ...await check(), setUp: existsSync(recordPath()) });
+  const status = async (): Promise<BrowserStatusV1> => {
+    const shown = await check();
+    const record = await readRecord();
+    const id = record === undefined ? undefined : await connectionId().catch(() => undefined);
+    return { ...shown, setUp: record !== undefined, paired: record?.paired === true, ...(id === undefined ? {} : { connectionId: id }) };
+  };
   const check = async (): Promise<Shown> => {
     const browsers = names();
     if (busy) return { schema: "BrowserSetupStatusV1", state: "setting_up", browsers };
     const record = await readRecord();
     if (record === undefined && failure !== undefined) return failure;
     if (record === undefined) return browsers.length === 0
-      ? unavailable(browsers, undefined, "No browser to set up", "Browse works with Chrome, Edge, Brave, Arc and other Chromium browsers", "Install Google Chrome, then choose Set up")
+      ? unavailable(browsers, undefined, "No browser to set up", "Connect sets up Browser in Google Chrome", "Install Google Chrome, then choose Set up")
       : { schema: "BrowserSetupStatusV1", state: "not_set_up", browsers };
     const { browser } = record;
     // Removed from its own sheet: undo what setup wrote.
     const held = await connection();
     if (held.known && held.id === undefined) { await teardown(record); return check(); }
     if (await fileSha256(program()).catch(() => undefined) !== BROWSE_PIN.binarySha256) return unavailable(browsers, browser, "The browser program changed", "Its checksum does not match the pinned release", "Remove, then Set up again");
-    if (!browsers.includes(browser)) return unavailable(browsers, browser, `${browser} is not on this Mac`, "Its app was moved or deleted", `Install ${browser}, or Remove and Set up with another browser`);
+    if (!browsers.includes(browser)) return unavailable(browsers, browser, `${browser} is not on this Mac`, "Its app was moved or deleted", `Install ${browser} again`);
     const seen = await relay().catch(() => undefined);
     const state = seen?.pairingState;
     const shown = (next: BrowserStateV1): Shown => ({ schema: "BrowserSetupStatusV1", state: next, browsers, browser });
-    if (state === "connected") { stopPairing(); return shown("connected"); }
+    if (state === "connected") {
+      stopPairing();
+      if (record.paired !== true) await writeFile(recordPath(), JSON.stringify({ ...record, paired: true }));
+      return shown("connected");
+    }
+    // Once paired, a sleeping relay starts again at the next call, and a new relay
+    // is dialled back within the grace, so neither reads as a step to take.
+    if (record.paired === true) {
+      since ??= Date.now();
+      if (seen?.relay?.running === false || Date.now() - since < graceMs) return shown("connected");
+    }
     if (state === "paired-offline") return unavailable(browsers, browser, `${browser} is closed`, "The extension connects while the browser is open", `Open ${browser}`, "offline");
     if (state === "incompatible") return unavailable(browsers, browser, "The extension does not match", "The extension and the program are different versions", `Update extensions in ${browser}, then wait`);
     const waiting = pairing();
@@ -175,8 +188,9 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
       const record: SetupRecord = (await readRecord()) ?? { browser, files: [], folders: [] };
       try {
         await fetchProgram();
+        await mkdir(env().OPENCODE_BROWSER_FILE_ROOTS, { recursive: true, mode: 0o700 });
         if (await connectionId() === undefined) {
-          const credential = JSON.stringify({ OPENCODE_BROWSER_HOME: env().OPENCODE_BROWSER_HOME, OPENCODE_BROWSER_TOOLS: "plain", OPENCODE_BROWSER_AUTO_UPDATE: "off" });
+          const credential = JSON.stringify({ OPENCODE_BROWSER_HOME: env().OPENCODE_BROWSER_HOME, OPENCODE_BROWSER_FILE_ROOTS: env().OPENCODE_BROWSER_FILE_ROOTS, OPENCODE_BROWSER_TOOLS: "plain", OPENCODE_BROWSER_AUTO_UPDATE: "off" });
           const plan = await connections.prepare({ kind: "add_tool_source", authorityId: "local", protocol: "mcp", source: source(), label, credential: { kind: "api_key", value: credential } }, undefined);
           if (plan.status !== "ready") throw new Error(plan.reason);
           const applied = await connections.apply(plan.planId, confirm(plan, context));

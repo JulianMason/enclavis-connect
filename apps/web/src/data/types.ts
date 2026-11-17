@@ -174,6 +174,10 @@ export interface Thing {
   warn?: boolean;
   /** Found on this Mac but not attached, or found but not yet given a way in. */
   idle?: boolean;
+  /** The Browser connection, which its setup decides how to show. */
+  browser?: true;
+  /** What to do about the state it is in, where a sentence of its own says it. */
+  fix?: string;
 
   /* ---------------- an agent, on its two axes ---------------- */
 
