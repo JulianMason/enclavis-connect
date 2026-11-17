@@ -227,6 +227,7 @@ export const menuFor = (health: Health, signed: SignedState, who?: string): Acti
   { label: "Restart Connect", icon: "restart", run: "Restart Connect", host: true },
   { label: "Activity", icon: "activity", go: "activity" },
   { label: "Built tools", icon: "packages", go: "built" },
+  { label: "Trust", icon: "key", go: "trust" },
   { label: "Appearance", icon: "appearance", appearance: true },
   { label: "Touch ID for approvals", icon: "touch", touchId: true, host: true },
   { label: "Check for updates", icon: "fresh", update: true, host: true },

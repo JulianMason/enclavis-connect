@@ -538,8 +538,8 @@ export interface ControlStatusV1 { readonly schema: "ControlStatusV1"; readonly 
 export type HeldRemovalKindV1 = "provider" | "connection" | "skill" | "harness" | "folder" | "package" | "approval_rule";
 /** A removal the owner can still undo. Connect runs it at purgeAt. */
 /** A call that sends or changes something, waiting out its Undo window before it runs. */
-/** Which tools of one connection a harness may use. `ended` means it went 30 days without using one, so it has none. */
-export interface ToolScopeV1 { readonly agentId: string; readonly connectionId: string; readonly kind: "all" | "read" | "selected"; readonly names: readonly string[]; readonly usedAt: string; readonly ended: boolean }
+/** Which tools of one connection a harness may use. `ended` means it went longer than the person's chosen time without using one, so it has none. */
+export interface ToolScopeV1 { readonly agentId: string; readonly connectionId: string; readonly kind: "all" | "read" | "selected"; readonly names: readonly string[]; readonly usedAt: string; readonly ended: boolean; /** "9 hours" when access ends after that long without use; absent for Never. */ readonly endsAfter?: string }
 export interface HeldCallV1 { readonly invocationId: string; readonly label: string; readonly heldAt: string; readonly runAt: string }
 export interface HeldRemovalV1 { readonly holdId: string; readonly kind: HeldRemovalKindV1; readonly itemId: string; readonly label: string; readonly heldAt: string; readonly purgeAt: string }
 

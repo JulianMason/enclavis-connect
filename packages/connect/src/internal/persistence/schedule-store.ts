@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import type { DatabaseSync } from "node:sqlite";
+import { trustOn } from "../trust/trust-settings.js";
 import { cronWords, macZone, nextCron, parseCron, zoneValid } from "./cron.js";
 import type { RunFixV1 } from "../../contracts/operation-label.js";
 import type { ScheduleDayV1, ScheduleRunResultV1, ScheduleRunV1, ScheduleTimetableV1, ScheduleV1 } from "../../contracts/built-tool-types.js";
@@ -99,9 +100,17 @@ export const updateSchedule = (db: DatabaseSync, scheduleId: string, from: reado
   return db.prepare(`UPDATE schedules SET ${keys.map((key) => `${patchColumns[key]} = ?, `).join("")}updated_at = ? WHERE schedule_id = ? AND status IN (${from.map(() => "?").join(", ")})`).run(...values, at, scheduleId, ...from).changes === 1;
 };
 
-/** A new live version, a rollback or a retire stops each live schedule of that tool until the person confirms it. */
+/**
+ * A new live version, a rollback or a retire stops each live schedule of that
+ * tool until the person confirms it. When its harness does not need that
+ * confirm, a schedule follows the new live version instead.
+ */
 export const pauseSchedulesForTool = (db: DatabaseSync, tool: string, reason: string, at: string, keepVersion?: number): void => {
-  db.prepare("UPDATE schedules SET status = 'paused', pause_reason = ?, pause_fix = NULL, updated_at = ? WHERE tool_name = ? AND status = 'live' AND version IS NOT ?").run(reason.slice(0, 600), at, tool, keepVersion ?? null);
+  const live = db.prepare("SELECT schedule_id, agent_id FROM schedules WHERE tool_name = ? AND status = 'live' AND version IS NOT ?").all(tool, keepVersion ?? null) as { schedule_id: string; agent_id: string }[];
+  for (const schedule of live) {
+    if (keepVersion !== undefined && !trustOn(db, "confirm_triggers", { agentId: schedule.agent_id, scheduleId: schedule.schedule_id })) db.prepare("UPDATE schedules SET version = ?, updated_at = ? WHERE schedule_id = ?").run(keepVersion, at, schedule.schedule_id);
+    else db.prepare("UPDATE schedules SET status = 'paused', pause_reason = ?, pause_fix = NULL, updated_at = ? WHERE schedule_id = ?").run(reason.slice(0, 600), at, schedule.schedule_id);
+  }
 };
 
 export const dueSchedules = (db: DatabaseSync, at: string): readonly ScheduleV1[] => (db.prepare("SELECT * FROM schedules WHERE status = 'live' AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at").all(at) as ScheduleRow[]).map((row) => scheduleOf(db, row, 1));

@@ -22,7 +22,9 @@ import { findAttachedById, findLiveAttachment } from "../internal/persistence/at
 import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { heldLabel } from "../internal/persistence/connect-hold-store.js";
-import { heldCallOutcome, holdThenRun, runHeldAfterRestart } from "./held-calls.js";
+import { heldCallOutcome, holdThenRun, runHeldAfterRestart, SEND_HOLD_MS } from "./held-calls.js";
+import { codeModeRefusal, counted, runningLimitRefusal, trustedSourcePolicy } from "./trust-gates.js";
+import { scheduledCalls, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
 import { beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
@@ -304,7 +306,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const availableTools = withTrial(database, listCatalogueTools(database), address, trial);
       const policies = policiesFor(availableTools);
       const capabilities = capabilitiesFor(availableTools);
-      const policy = policyForAttachment(request.attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities));
+      // A call Connect's own schedule runner started reads that schedule's trust choices too.
+      const scheduleId = scheduledCalls.get(request.clientRequestId);
+      scheduledCalls.delete(request.clientRequestId);
+      const place = trustPlaceFor(database, request.attachmentId, scheduleId === undefined ? {} : { scheduleId });
+      const recipe = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.deliveryRecipe;
+      const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place), requiredCapabilityFor(address, capabilities));
       const lineage = conductorInvocationLineage.get(lineageKey(request));
       const started = beginInvocation(database, { invocationId, request, resourceAddress, inputDigest, requestInline: canonicalInput, policyContext: policy.context, ...(lineage === undefined ? {} : lineage) }, new Date().toISOString());
       conductorInvocationLineage.delete(lineageKey(request));
@@ -329,6 +336,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const offered = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey);
       if (offered === undefined) return finish(failed(invocationId, "stale_address", "this tool is not in the current catalogue"));
       if (policy.action === "block") return finish(failed(invocationId, "permission_denied", "this Toolkit blocks the requested tool"));
+      const codeMode = lineage === undefined ? undefined : codeModeRefusal(database, place, policyForToolRecipe(offered.deliveryRecipe) === "allow");
+      if (codeMode !== undefined) return finish(failed(invocationId, "permission_denied", codeMode));
       const outOfScope = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policies) === "allow", new Date().toISOString());
       if (outOfScope !== undefined) return finish(failed(invocationId, "permission_denied", outOfScope));
       const inputError = prepareInput(input, offered.inputSchema);
@@ -341,7 +350,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           return finish(failed(invocationId, "invalid_request", "AgentCard confirms only an exact cart hash returned by this attached harness's prior provider conversation."));
         }
       }
-      if (policy.action === "require_approval" && !approvalRemembered(database, request.attachmentId, address.connectionId, offered.operationKey)) {
+      if (policy.action === "require_approval" && !approvalRemembered(database, request.attachmentId, address.connectionId, offered.operationKey, trustAmount(database, "always_allow_lifetime", place))) {
         const approval = requestInvocationApproval(database, invocationId, {
           continuationId: digest(canonicalJson({ schema: "InvocationApprovalV1", invocationId, resourceAddress, inputDigest }) ?? invocationId),
           continuationDigest: digest(canonicalJson({ schema: "InvocationApprovalDigestV1", invocationId, resourceAddress, inputDigest, operationKey: offered.operationKey, policyDigest: frozenPolicyDigest(policy.context) ?? digest(policy.context) }) ?? invocationId),
@@ -352,7 +361,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (approval.status === "invalid") return finish(failed(invocationId, "dispatch_failed", "Connect could not record this approval"));
       }
       // A send to a connection that holds sends waits for its Undo. Reads never wait, and a tool that does not say it only reads is a send.
-      if (!afterHold.delete(invocationId) && sendsHeld(database, connection, offered.deliveryRecipe) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, isBuiltToolsConnection(connection) ? offered.label : `${offered.label} on ${connection.label}`)) return heldCallOutcome(database, invocationId);
+      if (!afterHold.delete(invocationId) && (sendsHeld(database, connection, offered.deliveryRecipe) || trustOn(database, "hold_sends", { ...place, connectionId: connection.connectionId })) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, isBuiltToolsConnection(connection) ? offered.label : `${offered.label} on ${connection.label}`, trustAmount(database, "hold_time") ?? SEND_HOLD_MS)) return heldCallOutcome(database, invocationId);
       if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
       const wantsKey = needsConnectionSecret(connection);
       if (isOAuthAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined) {
@@ -377,7 +386,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const outOfScopeSince = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policies) === "allow");
       if (outOfScopeSince !== undefined) return finish(failed(invocationId, "permission_denied", outOfScopeSince));
       const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
-      const delivered = isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs });
+      const full = runningLimitRefusal(database, place, request.attachmentId);
+      if (full !== undefined) return finish(failed(invocationId, "permission_denied", full));
+      const delivered = await counted(place, request.attachmentId, async () => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs }));
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
       const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
       if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);

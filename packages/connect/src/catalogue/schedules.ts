@@ -8,7 +8,8 @@ import { currentAuthorityRevision } from "../internal/persistence/authority-revi
 import { BUILT_TOOLS_LABEL, isBuiltToolsConnection, listBuiltTools } from "../internal/persistence/built-tool-store.js";
 import { connectPaused } from "../internal/persistence/connect-hold-store.js";
 import { UNDONE_TEXT } from "../internal/persistence/held-call-store.js";
-import { cancelInvocationApproval, expireApprovals } from "../internal/persistence/invocation-store.js";
+import { approvalLifetimeMs, cancelInvocationApproval, expireApprovals } from "../internal/persistence/invocation-store.js";
+import { durationWords, scheduledCalls } from "../internal/trust/trust-settings.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { cronWords, parseCron } from "../internal/persistence/cron.js";
 import { runStopped, stopRun } from "../internal/persistence/built-tool-step-store.js";
@@ -95,11 +96,12 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     const invocation = database.prepare("SELECT invocation_id, lifecycle_state, approval_decision, failure_reason, failure_message, effect_reason, continuation_id FROM invocations WHERE client_request_id = ?").get(requestId(run.scheduleId, run.runId)) as { invocation_id: string; lifecycle_state: string; approval_decision: string | null; failure_reason: string | null; failure_message: string | null; effect_reason: string | null; continuation_id: string | null } | undefined;
     if (invocation === undefined) { if (now - Date.parse(run.startedAt) > 120_000) fail(run.scheduleId, run.runId, "Connect stopped before this run began.", at); return; }
     const id = invocation.invocation_id;
+    const lifetime = approvalLifetimeMs(database);
     switch (invocation.lifecycle_state) {
       case "approval_pending":
-        if (now - Date.parse(run.startedAt) > 15 * scheduleMinuteMs() && invocation.continuation_id !== null) {
+        if (lifetime !== undefined && now - Date.parse(run.startedAt) > lifetime / 60_000 * scheduleMinuteMs() && invocation.continuation_id !== null) {
           cancelInvocationApproval(database, { invocationId: id, continuationId: invocation.continuation_id }, at);
-          updateScheduleRun(database, run.runId, { result: "expired", reason: "Nobody answered within 15 minutes, so this run did not happen.", invocationId: id }, at);
+          updateScheduleRun(database, run.runId, { result: "expired", reason: `Nobody answered within ${durationWords(lifetime)}, so this run did not happen.`, invocationId: id }, at);
         } else if (run.result !== "waiting") updateScheduleRun(database, run.runId, { result: "waiting", invocationId: id }, at);
         return;
       case "accepted": case "dispatching":
@@ -136,6 +138,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     const runId = addRun(database, { scheduleId: schedule.scheduleId, slotAt: slot, result: "running", version: live.version }, at);
     if (connection === undefined) return fail(schedule.scheduleId, runId, "Built tools is not connected, so this run did not start.", at);
     if (attachment === undefined) return fail(schedule.scheduleId, runId, "The harness this schedule belongs to is not attached. Attach it again in Enclavis Connect.", at);
+    scheduledCalls.set(requestId(schedule.scheduleId, runId), schedule.scheduleId);
     void owner.invoke({
       schema: "InvocationRequestV1", clientRequestId: requestId(schedule.scheduleId, runId), attachmentId: attachment.attachment_id, catalogueRevision: currentAuthorityRevision(database), input: (call === undefined ? schedule.input : { ...schedule.input, ...call.input }) as never,
       address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: schedule.tool },

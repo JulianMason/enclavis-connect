@@ -24,8 +24,9 @@ const canNow = (who: string, where: string, kind: Kind, names: readonly string[]
 };
 
 /* Which tools of a connection a harness may use, set beside what it may do with them.
-   One choice in the list makes it read only. A harness that went 30 days without
-   using the connection has no access until one press gives it back. On a detail
+   One choice in the list makes it read only. When the person set a time on the
+   Trust page, a harness that went that long without using the connection has
+   no access until one press gives it back. On a detail
    page a pick applies at once; in a sheet it waits in the draft for Save. */
 export function ToolScopeRows({ control, draft, onDraft }: { control: AccessControl; draft?: ScopeDraft; onDraft?: (next: ScopeDraft) => void }) {
   const holds = useHolds();
@@ -58,8 +59,8 @@ export function ToolScopeRows({ control, draft, onDraft }: { control: AccessCont
             </Select>
           </div>
           {scope?.ended
-            ? <div className="k"><span className="k-said">Access ended after 30 days without use.</span><button type="button" className="pill" onClick={() => set(kind)}>Give access back</button></div>
-            : <p className="k-said">{canNow(who, where, kind, names, target)}</p>}
+            ? <div className="k"><span className="k-said">Access ended after {saved?.endsAfter ?? "a time"} without use.</span><button type="button" className="pill" onClick={() => set(kind)}>Give access back</button></div>
+            : <p className="k-said">{canNow(who, where, kind, names, target)}{saved?.endsAfter ? ` Access ends after ${saved.endsAfter} without use.` : ""}</p>}
           {kind === "selected" && !scope?.ended ? <ul className="scope-tools">{target.actions.map((action) => {
             const on = names.includes(action.operationKey);
             return <li key={action.operationKey} className="k">

@@ -210,7 +210,7 @@ const tauriTransport = (): ControlTransport => {
   if (!invoke) throw new ControlTransportFailure("unsupported_host", "The desktop control bridge is unavailable.");
   const answer = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
-    try { return await Promise.race([invoke("connect_control", { envelope, ...((envelope.actionId === "invocations.resume" || envelope.actionId === "built_tools.decide" || envelope.actionId === "built_tools.trial" || envelope.actionId === "schedules.change") && pressed ? { at: pressed } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
+    try { return await Promise.race([invoke("connect_control", { envelope, ...((envelope.actionId === "invocations.resume" || envelope.actionId === "built_tools.decide" || envelope.actionId === "built_tools.trial" || envelope.actionId === "schedules.change" || envelope.actionId === "trust.change") && pressed ? { at: pressed } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
     catch (error) {
       if (error instanceof ControlTransportFailure) throw error;
       if (typeof error === "string" && SAYS_WHY.test(error)) { const [code, ...said] = error.split(": "); throw new ControlTransportFailure(code!, said.join(": ")); }

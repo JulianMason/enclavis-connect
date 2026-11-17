@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { EventDeliveryV1, EventHookChangeV1, EventHookNameV1, EventHooksReadV1 } from "../contracts/built-tool-types.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
+import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
 import { PERSON_EVENT_NAMES, personEventsSince } from "./person-events.js";
 import { forgetWebhookSecret, issueWebhookSecret, webhookSecret, webhookSignature } from "./webhook-trigger.js";
 
@@ -91,8 +92,10 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
     let status: number | undefined;
     let error: string | undefined;
     try {
-      const secret = await webhookSecret(credentials, row.hook_id);
-      if (secret === undefined) throw new Error("This address has no secret. Choose New secret.");
+      const held = await webhookSecret(credentials, row.hook_id, trustAmount(database, "webhook_secret_lifetime"));
+      if (held === undefined) throw new Error("This address has no secret. Choose New secret.");
+      if (held.ended) throw new Error(`This address's secret ended after ${durationWords(trustAmount(database, "webhook_secret_lifetime") ?? null)}. Choose New secret.`);
+      const secret = held.secret;
       const timestamp = String(Math.floor(Date.now() / 1000));
       const response = await fetch(row.address, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(TRY_MS), headers: { "content-type": "application/json", "webhook-id": row.event_id, "webhook-timestamp": timestamp, "webhook-signature": webhookSignature(secret, row.event_id, timestamp, row.body) }, body: row.body });
       status = response.status;

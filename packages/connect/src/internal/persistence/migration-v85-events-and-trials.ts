@@ -1,4 +1,4 @@
-/* Schema v85: trial runs of a version waiting for review, webhook calls that start a schedule, addresses that receive signed events and each delivery to them, and what the person tells agents about a connection. */
+/* Schema v85: trial runs of a version waiting for review, webhook calls that start a schedule, addresses that receive signed events and each delivery to them, what the person tells agents about a connection, and the person's trust choices, which now also keep Hold before sending. *
 
 /* A trial the person started from the review sheet. The window writes the row before the call, so a harness cannot pass its own call off as a trial. */
 export const trialRunsTable = `CREATE TABLE trial_runs (
@@ -54,6 +54,34 @@ export const connectionNotesTable = `CREATE TABLE connection_notes (
   updated_at    TEXT NOT NULL CHECK (length(updated_at) <= 64)
 ) STRICT`;
 
+/* One trust choice at one level: home, a harness, a connection or a schedule. A harness's own setting, as Connect read it, is a row of its own beside the person's, so the person's never gets overwritten. */
+export const trustSettingsTable = `CREATE TABLE trust_settings (
+  scope      TEXT NOT NULL CHECK (scope = 'home' OR (length(scope) BETWEEN 6 AND 300 AND (scope LIKE 'harness:%' OR scope LIKE 'connection:%' OR scope LIKE 'schedule:%'))),
+  key        TEXT NOT NULL CHECK (length(key) BETWEEN 1 AND 64),
+  origin     TEXT NOT NULL CHECK (origin IN ('person', 'harness')),
+  value_json TEXT NOT NULL CHECK (length(value_json) <= 64 AND json_valid(value_json)),
+  note       TEXT CHECK (note IS NULL OR length(note) <= 300),
+  updated_at TEXT NOT NULL CHECK (length(updated_at) <= 64),
+  PRIMARY KEY (scope, key, origin)
+) STRICT`;
+
+/* Each change to a trust choice, for Activity: the person's, a preset's, or a harness's own setting Connect followed. */
+export const trustChangesTable = `CREATE TABLE trust_changes (
+  seq        INTEGER PRIMARY KEY,
+  scope      TEXT NOT NULL CHECK (length(scope) BETWEEN 1 AND 300),
+  key        TEXT NOT NULL CHECK (length(key) BETWEEN 1 AND 64),
+  value_json TEXT NOT NULL CHECK (length(value_json) <= 64 AND json_valid(value_json)),
+  origin     TEXT NOT NULL CHECK (origin IN ('person', 'preset', 'harness')),
+  note       TEXT CHECK (note IS NULL OR length(note) <= 300),
+  at         TEXT NOT NULL CHECK (length(at) <= 64)
+) STRICT`;
+
+/* Hold before sending moved into the trust settings: each connection that held sends keeps holding them, as the person's own choice for that connection. */
+export const holdSendsIntoTrust = "INSERT INTO trust_settings (scope, key, origin, value_json, note, updated_at) SELECT 'connection:' || connection_id, 'hold_sends', 'person', 'true', NULL, set_at FROM connections_holding_sends";
+export const dropConnectionsHoldingSends = "DROP TABLE connections_holding_sends";
+
+export const trustSettingsColumns = ["scope", "key", "origin", "value_json", "note", "updated_at"] as const;
+export const trustChangesColumns = ["seq", "scope", "key", "value_json", "origin", "note", "at"] as const;
 export const connectionNotesColumns = ["connection_id", "description", "updated_at"] as const;
 export const trialRunsColumns = ["client_request_id", "attachment_id", "tool_name", "version", "invocation_id", "started_at"] as const;
 export const webhookCallsColumns = ["schedule_id", "delivery_id", "input_json", "received_at", "run_id"] as const;

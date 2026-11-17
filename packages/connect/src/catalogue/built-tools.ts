@@ -2,7 +2,8 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequestV1, BuiltToolProposalV1 } from "../contracts/built-tool-types.js";
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
-import { builtToolRecipe, findBuiltTool, type BuiltToolRecipeV1, isBuiltToolsConnection, listBuiltTools, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
+import { trustOn } from "../internal/trust/trust-settings.js";
+import { builtToolRecipe, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, type BuiltToolRecipeV1, isBuiltToolsConnection, listBuiltTools, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { clearSteps, markStepSending } from "../internal/persistence/built-tool-step-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
@@ -84,8 +85,11 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
     if (!reachable.has(url.host)) return refused(`${url.host} is not an address any named connection declares, so its key cannot go there.`);
     hosts.add(url.origin);
   }
-  const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString());
+  const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString(), request.byPerson ? "owner" : attachment.agentId);
+  // With Review off, a harness's new version goes live at once, and Activity says it went live without review. A copy the person makes waits for their own Make live.
+  const live = !saved.again && request.byPerson !== true && !trustOn(database, "review_built_tools", { agentId: attachment.agentId }) && decideBuiltTool(database, name, saved.version, "make_live", new Date().toISOString(), NO_REVIEW_ACTOR) === undefined;
   if (!saved.again) projectionChanged(database);
+  if (live) return { schema: "BuiltToolProposalV1", status: "saved", name, version: saved.version, message: `Saved ${name} version ${saved.version}. It is live now, since the person does not review built tools first. Search for it to call it.` };
   return { schema: "BuiltToolProposalV1", status: "saved", name, version: saved.version, message: `Saved ${name} version ${saved.version}. It waits for the person to review it in Enclavis Connect. Nobody can call it until they make it live.` };
 };
 

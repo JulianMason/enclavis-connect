@@ -59,6 +59,8 @@ import { usageFacesOf } from "./usage-faces";
 import { recencyOf } from "./faces";
 import { Activity, type ToolCallReader } from "./Activity";
 import { BuiltTools, type BuiltToolControl } from "./BuiltTools";
+import { Trust, type TrustControl } from "./Trust";
+import { useNotices } from "./notices";
 import type { ProductIntent } from "../product-control";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
@@ -69,7 +71,7 @@ const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, builtTools, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0, onWatch }: {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, builtTools, trust, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0, onWatch }: {
   shadow: string;
   run: number;
   ready: boolean;
@@ -88,6 +90,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled">;
   onToolCalls?: ToolCallReader;
   builtTools?: BuiltToolControl;
+  trust?: TrustControl;
   packageSources?: readonly PackageCatalogueItem[];
   packageSourceFailure?: string | null;
   accountNote?: AccountNote | null;
@@ -134,11 +137,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const doctor = open === "diagnostics";
   const activity = open === "activity";
   const built = open === "built";
+  const trusting = open === "trust";
   const worries = open === "attention";
   /* With no skills yet, one way in leads: bring them from the harnesses on this Mac, or else add a folder. */
   const skillsLead = listOf(world, "skills").length ? undefined : (world.agents.rows ?? world.agents.marks).some((thing) => thing.agentControl?.installed) ? "import" : "folder";
   const wants = orderWants([...askAttends(world), ...worriesOf(stage), ...accountWorry(mood, world)]);
-  const loose = usage || account || doctor || worries || activity || built;
+  const loose = usage || account || doctor || worries || activity || built || trusting;
   const index = NAV.findIndex((n) => n.key === open);
   const section = sectionOf(open);
   const body = world[section.key];
@@ -198,6 +202,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const openThing = (key: SectionKey, name: string) => go({ open: key, detail: name, spot: null });
   const openList = (key: string) => go({ open: key, detail: null, spot: null });
+  useEffect(() => { const to = (event: Event) => go({ open: "trust", detail: (event as CustomEvent<string | null>).detail, spot: null }); window.addEventListener("connect-trust", to); return () => window.removeEventListener("connect-trust", to); });
   const linkedRun = useDesktopLink(accountSnapshot, open, (to) => go({ open: to, detail: null, spot: null }));
   const [sheet, setSheet] = useState(false);
   const offerModel = (name: string, offer: string[] | "all" | null) => setWorld((w) => offerIn(w, name, offer));
@@ -305,6 +310,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (item.to?.open === "update") { start(updateFlow(stage)); return; }
     if (item.to) go({ open: item.to.open, detail: item.to.detail ?? null, spot: null });
   };
+  useNotices(wants, readOnly ? trust : undefined, (item) => { if (item) onAttend(item); else openList("attention"); }, projectionWorld);
   useEffect(() => {
     if (!seek) return;
     const item = wants.find((want) => want.id === "daemon") ?? (wants.length === 1 ? wants[0] : undefined);
@@ -568,6 +574,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           <Activity read={onToolCalls} events={builtTools} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
         ) : built ? (
           <BuiltTools control={builtTools} opens={detail ?? undefined} />
+        ) : trusting ? (
+          <Trust control={trust} opens={detail ?? undefined} />
         ) : usage ? (
           usageSnapshot ? <ProductionUsage usage={usageSnapshot} faces={usageFacesOf(world)} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}

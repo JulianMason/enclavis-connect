@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { DatabaseSync } from "node:sqlite";
 import { credentialLocator, type CredentialStore } from "../internal/credentials/os-credential-store.js";
+import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
 
 /**
  * Webhook triggers and event addresses sign with the Standard Webhooks scheme:
@@ -10,22 +11,30 @@ import { credentialLocator, type CredentialStore } from "../internal/credentials
  * after `whsec_`. Each secret lives in the Keychain under its own locator.
  */
 const locator = (id: string) => credentialLocator(id, "webhook_secret", 0);
-const known = new Map<string, string>();
+/* The Keychain keeps the secret with the time it was made, so a lifetime set on the Trust page can end it. */
+type Held = { readonly secret: string; readonly madeAt?: number };
+const known = new Map<string, Held>();
 
 /** A new secret for a webhook trigger or an event address. The old one stops working at once. */
 export const issueWebhookSecret = async (credentials: CredentialStore, id: string): Promise<string> => {
   const secret = `whsec_${randomBytes(24).toString("base64")}`;
-  await credentials.put(locator(id), secret);
-  known.set(id, secret);
+  const madeAt = Date.now();
+  await credentials.put(locator(id), `${secret}@${madeAt}`);
+  known.set(id, { secret, madeAt });
   return secret;
 };
 export const forgetWebhookSecret = async (credentials: CredentialStore, id: string): Promise<void> => { known.delete(id); await credentials.remove(locator(id)); };
-export const webhookSecret = async (credentials: CredentialStore, id: string): Promise<string | undefined> => {
-  const held = known.get(id);
-  if (held !== undefined) return held;
-  const read = await credentials.read(locator(id));
-  if (read !== undefined) known.set(id, read);
-  return read;
+/** The secret, and whether it is older than the lifetime. A secret made before lifetimes existed never ends. */
+export const webhookSecret = async (credentials: CredentialStore, id: string, lifetimeMs: number | undefined, now = Date.now()): Promise<{ readonly secret: string; readonly ended: boolean } | undefined> => {
+  let held = known.get(id);
+  if (held === undefined) {
+    const read = await credentials.read(locator(id));
+    if (read === undefined) return undefined;
+    const [secret, madeAt] = read.split("@");
+    held = { secret: secret!, ...(madeAt === undefined ? {} : { madeAt: Number(madeAt) }) };
+    known.set(id, held);
+  }
+  return { secret: held.secret, ended: lifetimeMs !== undefined && held.madeAt !== undefined && now - held.madeAt > lifetimeMs };
 };
 export const webhookSignature = (secret: string, id: string, timestamp: string, body: string): string =>
   `v1,${createHmac("sha256", Buffer.from(secret.slice("whsec_".length), "base64")).update(`${id}.${timestamp}.${body}`).digest("base64")}`;
@@ -42,8 +51,10 @@ export const receiveWebhook = async (database: DatabaseSync, credentials: Creden
   const gone = { status: 404, message: "No webhook trigger is on at this address." };
   const row = database.prepare("SELECT timetable_json FROM schedules WHERE schedule_id = ? AND status = 'live'").get(scheduleId) as { timetable_json: string } | undefined;
   if (row === undefined || (JSON.parse(row.timetable_json) as { kind: string }).kind !== "webhook") return gone;
-  const secret = await webhookSecret(credentials, scheduleId);
-  if (secret === undefined) return gone;
+  const held = await webhookSecret(credentials, scheduleId, trustAmount(database, "webhook_secret_lifetime"), now);
+  if (held === undefined) return gone;
+  if (held.ended) return { status: 401, message: `This trigger's secret ended after ${durationWords(trustAmount(database, "webhook_secret_lifetime") ?? null)}. Make a new secret on the schedule sheet.` };
+  const secret = held.secret;
   const id = header(headers["webhook-id"]);
   const timestamp = header(headers["webhook-timestamp"]);
   if (!/^[\w.:-]{1,128}$/.test(id) || !/^\d{1,12}$/.test(timestamp)) return { status: 401, message: "Send the webhook-id, webhook-timestamp and webhook-signature headers." };

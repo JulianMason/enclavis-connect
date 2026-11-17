@@ -36,8 +36,8 @@ export interface Catalogue {
   cancel(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
   retry(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
   result(invocationId: string, continuationId: string | undefined, attachmentId: string): Promise<InvocationOutcomeV1>;
-  /** This harness's approval requests nobody has answered yet; each lives 15 minutes. */
-  requests?(attachmentId: string): Promise<readonly { readonly requestId: string; readonly prompt: string; readonly expiresAt: string }[]>;
+  /** This harness's approval requests nobody has answered yet; each lives as long as the Trust page says, 15 minutes unless changed. */
+  requests?(attachmentId: string): Promise<readonly { readonly requestId: string; readonly prompt: string; readonly expiresAt?: string }[]>;
 }
 
 export type { SearchPageV1 } from "../contracts/types.js";

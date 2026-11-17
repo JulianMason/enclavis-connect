@@ -116,7 +116,7 @@ export interface ControlServerParts {
    */
   readonly agentIds: readonly string[];
   readonly credentials?: CredentialStore;
-  readonly localOwner?: Pick<Catalogue, "invoke">;
+  readonly localOwner?: Pick<Catalogue, "invoke" | "propose">;
   readonly socketPath?: string;
   readonly enclavis?: EnclavisAuthorityAdapter;
   readonly usage?: (query: UsageQueryV1) => Promise<UsageReportV1>;

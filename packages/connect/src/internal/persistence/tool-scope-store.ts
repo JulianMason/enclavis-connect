@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ResourceAddressV1, ToolScopeV1 } from "../../contracts/types.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "./connect-hold-store.js";
+import { durationWords, trustAmount } from "../trust/trust-settings.js";
 
 /*
  * The scope rule is ported from Executor (packages/authorization/src/contracts/policy.ts, scopeSelects).
@@ -14,14 +15,15 @@ import { connectPaused, isHeld, PAUSED_TEXT } from "./connect-hold-store.js";
  * unknown tool counts as one that makes changes. Chosen names are exact and never grow.
  */
 export type ToolScopeKind = ToolScopeV1["kind"];
-export const IDLE_DAYS = 30;
-const idleMs = IDLE_DAYS * 24 * 60 * 60 * 1000;
-
 type Raw = { agent_id: string; connection_id: string; kind: ToolScopeKind; names_json: string; used_at: string };
-const shown = (raw: Raw, now: number): ToolScopeV1 => ({ agentId: raw.agent_id, connectionId: raw.connection_id, kind: raw.kind, names: JSON.parse(raw.names_json) as string[], usedAt: raw.used_at, ended: now - Date.parse(raw.used_at) > idleMs });
+/* How long this harness may go without using this connection before its access ends: the Trust page decides, Never by default. */
+const shown = (db: DatabaseSync, raw: Raw, now: number): ToolScopeV1 => {
+  const idle = trustAmount(db, "idle_access_end", { agentId: raw.agent_id, connectionId: raw.connection_id });
+  return { agentId: raw.agent_id, connectionId: raw.connection_id, kind: raw.kind, names: JSON.parse(raw.names_json) as string[], usedAt: raw.used_at, ended: idle !== undefined && now - Date.parse(raw.used_at) > idle, ...(idle === undefined ? {} : { endsAfter: durationWords(idle) }) };
+};
 
 export const listToolScopes = (db: DatabaseSync, now = Date.now()): readonly ToolScopeV1[] =>
-  (db.prepare("SELECT agent_id, connection_id, kind, names_json, used_at FROM tool_scopes ORDER BY agent_id, connection_id").all() as Raw[]).map((raw) => shown(raw, now));
+  (db.prepare("SELECT agent_id, connection_id, kind, names_json, used_at FROM tool_scopes ORDER BY agent_id, connection_id").all() as Raw[]).map((raw) => shown(db, raw, now));
 
 /* Choosing a scope also gives back access that ended, so the clock starts again. */
 export const setToolScope = (db: DatabaseSync, agentId: string, connectionId: string, kind: ToolScopeKind, names: readonly string[], at: string): void => {
@@ -35,7 +37,7 @@ const scopeOf = (db: DatabaseSync, agentId: string, connectionId: string, now: n
   db.prepare(`INSERT INTO tool_scopes (agent_id, connection_id, kind, names_json, used_at)
     SELECT ?, ?, 'all', '[]', max(coalesce((SELECT max(created_at) FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'), ?), coalesce((SELECT created_at FROM tool_connections WHERE connection_id = ?), ?))
     ON CONFLICT (agent_id, connection_id) DO NOTHING`).run(agentId, connectionId, agentId, at, connectionId, at);
-  return shown(db.prepare("SELECT agent_id, connection_id, kind, names_json, used_at FROM tool_scopes WHERE agent_id = ? AND connection_id = ?").get(agentId, connectionId) as Raw, now);
+  return shown(db, db.prepare("SELECT agent_id, connection_id, kind, names_json, used_at FROM tool_scopes WHERE agent_id = ? AND connection_id = ?").get(agentId, connectionId) as Raw, now);
 };
 
 /**
@@ -54,7 +56,7 @@ export const toolScopeRefusal = (db: DatabaseSync, attachmentId: string | undefi
   if (attachment.state === "detached" || isHeld(db, "harness", attachment.agentId)) return "harness_detached: the owner detached this harness from Connect, so it cannot call tools. Do not retry.";
   const now = Date.now();
   const scope = scopeOf(db, attachment.agentId, address.connectionId, now);
-  if (scope.ended) return `access_ended: this harness went ${IDLE_DAYS} days without using this connection, so its access ended. The owner can give it back in Connect.`;
+  if (scope.ended) return `access_ended: this harness went ${scope.endsAfter} without using this connection, so its access ended. The owner can give it back in Connect.`;
   const inScope = scope.kind === "all" || (scope.kind === "read" ? reads : scope.names.includes(address.operationKey));
   if (!inScope) return `outside_tool_scope: the owner gave this harness only ${scope.kind === "read" ? "the tools of this connection that read" : "chosen tools of this connection"}, and this is not one of them.`;
   if (renewAt !== undefined) db.prepare("UPDATE tool_scopes SET used_at = ? WHERE agent_id = ? AND connection_id = ?").run(renewAt, attachment.agentId, address.connectionId);
@@ -69,7 +71,7 @@ export const harnessWhoami = (db: DatabaseSync, agentId: string | undefined, har
   const rows = db.prepare("SELECT connection_id AS connectionId, label FROM tool_connections WHERE lifecycle_state = 'connected' AND enabled = 1 ORDER BY label").all() as { connectionId: string; label: string }[];
   const connections = agentId === undefined ? [] : rows.map(({ connectionId, label }) => {
     const scope = scopeOf(db, agentId, connectionId, now);
-    return { connection: label, access: scope.ended ? `ended after ${IDLE_DAYS} days without use; the owner can give it back` : scope.kind === "all" ? "every tool" : scope.kind === "read" ? "only the tools that read" : `${scope.names.length} chosen tools` };
+    return { connection: label, access: scope.ended ? `ended after ${scope.endsAfter} without use; the owner can give it back` : scope.kind === "all" ? "every tool" : scope.kind === "read" ? "only the tools that read" : `${scope.names.length} chosen tools` };
   });
   const state = paused ? PAUSED_TEXT : detached ? "The owner detached this harness in Connect, so it cannot call tools." : "Ready to call tools.";
   return { schema: "ConnectWhoamiV1", harness, canCallTools: !paused && !detached, state, connections };

@@ -1,0 +1,45 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { AgentSnapshotV1 } from "../../contracts/types.js";
+import type { ToolCallLogEntryV1, ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
+import { durationWords, listTrustChanges, TRUST, type TrustKey, type TrustValue } from "../trust/trust-settings.js";
+import { agentLabelFor } from "./agent-label.js";
+
+const where = (scope: string, agents: AgentSnapshotV1, connections: ReadonlyMap<string, string>): string => {
+  if (scope === "home") return "for every harness";
+  const [level, ...rest] = scope.split(":"); const id = rest.join(":");
+  return level === "harness" ? `for ${agentLabelFor(agents, id)}` : level === "connection" ? `for ${connections.get(id) ?? "a removed connection"}` : "for one schedule";
+};
+
+/** A trust value in the words the Trust page uses. */
+export const trustWords = (key: TrustKey, value: TrustValue): string => {
+  const kind = TRUST[key].kind;
+  if (kind === "switch") return value === true ? "On" : "Off";
+  if (kind === "duration") return durationWords(value);
+  return value === null ? "No limit" : String(value);
+};
+
+/** Each change to a trust setting is a row in Activity: who changed it, at which level, and to what. */
+export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, query: ToolCallLogQueryV1): readonly ToolCallLogEntryV1[] => {
+  if (query.failed === true) return [];
+  const wanted = query.tool?.trim().toLowerCase() ?? "";
+  const connections = new Map((database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const));
+  return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key)).flatMap((change): ToolCallLogEntryV1[] => {
+    const key = change.key as TrustKey;
+    const label = TRUST[key].label;
+    if (wanted.length > 0 && !label.toLowerCase().includes(wanted) && !"trust".includes(wanted)) return [];
+    const value = JSON.parse(change.value) as TrustValue | "inherit";
+    const harness = change.scope.startsWith("harness:") ? agentLabelFor(agents, change.scope.slice("harness:".length)) : "a harness";
+    const said = change.origin === "harness"
+      ? value === "inherit" ? `${change.note ?? "The harness's own setting changed"}.` : `${change.note ?? "From the harness's own setting"}: ${trustWords(key, value)}. Your own choice still wins.`
+      : value === "inherit" ? `Back to the setting below, ${where(change.scope, agents, connections)}.` : `${trustWords(key, value)}, ${where(change.scope, agents, connections)}.`;
+    return [{
+      invocationId: `trust-${change.seq}`,
+      occurredAt: change.at,
+      agent: { attachmentId: change.origin, label: change.origin === "harness" ? harness : change.origin === "preset" ? "You, with a preset" : "You" },
+      tool: { kind: "tool", operationKey: key, label },
+      account: { connectionId: "trust", label: "Trust" },
+      outcome: "succeeded",
+      trust: { said },
+    }];
+  });
+};

@@ -6,6 +6,7 @@ import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, Connec
 import type { UsageQueryV1, UsageSnapshotV1 } from "../../contracts/usage-types.js";
 import type { ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
 import type { EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
+import type { TrustChangeV1 } from "./trust-commands.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import type { ChannelBindingCommandV1 } from "../../channels/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
@@ -87,7 +88,7 @@ type InvocationRetryV1 = InvocationInspectRequestV1 & { readonly kind: "invocati
 type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string; readonly authorityId?: "local" | "enclavis"; readonly sha256?: string; readonly mediaType?: string; readonly size?: number; readonly mcpApp?: boolean; readonly declaredArtifactIds?: readonly string[] };
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
-type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "hold_sends"; readonly connectionId: string; readonly on: boolean } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[] };
+type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[] };
 type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
@@ -103,7 +104,8 @@ type BrowserActionV1 = { readonly kind: "browser_status" | "browser_store" | "br
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type BuiltToolActionV1 = { readonly kind: "schedules_change"; readonly change: ScheduleChangeV1 } | { readonly kind: "built_tools_read" } | { readonly kind: "built_tools_rename"; readonly name: string; readonly to: string } | { readonly kind: "connection_rename"; readonly connectionId: string; readonly label: string; readonly description: string } | { readonly kind: "events_read" } | { readonly kind: "events_change"; readonly change: EventHookChangeV1 } | { readonly kind: "built_tools_trial"; readonly name: string; readonly version: number; readonly input: Readonly<Record<string, unknown>> } | { readonly kind: "built_tools_decide"; readonly name: string; readonly version: number; readonly decision: "make_live" | "decline" | "rollback" | "retire" };
+type TrustActionV1 = { readonly kind: "trust_read" } | { readonly kind: "trust_preview" | "trust_change"; readonly change: TrustChangeV1 };
+type BuiltToolActionV1 = TrustActionV1 | { readonly kind: "schedules_change"; readonly change: ScheduleChangeV1 } | { readonly kind: "built_tools_read" } | { readonly kind: "built_tools_rename"; readonly name: string; readonly to: string } | { readonly kind: "built_tools_add"; readonly copy?: { readonly name: string; readonly version: number; readonly to: string }; readonly file?: { readonly text: string; readonly agentId: string } } | { readonly kind: "connection_rename"; readonly connectionId: string; readonly label: string; readonly description: string } | { readonly kind: "events_read" } | { readonly kind: "events_change"; readonly change: EventHookChangeV1 } | { readonly kind: "built_tools_trial"; readonly name: string; readonly version: number; readonly input: Readonly<Record<string, unknown>> } | { readonly kind: "built_tools_decide"; readonly name: string; readonly version: number; readonly decision: "make_live" | "decline" | "rollback" | "retire" };
 type ProductControlActionV1 = BuiltToolActionV1 | ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | AgentTerminalStartRequestV1 | ConnectionRecheckRequestV1 | WorkspaceActionV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | HoldActionV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageQueryActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | BrowserActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
@@ -114,8 +116,12 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "built_tools.read", version: 1, effect: "owner.query", owner: "BuiltTools", legalOperations: ["query"], inputContract: "BuiltToolsQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "built_tools.decide", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolDecisionV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "built_tools.rename", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolRenameV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
+  { actionId: "built_tools.add", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolAddV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "connections.rename", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ConnectionRenameV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/connections/rename" },
   { actionId: "built_tools.trial", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolTrialV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
+  { actionId: "trust.read", version: 1, effect: "owner.query", owner: "Trust", legalOperations: ["query"], inputContract: "TrustQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
+  { actionId: "trust.preview", version: 1, effect: "owner.query", owner: "Trust", legalOperations: ["query"], inputContract: "TrustChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
+  { actionId: "trust.change", version: 1, effect: "owner.command", owner: "Trust", legalOperations: ["commit"], inputContract: "TrustChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
   { actionId: "events.read", version: 1, effect: "owner.query", owner: "BuiltTools", legalOperations: ["query"], inputContract: "EventHooksQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "events.change", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "EventHookChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "schedules.change", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "ScheduleChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
@@ -309,11 +315,23 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     return { kind: "built_tools_decide", name: item.name, version: Number(item.version), decision: item.decision };
   }
   if (id === "built_tools.rename" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["name", "to"]) && typeof item.name === "string" && /^[a-z][a-z0-9_]{0,62}$/.test(item.name) && typeof item.to === "string" && item.to.length <= 64 ? { kind: "built_tools_rename", name: item.name, to: item.to } : undefined; }
+  if (id === "built_tools.add" && operation === "commit") {
+    const item = object(value);
+    if (item !== undefined && exact(item, ["name", "version", "to"]) && typeof item.name === "string" && /^[a-z][a-z0-9_]{0,62}$/.test(item.name) && Number.isSafeInteger(item.version) && Number(item.version) >= 1 && typeof item.to === "string" && item.to.length <= 64) return { kind: "built_tools_add", copy: { name: item.name, version: Number(item.version), to: item.to } };
+    return item !== undefined && exact(item, ["text", "agentId"]) && typeof item.text === "string" && item.text.length <= 256 * 1024 && boundedId(item.agentId) ? { kind: "built_tools_add", file: { text: item.text, agentId: item.agentId } } : undefined;
+  }
   if (id === "connections.rename" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["connectionId", "label", "description"]) && boundedId(item.connectionId) && isWireText(item.label) && item.label.length <= 256 && typeof item.description === "string" && item.description.length <= 600 ? { kind: "connection_rename", connectionId: item.connectionId, label: item.label, description: item.description } : undefined; }
   if (id === "built_tools.trial" && operation === "commit") {
     const item = object(value);
     const input = item === undefined ? undefined : object(item.input);
     return item !== undefined && exact(item, ["name", "version", "input"]) && typeof item.name === "string" && /^[a-z][a-z0-9_]{0,62}$/.test(item.name) && Number.isSafeInteger(item.version) && Number(item.version) >= 1 && input !== undefined ? { kind: "built_tools_trial", name: item.name, version: Number(item.version), input } : undefined;
+  }
+  if (id === "trust.read" && operation === "query") { const item = object(value); return item !== undefined && exact(item, []) ? { kind: "trust_read" } : undefined; }
+  if ((id === "trust.preview" && operation === "query") || (id === "trust.change" && operation === "commit")) {
+    const item = object(value);
+    const fits = item !== undefined && (exact(item, ["preset"]) && isWireText(item.preset) && item.preset.length <= 32
+      || exact(item, ["scope", "key", "value"]) && isWireText(item.scope) && item.scope.length <= 300 && isWireText(item.key) && item.key.length <= 64 && (item.value === null || item.value === "inherit" || typeof item.value === "boolean" || Number.isSafeInteger(item.value)));
+    return fits ? { kind: id === "trust.preview" ? "trust_preview" : "trust_change", change: item as unknown as TrustChangeV1 } : undefined;
   }
   if (id === "events.read" && operation === "query") { const item = object(value); return item !== undefined && exact(item, []) ? { kind: "events_read" } : undefined; }
   if (id === "events.change" && operation === "commit") {
@@ -367,7 +385,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "removals.hold" && operation === "commit" && exact(item, ["kind", "itemId", "label", "input"]) && HELD_REMOVAL_KINDS.includes(item.kind as HeldRemovalKindV1) && boundedId(item.itemId) && isWireText(item.label) && item.label.length > 0 && item.label.length <= 200 && isWireObject(item.input)) return { kind: "removal_hold", hold: { kind: item.kind as HeldRemovalKindV1, itemId: item.itemId, label: item.label, input: item.input } };
   if (id === "removals.undo" && operation === "commit" && exact(item, ["holdId"]) && boundedId(item.holdId)) return { kind: "removal_undo", holdId: item.holdId };
   if (id === "calls.undo" && operation === "commit" && exact(item, ["invocationId"]) && typeof item.invocationId === "string" && /^[0-9a-f]{64}$/.test(item.invocationId)) return { kind: "call_undo", invocationId: item.invocationId };
-  if (id === "connections.hold_sends" && operation === "commit" && exact(item, ["connectionId", "on"]) && boundedId(item.connectionId) && typeof item.on === "boolean") return { kind: "hold_sends", connectionId: item.connectionId, on: item.on };
+  if (id === "connections.hold_sends" && operation === "commit" && exact(item, ["connectionId", "on"]) && boundedId(item.connectionId) && typeof item.on === "boolean") return { kind: "trust_change", change: { scope: `connection:${item.connectionId}`, key: "hold_sends", value: item.on } };
   if (id === "connections.tool_scope" && operation === "commit" && exact(item, ["agentId", "connectionId", "scope", "names"]) && boundedId(item.agentId) && boundedId(item.connectionId) && (item.scope === "all" || item.scope === "read" || item.scope === "selected") && Array.isArray(item.names) && item.names.length <= 500 && item.names.every((name) => typeof name === "string" && name.length > 0 && name.length <= 256)) return { kind: "tool_scope", agentId: item.agentId, connectionId: item.connectionId, scope: item.scope, names: item.names as string[] };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
@@ -450,10 +468,9 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (!humanCaller) return error(403, "local_user_required");
     return (await execute(typed.kind === "agent_import" ? "/agent-imports/apply" : "/agent-imports/preview", JSON.stringify(typed.kind === "agent_import" ? { itemIds: typed.itemIds } : {}))) ?? error(404, "not_found");
   }
-  if (typed.kind === "connect_pause" || typed.kind === "removal_hold" || typed.kind === "removal_undo" || typed.kind === "call_undo" || typed.kind === "hold_sends" || typed.kind === "tool_scope") {
+  if (typed.kind === "connect_pause" || typed.kind === "removal_hold" || typed.kind === "removal_undo" || typed.kind === "call_undo" || typed.kind === "tool_scope") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     if (typed.kind === "call_undo") return (await execute("/calls/undo", JSON.stringify({ invocationId: typed.invocationId }))) ?? error(404, "not_found");
-    if (typed.kind === "hold_sends") return (await execute("/connections/hold-sends", JSON.stringify({ connectionId: typed.connectionId, on: typed.on }))) ?? error(404, "not_found");
     if (typed.kind === "tool_scope") return (await execute("/connections/tool-scope", JSON.stringify({ agentId: typed.agentId, connectionId: typed.connectionId, scope: typed.scope, names: typed.names }))) ?? error(404, "not_found");
     return (await execute(typed.kind === "connect_pause" ? "/pause" : typed.kind === "removal_hold" ? "/removals/hold" : "/removals/undo", JSON.stringify(typed.kind === "connect_pause" ? { paused: typed.paused } : typed.kind === "removal_hold" ? typed.hold : { holdId: typed.holdId }))) ?? error(404, "not_found");
   }
@@ -472,22 +489,39 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     const result = await continuation.inspect({ schema: typed.schema, ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId });
     return { status: 200, body: JSON.stringify(result) };
   }
+  const seat = caller.kind === "local-control" && caller.window === true;
+  /* The person can let schedules and events be turned on outside this window. An unreadable setting keeps the window. */
+  const powerSeat = async (): Promise<boolean> => seat || await execute("/trust/value", JSON.stringify({ key: "window_for_power" })).then((read) => read?.status === 200 && (JSON.parse(read.body) as { value: unknown }).value === false, () => false);
+  if (typed.kind === "trust_read" || typed.kind === "trust_preview" || typed.kind === "trust_change") {
+    // A harness never changes a trust setting. The person can, and a change that gives less protection takes the Connect window.
+    if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
+    if (typed.kind === "trust_read") return (await execute("/trust/query", "{}")) ?? error(404, "not_found");
+    const preview = await execute("/trust/preview", JSON.stringify(typed.change));
+    if (typed.kind === "trust_preview" || preview === undefined || preview.status !== 200) return preview ?? error(404, "not_found");
+    if ((JSON.parse(preview.body) as { loosens: boolean }).loosens && !seat) return error(403, "connect_window_required");
+    return (await execute("/trust/change", JSON.stringify(typed.change))) ?? error(404, "not_found");
+  }
   if (typed.kind === "schedules_change") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     // Turning a schedule on, running it now or changing what it does gives power, so it takes the Connect window. Pause, decline, remove and stop only take power away.
-    if (!["pause", "decline", "remove", "stop"].includes(typed.change.op) && !(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
+    if (!["pause", "decline", "remove", "stop"].includes(typed.change.op) && !await powerSeat()) return error(403, "connect_window_required");
     return (await execute("/built-tools/schedule", JSON.stringify(typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "events_read" || typed.kind === "events_change") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
     // Adding an address, turning one on or showing a secret sends Connect's news out, so it takes the Connect window. Pause and Remove only stop it.
-    if (typed.kind === "events_change" && !["pause", "remove"].includes(typed.change.op) && !(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
+    if (typed.kind === "events_change" && !["pause", "remove"].includes(typed.change.op) && !await powerSeat()) return error(403, "connect_window_required");
     return (await execute(typed.kind === "events_read" ? "/built-tools/events" : "/built-tools/events-change", JSON.stringify(typed.kind === "events_read" ? {} : typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "built_tools_trial") {
     // A trial runs a version nobody made live, so only the person starts one, from the Connect window. A harness never can.
     if (!(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
     return (await execute("/built-tools/trial", JSON.stringify({ name: typed.name, version: typed.version, input: typed.input }))) ?? error(404, "not_found");
+  }
+  if (typed.kind === "built_tools_add") {
+    // A copy or a tool from a file waits for the person's own Make live, so adding one gives no power by itself.
+    if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
+    return (await execute(typed.copy === undefined ? "/built-tools/import" : "/built-tools/copy", JSON.stringify(typed.copy ?? typed.file))) ?? error(404, "not_found");
   }
   if (typed.kind === "built_tools_rename" || typed.kind === "connection_rename") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");

@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentSnapshotV1 } from "../../contracts/types.js";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
-import { BUILT_TOOLS_LABEL, listBuiltToolEvents } from "../persistence/built-tool-store.js";
+import { BUILT_TOOLS_LABEL, listBuiltToolEvents, NO_REVIEW_ACTOR } from "../persistence/built-tool-store.js";
 import { agentLabelFor } from "./agent-label.js";
 
 /**
@@ -19,7 +19,7 @@ export const withBuiltToolEvents = (database: DatabaseSync, agents: AgentSnapsho
   const changes = events.filter((event) => event.kind !== "ran" && (wanted.length === 0 || event.name.includes(wanted) || toolWords(event.name).toLowerCase().includes(wanted))).map((event): ToolCallLogEntryV1 => ({
     invocationId: `built-tool-${event.seq}`,
     occurredAt: event.at,
-    agent: { attachmentId: event.actor, label: event.actor === "owner" ? "You" : agentLabelFor(agents, event.actor) },
+    agent: { attachmentId: event.actor, label: event.actor === "owner" ? "You" : event.actor === NO_REVIEW_ACTOR ? "Connect, with Review off" : agentLabelFor(agents, event.actor) },
     tool: { kind: "tool", operationKey: event.name, label: toolWords(event.name) },
     account: { connectionId: "built-tools", label: BUILT_TOOLS_LABEL },
     outcome: "succeeded",

@@ -30,8 +30,8 @@ export type BuiltToolEventKindV1 = "proposed" | "made_live" | "declined" | "roll
 /** Every version with its source, for the review view. Labels name the proposer and each connection, keyed by its alias. */
 export interface BuiltToolsReadV1 {
   readonly schema: "BuiltToolsReadV1";
-  readonly tools: readonly (BuiltToolV1 & { readonly proposerLabel: string; readonly connectionLabels: Readonly<Record<string, string>> })[];
-  readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string })[];
+  readonly tools: readonly (BuiltToolV1 & { readonly proposerLabel: string; readonly connectionLabels: Readonly<Record<string, string>>; readonly limits: BuiltToolLimitsV1 })[];
+  readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; /** Whether each run that changes something asks first. */ readonly asksEachRun: boolean })[];
   /** Past scheduled runs of every schedule, removed ones too, newest first, with the harness each ran as. */
   readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string; readonly agentLabel: string })[];
   /** Attached harnesses a person can pick to own a schedule. */
@@ -86,9 +86,26 @@ export type BuiltToolProposalV1 =
   | { readonly schema: "BuiltToolProposalV1"; readonly status: "saved"; readonly name: string; readonly version: number; readonly message: string }
   | { readonly schema: "BuiltToolProposalV1"; readonly status: "refused"; readonly message: string };
 
+/** How long one run of a version may take, how many sends it may make, and how many calls its harness may run at once. */
+export interface BuiltToolLimitsV1 { readonly minutes: number; readonly sends: number; readonly steps: boolean; readonly running?: number }
+
+/** A built tool as a file the person can keep or share. Connections are named by their label, never by an id or a key. */
+export interface BuiltToolFileV1 {
+  readonly schema: "EnclavisBuiltToolV1";
+  readonly name: string;
+  readonly description: string;
+  readonly inputSchema: unknown;
+  readonly source: string;
+  readonly hosts: readonly string[];
+  readonly class: "read" | "write";
+  readonly connections: readonly { readonly alias: string; readonly connection: string; readonly placement: BuiltToolPlacementV1 }[];
+}
+
 /** What a harness sends to propose a tool. `attachmentId` is set by Connect from the caller, never by the harness. */
 export interface BuiltToolProposalRequestV1 {
   readonly attachmentId: string;
+  /** Set by Connect when the person copies or brings in a tool. Activity names the person, and the version waits for them. */
+  readonly byPerson?: true;
   readonly name: unknown;
   readonly description: unknown;
   readonly inputSchema: unknown;

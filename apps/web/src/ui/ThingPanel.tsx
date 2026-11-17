@@ -31,6 +31,7 @@ import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
 import { SkillFolders } from "./SkillFolders";
 import { AlwaysAllowed } from "./AlwaysAllowed";
+import { openTrust } from "./Trust";
 import { KeptCopies } from "./KeptCopies";
 import type { ProductIntent } from "../product-control/Ceremony";
 import { repairSaid } from "../product-control/repair-said";
@@ -344,6 +345,7 @@ export function ThingPanel({
           {/* A setup that is still pending or needs repair is still Connect's to take out. */}
           {!thing.agentControl.needsDetach && (thing.agentControl.attached || thing.agentControl.attachmentId !== undefined) ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : null}
           {thing.agentControl.updateAvailable && !thing.agentControl.attached && !thing.agentControl.needsDetach ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "update")}>Update</button> : null}
+          {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => openTrust(thing.agentControl!.agentId)}>Trust settings</button> : null}
           {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open in the Harness Orchestration Pane</button> : null}
         </div>
       ) : null}
@@ -561,8 +563,10 @@ function RenameRow({ connectionId, name }: { connectionId: string; name: string 
   if (!holds) return null;
   const note = holds.note(connectionId);
   return open ? (
-    <Rename name={name} description={note} hint="Harnesses find its tools under the new name from their next search. Calls already made are not affected."
-      onSave={(label, description) => holds.rename(connectionId, label, description)} onCancel={() => setOpen(false)} />
+    <div className="thing-rename">
+      <Rename name={name} description={note} hint="Harnesses find its tools under the new name from their next search. Calls already made are not affected."
+        onSave={(label, description) => holds.rename(connectionId, label, description)} onCancel={() => setOpen(false)} />
+    </div>
   ) : (
     <div className="thing-do mdl-own">
       <button type="button" className="pill" onClick={() => setOpen(true)}>Rename</button>
@@ -579,7 +583,7 @@ function HoldSendsRow({ connectionId, name }: { connectionId: string; name: stri
   return (
     <div className="thing-do mdl-own">
       <button type="button" className="sw" aria-pressed={on} aria-label={`Hold before sending through ${name}`} onClick={() => void holds.setHoldsSends(connectionId, !on)} />
-      <span>{on ? "Hold before sending is on. Sends and changes wait 8 seconds so you can undo them." : "Hold before sending is off. Sends and changes run at once."}</span>
+      <span>{on ? "Hold before sending is on. Sends and changes wait a moment so you can undo them." : "Hold before sending is off. Sends and changes run at once."}</span>
     </div>
   );
 }

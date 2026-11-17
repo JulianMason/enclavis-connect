@@ -33,7 +33,7 @@ pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
     match envelope.get("actionId").and_then(serde_json::Value::as_str) {
         Some("invocations.resume") => decision != Some("deny"),
         Some("built_tools.decide") => decision != Some("decline") && decision != Some("retire"),
-        Some("built_tools.trial") => true,
+        Some("built_tools.trial" | "trust.change") => true,
         Some("schedules.change") => matches!(envelope.get("input").and_then(|input| input.get("op")).and_then(serde_json::Value::as_str), Some("create" | "make_live" | "edit" | "resume" | "run_now" | "new_secret")),
         _ => false,
     }
@@ -45,7 +45,9 @@ pub(crate) fn take() -> Option<Press> { LAST.lock().unwrap_or_else(|poisoned| po
 /// Lets a yes through only when a person's own press sent it and, where Touch ID is on, they confirmed it.
 pub(crate) fn admit(envelope: &serde_json::Value, press: Option<Press>, at: Option<At>) -> Result<(), String> {
     let reason = crate::presence::reason_for(envelope);
-    if let Some(refusal) = refused(press, at, reason.is_some()) { return Err(refusal.to_string()); }
+    // The person can turn off the need for their own press. A setting Connect cannot read keeps it.
+    let press_needed = crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) != Some(false);
+    if let Some(refusal) = refused(press, at, reason.is_some()).filter(|_| press_needed) { return Err(refusal.to_string()); }
     if reason.is_some_and(|reason| !crate::presence::confirm(&reason)) { return Err("approval_needs_touch_id".to_string()); }
     Ok(())
 }

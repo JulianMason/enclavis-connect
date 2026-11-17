@@ -71,7 +71,7 @@ const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (i
   // The harness took back its own request: it says so, not that nobody answered.
   const byHarness = entry.failure?.message === HARNESS_STOPPED_TEXT;
   const denied = !byHarness && (entry.approval?.status === "denied" || entry.approval?.status === "not_answered");
-  const change = entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
+  const change = entry.trust ? "Changed" : entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
   const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : byHarness || entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
   return (
     <li className={kid ? "kid" : undefined}>
@@ -82,6 +82,7 @@ const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (i
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
           {entry.failure && !denied ? <span className="s">{failed(entry)}</span> : null}
           {entry.approval?.status === "not_answered" && !byHarness ? <span className="s">It was not answered, so it did not run.</span> : null}
+          {entry.trust ? <span className="s">{entry.trust.said}</span> : null}
           {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended because version {entry.builtTool.version} is live. {entry.agent.label} asks you again before each call.</span> : null}
         </span>
       </span>

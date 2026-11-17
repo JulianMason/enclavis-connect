@@ -5,7 +5,7 @@ import { frozenInvocation, replayInvocation, settleInvocation } from "../interna
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { takeResumableStepRuns } from "../internal/persistence/built-tool-step-store.js";
 
-/** How long a send to a connection that holds sends waits for the owner's Undo. */
+/** How long a held send waits for the owner's Undo, unless the Trust page says otherwise. */
 export const SEND_HOLD_MS = 8_000;
 
 /**
@@ -13,9 +13,9 @@ export const SEND_HOLD_MS = 8_000;
  * keeps it. True when the window ended and this caller runs it; false when
  * Undo or a pause ended it first, with the outcome already written.
  */
-export const holdThenRun = async (database: DatabaseSync, invocationId: string, label: string): Promise<boolean> => {
+export const holdThenRun = async (database: DatabaseSync, invocationId: string, label: string, holdMs = SEND_HOLD_MS): Promise<boolean> => {
   const now = Date.now();
-  const held = holdCall(database, { invocationId, label: label.slice(0, 600), heldAt: new Date(now).toISOString(), runAt: new Date(now + SEND_HOLD_MS).toISOString() });
+  const held = holdCall(database, { invocationId, label: label.slice(0, 600), heldAt: new Date(now).toISOString(), runAt: new Date(now + holdMs).toISOString() });
   projectionChanged(database);
   const runAt = Date.parse(held.runAt);
   while (Date.now() < runAt && callHeld(database, invocationId)) await new Promise((resolve) => setTimeout(resolve, 250));

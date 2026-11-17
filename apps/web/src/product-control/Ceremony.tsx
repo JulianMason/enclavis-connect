@@ -27,6 +27,7 @@ import type { ControlTransport, ProductControlEnvelope } from "./types";
 import type { AccessControl, AccessTarget, Limit, PackageHarness, Thing } from "../data/types";
 import { skillsGot, skillsLost, skillsToGet, skillsToLose } from "./attach-skills";
 import { awaitAnswer, unanswered } from "./lost-approval";
+import { openTrust } from "../ui/Trust";
 import { heardRepair } from "./repair-said";
 import { restartWords } from "./running-harness";
 import { heldBack, losingReaders, partlyReleased, seesAfter, seesBefore, targetsSay, targetsTitle } from "./skill-readers";
@@ -693,6 +694,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             </MenuContent>
           </Menu> : null}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
+          {intent.kind === "resume_approval" ? <button className="a-more" type="button" onClick={() => { leave(); openTrust(); }}>Trust settings</button> : null}
           {/* An approval has three answers. Closing it is not one, so the way out shows only once Connect says why an answer did not land. */}
           {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
         </div>

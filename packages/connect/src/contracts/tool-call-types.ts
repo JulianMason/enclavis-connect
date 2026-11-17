@@ -30,6 +30,8 @@ export interface ToolCallLogEntryV1 {
   readonly startedBy?: "schedule" | "webhook" | "trial";
   /** A built tool run that is going: Stop takes its power away at its next step, wait or change. */
   readonly stoppable?: true;
+  /** A change to a trust setting: what it is now, and at which level, in the person's words. */
+  readonly trust?: { readonly said: string };
 }
 
 export interface ToolCallLogQueryV1 { readonly limit?: number; readonly offset?: number; readonly tool?: string; readonly failed?: boolean }

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { pauseSchedulesForTool } from "./schedule-store.js";
+import { trustOn } from "../trust/trust-settings.js";
 import type { BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
 import { endApprovalRules } from "./approval-rule-store.js";
@@ -55,7 +56,7 @@ export type BuiltToolDraft = Pick<BuiltToolV1, "name" | "description" | "inputSc
  * keeps running. The same proposal sent twice while it waits is one version,
  * so a program that is run again does not stack copies.
  */
-export const saveBuiltToolProposal = (db: DatabaseSync, draft: BuiltToolDraft, at: string): { readonly version: number; readonly again: boolean } => {
+export const saveBuiltToolProposal = (db: DatabaseSync, draft: BuiltToolDraft, at: string, actor = draft.proposerAgent): { readonly version: number; readonly again: boolean } => {
   const sourceSha256 = createHash("sha256").update(draft.source).digest("hex");
   const same = listBuiltTools(db).find((tool) => tool.name === draft.name && tool.status === "proposed" && tool.sourceSha256 === sourceSha256
     && tool.description === draft.description && tool.inputSchema === draft.inputSchema && tool.class === draft.class && tool.proposerAgent === draft.proposerAgent
@@ -66,18 +67,20 @@ export const saveBuiltToolProposal = (db: DatabaseSync, draft: BuiltToolDraft, a
     const version = Number((db.prepare("SELECT COALESCE(MAX(version), 0) AS top FROM built_tool_versions WHERE name = ?").get(draft.name) as { top: number }).top) + 1;
     db.prepare(`INSERT INTO built_tool_versions (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, NULL)`)
       .run(draft.name, version, draft.description, draft.inputSchema, draft.source, sourceSha256, JSON.stringify(draft.hosts), JSON.stringify(draft.connections), draft.class, draft.proposerAgent, at);
-    recordBuiltToolEvent(db, "proposed", draft.name, version, draft.proposerAgent, at);
+    recordBuiltToolEvent(db, "proposed", draft.name, version, actor, at);
     db.exec("COMMIT");
     return { version, again: false };
   } catch (error) { db.exec("ROLLBACK"); throw error; }
 };
 
+/** Who made a version live when the person turned off Review: Connect itself, and Activity says so. */
+export const NO_REVIEW_ACTOR = "no_review";
 const eventFor: Record<BuiltToolDecisionV1, BuiltToolEventKindV1> = { make_live: "made_live", decline: "declined", rollback: "rolled_back", retire: "retired" };
 /* Which state a version must be in for each decision. A retired version was live once, so it is what a rollback returns to. */
 const fromState: Record<BuiltToolDecisionV1, BuiltToolV1["status"]> = { make_live: "proposed", decline: "proposed", rollback: "retired", retire: "live" };
 
 /** Applies the owner's decision to one version. Answers why not, or nothing when it is done. */
-export const decideBuiltTool = (db: DatabaseSync, name: string, version: number, decision: BuiltToolDecisionV1, at: string): string | undefined => {
+export const decideBuiltTool = (db: DatabaseSync, name: string, version: number, decision: BuiltToolDecisionV1, at: string, actor = "owner"): string | undefined => {
   db.exec("BEGIN IMMEDIATE");
   try {
     const target = findBuiltTool(db, name, version);
@@ -85,12 +88,12 @@ export const decideBuiltTool = (db: DatabaseSync, name: string, version: number,
     const goesLive = decision === "make_live" || decision === "rollback";
     if (goesLive) db.prepare("UPDATE built_tool_versions SET status = 'retired', decided_at = ? WHERE name = ? AND status = 'live'").run(at, name);
     db.prepare("UPDATE built_tool_versions SET status = ?, decided_at = ? WHERE name = ? AND version = ?").run(goesLive ? "live" : decision === "decline" ? "declined" : "retired", at, name, version);
-    recordBuiltToolEvent(db, eventFor[decision], name, version, "owner", at);
+    recordBuiltToolEvent(db, eventFor[decision], name, version, actor, at);
     /* A new live version can reach other hosts or change class, so its schedules wait for the person to confirm it. */
     if (goesLive) pauseSchedulesForTool(db, name, `Version ${version} is now live. Confirm it to run this schedule again.`, at, version);
     if (decision === "retire") pauseSchedulesForTool(db, name, "The tool is retired, so this schedule cannot run.", at);
-    /* A new version is a new program, so an Always allow given to the old one does not carry over. */
-    const built = goesLive ? listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected") : undefined;
+    /* A new version is a new program, so when the person wants it, an Always allow given to the old one does not carry over. */
+    const built = goesLive && trustOn(db, "end_allow_on_change") ? listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected") : undefined;
     for (const agent of built === undefined ? [] : endApprovalRules(db, built.connectionId, name)) recordBuiltToolEvent(db, "allow_ended", name, version, agent, at);
     db.exec("COMMIT");
   } catch (error) { db.exec("ROLLBACK"); throw error; }

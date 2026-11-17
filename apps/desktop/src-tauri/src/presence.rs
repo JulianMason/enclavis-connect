@@ -54,12 +54,16 @@ pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
         }
         return Some(format!("run {name} on a schedule"));
     }
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("trust.change") {
+        // Connect says whether this change gives less protection. An answer it cannot read counts as one that does.
+        let preview = ask_connect("trust.preview", input.clone());
+        if preview.as_ref().and_then(|preview| preview.get("loosens")?.as_bool()) == Some(false) { return None; }
+        let label = preview.as_ref().and_then(|preview| preview.get("label")?.as_str().map(str::to_string)).unwrap_or_else(|| "a trust setting".to_string());
+        return Some(format!("change {label}"));
+    }
     let always = input.get("remember").and_then(serde_json::Value::as_bool) == Some(true);
     let invocation = input.get("invocationId").and_then(serde_json::Value::as_str);
-    let status = serde_json::json!({ "schema": "connect.control.v1", "actionId": "product.status", "operation": "query", "input": {} }).to_string();
-    let card = crate::control_client::post_request("/v1/control/action", &status)
-        .and_then(|request| crate::control_client::request_within(&request, std::time::Duration::from_secs(10)))
-        .ok()
+    let card = ask_connect("product.status", serde_json::json!({}))
         .and_then(|status| status.get("pendingApprovals")?.as_array()?.iter().find(|approval| approval.get("invocationId").and_then(serde_json::Value::as_str) == invocation)?.get("card").cloned());
     // A call Connect cannot name counts as one that sends.
     let sends = card.as_ref().and_then(|card| card.get("sends")?.as_bool()).unwrap_or(true);
@@ -67,6 +71,14 @@ pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
     let named = card.as_ref().and_then(|card| Some((card.get("harness")?.as_str()?.to_string(), card.get("tool")?.as_str()?.to_string())));
     let use_of = named.map_or_else(|| "a waiting call".to_string(), |(harness, tool)| format!("{harness} to use {tool}"));
     Some(if always { format!("always allow {use_of}") } else { format!("allow {use_of}") })
+}
+
+/// One query to connectd, or nothing when it cannot answer within ten seconds.
+pub(crate) fn ask_connect(action_id: &str, input: serde_json::Value) -> Option<serde_json::Value> {
+    let query = serde_json::json!({ "schema": "connect.control.v1", "actionId": action_id, "operation": "query", "input": input }).to_string();
+    crate::control_client::post_request("/v1/control/action", &query)
+        .and_then(|request| crate::control_client::request_within(&request, std::time::Duration::from_secs(10)))
+        .ok()
 }
 
 /// Asks macOS whether the owner is here. Blocks until they answer.

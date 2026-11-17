@@ -7,6 +7,7 @@ import type { ModelRouteTargetV1 } from "../../contracts/types.js";
 import type { InvocationArtifactOutputV1, InvocationContinuationV1, InvocationFailedV1, InvocationOutcomeV1, InvocationOutputV1, InvocationResultV1, OwnerDecisionV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { isWireArray, isWireBoolean, isWireNumber, isWireObject, isWireText, parseWireObject, parseWireValue, type WireObject, type WireValue } from "../agents/wire-value.js";
 import { canonicalJson } from "../canonical-json.js";
+import { durationWords, trustAmount, trustValue } from "../trust/trust-settings.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { parseStoredHostedProviderEffect, type HostedProviderEffectV1 } from "../../connections/hosted-provider-effect.js";
 import type { ModelDialectV1 } from "../agents/model-contract.js";
@@ -378,17 +379,23 @@ export const replayInvocation = (db: DatabaseSync, invocationId: string): Invoca
 /** A harness reads its own call back; a request id from an approval needs no continuation id. */
 export const replayInvocationForAttachment = (db: DatabaseSync, invocationId: string, continuationId: string | undefined, attachmentId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined || existing.attachment_id !== attachmentId || (continuationId !== undefined && existing.continuation_id !== continuationId) ? undefined : replay(existing); };
 
-/** How long an approval request lives, as Executor's and a schedule run's. */
+/** How long an approval request lives when nobody changed it on the Trust page, as Executor's and a schedule run's. */
 export const APPROVAL_REQUEST_MS = 15 * 60_000;
-export const EXPIRED_APPROVAL_TEXT = "Nobody answered this approval within 15 minutes, so the call did not run. Ask again if it is still needed.";
-/** Ends approvals older than 15 minutes. A schedule's own run ends its approval itself, with its own words. */
-export const expireApprovals = (db: DatabaseSync, at: string): number =>
-  Number(db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ? WHERE lifecycle_state = 'approval_pending' AND updated_at < ? AND client_request_id NOT LIKE 'schedule-%' AND NOT EXISTS (SELECT 1 FROM invocations AS parent WHERE parent.invocation_id = invocations.parent_invocation_id AND parent.client_request_id LIKE 'schedule-%')")
-    .run(EXPIRED_APPROVAL_TEXT, at, new Date(Date.parse(at) - APPROVAL_REQUEST_MS).toISOString()).changes);
+/** How long an approval request lives now, or undefined when the person chose Never. */
+export const approvalLifetimeMs = (db: DatabaseSync): number | undefined => trustAmount(db, "approval_expiry");
+export const expiredApprovalText = (db: DatabaseSync): string => `Nobody answered this approval within ${durationWords(trustValue(db, "approval_expiry"))}, so the call did not run. Ask again if it is still needed.`;
+/** Ends approvals older than the approval lifetime. A schedule's own run ends its approval itself, with its own words. */
+export const expireApprovals = (db: DatabaseSync, at: string): number => {
+  const lifetime = approvalLifetimeMs(db);
+  if (lifetime === undefined) return 0;
+  return Number(db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ? WHERE lifecycle_state = 'approval_pending' AND updated_at < ? AND client_request_id NOT LIKE 'schedule-%' AND NOT EXISTS (SELECT 1 FROM invocations AS parent WHERE parent.invocation_id = invocations.parent_invocation_id AND parent.client_request_id LIKE 'schedule-%')").run(expiredApprovalText(db), at, new Date(Date.parse(at) - lifetime).toISOString()).changes);
+};
 /** A harness's open approval requests, oldest first. */
-export const openApprovalRequests = (db: DatabaseSync, attachmentId: string): readonly { readonly requestId: string; readonly prompt: string; readonly expiresAt: string }[] =>
-  (db.prepare("SELECT invocation_id, continuation_prompt, updated_at FROM invocations WHERE attachment_id = ? AND lifecycle_state = 'approval_pending' AND parent_invocation_id IS NULL ORDER BY updated_at, invocation_id").all(attachmentId) as Array<{ invocation_id: string; continuation_prompt: string; updated_at: string }>)
-    .map((value) => ({ requestId: value.invocation_id, prompt: value.continuation_prompt, expiresAt: new Date(Date.parse(value.updated_at) + APPROVAL_REQUEST_MS).toISOString() }));
+export const openApprovalRequests = (db: DatabaseSync, attachmentId: string): readonly { readonly requestId: string; readonly prompt: string; readonly expiresAt?: string }[] => {
+  const lifetime = approvalLifetimeMs(db);
+  return (db.prepare("SELECT invocation_id, continuation_prompt, updated_at FROM invocations WHERE attachment_id = ? AND lifecycle_state = 'approval_pending' AND parent_invocation_id IS NULL ORDER BY updated_at, invocation_id").all(attachmentId) as Array<{ invocation_id: string; continuation_prompt: string; updated_at: string }>)
+    .map((value) => ({ requestId: value.invocation_id, prompt: value.continuation_prompt, ...(lifetime === undefined ? {} : { expiresAt: new Date(Date.parse(value.updated_at) + lifetime).toISOString() }) }));
+};
 
 /** Moves accepted work to its content-bound owner approval without another ledger. */
 export const requestInvocationApproval = (db: DatabaseSync, invocationId: string, approval: ApprovalRequest, at: string): ApprovalState => {

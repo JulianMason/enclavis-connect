@@ -69,6 +69,7 @@ fn open<R: Runtime>(app: &AppHandle<R>, urls: &[Url]) {
 /// Follows links that arrive while Connect runs and the one it was opened with.
 pub fn listen<R: Runtime>(app: &AppHandle<R>) {
     app.manage(PendingLink::default());
+    crate::notify::listen(app);
     let handle = app.clone();
     app.deep_link().on_open_url(move |event| open(&handle, &event.urls()));
     if let Ok(Some(urls)) = app.deep_link().get_current() { open(app, &urls); }

@@ -1,20 +1,16 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { HeldCallV1, InvocationFailureReasonV1 } from "../../contracts/types.js";
 import { settleInvocation } from "./invocation-store.js";
+import { trustOn } from "../trust/trust-settings.js";
 
 /** What a harness hears when the owner pressed Undo on its call. */
 export const UNDONE_TEXT = "The owner cancelled this call in Connect, so it did not run.";
 
-export const holdsSends = (db: DatabaseSync, connectionId: string): boolean =>
-  db.prepare("SELECT 1 AS held FROM connections_holding_sends WHERE connection_id = ?").get(connectionId) !== undefined;
+/** Hold before sending is a trust setting: the connection's own choice, else the one for every connection. */
+export const holdsSends = (db: DatabaseSync, connectionId: string): boolean => trustOn(db, "hold_sends", { connectionId });
 
 export const connectionsHoldingSends = (db: DatabaseSync): readonly string[] =>
-  (db.prepare("SELECT connection_id FROM connections_holding_sends ORDER BY connection_id").all() as Array<{ connection_id: string }>).map((value) => value.connection_id);
-
-export const setHoldsSends = (db: DatabaseSync, connectionId: string, on: boolean, at: string): void => {
-  if (on) db.prepare("INSERT INTO connections_holding_sends (connection_id, set_at) VALUES (?, ?) ON CONFLICT (connection_id) DO NOTHING").run(connectionId, at);
-  else db.prepare("DELETE FROM connections_holding_sends WHERE connection_id = ?").run(connectionId);
-};
+  (db.prepare("SELECT connection_id FROM tool_connections WHERE lifecycle_state = 'connected' ORDER BY connection_id").all() as Array<{ connection_id: string }>).map((value) => value.connection_id).filter((connectionId) => holdsSends(db, connectionId));
 
 type Raw = { invocation_id: string; label: string; held_at: string; run_at: string };
 const shown = (raw: Raw): HeldCallV1 => ({ invocationId: raw.invocation_id, label: raw.label, heldAt: raw.held_at, runAt: raw.run_at });

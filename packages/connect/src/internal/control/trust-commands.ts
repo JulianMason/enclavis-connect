@@ -1,0 +1,72 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { AgentAccess } from "../../agent-access/index.js";
+import { projectionChanged } from "../persistence/projection-changes.js";
+import { agentLabelFor } from "../projection/agent-label.js";
+import { listTrustRows, loosens, setTrust, TRUST, TRUST_PRESETS, trustValue, validTrustValue, type TrustKey, type TrustPlace, type TrustPreset} from "../trust/trust-settings.js";
+import type { CommandResponse } from "./connection-commands.js";
+import type { TrustChangeV1, TrustReadV1 } from "../../contracts/trust-types.js";
+
+export type { TrustChangeV1 };
+
+const placeOf = (scope: string): TrustPlace | undefined => {
+  if (scope === "home") return {};
+  const [level, ...rest] = scope.split(":"); const id = rest.join(":");
+  if (id.length === 0 || id.length > 256) return undefined;
+  return level === "harness" ? { agentId: id } : level === "connection" ? { connectionId: id } : level === "schedule" ? { scheduleId: id } : undefined;
+};
+
+/** Why a change cannot be made, or undefined when it can. */
+const refusal = (change: TrustChangeV1): string | undefined => {
+  if ("preset" in change) return Object.hasOwn(TRUST_PRESETS, change.preset) ? undefined : "That preset does not exist.";
+  if (!Object.hasOwn(TRUST, change.key)) return "That setting does not exist.";
+  const key = change.key as TrustKey;
+  if ("window" in TRUST[key]) return "Touch ID is set in the Connect window.";
+  const level = change.scope === "home" ? "home" : change.scope.split(":")[0];
+  if (placeOf(change.scope) === undefined || !(TRUST[key].levels as readonly string[]).includes(level ?? "")) return "That setting cannot be set there.";
+  return change.value === "inherit" || validTrustValue(key, change.value) ? undefined : "That value does not fit this setting.";
+};
+
+const apply = (db: DatabaseSync, change: TrustChangeV1, at: string): void => {
+  if ("preset" in change) { for (const [key, value] of Object.entries(TRUST_PRESETS[change.preset as TrustPreset])) setTrust(db, "home", key as TrustKey, value, at, "preset"); return; }
+  setTrust(db, change.scope, change.key as TrustKey, change.value === "inherit" ? undefined : change.value, at);
+};
+
+/* Each key and place the change touches, read before and after it inside a savepoint that is always undone. */
+const loosening = (db: DatabaseSync, change: TrustChangeV1): boolean => {
+  const touched: readonly (readonly [TrustKey, TrustPlace])[] = "preset" in change
+    ? Object.keys(TRUST_PRESETS[change.preset as TrustPreset]).map((key) => [key as TrustKey, {}] as const)
+    : [[change.key as TrustKey, placeOf(change.scope)!]];
+  const before = touched.map(([key, place]) => trustValue(db, key, place));
+  db.exec("SAVEPOINT trust_preview");
+  try { apply(db, change, new Date().toISOString()); return touched.some(([key, place], index) => loosens(key, before[index]!, trustValue(db, key, place))); }
+  finally { db.exec("ROLLBACK TO trust_preview"); db.exec("RELEASE trust_preview"); }
+};
+
+/** The Trust page: every setting, what is in force at home, each harness's own setting as Connect read it, and recent changes. */
+export const handleTrust = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess): Promise<CommandResponse | undefined> => {
+  if (path !== "/trust/query" && path !== "/trust/preview" && path !== "/trust/change" && path !== "/trust/value") return undefined;
+  if (database === undefined) return { status: 503, body: JSON.stringify({ error: "trust_unavailable" }) };
+  if (path === "/trust/value") { const asked = JSON.parse(raw) as { key: string }; return Object.hasOwn(TRUST, asked.key) ? { status: 200, body: JSON.stringify({ value: trustValue(database, asked.key as TrustKey) }) } : { status: 404, body: JSON.stringify({ error: "not_found" }) }; }
+  if (path === "/trust/query") {
+    const snapshot = await agents.snapshot({});
+    const attached = [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id))];
+    const read: TrustReadV1 = {
+      schema: "TrustReadV1",
+      settings: Object.entries(TRUST).map(([key, item]) => ({ key, ...item })),
+      presets: Object.keys(TRUST_PRESETS),
+      home: Object.fromEntries(Object.keys(TRUST).map((key) => [key, trustValue(database, key as TrustKey)])),
+      rows: listTrustRows(database),
+      harnesses: attached.map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),
+      connections: database.prepare("SELECT connection_id AS connectionId, label FROM tool_connections WHERE lifecycle_state = 'connected' ORDER BY label").all() as { connectionId: string; label: string }[],
+    };
+    return { status: 200, body: JSON.stringify(read) };
+  }
+  const change = JSON.parse(raw) as TrustChangeV1;
+  const refused = refusal(change);
+  if (refused !== undefined) return { status: 409, body: JSON.stringify({ error: "trust_refused", message: refused }) };
+  const label = "preset" in change ? `the ${change.preset.replace(/_/g, " ")} preset` : TRUST[change.key as TrustKey].label;
+  if (path === "/trust/preview") return { status: 200, body: JSON.stringify({ schema: "TrustPreviewV1", loosens: loosening(database, change), label }) };
+  apply(database, change, new Date().toISOString());
+  projectionChanged(database);
+  return { status: 200, body: JSON.stringify({ schema: "TrustChangedV1" }) };
+};

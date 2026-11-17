@@ -25,9 +25,9 @@ export const rememberApproval = (db: DatabaseSync, invocationId: string, at: str
     ON CONFLICT (agent_id, connection_id, operation_key) DO NOTHING`).run(randomUUID(), at, invocationId);
 };
 
-/** Whether the owner always allows this call from the harness behind this attachment. */
-export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string): boolean =>
-  sessionRules.has(sessionKey(attachmentId, connectionId, operationKey)) || db.prepare(`SELECT 1 AS hit FROM approval_rules r JOIN attachments a ON a.agent_id = r.agent_id WHERE a.attachment_id = ? AND r.connection_id = ? AND r.operation_key = ? AND ${live}`).get(attachmentId, connectionId, operationKey) !== undefined;
+/** Whether the owner always allows this call from the harness behind this attachment. An Always allow older than `lifetimeMs` has ended. */
+export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string, lifetimeMs?: number): boolean =>
+  sessionRules.has(sessionKey(attachmentId, connectionId, operationKey)) || db.prepare(`SELECT 1 AS hit FROM approval_rules r JOIN attachments a ON a.agent_id = r.agent_id WHERE a.attachment_id = ? AND r.connection_id = ? AND r.operation_key = ? AND r.created_at >= ? AND ${live}`).get(attachmentId, connectionId, operationKey, lifetimeMs === undefined ? "" : new Date(Date.now() - lifetimeMs).toISOString()) !== undefined;
 
 export const listApprovalRules = (db: DatabaseSync): readonly ApprovalRuleRow[] =>
   (db.prepare(`SELECT rule_id, agent_id, connection_id, operation_key, created_at FROM approval_rules r WHERE ${live} ORDER BY created_at, rule_id`).all() as Array<{ rule_id: string; agent_id: string; connection_id: string; operation_key: string; created_at: string }>)

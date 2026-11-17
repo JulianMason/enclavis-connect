@@ -235,6 +235,10 @@
 /* A model's own switch, with the sentence that says what it does. */
 .thing-do.mdl-own { flex-wrap: wrap; gap: 12px; font-size: 13px; color: var(--ink2); }
 .thing-do.mdl-own > p { flex-basis: 100%; margin: 0; }
+/* An open rename form is its own block with room after it; the switch under it lines up with the rows below. */
+.thing-rename { margin: -8px 0 28px; }
+.thing-rename + .thing-do { padding-left: 0; }
+.thing-rename .sched-form { margin: 0; }
 .thing-terminal { display: grid; justify-items: start; gap: 8px; }
 .thing-terminal p { margin: 0; }
 .thing-terminal .thing-terminal-bad { color: var(--bad); }

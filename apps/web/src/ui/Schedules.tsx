@@ -8,10 +8,13 @@ import { plural } from "./RoomWakeRows";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
 import { Switch } from "./Switch";
+import { openTrust } from "./Trust";
+import type { TrustChangeV1 } from "../../../../packages/connect/src/contracts/trust-types";
 
 type Schedule = BuiltToolsReadV1["schedules"][number];
 type Harness = BuiltToolsReadV1["harnesses"][number];
 type Change = (change: ScheduleChangeV1) => Promise<ScheduleChangedV1>;
+type Trusts = (change: TrustChangeV1) => Promise<void>;
 
 const DAYS: readonly ScheduleDayV1[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const STATUS: Record<Schedule["status"], string> = { proposed: "Waits for you", live: "On", paused: "Paused", declined: "Declined", removed: "Removed" };
@@ -211,7 +214,7 @@ function WebhookKey({ changed, onClose }: { changed: ScheduleChangedV1; onClose:
   );
 }
 
-function Row({ schedule, schema, onChange, onAdd }: { schedule: Schedule; schema?: string; onChange: Change; onAdd?: () => void }) {
+function Row({ schedule, schema, onChange, onTrust, onAdd }: { schedule: Schedule; schema?: string; onChange: Change; onTrust?: Trusts; onAdd?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [past, setPast] = useState(false);
@@ -231,6 +234,13 @@ function Row({ schedule, schema, onChange, onAdd }: { schedule: Schedule; schema
     <li className="sched">
       <div className="k"><span className="k-name">{whenWords(schedule)}</span><span className={`state${schedule.status === "proposed" || schedule.pauseReason ? " warn" : schedule.status === "live" ? "" : " idle"}`}>{going ? RESULT[schedule.runs[0]!.result] : STATUS[schedule.status]}</span></div>
       <p className="k-said">Runs as {schedule.agentLabel}{schedule.proposerLabel ? `, proposed by ${schedule.proposerLabel}` : ""}.{schedule.status === "live" && schedule.nextAt ? ` Next run ${moment(schedule.nextAt)}.` : ""}{Object.keys(schedule.input).length > 0 ? ` ${inputWords(schedule.input, schema)}` : ""}</p>
+      {onTrust && schedule.status !== "declined" ? (
+        <div className="sched-line">
+          <Switch id={`ask-${schedule.scheduleId}`} checked={schedule.asksEachRun} onCheckedChange={(on) => void onTrust({ scope: `schedule:${schedule.scheduleId}`, key: "ask_scheduled_runs", value: on }).then(() => toast(on ? "Each run asks before it changes something" : "Runs go ahead without asking"), (error: unknown) => setRefused(said(error)))} />
+          <label className="k-said" htmlFor={`ask-${schedule.scheduleId}`}>Ask before a run changes something</label>
+          <button type="button" className="a-more" onClick={() => openTrust()}>Trust settings</button>
+        </div>
+      ) : null}
       {schedule.pauseReason ? <WarnNote role="status">{schedule.pauseReason}</WarnNote> : null}
       {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
       {editing ? <Timetable initial={schedule} schema={schema} onSave={async (when, input) => { await onChange({ op: "edit", scheduleId: schedule.scheduleId, tool: schedule.tool, when, input }); toast(`The schedule ${DONE.edit}`); setEditing(false); }} onCancel={() => setEditing(false)} /> : (
@@ -255,7 +265,7 @@ function Row({ schedule, schema, onChange, onAdd }: { schedule: Schedule; schema
 }
 
 /** The Schedule row of a built tool: when it runs, as which harness, and what happened each time. */
-export function ToolSchedules({ tool, schema, live, schedules, harnesses, onChange }: { tool: string; schema: string; live: boolean; schedules: readonly Schedule[]; harnesses: readonly Harness[]; onChange: Change }) {
+export function ToolSchedules({ tool, schema, live, schedules, harnesses, onChange, onTrust }: { tool: string; schema: string; live: boolean; schedules: readonly Schedule[]; harnesses: readonly Harness[]; onChange: Change; onTrust?: Trusts }) {
   const [adding, setAdding] = useState(false);
   const [key, setKey] = useState<ScheduleChangedV1 | null>(null);
   const shown = schedules.filter((item) => item.tool === tool && item.status !== "removed" && item.status !== "declined");
@@ -264,7 +274,7 @@ export function ToolSchedules({ tool, schema, live, schedules, harnesses, onChan
       <h4>Schedule</h4>
       {shown.length === 0 && !adding ? <p className="k-said">{live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
       {/* More than one schedule may run a tool: the last row offers another in its own buttons. */}
-      <ul className="sched-rows">{shown.map((schedule, at) => <Row key={schedule.scheduleId} schedule={schedule} schema={schema} onChange={onChange} {...(live && !adding && at === shown.length - 1 ? { onAdd: () => setAdding(true) } : {})} />)}</ul>
+      <ul className="sched-rows">{shown.map((schedule, at) => <Row key={schedule.scheduleId} schedule={schedule} schema={schema} onChange={onChange} {...(onTrust ? { onTrust } : {})} {...(live && !adding && at === shown.length - 1 ? { onAdd: () => setAdding(true) } : {})} />)}</ul>
       {adding ? <Timetable schema={schema} harnesses={harnesses} onSave={async (when, input, agentId) => { const changed = await onChange({ op: "create", tool, when, input, ...(agentId ? { agentId } : {}) }); if (changed.secret) setKey(changed); toast(when.kind === "webhook" ? "The trigger is on" : "The schedule is on"); setAdding(false); }} onCancel={() => setAdding(false)} />
         : live && shown.length === 0 ? <div className="note-acts"><button type="button" className="pill" onClick={() => setAdding(true)}>Run on a schedule</button></div> : null}
       {key ? <WebhookKey changed={key} onClose={() => setKey(null)} /> : null}
