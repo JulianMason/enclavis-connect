@@ -11,7 +11,7 @@ import type {
   SearchQueryV1,
   SearchPageV1,
 } from "../contracts/types.js";
-import type { BuiltToolProposalRequestV1, BuiltToolProposalV1 } from "../contracts/built-tool-types.js";
+import type { BuiltToolProposalRequestV1, BuiltToolProposalV1, BuiltToolStagedV1 } from "../contracts/built-tool-types.js";
 import type { PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 import type { LocatedToolV1 } from "./tool-path.js";
 
@@ -29,7 +29,7 @@ export interface Catalogue {
   /** One version of a built tool as its folder: main.js, modules, data and skills. */
   toolFiles?(attachmentId: string, input: unknown): Promise<Readonly<Record<string, unknown>>>;
   /** Saves a change to a built tool's folder as its next version; Review decides if it is live at once. */
-  saveTool?(attachmentId: string, input: unknown): Promise<BuiltToolProposalV1>;
+  saveTool?(attachmentId: string, input: unknown): Promise<BuiltToolProposalV1 | BuiltToolStagedV1>;
   /** Saves a schedule for a built tool; it waits for the owner and does not run until they turn it on. */
   proposeSchedule?(attachmentId: string, request: unknown): Promise<{ readonly status: "saved" | "refused"; readonly message: string }>;
   /** Finds a tool by its path from search, or an address without a revision, at the current catalogue revision. */

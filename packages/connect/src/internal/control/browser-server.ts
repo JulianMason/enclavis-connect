@@ -16,6 +16,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { Packages } from "../../packages/index.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
+import { screenParents } from "./built-tool-screen.js";
 import { isMcpAppDocument, mcpAppCsp, readMcpAppArtifact } from "../artifacts/mcp-app.js";
 import type { McpAppReferenceV1 } from "./mcp-app-commands.js";
 import type { Toolkits } from "../../toolkits/index.js";
@@ -89,7 +90,7 @@ export interface BrowserServer {
 
 const headers = (contentType: string) => ({
   "content-type": contentType,
-  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+  "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' http://127.0.0.1:*; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
   "x-content-type-options": "nosniff",
   "referrer-policy": "no-referrer",
   "cache-control": "no-store",
@@ -248,6 +249,7 @@ export const startBrowserServer = async (projection: ProductProjection, database
   const address = server.address();
   if (!address || isText(address)) throw new Error("browser server did not expose a loopback port");
   origin = `http://127.0.0.1:${address.port}`;
+  screenParents.add(origin);
   try { runtimeIdentity.setBrowserOrigin(origin); } catch (error) { await new Promise<void>((resolve) => server.close(() => resolve())); throw error; }
   const mintMcpApp = (artifactId: string): McpAppOpenV1 | undefined => {
     const artifact = readMcpAppArtifact(artifacts, artifactId);

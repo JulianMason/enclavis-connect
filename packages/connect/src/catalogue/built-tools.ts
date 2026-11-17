@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequestV1, BuiltToolProposalV1 } from "../contracts/built-tool-types.js";
+import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequestV1, BuiltToolProposalV1, BuiltToolStagedV1 } from "../contracts/built-tool-types.js";
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { TRUST, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
@@ -16,6 +16,7 @@ import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-lo
 import { builtToolSteps, changeFingerprint, STEP_RUN_MS, STOPPED_TEXT, usesSteps } from "./built-tool-steps.js";
 import { codeModeEgress, declaredHosts } from "./code-mode-egress.js";
 import { bundled, checkedFolder, checkedMessage, saveRequest } from "./built-tool-folder.js";
+import { toolData } from "../internal/persistence/built-tool-data.js";
 
 /** The caller's harness, Toolkit and removal check for sending through one connection; `reads` is false for a tool that changes something. */
 export type HttpGate = (attachmentId: string, reads: boolean) => (connection: ToolConnectionRow) => string | undefined;
@@ -98,9 +99,10 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
 };
 
 /** A harness's change to a tool's folder, saved on top of the newest version as a new one. */
-export const saveBuiltTool = (database: DatabaseSync, attachmentId: string, input: unknown, gate: HttpGate): BuiltToolProposalV1 => {
+export const saveBuiltTool = (database: DatabaseSync, attachmentId: string, input: unknown, gate: HttpGate): BuiltToolProposalV1 | BuiltToolStagedV1 => {
   const request = saveRequest(database, attachmentId, input);
-  return typeof request === "string" ? refused(request) : proposeBuiltTool(database, request, gate);
+  if (typeof request === "string") return refused(request);
+  return "staged" in request ? { schema: "BuiltToolStagedV1", status: "staged", message: request.staged } : proposeBuiltTool(database, request, gate);
 };
 
 const notLive: Record<string, string> = {
@@ -179,6 +181,8 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, attach
     limit: (connection, hosts) => ({ hosts: hosts.filter((host) => allowed.has(host)), placements: [uses.get(connection.connectionId)!.placement], readOnly: reads, readOnlyReason: "This is a read tool, so Connect sends only GET or HEAD for it. A tool that changes something must be proposed as write." }),
   });
   const steps = builtToolSteps(database, invocationId);
+  /* A trial of a waiting version keeps its data apart, so it never changes what the live version keeps. */
+  const data = toolData(tool.status === "live" ? tool.name : `${tool.name}.trial`, tool.files, (trustAmount(database, "data_size", { agentId: tool.proposerAgent }) ?? TRUST.data_size.value) * 1024 * 1024);
   let changed = false;
   const standIns = async (request: unknown): Promise<unknown> => {
     const named = isObject(request) ? request.connection : undefined;
@@ -202,12 +206,13 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, attach
   recordBuiltToolEvent(database, "ran", tool.name, tool.version, findAttachedById(database, attachmentId)?.agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
     const { runConductor } = await loadConductorRuntime();
-    const result = await runConductor({ code, input, timeoutMs, maxToolCalls: stepped ? 2_000 : 200, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep });
+    const result = await runConductor({ code, input, timeoutMs, maxToolCalls: stepped ? 2_000 : 200, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call });
     if (result.status === "completed") return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } };
     const message = result.status === "failed" ? result.message : "The tool stopped.";
     if (message.includes(STOPPED_TEXT)) return { outcome: "refused", message: steps.sent === 0 ? STOPPED_TEXT : `${STOPPED_TEXT} It sent ${steps.sent === 1 ? "one change" : `${steps.sent} changes`} before that.` };
     return changed ? { outcome: "uncertain", message: `The tool sent a change and then stopped: ${message}` } : { outcome: "refused", message };
   } finally {
+    data.close();
     steps.close();
     clearSteps(database, invocationId);
     egress.end(invocationId);

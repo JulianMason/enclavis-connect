@@ -29,7 +29,7 @@ const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
 const BUILT: Record<Exclude<NonNullable<Entry["builtTool"]>["event"], "ran">, string> = {
   proposed: "Proposed", made_live: "Made live", declined: "Declined", rolled_back: "Rolled back", retired: "Retired", allow_ended: "Asks again",
 };
-const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial", hand: "By hand" };
+const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial", hand: "By hand", screen: "Its screen" };
 const PAGE = 100;
 
 const when = (iso: string): string => {

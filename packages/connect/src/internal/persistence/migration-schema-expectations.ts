@@ -246,6 +246,7 @@ const v83Expectation: SchemaExpectation = { ...v82Expectation, version: 83, tabl
 const v84Expectation: SchemaExpectation = { ...v83Expectation, version: 84, tables: [...v83Expectation.tables, { name: "schedules", columns: [...schedulesColumns] }, { name: "schedule_runs", columns: [...scheduleRunsColumns] }, { name: "built_tool_steps", columns: [...builtToolStepsColumns] }, { name: "built_tool_stops", columns: [...builtToolStopsColumns] }] };
 const v85Expectation: SchemaExpectation = { ...v84Expectation, version: 85, tables: [...v84Expectation.tables.filter((table) => table.name !== "connections_holding_sends"), { name: "trial_runs", columns: [...trialRunsColumns] }, { name: "webhook_calls", columns: [...webhookCallsColumns] }, { name: "event_hooks", columns: [...eventHooksColumns] }, { name: "event_deliveries", columns: [...eventDeliveriesColumns] }, { name: "connection_notes", columns: [...connectionNotesColumns] }, { name: "trust_settings", columns: [...trustSettingsColumns] }, { name: "trust_changes", columns: [...trustChangesColumns] }] };
 const v86Expectation: SchemaExpectation = { ...v85Expectation, version: 86, tables: v85Expectation.tables.map((table) => table.name === "built_tool_versions" ? { name: table.name, columns: [...builtToolVersionsColumnsV86] } : table.name === "trial_runs" ? { name: table.name, columns: [...trialRunsColumnsV86] } : table) };
+const v87Expectation: SchemaExpectation = { ...v86Expectation, version: 87 };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -528,6 +529,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v84Expectation,
   v85Expectation,
   v86Expectation,
+  v87Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

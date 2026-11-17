@@ -314,7 +314,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
       if (isMcpRequest && request.method === "POST") {
         let message: unknown;
         try { message = JSON.parse(await readBody(request)) as unknown; }
-        catch { send(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "Connect could not read that message." } }); return; }
+        catch (error) { send(response, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: error instanceof EndpointRefusal ? "Connect accepts a message of at most 1 MiB. Send a larger tool in parts: save_tool with stage: true for each part, then once without stage." : "Connect could not read that message." } }); return; }
         // The pass is read again now the body is here. A request may be sent
         // slowly enough that the pass it arrived with has since ended, and work
         // done after that is work nobody authorized.

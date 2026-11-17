@@ -26,8 +26,8 @@ const QUICK: Record<TrustSettingV1["kind"], readonly number[]> = {
   count: [1, 2, 4, 8, 16],
 };
 /* Picks for a count that has its own range, and what each count counts. */
-const PICKS: Partial<Record<string, readonly number[]>> = { tool_files: [128, 512, 1000, 4096], tool_size: [256, 1024, 4096, 8192] };
-const COUNTS: Partial<Record<string, readonly [string, string]>> = { running_call_limit: ["call", "calls"], tool_files: ["file", "files"], tool_size: ["KiB", "KiB"] };
+const PICKS: Partial<Record<string, readonly number[]>> = { tool_files: [128, 512, 1000, 4096], tool_size: [256, 1024, 4096, 16384], data_size: [64, 256, 1024, 8192] };
+const COUNTS: Partial<Record<string, readonly [string, string]>> = { running_call_limit: ["call", "calls"], tool_files: ["file", "files"], tool_size: ["KiB", "KiB"], data_size: ["MiB", "MiB"] };
 const counted = (key: string, value: number): string => { const [one, many] = COUNTS[key] ?? ["", ""]; return `${value} ${value === 1 ? one : many}`.trim(); };
 const UNITS = { seconds: 1000, minutes: MINUTE, hours: 60 * MINUTE, days: 24 * 60 * MINUTE } as const;
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
@@ -46,6 +46,7 @@ const SENTENCE: Partial<Record<string, (time: string, never: boolean, will: bool
   run_time: (time, _never, will) => `A built tool run, a trial or a run by hand included, ${will ? "will stop" : "stops"} after ${time}.`,
   tool_files: (count, _never, will) => `A built tool ${will ? "will be able to" : "may"} hold ${count}, main.js and its skills included.`,
   tool_size: (count, _never, will) => `A built tool's files ${will ? "will be able to" : "may"} add up to ${count}.`,
+  data_size: (count, _never, will) => `A built tool ${will ? "will be able to" : "may"} keep ${count} of its own data. Its data stays when its code changes.`,
   running_call_limit: (count, never, will) => never ? `A harness ${will ? "will be able to" : "may"} run any number of calls at once.` : `A harness ${will ? "will be able to" : "may"} run ${count} at once.`,
 };
 const sentence = (setting: TrustSettingV1, value: TrustValueV1, will = false): string =>

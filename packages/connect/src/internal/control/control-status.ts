@@ -1,4 +1,4 @@
-import type { ControlStatusV1, RuntimeIdentityBindingV1 } from "../../contracts/types.js";
+import type { ControlStatusV1, PendingInvocationApprovalV1, RuntimeIdentityBindingV1 } from "../../contracts/types.js";
 import { validateProductProjection } from "../../contracts/validation.js";
 import { inspectCredentialStore } from "../credentials/store-status.js";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
@@ -19,6 +19,11 @@ export interface AgentOrigin { readonly origin: string }
 /** The one browser fact a status projection needs; server ownership stays outside this module. */
 export interface BrowserOrigin { readonly origin: string; readonly runtimeIdentity: () => RuntimeIdentityBindingV1 }
 
+/** The approvals Enclavis holds for this account. Signed out, or when Enclavis does not answer, there are none. */
+export const readHostedApprovals = (catalogue: Catalogue | undefined): Promise<readonly PendingInvocationApprovalV1[]> => catalogue === undefined
+  ? Promise.resolve([])
+  : catalogue.inspect({ schema: "InvocationInspectRequestV1", authorityId: "enclavis" }).then((inspection) => inspection.continuations.map((continuation) => ({ ...continuation, authorityId: "enclavis" as const }))).catch(() => []);
+
 export const createControlStatus = async (
   projection: ProductProjection,
   database: OwnerDatabase,
@@ -29,7 +34,7 @@ export const createControlStatus = async (
   // Signed in, both may wait on Enclavis, so they share one wait. Signed out, neither leaves this Mac.
   const [product, hostedApprovals] = await Promise.all([
     projection.snapshot(),
-    catalogue === undefined ? [] : catalogue.inspect({ schema: "InvocationInspectRequestV1", authorityId: "enclavis" }).then((inspection) => inspection.continuations.map((continuation) => ({ ...continuation, authorityId: "enclavis" as const }))).catch(() => []),
+    readHostedApprovals(catalogue),
   ]);
   if (!validateProductProjection(product)) throw new Error("daemon projection violated ProductProjectionV1 invariants");
   const localApprovals = withApprovalCards(database.database, listPendingInvocationApprovals(database.database));

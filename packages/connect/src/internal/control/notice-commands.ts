@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { toolWords } from "../../contracts/operation-label.js";
-import type { PendingConnectionAuthorizationV1 } from "../../contracts/types.js";
+import type { PendingConnectionAuthorizationV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { waitingBuiltTools } from "../persistence/built-tool-store.js";
 import { listPendingInvocationApprovals } from "../persistence/invocation-store.js";
 import { schedulesNeedingYou } from "../persistence/schedule-store.js";
@@ -14,12 +14,12 @@ export interface NoticesReadV1 { readonly schema: "NoticesReadV1"; readonly noti
 /**
  * What waits for the person now, as the Mac app posts it. The Mac app reads
  * this itself, so a notice comes with the window hidden, closed to the menu
- * bar or slowed down by macOS. Each kind has its own Trust switch. It reads
- * this Mac's records only: an approval held by Enclavis is notified there.
+ * bar or slowed down by macOS. Each kind has its own Trust switch. An approval
+ * Enclavis holds for this account comes with this Mac's own, as on the Home page.
  */
-export const readNotices = (db: DatabaseSync, authorizations: readonly PendingConnectionAuthorizationV1[]): NoticesReadV1 => {
+export const readNotices = (db: DatabaseSync, authorizations: readonly PendingConnectionAuthorizationV1[], hosted: readonly PendingInvocationApprovalV1[] = []): NoticesReadV1 => {
   const notices: NoticeV1[] = [];
-  if (trustOn(db, "notify_approvals")) for (const approval of withApprovalCards(db, listPendingInvocationApprovals(db))) {
+  if (trustOn(db, "notify_approvals")) for (const approval of [...withApprovalCards(db, listPendingInvocationApprovals(db)), ...hosted]) {
     const card = approval.card;
     const reaches = card?.connection ?? card?.sendsTo;
     notices.push({ id: `approval-${approval.invocationId}`, title: card ? `${card.harness} wants to use ${card.tool}` : "A harness is waiting for your approval", body: `The call waits until you answer. Allow it, or deny it${reaches ? ` before it reaches ${reaches}` : ""}.` });

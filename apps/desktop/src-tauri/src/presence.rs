@@ -39,6 +39,14 @@ pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
         return Some(format!("put an older version of {name} back live"));
     }
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.skill") {
+        let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
+        return Some(format!("change a skill of {name}"));
+    }
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.screen") {
+        let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
+        return Some(format!("open the screen of {name}"));
+    }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("schedules.change") {
         let name = input.get("tool").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
         if input.get("op").and_then(serde_json::Value::as_str) == Some("new_secret") {

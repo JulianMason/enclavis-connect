@@ -34,7 +34,9 @@ export const runMcpCommand = async (args: readonly string[]): Promise<number> =>
       if (methodOf(message) === "initialize") session = response.headers.get("mcp-session-id") ?? undefined;
       if (response.status === 202) return;
       if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) {
-        const answer = await response.json() as { result?: { protocolVersion?: unknown } };
+        const answer = await response.json() as { id?: unknown; result?: { protocolVersion?: unknown } };
+        // An answer Connect gave before it could read the message names no id; it answers this request.
+        if (answer.id === null && id !== undefined) answer.id = id;
         if (methodOf(message) === "initialize" && typeof answer.result?.protocolVersion === "string") protocolVersion = answer.result.protocolVersion;
         write(answer);
         return;

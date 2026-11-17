@@ -7,13 +7,16 @@ import { listBuiltTools } from "../internal/persistence/built-tool-store.js";
  * A built tool is a folder. main.js is its source and runs as the tool; any
  * other .js file is a module the source loads with use("lib/x.js"); any other
  * file is data that use returns as text, or parsed for .json; skills/*.md
- * are guidance for harnesses. How many files and how much text it may hold
+ * are guidance for harnesses; migrations/*.sql shape the tool's own data and
+ * ui/ is its screen. Neither is part of the program. How many files and how much text it may hold
  * is the Trust page's choice, for the harness that saves it.
  */
 export const ENTRY = "main.js";
 const pathPattern = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}(\/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}){0,7}$/;
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const bytes = (text: string): number => Buffer.byteLength(text, "utf8");
+/** main.js alone may hold 8 MiB, the most the store keeps for a source. */
+const MAIN_MOST = 8 * 1024 * 1024;
 
 /** The whole folder of one version, main.js first. */
 export const folderOf = (tool: Pick<BuiltToolV1, "source" | "files">): Readonly<Record<string, string>> => ({ [ENTRY]: tool.source, ...tool.files });
@@ -31,6 +34,7 @@ export const checkedFolder = (database: DatabaseSync, agentId: string, source: s
   const entries = Object.entries(given).sort(([a], [b]) => a.localeCompare(b));
   if (entries.length + 1 > most) return `A built tool may hold ${most} files, main.js included. The person can change this on the Trust page.`;
   let size = bytes(source);
+  if (size > MAIN_MOST) return `main.js holds ${Math.ceil(size / 1024)} KiB and may hold ${MAIN_MOST / 1024} KiB. Move code into modules beside it, such as lib/part.js, and load them with use.`;
   for (const [path, text] of entries) {
     if (path === ENTRY) return "main.js is the source. Send it as source, not in files.";
     if (!pathPattern.test(path) || path.length > 200 || path.split("/").some((part) => part === "." || part === "..")) return `${path} is not a path in the folder. Use letters, digits, dot, dash and underscore, with / between folders.`;
@@ -52,7 +56,7 @@ export const checkedMessage = (message: unknown): string | undefined | { readonl
  * A tool that is only main.js runs exactly as it was written.
  */
 export const bundled = (tool: Pick<BuiltToolV1, "source" | "files">): string => {
-  const entries = Object.entries(tool.files).filter(([path]) => !path.startsWith("skills/"));
+  const entries = Object.entries(tool.files).filter(([path]) => !/^(skills|ui|migrations)\//.test(path));
   if (entries.length === 0) return tool.source;
   const parsed = (text: string): unknown => { try { return JSON.parse(text) as unknown; } catch { return text; } };
   const data = Object.fromEntries(entries.filter(([path]) => !path.endsWith(".js")).map(([path, text]) => [path, path.endsWith(".json") ? parsed(text) : text]));
@@ -87,28 +91,56 @@ export const toolFiles = (database: DatabaseSync, input: unknown): Readonly<Reco
     schema: "BuiltToolFilesV1", status: "found", name: tool.name, version: tool.version, newest: versions[0]!.version, state: tool.status, ...(tool.message === undefined ? {} : { message: tool.message }),
     description: tool.description, inputSchema: JSON.parse(tool.inputSchema) as unknown, class: tool.class, hosts: tool.hosts,
     connections: tool.connections.map((use) => ({ alias: use.alias, connection: use.connectionId, placement: use.placement })),
-    files: folderOf(tool), skills: skillsOf(tool).map((skill) => skill.name),
+    ...(typeof record.path === "string" ? { files: Object.fromEntries(Object.entries(folderOf(tool)).filter(([path]) => path === record.path)), paths: Object.keys(folderOf(tool)) } : { files: folderOf(tool) }),
+    skills: skillsOf(tool).map((skill) => skill.name),
   };
 };
 
+/*
+ * The parts of a change too large for one call, held in memory for the
+ * harness that sends them, on top of one base version. They are gone after
+ * ten minutes, when Connect restarts, or once the change is saved.
+ */
+const HELD_MS = 10 * 60_000;
+const drafts = new Map<string, { readonly folder: Record<string, string>; parts: number; at: number }>();
+
 /**
  * A change a harness saves on top of the newest version: files to write, a
- * null to remove one, and a message. What it does not send stays as it was.
- * It then goes through every check a proposal does, and Review decides
- * whether it is live at once or waits for the person.
+ * null to remove one, text to append to a file, and a message. What it does
+ * not send stays as it was. With stage the change is held for the next call;
+ * the call without stage saves every held part as one version. It then goes
+ * through every check a proposal does, and Review decides whether it is live
+ * at once or waits for the person.
  */
-export const saveRequest = (database: DatabaseSync, attachmentId: string, input: unknown): BuiltToolProposalRequestV1 | string => {
+export const saveRequest = (database: DatabaseSync, attachmentId: string, input: unknown): BuiltToolProposalRequestV1 | { readonly staged: string } | string => {
   const record = isObject(input) ? input : {};
   const versions = listBuiltTools(database).filter((tool) => tool.name === record.name);
   const base = versions[0];
   if (base === undefined) return "No built tool has this name. Use propose_tool for a new one.";
-  if (record.baseVersion !== base.version) return `Version ${base.version} is the newest. Read it with tool_files, then save your change on top of it.`;
+  const key = `${attachmentId}\u0000${base.name}\u0000${String(record.baseVersion)}`;
+  const now = Date.now();
+  for (const [held, draft] of drafts) if (now - draft.at > HELD_MS) drafts.delete(held);
+  if (record.baseVersion !== base.version) { drafts.delete(key); return `Version ${base.version} is the newest. Read it with tool_files, then save your change on top of it.`; }
   if (typeof record.message !== "string" || record.message.trim() === "") return "message must say what changed.";
   if (!isObject(record.files) && record.files !== undefined) return "files must be an object of { path: text }, with null to remove a file.";
-  const folder: Record<string, string> = { ...folderOf(base) };
+  if (!isObject(record.append) && record.append !== undefined) return "append must be an object of { path: text } to add to the end of each file.";
+  const draft = drafts.get(key) ?? { folder: { ...folderOf(base) }, parts: 0, at: now };
+  const folder = { ...draft.folder };
   for (const [path, text] of Object.entries(record.files ?? {})) {
-    if (text === null) { if (path === ENTRY) return "main.js is the source and cannot be removed."; delete folder[path]; } else folder[path] = text as string;
+    if (text === null) { if (path === ENTRY) return "main.js is the source and cannot be removed."; delete folder[path]; } else if (typeof text === "string") folder[path] = text; else return `${path} must be text, or null to remove it.`;
   }
+  for (const [path, text] of Object.entries(record.append ?? {})) {
+    if (typeof text !== "string") return `append ${path} must be text.`;
+    folder[path] = `${folder[path] ?? ""}${text}`;
+  }
+  const room = (trustAmount(database, "tool_size", { agentId: base.proposerAgent }) ?? TRUST.tool_size.value) * 1024;
+  const size = Object.values(folder).reduce((sum, text) => sum + bytes(text), 0);
+  if (size > room) { drafts.delete(key); return `The folder would hold ${Math.ceil(size / 1024)} KiB and a built tool may hold ${room / 1024} KiB. Connect let go of the parts it held. The person can change this on the Trust page.`; }
+  if (record.stage === true) {
+    drafts.set(key, { folder, parts: draft.parts + 1, at: now });
+    return { staged: `Connect holds ${draft.parts + 1 === 1 ? "one part" : `${draft.parts + 1} parts`} of this change, ${Math.ceil(size / 1024)} KiB in all, for 10 minutes. Send the next part with stage: true, or call save_tool without stage to save them as one version.` };
+  }
+  drafts.delete(key);
   const { [ENTRY]: source, ...files } = folder;
   return {
     attachmentId, name: base.name, message: record.message, source, files,

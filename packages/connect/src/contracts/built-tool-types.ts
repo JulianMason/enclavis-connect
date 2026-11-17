@@ -90,6 +90,9 @@ export type BuiltToolProposalV1 =
   | { readonly schema: "BuiltToolProposalV1"; readonly status: "saved"; readonly name: string; readonly version: number; readonly message: string }
   | { readonly schema: "BuiltToolProposalV1"; readonly status: "refused"; readonly message: string };
 
+/** A part of a large change that save_tool holds until the call that saves it. */
+export type BuiltToolStagedV1 = { readonly schema: "BuiltToolStagedV1"; readonly status: "staged"; readonly message: string };
+
 /** How long one run of a version may take, how many sends it may make, and how many calls its harness may run at once. */
 export interface BuiltToolLimitsV1 { readonly minutes: number; readonly sends: number; readonly steps: boolean; readonly running?: number; /** How many files and KiB the tool's folder may hold, as Trust sets for its harness. */ readonly files: number; readonly kib: number }
 
@@ -144,3 +147,14 @@ export type EventDeliveryV1 = { readonly name: EventHookNameV1; readonly title: 
 export type EventHookV1 = { readonly hookId: string; readonly address: string; readonly events: readonly EventHookNameV1[]; readonly status: "on" | "paused"; readonly createdAt: string; readonly deliveries: readonly EventDeliveryV1[] };
 export type EventHooksReadV1 = { readonly schema: "EventHooksReadV1"; readonly hooks: readonly EventHookV1[] };
 export type EventHookChangedV1 = { readonly schema: "EventHookChangedV1"; readonly op: EventHookChangeV1["op"]; readonly hookId?: string; readonly secret?: string };
+
+/** What one built tool keeps in its own store: its tables, its size against the Trust limit, and the first 50 rows of one table as text. */
+export type BuiltToolDataV1 = {
+  readonly schema: "BuiltToolDataV1"; readonly name: string; readonly bytes: number; readonly limitBytes: number;
+  readonly tables: readonly { readonly name: string; readonly rows: number; readonly columns: readonly string[] }[];
+  readonly migrations: readonly { readonly name: string; readonly at: string }[];
+  readonly shown?: { readonly table: string; readonly columns: readonly string[]; readonly rows: readonly (readonly (string | null)[])[] };
+};
+export type BuiltToolDataChangedV1 = { readonly schema: "BuiltToolDataChangedV1"; readonly change: "export" | "clear"; readonly file?: string; readonly cleared?: boolean };
+/** A one use link to a tool's own screen, on its own loopback origin. */
+export type BuiltToolScreenV1 = { readonly schema: "BuiltToolScreenV1"; readonly url: string };

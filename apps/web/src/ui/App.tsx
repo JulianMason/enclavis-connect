@@ -11,7 +11,7 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1 } from "../../../../pac
 import type { UsageQueryV1, UsageReportV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
-import type { BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHooksReadV1, ScheduleChangedV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolRunV1, BuiltToolScreenV1, BuiltToolsReadV1, EventHookChangedV1, EventHooksReadV1, ScheduleChangedV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { BuiltToolControl } from "./BuiltTools";
 import type { TrustControl } from "./Trust";
 import type { TrustReadV1 } from "../../../../packages/connect/src/contracts/trust-types";
@@ -185,6 +185,10 @@ export function App() {
     trial: async (name, version, input) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.trial", operation: "commit", input: { name, version, input } }); await refresh(); },
     run: async (name, input) => { const ran = await transport.action<BuiltToolRunV1>({ schema: "connect.control.v1", actionId: "built_tools.run", operation: "commit", input: { name, input } }); await refresh(); return ran; },
     restore: async (name, version) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.restore", operation: "commit", input: { name, version } }); await refresh(); },
+    skill: async (name, version, skill, text) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.skill", operation: "commit", input: { name, version, skill, ...(text === undefined ? {} : { text }) } }); await refresh(); },
+    data: async (name, table) => transport.action<BuiltToolDataV1>({ schema: "connect.control.v1", actionId: "built_tools.data", operation: "query", input: { name, ...(table === undefined ? {} : { table }) } }),
+    dataChange: async (name, change) => transport.action<BuiltToolDataChangedV1>({ schema: "connect.control.v1", actionId: "built_tools.data_change", operation: "commit", input: { name, change } }),
+    screen: async (name) => transport.action<BuiltToolScreenV1>({ schema: "connect.control.v1", actionId: "built_tools.screen", operation: "commit", input: { name } }),
     events: async () => transport.action<EventHooksReadV1>({ schema: "connect.control.v1", actionId: "events.read", operation: "query", input: {} }),
     changeEvents: async (change) => transport.action<EventHookChangedV1>({ schema: "connect.control.v1", actionId: "events.change", operation: "commit", input: { ...change } }),
     trust: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "trust.change", operation: "commit", input: { ...change } }); },

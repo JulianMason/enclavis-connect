@@ -33,7 +33,7 @@ pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
     match envelope.get("actionId").and_then(serde_json::Value::as_str) {
         Some("invocations.resume") => decision != Some("deny"),
         Some("built_tools.decide") => decision != Some("decline") && decision != Some("retire"),
-        Some("built_tools.trial" | "built_tools.run" | "built_tools.restore" | "trust.change") => true,
+        Some("built_tools.trial" | "built_tools.run" | "built_tools.restore" | "built_tools.skill" | "built_tools.screen" | "trust.change") => true,
         Some("schedules.change") => matches!(envelope.get("input").and_then(|input| input.get("op")).and_then(serde_json::Value::as_str), Some("create" | "make_live" | "edit" | "resume" | "run_now" | "new_secret")),
         _ => false,
     }

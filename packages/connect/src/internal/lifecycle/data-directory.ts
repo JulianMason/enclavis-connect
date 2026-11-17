@@ -55,6 +55,8 @@ export const isConnectOwnedDataPath = (candidate: string, data = dataDirectory()
   if (value === "agents" || value.startsWith(`agents${sep}`)) return true;
   if (value === "room-wake" || value.startsWith(`room-wake${sep}`)) return true;
   if (value === "updates" || value.startsWith(`updates${sep}`)) return true;
+  // Each built tool's own data.
+  if (value === "tool-data" || value.startsWith(`tool-data${sep}`)) return true;
   const socket = relativePath(data, socketPath(data));
   return socket !== undefined && value === socket;
 };

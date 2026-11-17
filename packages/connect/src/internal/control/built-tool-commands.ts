@@ -20,13 +20,17 @@ import { TRUST, trustAmount, trustOn } from "../trust/trust-settings.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { STEP_RUN_MS, usesSteps } from "../../catalogue/built-tool-steps.js";
 import type { CommandResponse } from "./connection-commands.js";
+import { handleToolData } from "./built-tool-data-commands.js";
+import { moveToolData } from "../persistence/built-tool-data.js";
+import { openScreen } from "./built-tool-screen.js";
 
 /** Where webhook triggers listen, and where their secrets are kept. */
 export type WebhookPlace = { readonly credentials: CredentialStore; readonly origin: () => string };
 
 /** Every built tool version and schedule for the review view, and the owner's decision on one of them. */
 export const handleBuiltTools = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess, catalogue?: Pick<Catalogue, "invoke" | "propose">, webhooks?: WebhookPlace): Promise<CommandResponse | undefined> => {
-  if (path !== "/built-tools/query" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import" && path !== "/built-tools/restore" && path !== "/built-tools/run") return undefined;
+  if (path === "/built-tools/data" || path === "/built-tools/data-change") return database === undefined ? { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) } : handleToolData(path, raw, database);
+  if (path !== "/built-tools/query" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import" && path !== "/built-tools/restore" && path !== "/built-tools/skill" && path !== "/built-tools/run" && path !== "/built-tools/screen") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
   if (path === "/built-tools/copy" || path === "/built-tools/import") {
     const request = path === "/built-tools/copy" ? copyOf(database, JSON.parse(raw) as { readonly name: string; readonly version: number; readonly to: string }) : fromFile(database, JSON.parse(raw) as { readonly text: string; readonly agentId: string });
@@ -36,24 +40,31 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     if (saved.status === "refused") return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: saved.message }) };
     return { status: 200, body: JSON.stringify({ schema: "BuiltToolAddedV1", name: saved.name, version: saved.version }) };
   }
-  if (path === "/built-tools/restore") {
-    const asked = JSON.parse(raw) as { readonly name: string; readonly version: number };
-    const request = restoreOf(database, asked);
+  if (path === "/built-tools/restore" || path === "/built-tools/skill") {
+    const asked = JSON.parse(raw) as { readonly name: string; readonly version: number; readonly skill?: string; readonly text?: string };
+    const request = path === "/built-tools/restore" ? restoreOf(database, asked) : skillChange(database, asked);
     if (typeof request === "string") return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: request }) };
     if (catalogue?.propose === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
     const saved = await catalogue.propose(request);
     if (saved.status === "refused") return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: saved.message }) };
-    // The person asked for this folder back with their own click, so the copy goes live as theirs.
-    const live = findBuiltTool(database, saved.name, saved.version)?.status === "live" ? undefined : decideBuiltTool(database, saved.name, saved.version, "make_live", new Date().toISOString());
+    // The person asked for this folder back with their own click, so the copy goes live as theirs. A changed skill is live when the version it changed was.
+    const wasLive = path === "/built-tools/restore" || findBuiltTool(database, asked.name, asked.version)?.status === "live";
+    const live = !wasLive || findBuiltTool(database, saved.name, saved.version)?.status === "live" ? undefined : decideBuiltTool(database, saved.name, saved.version, "make_live", new Date().toISOString());
     if (live !== undefined) return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: live }) };
     projectionChanged(database);
-    return { status: 200, body: JSON.stringify({ schema: "BuiltToolRestoredV1", name: saved.name, version: saved.version }) };
+    return { status: 200, body: JSON.stringify({ schema: path === "/built-tools/restore" ? "BuiltToolRestoredV1" : "BuiltToolSkillChangedV1", name: saved.name, version: saved.version }) };
   }
   if (path === "/built-tools/run") {
     const ran = await runByHand(database, catalogue, JSON.parse(raw) as { readonly name: string; readonly input?: unknown });
     if (typeof ran === "string") return { status: 409, body: JSON.stringify({ error: "run_refused", message: ran }) };
     projectionChanged(database);
     return { status: 200, body: JSON.stringify(ran) };
+  }
+  if (path === "/built-tools/screen") {
+    const name = (JSON.parse(raw) as { readonly name: string }).name;
+    const opened = await openScreen(database, name, (input) => runByHand(database, catalogue, { name, input }, "screen"));
+    if (typeof opened !== "string") return { status: 409, body: JSON.stringify({ error: "screen_refused", message: opened.refused }) };
+    return { status: 200, body: JSON.stringify({ schema: "BuiltToolScreenV1", url: opened }) };
   }
   if (path === "/built-tools/events") return { status: 200, body: JSON.stringify(readEventHooks(database)) };
   if (path === "/built-tools/events-change") {
@@ -68,6 +79,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     const asked = JSON.parse(raw) as { readonly name: string; readonly to: string };
     const refused = renameBuiltTool(database, asked.name, asked.to, new Date().toISOString());
     if (refused !== undefined) return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: refused }) };
+    moveToolData(asked.name, asked.to);
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "BuiltToolRenamedV1", name: asked.to }) };
   }
@@ -149,6 +161,22 @@ const restoreOf = (database: DatabaseSync, asked: { readonly name: string; reado
   return { attachmentId, byPerson: true, name: tool.name, description: tool.description, inputSchema: tool.inputSchema, source: tool.source, files: tool.files, message: `Restored version ${tool.version}`, hosts: tool.hosts, class: tool.class, connections: tool.connections.map((use) => ({ alias: use.alias, connection: use.connectionId, placement: use.placement })) };
 };
 
+/** The newest version with one skill added, changed or, with no text, removed. It saves as a new version through every check a proposal does. */
+const skillChange = (database: DatabaseSync, asked: { readonly name: string; readonly version: number; readonly skill?: string; readonly text?: string }): BuiltToolProposalRequestV1 | string => {
+  const tool = typeof asked.name === "string" && Number.isSafeInteger(asked.version) ? findBuiltTool(database, asked.name, asked.version) : undefined;
+  if (tool === undefined || listBuiltTools(database).find((item) => item.name === tool.name)?.version !== tool.version) return "This tool changed. Look again.";
+  const attachmentId = attachedAs(database, tool.proposerAgent);
+  if (attachmentId === undefined) return "The harness that proposed this tool is not attached. Attach it again to change a skill.";
+  const path = `skills/${String(asked.skill)}.md`;
+  const before = tool.files[path];
+  const text = asked.text?.trim() === "" ? undefined : asked.text;
+  if (text === before) return "Nothing changed.";
+  const { [path]: _gone, ...others } = tool.files;
+  const files = text === undefined ? others : { ...others, [path]: text };
+  const message = `${text === undefined ? "Removed" : before === undefined ? "Added" : "Changed"} skill ${String(asked.skill)}`;
+  return { attachmentId, byPerson: true, name: tool.name, description: tool.description, inputSchema: tool.inputSchema, source: tool.source, files, message, hosts: tool.hosts, class: tool.class, connections: tool.connections.map((use) => ({ alias: use.alias, connection: use.connectionId, placement: use.placement })) };
+};
+
 /**
  * A tool from a file the person brings in, for the harness they choose. Each
  * connection is found by its label on this Mac, and the proposal then goes
@@ -208,10 +236,11 @@ const runOf = (outcome: InvocationOutcomeV1): BuiltToolRunV1 => {
 /**
  * The person runs the live version from the tool's page. It runs as the
  * harness that proposed it, through the same invoke as any call, so scope,
- * approval and hold apply, and Activity says the person started it by hand.
+ * approval and hold apply, and Activity says the person started it by hand,
+ * or that the tool's own screen did.
  * A long run keeps going after a minute, and Activity shows how it ends.
  */
-const runByHand = async (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly input?: unknown }): Promise<BuiltToolRunV1 | string> => {
+const runByHand = async (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly input?: unknown }, kind: "hand" | "screen" = "hand"): Promise<BuiltToolRunV1 | string> => {
   const tool = typeof asked.name === "string" ? listBuiltTools(database).find((item) => item.name === asked.name && item.status === "live") : undefined;
   if (catalogue === undefined || tool === undefined) return "Only a live tool runs by hand. Make a version live first.";
   const input = scheduleInput(asked.input ?? {});
@@ -220,8 +249,8 @@ const runByHand = async (database: DatabaseSync, catalogue: Pick<Catalogue, "inv
   if (attachmentId === undefined) return "The harness that proposed this tool is not attached. Attach it again to run the tool.";
   const at = new Date().toISOString();
   const connection = builtToolsConnection(database, at);
-  const clientRequestId = `hand-${randomUUID()}`;
-  addTrial(database, { clientRequestId, attachmentId, tool: tool.name, version: tool.version, kind: "hand" }, at);
+  const clientRequestId = `${kind}-${randomUUID()}`;
+  addTrial(database, { clientRequestId, attachmentId, tool: tool.name, version: tool.version, kind }, at);
   const outcome = catalogue.invoke({
     schema: "InvocationRequestV1", clientRequestId, attachmentId, catalogueRevision: currentAuthorityRevision(database), input: JSON.parse(input) as never,
     address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: tool.name },

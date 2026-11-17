@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
-import type { BuiltToolDecisionV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolDecisionV1, BuiltToolScreenV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import type { TrustChangeV1 } from "../../../../packages/connect/src/contracts/trust-types";
 import type { ToolCallReader } from "./Activity";
@@ -29,6 +29,14 @@ export interface BuiltToolControl {
   run(name: string, input: Record<string, unknown>): Promise<BuiltToolRunV1>;
   /** Saves an older version's whole folder as the newest and makes it live. */
   restore(name: string, version: number): Promise<void>;
+  /** Adds, changes or, with no text, removes one skill of the newest version. It saves a new version, live at once when that one was. */
+  skill(name: string, version: number, skill: string, text?: string): Promise<void>;
+  /** What the tool keeps in its own store, with the first rows of one table. */
+  data(name: string, table?: string): Promise<BuiltToolDataV1>;
+  /** Exports every table into Downloads, or clears the store. */
+  dataChange(name: string, change: "export" | "clear"): Promise<BuiltToolDataChangedV1>;
+  /** A one use link to the tool's own screen. */
+  screen(name: string): Promise<BuiltToolScreenV1>;
   /** Addresses that receive signed events, each with its delivery log. */
   events(): Promise<EventHooksReadV1>;
   changeEvents(change: EventHookChangeV1): Promise<EventHookChangedV1>;

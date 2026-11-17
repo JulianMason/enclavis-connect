@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from ".
 import { Code, STATE, folderOf, lineDiff, plain, reachChanges, said, type Line, type Version } from "./ToolParts";
 
 const size = (text: string): string => `${(new TextEncoder().encode(text).length / 1024).toFixed(1)} KiB`;
-const kindOf = (path: string): string => path === "main.js" ? "The program" : path.startsWith("skills/") ? "Skill" : path.endsWith(".js") ? "Code the program loads with use" : "Data the program reads with use";
+const kindOf = (path: string): string => path === "main.js" ? "The program" : path.startsWith("skills/") ? "Skill" : path.startsWith("migrations/") ? "Shapes its data, once" : path.startsWith("ui/") ? "Its screen" : path.endsWith(".js") ? "Code the program loads with use" : "Data the program reads with use";
 /* main.js first, then skills last, every other file by path between. */
 const order = (paths: readonly string[]): string[] => [...paths].sort((a, b) => (a === "main.js" ? -1 : b === "main.js" ? 1 : 0) || Number(a.startsWith("skills/")) - Number(b.startsWith("skills/")) || a.localeCompare(b));
 
@@ -116,18 +116,77 @@ export function HistoryTab({ versions, control, onDone, compare }: { versions: r
 
 const skillName = (path: string): string => { const words = path.slice("skills/".length).replace(/\.md$/, "").replace(/[-_/]+/g, " "); return `${words.charAt(0).toUpperCase()}${words.slice(1)}`; };
 
-/** The skills that ship in the tool's folder: how a harness should use it, in the harness's own words. */
-export function SkillsTab({ version }: { version: Version }) {
-  const skills = Object.keys(version.files).filter((path) => path.startsWith("skills/") && path.endsWith(".md")).sort();
+/* One skill being written: a new one with its name, or one already there. */
+function SkillForm({ tool, path, control, onDone, onCancel }: { tool: Version; path?: string; control: BuiltToolControl; onDone: () => void; onCancel: () => void }) {
+  const [name, setName] = useState("");
+  const [text, setText] = useState(path === undefined ? "" : tool.files[path] ?? "");
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const skill = path === undefined ? name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") : path.slice("skills/".length, -".md".length);
+  const save = async () => {
+    if (skill === "") { setRefused("Give the skill a name."); return; }
+    if (path === undefined && tool.files[`skills/${skill}.md`] !== undefined) { setRefused("This tool has a skill with that name. Edit it instead."); return; }
+    setBusy(true);
+    setRefused(null);
+    try { await control.skill(tool.name, tool.version, skill, text); toast(`${path === undefined ? "Added" : "Saved"} ${skillName(`skills/${skill}.md`)}, as a new version`); onDone(); }
+    catch (error) { setRefused(said(error)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <form className="sched-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+      {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
+      {path === undefined ? (
+        <div className="field">
+          <label htmlFor="skill-name">Name</label>
+          <input id="skill-name" value={name} spellCheck={false} autoComplete="off" placeholder="Reply to a customer" onChange={(event) => setName(event.target.value)} />
+        </div>
+      ) : null}
+      <div className="field">
+        <label htmlFor="skill-text">What a harness should know, in Markdown</label>
+        <textarea id="skill-text" value={text} spellCheck={false} onChange={(event) => setText(event.target.value)} />
+      </div>
+      <div className="note-acts">
+        <button type="submit" className="cta" disabled={busy || text.trim() === ""}>{busy ? "Working" : "Save"}</button>
+        <button type="button" className="pill" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  );
+}
+
+/** The skills that ship in the tool's folder: how a harness should use it, in the harness's own words. The person adds, edits or removes one, and each change saves a new version. */
+export function SkillsTab({ version, control, onDone }: { version: Version; control: BuiltToolControl; onDone: () => void }) {
+  const skills = Object.keys(version.files).filter((path) => /^skills\/[^/]+\.md$/.test(path)).sort();
+  const [editing, setEditing] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const done = () => { setEditing(null); onDone(); };
+  const remove = async (path: string) => {
+    setBusy(true);
+    setRefused(null);
+    try { await control.skill(version.name, version.version, path.slice("skills/".length, -".md".length)); toast(`Removed ${skillName(path)}, as a new version`); onDone(); }
+    catch (error) { setRefused(said(error)); }
+    finally { setBusy(false); }
+  };
   return (
     <div className="scroll">
-      {skills.length === 0 ? <p className="a-none">This tool has no skills yet.</p> : skills.map((path) => (
+      {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
+      {editing === "" ? <section className="acct-diff sched-list" aria-label="New skill"><h4>New skill</h4><SkillForm tool={version} control={control} onDone={done} onCancel={() => setEditing(null)} /></section> : null}
+      {skills.length === 0 && editing !== "" ? <p className="a-none">This tool has no skills yet.</p> : skills.map((path) => (
         <section key={path} className="acct-diff wraps" aria-label={skillName(path)}>
           <h4>{skillName(path)}</h4>
-          <Code lines={plain(version.files[path]!)} />
+          {editing === path ? <SkillForm tool={version} path={path} control={control} onDone={done} onCancel={() => setEditing(null)} /> : (
+            <div className="sched-form">
+              <div className="note-acts">
+                <button type="button" className="pill" disabled={busy || editing !== null} onClick={() => setEditing(path)}>Edit</button>
+                <button type="button" className="pill" disabled={busy || editing !== null} onClick={() => void remove(path)}>Remove</button>
+              </div>
+              <Code lines={plain(version.files[path]!)} />
+            </div>
+          )}
         </section>
       ))}
-      <p className="a-note after">A harness adds a skill as a file in skills, beside main.js, and saves the tool. Every harness that can call the tool can read its skills.</p>
+      {editing === null ? <div className="acct-diff note-acts"><button type="button" className="pill" disabled={busy} onClick={() => setEditing("")}>Add a skill</button></div> : null}
+      <p className="a-note after">A skill is a file in skills, beside main.js. Every harness that can call the tool reads its skills. Each change you or a harness saves is a new version{version.status === "live" ? ", live at once" : ""}.</p>
     </div>
   );
 }

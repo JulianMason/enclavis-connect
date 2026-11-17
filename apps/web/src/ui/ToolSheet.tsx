@@ -11,10 +11,12 @@ import { ago } from "./RoomWakeRows";
 import { ToolSchedules, useInputForm } from "./Schedules";
 import { Sheet } from "./Sheet";
 import { CLASS, Code, DONE, STATE, Trial, fieldsOf, fileOf, keysOf, limitWords, plain, reachChanges, said, slugOf, type Version } from "./ToolParts";
+import { DataTab } from "./ToolData";
+import { ScreenTab } from "./ToolScreen";
 import { FilesTab, HistoryTab, RunsTab, SkillsTab, folderDiff } from "./ToolTabs";
 import { openTrust } from "./Trust";
 
-const TABS = ["Overview", "Files", "History", "Skills", "Schedules", "Triggers", "Runs"] as const;
+const TABS = ["Overview", "Files", "Data", "Screen", "History", "Skills", "Schedules", "Triggers", "Runs"] as const;
 type Tab = (typeof TABS)[number];
 const RAN: Record<BuiltToolRunV1["status"], string> = { completed: "Done", failed: "Failed", waiting: "Waits for your answer", running: "Still running", unknown: "Did not finish cleanly" };
 const asJson = "Write the input as a JSON object, such as {}.";
@@ -158,13 +160,15 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
     <Sheet label={title} onClose={onClose}>
       <div className="panel acct-sheet">
         <div className="body-top"><h3>{title}</h3></div>
-        <div className="tabs" role="tablist" aria-label="Tool">
+        <div className="tabs window" role="tablist" aria-label="Tool">
           {TABS.map((item) => <button key={item} type="button" role="tab" aria-selected={item === tab} className={`tab${item === tab ? " on" : ""}`} onClick={() => setTab(item)}>{item}</button>)}
         </div>
         {tab === "Overview" ? overview
           : tab === "Files" ? <FilesTab key={version.version} version={version} />
+            : tab === "Data" ? <DataTab name={version.name} control={control} />
+            : tab === "Screen" ? <ScreenTab key={version.name} name={version.name} control={control} />
             : tab === "History" ? <HistoryTab versions={versions} control={control} onDone={onDone} {...(against ? { compare: [against.version, version.version] as const } : {})} />
-              : tab === "Skills" ? <SkillsTab version={version} />
+              : tab === "Skills" ? <SkillsTab key={versions[0]!.version} version={versions[0]!} control={control} onDone={onDone} />
                 : tab === "Schedules" ? schedules("timed")
                   : tab === "Triggers" ? schedules("webhook")
                     : <RunsTab name={version.name} calls={calls} />}

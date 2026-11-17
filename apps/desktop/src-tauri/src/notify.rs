@@ -5,12 +5,14 @@
 //! window forward and opens the item; once the item stops waiting its notice goes. An approval
 //! whose Allow once needs neither the person's own click nor Touch ID also carries Allow once and
 //! Deny, which answer it through the same gate as the window, without bringing the window
-//! forward. macOS asks for permission the first time Connect posts one, never at start; what
-//! waits is posted again once the person allows notices. Each post's result goes to notify.log.
+//! forward. macOS asks for permission the first time Connect posts one, never at start. Each item
+//! is posted once while it waits, again only when its text changes or the post failed; while the
+//! person has notices turned off nothing is posted, and what waits comes once they turn them on.
+//! At start the notices left from before for items that no longer wait are taken away. Each
+//! post's result goes to notify.log.
 //! A presence-stub build logs each notice to notify-stub.log instead and never asks.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
@@ -18,9 +20,7 @@ use tauri::{AppHandle, Manager, Runtime};
 const ID_LIMIT: usize = 200;
 const TEXT_LIMIT: usize = 200;
 const LOG_LIMIT: u64 = 256 * 1024;
-/// Set when macOS starts allowing notices, so everything that waits is posted again.
-static AGAIN: AtomicBool = AtomicBool::new(false);
-/// Items whose notice went without an answer, such as one the gate refused, to post again while they wait.
+/// Items whose notice did not reach the person, such as a failed post or an answer the gate refused, to post again while they wait.
 static LOST: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 /// The item the last clicked notice points at, and the answer pressed inside it, until the window takes it.
@@ -80,12 +80,19 @@ fn waiting() -> Option<Vec<(String, String, String)>> {
 /// that does not answer leaves the notices as they are.
 fn watch() {
     let mut posted: HashMap<String, String> = HashMap::new();
+    let mut started = false;
     loop {
         mac::check_allowed();
-        if AGAIN.swap(false, Ordering::SeqCst) { posted.clear(); }
         if let Ok(mut lost) = LOST.lock() { for id in lost.drain(..) { posted.remove(&id); } }
         if let Some(now) = waiting() {
+            // A notice left from before this start: the one whose item still waits counts as posted, the rest go.
+            if !std::mem::replace(&mut started, true) {
+                for id in mac::delivered() {
+                    match now.iter().find(|(each, ..)| *each == id) { Some((_, title, body)) => { posted.insert(id, format!("{title}\n{body}")); } None => mac::remove(&id) }
+                }
+            }
             posted.retain(|id, _| { let keep = now.iter().any(|(each, ..)| each == id); if !keep { mac::remove(id); } keep });
+            if mac::refused() { std::thread::sleep(Duration::from_secs(2)); continue; }
             for (id, title, body) in now {
                 let said = format!("{title}\n{body}");
                 if posted.get(&id) != Some(&said) && mac::post(&id, &title, &body, answerable(&id)) { posted.insert(id, said); }
@@ -122,6 +129,17 @@ mod mac {
     }
     pub fn listen(_on_click: Box<dyn Fn(String, Option<&'static str>) + Send + Sync>) {}
     pub fn check_allowed() {}
+    pub fn refused() -> bool { false }
+    /// The notices the log shows as still up: posted and not taken away since.
+    pub fn delivered() -> Vec<String> {
+        let text = std::fs::read_to_string(crate::data_dir().unwrap_or_default().join("notify-stub.log")).unwrap_or_default();
+        let mut up: Vec<String> = Vec::new();
+        for line in text.lines() {
+            if let Some(id) = line.strip_prefix("notify ").and_then(|rest| rest.split(':').next()) { if !up.iter().any(|each| each == id) { up.push(id.to_string()); } }
+            if let Some(id) = line.strip_prefix("unnotify ") { up.retain(|each| each != id); }
+        }
+        up
+    }
     pub fn post(id: &str, title: &str, body: &str, answers: bool) -> bool {
         log(&format!("notify {id}: {title} | {body}{}", if answers { " [Allow once] [Deny]" } else { "" }));
         super::log(&format!("posted {id} (stub, never shown)"));
@@ -134,6 +152,8 @@ mod mac {
 mod mac {
     pub fn listen(_on_click: Box<dyn Fn(String, Option<&'static str>) + Send + Sync>) {}
     pub fn check_allowed() {}
+    pub fn refused() -> bool { false }
+    pub fn delivered() -> Vec<String> { Vec::new() }
     pub fn post(_id: &str, _title: &str, _body: &str, _answers: bool) -> bool { false }
     pub fn remove(_id: &str) {}
 }
@@ -240,9 +260,31 @@ mod mac {
         unsafe { msg_send![class, arrayWithObject: &*id] }
     }
 
-    fn allows(status: isize) -> bool { matches!(status, 2..=4) }
+    /// Whether the person turned notices off for Connect. Nothing is posted until they turn them on.
+    pub fn refused() -> bool { ALLOWED.load(Ordering::SeqCst) == 1 }
 
-    /// Reads whether macOS allows notices now. Once it starts to, everything that waits is posted again.
+    /// The ids of Connect's notices still in Notification Centre, waiting up to two seconds for macOS.
+    pub fn delivered() -> Vec<String> {
+        let Some(center) = center() else { return Vec::new() };
+        let (send, take) = std::sync::mpsc::channel::<Vec<String>>();
+        let reply = RcBlock::new(move |notices: *mut AnyObject| {
+            let mut ids = Vec::new();
+            if let Some(notices) = unsafe { notices.as_ref() } {
+                let count: usize = unsafe { msg_send![notices, count] };
+                for at in 0..count {
+                    let notice: Option<Retained<AnyObject>> = unsafe { msg_send![notices, objectAtIndex: at] };
+                    let request: Option<Retained<AnyObject>> = notice.and_then(|notice| unsafe { msg_send![&*notice, request] });
+                    let id: Option<Retained<NSString>> = request.and_then(|request| unsafe { msg_send![&*request, identifier] });
+                    if let Some(id) = id { ids.push(id.to_string()); }
+                }
+            }
+            let _ = send.send(ids);
+        });
+        let () = unsafe { msg_send![&*center, getDeliveredNotificationsWithCompletionHandler: &*reply] };
+        take.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or_default()
+    }
+
+    /// Reads whether macOS allows notices now, and logs each change.
     pub fn check_allowed() {
         let Some(center) = center() else { return };
         let reply = RcBlock::new(|settings: *mut AnyObject| {
@@ -250,7 +292,6 @@ mod mac {
             let status: isize = unsafe { msg_send![settings, authorizationStatus] };
             let before = ALLOWED.swap(status, Ordering::SeqCst);
             if before != status { super::log(&format!("authorisation {before} -> {status}")); }
-            if matches!(before, 0 | 1) && allows(status) { super::AGAIN.store(true, Ordering::SeqCst); }
         });
         let () = unsafe { msg_send![&*center, getNotificationSettingsWithCompletionHandler: &*reply] };
     }
@@ -267,7 +308,6 @@ mod mac {
         ASKED.call_once(|| {
             let reply = RcBlock::new(|granted: Bool, error: *mut NSError| {
                 super::log(&format!("permission {}{}", if granted.as_bool() { "granted" } else { "not granted" }, error_text(error).map(|text| format!(": {text}")).unwrap_or_default()));
-                if granted.as_bool() { super::AGAIN.store(true, Ordering::SeqCst); }
             });
             let () = unsafe { msg_send![&*center, requestAuthorizationWithOptions: ALERT, completionHandler: &*reply] };
         });
@@ -284,7 +324,7 @@ mod mac {
             let allowed = ALLOWED.load(Ordering::SeqCst);
             match error_text(error) {
                 None => super::log(&format!("posted {named} (authorisation {allowed})")),
-                Some(text) => super::log(&format!("not posted {named}: {text} (authorisation {allowed})")),
+                Some(text) => { super::log(&format!("not posted {named}: {text} (authorisation {allowed})")); if let Ok(mut lost) = super::LOST.lock() { lost.push(named.clone()); } }
             }
         });
         let () = unsafe { msg_send![&*center, addNotificationRequest: &*request, withCompletionHandler: &*done] };

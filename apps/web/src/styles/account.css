@@ -89,6 +89,7 @@
 .acct-line { display: block; width: max-content; min-width: 100%; padding-right: 14px; }
 .acct-sign { display: inline-block; width: 28px; text-align: center; color: var(--ink3); user-select: none; }
 /* A program the owner must read in full before it runs wraps instead of scrolling sideways. */
+.acct-diff iframe { display: block; width: 100%; height: 360px; border: 1px solid var(--line); border-radius: 12px; background: var(--chip); }
 .acct-diff.wraps pre { overflow-x: visible; white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 2; }
 .acct-diff.wraps .acct-line { width: auto; }
 .acct-line.is-add { background: color-mix(in srgb, var(--accent) 13%, transparent); }

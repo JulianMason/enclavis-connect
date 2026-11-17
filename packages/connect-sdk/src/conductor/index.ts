@@ -21,6 +21,8 @@ export type ConductorHost = {
   readonly wait?: (input: unknown) => Promise<unknown>
   /** A saved wake time: the program sees catalogue.sleep(name, ms) and catalogue.sleepUntil(name, time). */
   readonly sleep?: (input: unknown) => Promise<unknown>
+  /** The tool's own store: { op: "sql", query, params } or { op: "get" | "set" | "delete" | "list", key, value, prefix }. The program sees catalogue.sql and catalogue.kv. */
+  readonly data?: (input: unknown) => Promise<unknown>
 }
 
 export type ConductorRequest = {
@@ -47,8 +49,16 @@ export type ConductorContinuationV1 = {
   readonly prompt: string
 }
 
-const operations = ["search", "describe", "invoke", "propose", "proposeSchedule", "credentials", "fetch", "step", "attempt", "wait", "sleep"] as const
-const stepOperations = new Set<string>(["step", "attempt", "wait", "sleep"])
+const operations = ["search", "describe", "invoke", "propose", "proposeSchedule", "credentials", "fetch", "step", "attempt", "wait", "sleep", "data"] as const
+const stepOperations = new Set<string>(["step", "attempt", "wait", "sleep", "data"])
+/* catalogue.sql(query, values) gives { rows, changes, lastId }; catalogue.kv keeps JSON values by key. */
+const dataTools = `sql: async (query, values) => tools.catalogue.data({ op: "sql", query, params: values }),
+  kv: {
+    get: async (key) => (await tools.catalogue.data({ op: "get", key })).value,
+    set: async (key, value) => { await tools.catalogue.data({ op: "set", key, value }); },
+    delete: async (key) => (await tools.catalogue.data({ op: "delete", key })).deleted,
+    list: async (prefix) => (await tools.catalogue.data({ op: "list", prefix })).items,
+  }, `
 /*
  * catalogue.step(name, options?, run): a saved result returns in place of
  * running it again, and a name used again in the same run is a new step.
@@ -123,7 +133,8 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
       limits: { timeoutMs: request.timeoutMs, maxToolCalls: request.maxToolCalls, maxOutputBytes: request.maxOutputBytes },
     })
     const plain = operations.filter((operation) => !stepOperations.has(operation) && host[operation] !== undefined).map((operation) => `${operation}: tools.catalogue.${operation}, `).join("")
-    const catalogue = host.step === undefined ? "const catalogue = tools.catalogue;\n" : `${stepPrefix}const catalogue = { ${plain}...stepTools };\n`
+    const catalogue = host.step === undefined && host.data === undefined ? "const catalogue = tools.catalogue;\n"
+      : `${host.step === undefined ? "" : stepPrefix}const catalogue = { ${plain}${host.data === undefined ? "" : dataTools}${host.step === undefined ? "" : "...stepTools"} };\n`
     const result = await Effect.runPromise(runtime.execute(`${catalogue}${request.input === undefined ? "" : `const input = ${JSON.stringify(request.input)};\n`}${request.code}`))
     if (continuation !== undefined) return { status: "continuation", continuation }
     return result.ok ? { status: "completed", value: result.value } : { status: "failed", message: result.error.message }
