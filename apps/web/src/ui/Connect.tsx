@@ -3,6 +3,7 @@ import { useSonner } from "sonner";
 import { countOf, dropKeyIn, findThing, homeKeyIn, leaveWord, listOf, offerIn, rotateIn, ruleIn, turnIn } from "../data/world";
 import { titleOf, underOf } from "../data/links";
 import { ConnectedShelf, ThingRow } from "./LinkList";
+import { BrowserSetup } from "./BrowserSetup";
 import { ModelsBody, type ModelTab } from "./ModelsBody";
 import type { ModelSwitch } from "./ModelList";
 import { commas } from "../data/say";
@@ -640,7 +641,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
                   act="Add"
                   menuFor={deedsFor}
                   onPick={(o) => (o.got ? openSheet(o.name) : addService(o))}
-                  head={mine.length ? <ConnectedShelf list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} /> : null}
+                  head={<>{readOnly ? <BrowserSetup /> : null}{mine.length ? <ConnectedShelf list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} /> : null}</>}
                   foot={byHandCount ? (
                     <button type="button" className="see-all by-hand" aria-pressed={showByHand} onClick={() => setShowByHand(!showByHand)}>
                       {showByHand ? "Hide" : "Show"} services without a known address ({commas(byHandCount)})

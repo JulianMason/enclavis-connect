@@ -1,5 +1,6 @@
 import { carriesSecret } from "../agents/egress-guard.js";
 import { isMcpAppDocument } from "../artifacts/mcp-app.js";
+import { browseReads } from "./browse-pin.js";
 import { mayCarryCredential, sendOutbound, type OutboundResponse } from "./http-request.js";
 import { openStdio, parseStdioSource, type StdioSession } from "./stdio-source.js";
 
@@ -202,7 +203,7 @@ const readTool = (source: string, value: unknown): McpToolDescriptor | undefined
     && Array.isArray(declared.required) && declared.required.length === 1 && declared.required[0] === "repoName"
     && asRecord(declared.properties)?.repoName !== undefined
     && asRecord(asRecord(declared.properties)?.repoName)?.type === "string";
-  const readOnly = asRecord(tool.annotations)?.readOnlyHint === true || deepWikiRead;
+  const readOnly = asRecord(tool.annotations)?.readOnlyHint === true || deepWikiRead || browseReads(source, name);
   return {
     operationKey: name,
     label: (text(tool.title) ?? name).slice(0, maximumLabelLength),

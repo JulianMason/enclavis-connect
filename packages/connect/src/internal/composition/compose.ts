@@ -3,6 +3,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { OwnerConfirmationV1 } from "../../contracts/types.js";
 import { createAgentAdapters } from "../agents/adapters/index.js";
 import { createAgentImports } from "../agents/agent-imports.js";
+import { createBrowserSetup } from "../browser/browser-setup.js";
 import { createAppUpdater } from "../update/app-updater.js";
 import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
@@ -330,7 +331,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await recoverAttachSkills(ownerAgentAccess, packages, database.database).catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
     await createdPackageHost.rehydrate();
     await registrationsChanged().catch(() => undefined);
-    const imports = createAgentImports({ adapters, connections, packages });
+    const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections) };
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });

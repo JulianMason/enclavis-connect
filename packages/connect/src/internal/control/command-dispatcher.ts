@@ -97,7 +97,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/network/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/hold-sends", "/connections/tool-scope", "/approvals/remember"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/hold-sends", "/connections/tool-scope", "/approvals/remember"].includes(path)) return undefined;
     if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
     if (path === "/pause") return held === undefined ? unavailable("pause_unavailable") : held.pause((JSON.parse(raw) as { paused: boolean }).paused);
@@ -126,6 +126,13 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/channels/prepare") return channels === undefined ? unavailable("channels_unavailable") : handleChannelPrepare(channels, raw, session);
     if (path === "/channels/apply") return channels === undefined ? unavailable("channels_unavailable") : handleChannelApply(channels, raw, source);
     if (path === "/agent-imports/preview") return imports === undefined ? unavailable("imports_unavailable") : { status: 200, body: JSON.stringify(await imports.preview()) };
+    if (path.startsWith("/browser/")) {
+      const browser = imports?.browser; if (browser === undefined) return unavailable("browser_unavailable");
+      const result = path === "/browser/status" ? await browser.status() : path === "/browser/setup" ? await browser.setup((JSON.parse(raw) as { browser: string }).browser, source) : path === "/browser/store" ? await browser.openStore() : path === "/browser/remove" ? await browser.remove(source) : undefined;
+      if (result === undefined) return undefined;
+      if (path === "/browser/setup" || path === "/browser/remove") await registrationsChanged?.();
+      return { status: 200, body: JSON.stringify(result) };
+    }
     if (path === "/agent-imports/apply") { if (imports === undefined) return unavailable("imports_unavailable"); const result = await imports.apply((JSON.parse(raw) as { itemIds: string[] }).itemIds, source); await registrationsChanged?.(); return { status: 200, body: JSON.stringify(result) }; }
     if (path === "/apps/open") return await handleMcpAppOpen(apps, raw);
     if (path === "/apps/read") return await handleMcpAppRead(apps, raw);

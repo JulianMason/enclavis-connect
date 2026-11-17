@@ -118,6 +118,32 @@
       "license_digest": "ebb4f09972aee8608be255debaf78451a68e95c290f55c240dec2ecfa16ea6be"
     },
     {
+      "name": "OpenCode Browse",
+      "repository": "https://github.com/anomalyco/browse",
+      "commit": "49b22bc9ea306cd4329c084b7917c89e3b5f6e4b",
+      "license": "MIT",
+      "release": "0.1.1",
+      "release_artifact": {
+        "url": "https://anoma.ly/release/browse/files/1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484/opencode-browse-darwin-arm64-0.1.1.tgz",
+        "sha256": "1babbb54e622b96520389ffc2d18a8dcddb4ff358d000defc8984587b92a3484",
+        "binary": "package/bin/browse",
+        "binary_sha256": "dea35f814bdec319860efdfe02e6ca687a069fbdbb212c3ccef1a129c95db8a0"
+      },
+      "used_for": [
+        "Browser stdio MCP connection fetched at setup and checksum checked",
+        "extension pairing link and relay state"
+      ],
+      "rejected": [
+        "bundling the binary",
+        "browse install and uninstall",
+        "reading browser profiles or cookie stores",
+        "OPENCODE_BROWSER_ALLOW_ALL_COOKIES",
+        "OPENCODE_BROWSER_ALLOW_ALL_STORAGE"
+      ],
+      "license_path": "LICENSE",
+      "license_digest": "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b"
+    },
+    {
       "name": "OpenCode Code Mode (Conductor interpreter source)",
       "license": "MIT",
       "repository": "https://github.com/anomalyco/opencode",
