@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { refusalForPerson, STOPPED_TEXT, toolCallName } from "../../../../packages/connect/src/contracts/operation-label";
+import { HARNESS_STOPPED_TEXT, refusalForPerson, STOPPED_TEXT, toolCallName } from "../../../../packages/connect/src/contracts/operation-label";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
 import { clock, dayName, secs } from "../data/say";
 import { plain } from "../product-control/plain";
@@ -35,7 +35,7 @@ const when = (iso: string): string => {
 const about = (entry: Entry, kid?: boolean): string => [
   kid ? undefined : entry.scheduled ? `A schedule, as ${entry.agent.label}` : entry.agent.label,
   entry.account?.label,
-  entry.approval ? APPROVAL[entry.approval.status] : undefined,
+  entry.approval && !(entry.approval.status === "not_answered" && entry.failure?.message === HARNESS_STOPPED_TEXT) ? APPROVAL[entry.approval.status] : undefined,
   entry.builtTool ? `Version ${entry.builtTool.version}` : undefined,
 ].filter(Boolean).join(" · ");
 
@@ -54,7 +54,7 @@ const thrown = (entry: Entry): string | undefined => {
   const said = /^Uncaught:?\s*(.+)$/s.exec(entry.failure!.message)?.[1]?.trim();
   return said ? `${said[0]!.toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? "" : "."}${entry.scheduled ? " Try Run now when it is ready." : ""}` : undefined;
 };
-const failed = (entry: Entry): string => entry.failure!.message.startsWith(STOPPED_TEXT) ? entry.failure!.message.replace(STOPPED_TEXT, "You stopped this run.") : refusalForPerson(entry.failure!.message, { agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) })?.text ?? thrown(entry) ?? plain(entry.failure!.reason);
+const failed = (entry: Entry): string => entry.failure!.message === HARNESS_STOPPED_TEXT ? HARNESS_STOPPED_TEXT : entry.failure!.message.startsWith(STOPPED_TEXT) ? entry.failure!.message.replace(STOPPED_TEXT, "You stopped this run.") : refusalForPerson(entry.failure!.message, { agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) })?.text ?? thrown(entry) ?? plain(entry.failure!.reason);
 
 const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (invocationId: string) => Promise<void> }) => {
   const [stopping, setStopping] = useState(false);
@@ -64,9 +64,11 @@ const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (i
     catch (error) { setStopping(false); toast(error instanceof Error && error.message ? error.message : "Connect did not answer. Try again."); }
   };
   // A call you denied, or nobody answered in time, did not fail; it never ran, and the row already says why.
-  const denied = entry.approval?.status === "denied" || entry.approval?.status === "not_answered";
+  // The harness took back its own request: it says so, not that nobody answered.
+  const byHarness = entry.failure?.message === HARNESS_STOPPED_TEXT;
+  const denied = !byHarness && (entry.approval?.status === "denied" || entry.approval?.status === "not_answered");
   const change = entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
-  const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
+  const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : byHarness || entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
   return (
     <li className={kid ? "kid" : undefined}>
       <span className="row-face">
@@ -75,7 +77,7 @@ const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (i
           <h4>{toolCallName(entry.tool)}</h4>
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
           {entry.failure && !denied ? <span className="s">{failed(entry)}</span> : null}
-          {entry.approval?.status === "not_answered" ? <span className="s">It was not answered, so it did not run.</span> : null}
+          {entry.approval?.status === "not_answered" && !byHarness ? <span className="s">It was not answered, so it did not run.</span> : null}
           {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended because version {entry.builtTool.version} is live. {entry.agent.label} asks you again before each call.</span> : null}
         </span>
       </span>

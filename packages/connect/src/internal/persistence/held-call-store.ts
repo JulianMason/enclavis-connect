@@ -45,3 +45,7 @@ export const endHeldCall = (db: DatabaseSync, invocationId: string, reason: Invo
     return won;
   } catch (error) { try { db.exec("ROLLBACK"); } catch {} throw error; }
 };
+
+/** Held calls one harness request started, from its attachment since the request arrived. */
+export const heldCallsSince = (db: DatabaseSync, attachmentId: string, since: string): readonly string[] =>
+  (db.prepare("SELECT held_calls.invocation_id FROM held_calls JOIN invocations ON invocations.invocation_id = held_calls.invocation_id WHERE invocations.attachment_id = ? AND invocations.created_at >= ?").all(attachmentId, since) as Array<{ invocation_id: string }>).map((value) => value.invocation_id);

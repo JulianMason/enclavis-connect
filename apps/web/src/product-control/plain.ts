@@ -23,6 +23,7 @@ const SAID: Record<string, string> = {
   agent_settings_too_large: "The harness's settings file is too large for Connect to keep a full copy to put back, so it changed nothing. Make the file smaller, then try again.",
   agent_settings_conflict: "The harness's settings hold something Connect would have to replace, so it changed nothing. Open the file named below, take out that setting or fix the file, then try again.",
   platform_not_supported: "Connect cannot install this harness on this kind of computer. Install it from its maker's site, then attach it here.",
+  sign_in_unavailable: "Connect could not set up the sign in, so nothing changed.",
   already_connected: "This plan already has a sign in on this Mac. To use another account, open the provider in Models and choose Sign in again.",
   not_authorized: "You are not signed in to Enclavis on this Mac, so Connect cannot change Enclavis. Sign in from Account, then try again.",
   source_changed: "It changed while you were looking. Start again.",

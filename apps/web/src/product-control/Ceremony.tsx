@@ -419,7 +419,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       const oauth = { kind: "oauth", provider: signIn.provider, subscriptionProfile: signIn.profile, authorizationEndpoint: signIn.authorizationEndpoint, tokenEndpoint: signIn.tokenEndpoint, clientId: signIn.publicClientId, scopes: signIn.scopes, authorizationParameters: signIn.authorizationParameters };
       return { actionId: "connections.add", label: signIn.provider, input: { kind: "add_model", authorityId: "local", provider: signIn.provider, endpoint: signIn.modelEndpoint, ...named, credential: oauth } };
     }
-    if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential } };
+    if (intent.kind === "add_tool_source") return { actionId: "connections.add_tool_source", label: "tool source", input: { kind: "add_tool_source", authorityId, protocol, source: source.trim(), ...(label.trim() ? { label: label.trim() } : {}), credential: secret ? credential : { kind: "detect" } } };
     if (intent.kind === "reauthorize" || intent.kind === "disconnect") return { actionId: intent.kind === "reauthorize" ? "connections.reauthorize" : "connections.disconnect", label: intent.label, input: { kind: intent.kind, authorityId: intent.authorityId, connectionId: intent.connectionId } };
     if (intent.kind === "agent_action") return { actionId: intent.command === "update" ? "agents.update" : "agents.attach", label: intent.label, input: { kind: intent.command, agentId: intent.agentId } };
     if (intent.kind === "access_change") return { actionId: "toolkits.configure", label: intent.access.ownerLabel, input: accessCommand(intent.access, accessSelected, accessLimits) };
@@ -473,7 +473,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     if (value.status === "expired") return "expired";
     if (typeof value.planId !== "string" || typeof value.planDigest !== "string") {
       if (!newest()) return undefined;
-      setMessage(intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect sent back a plan it could not use, so nothing changed. Try again. If it happens again, restart Connect.");
+      setMessage(typeof value.cause === "string" && typeof value.fix === "string" ? `${value.cause} ${value.fix}` : intent.kind === "add_model" && value.reason === "invalid_command" ? "Connect cannot use that address. Type the full address, such as https://api.example.com/v1." : typeof value.reason === "string" ? planRefusal(value.reason, typeof value.detail === "string" ? value.detail : undefined, value.schema === "PackagePlanV1") : "Connect sent back a plan it could not use, so nothing changed. Try again. If it happens again, restart Connect.");
       return undefined;
     }
     return { label: draft.label, actionId: draft.actionId, planId: value.planId, planDigest: value.planDigest, plan };
@@ -526,9 +526,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     await refresh();
     // A plan sign in keeps its plan, so Connect can finish it once the browser is done.
     const value = record(result);
-    if (decision === "approve" && value?.status === "authorization_pending" && typeof value.authorizationUrl === "string" && (pending.actionId === "connections.add" || pending.actionId === "connections.reauthorize")) {
+    if (decision === "approve" && value?.status === "authorization_pending" && typeof value.authorizationUrl === "string" && (pending.actionId === "connections.add" || pending.actionId === "connections.add_tool_source" || pending.actionId === "connections.reauthorize")) {
       await transport.openAuthorization(value.authorizationUrl);
-      setWaiting({ actionId: pending.actionId, planId: pending.planId, planDigest: pending.planDigest, label: label.trim() || pending.label, ...(intent.kind === "reauthorize" ? { connectionId: intent.connectionId } : {}) });
+      setWaiting({ actionId: pending.actionId, planId: pending.planId, planDigest: pending.planDigest, label: label.trim() || (typeof record(record(pending.plan)?.command)?.label === "string" ? String(record(record(pending.plan)?.command)?.label) : pending.label), ...(intent.kind === "reauthorize" ? { connectionId: intent.connectionId } : {}) });
       return;
     }
     if (decision === "approve" && intent.kind === "access_change" && disposition(result).kind === "success") {

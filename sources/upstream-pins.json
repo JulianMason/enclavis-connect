@@ -12,9 +12,17 @@
     {
       "name": "Executor",
       "repository": "https://github.com/UsefulSoftwareCo/executor",
+      "commit": "e557a21892c9404be726a0f4838ecc738a43f4e5",
+      "license": "MIT",
+      "used_for": ["Executor v2 parity rows cited by docs/source/parity-outcome-ledger.json (sources/executor-v2-parity.json)"],
+      "rejected": ["database", "credential providers/vault", "OAuth owner", "policy engine", "catalogue", "daemon lifecycle", "workflow/run state", "direct network authority"]
+    },
+    {
+      "name": "Executor v1",
+      "repository": "https://github.com/UsefulSoftwareCo/executor",
       "commit": "d572658d74097917412256f10a3ea2e3974f44dd",
       "license": "MIT",
-      "used_for": ["integration-once UX", "protocol/preset corpus", "qualified catalogue addresses", "large-catalogue and real-agent conformance fixtures"],
+      "used_for": ["protocol/preset corpus for Package source candidates; v2 no longer keeps a preset directory in source"],
       "rejected": ["database", "credential providers/vault", "OAuth owner", "policy engine", "catalogue", "daemon lifecycle", "workflow/run state", "direct network authority"]
     },
     {

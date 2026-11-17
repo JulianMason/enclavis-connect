@@ -172,7 +172,7 @@ const valid = (request: OAuthBeginRequest): { readonly authorization: URL; reado
   const clientSecret = request.clientSecret;
   const scopes = [...new Set(request.scopes.map((scope) => scope.trim()))];
   const authorizationParameters = validAuthorizationParameters(request.authorizationParameters);
-  if (!authorization || !token || !redirect || request.revocationEndpoint !== undefined && !revocation || authorizationParameters === undefined || subscriptionProfile === undefined || provider.length === 0 || provider.length > 128 || clientId.length === 0 || clientId.length > 512 || clientSecret !== undefined && (clientSecret.length === 0 || clientSecret.length > 512 || /[\r\n]/.test(clientSecret)) || scopes.length === 0 || scopes.length > 32 || scopes.some((scope) => scope.length === 0 || scope.length > 256 || /[\r\n]/.test(scope))) return undefined;
+  if (!authorization || !token || !redirect || request.revocationEndpoint !== undefined && !revocation || authorizationParameters === undefined || subscriptionProfile === undefined || provider.length === 0 || provider.length > 128 || clientId.length === 0 || clientId.length > 512 || clientSecret !== undefined && (clientSecret.length === 0 || clientSecret.length > 512 || /[\r\n]/.test(clientSecret)) || scopes.length > 32 || scopes.some((scope) => scope.length === 0 || scope.length > 256 || /[\r\n]/.test(scope))) return undefined;
   return { authorization, token, redirect, provider, subscriptionProfile, clientId, clientSecret, revocation, scopes, authorizationParameters };
 };
 
@@ -387,7 +387,8 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
         prepared.authorization.searchParams.set("response_type", "code");
         prepared.authorization.searchParams.set("client_id", prepared.clientId);
         prepared.authorization.searchParams.set("redirect_uri", prepared.redirect.toString());
-        prepared.authorization.searchParams.set("scope", prepared.scopes.join(" "));
+        // A provider that names no scopes is asked for none.
+        if (prepared.scopes.length > 0) prepared.authorization.searchParams.set("scope", prepared.scopes.join(" "));
         prepared.authorization.searchParams.set("state", state);
         prepared.authorization.searchParams.set("code_challenge", challenge);
         prepared.authorization.searchParams.set("code_challenge_method", "S256");
@@ -425,9 +426,9 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
         : {};
       const authorizationParameters = validAuthorizationParameters(parameterRecord);
       if (authorizationParameters === undefined) return undefined;
-      const authorization = safeUrl(privateState.authorizationEndpoint);
+      const authorization = safeUrl(privateState.authorizationEndpoint, true);
       if (!authorization) return undefined;
-      authorization.searchParams.set("response_type", "code"); authorization.searchParams.set("client_id", privateState.clientId); authorization.searchParams.set("redirect_uri", privateState.redirectUri); authorization.searchParams.set("scope", privateState.scopes.join(" ")); authorization.searchParams.set("state", privateState.state); authorization.searchParams.set("code_challenge", createHash("sha256").update(privateState.codeVerifier).digest("base64url")); authorization.searchParams.set("code_challenge_method", "S256");
+      authorization.searchParams.set("response_type", "code"); authorization.searchParams.set("client_id", privateState.clientId); authorization.searchParams.set("redirect_uri", privateState.redirectUri); if (privateState.scopes.length > 0) authorization.searchParams.set("scope", privateState.scopes.join(" ")); authorization.searchParams.set("state", privateState.state); authorization.searchParams.set("code_challenge", createHash("sha256").update(privateState.codeVerifier).digest("base64url")); authorization.searchParams.set("code_challenge_method", "S256");
       for (const [name, parameter] of Object.entries(authorizationParameters)) authorization.searchParams.set(name, parameter);
       return { status: "authorization_pending", operationId: raw.operation_id, provider: raw.provider, subscriptionProfile, expiresAt: raw.expires_at, authorizationUrl: authorization.toString() };
     },

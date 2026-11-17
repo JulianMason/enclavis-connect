@@ -37,6 +37,7 @@ const authorizationParameters = (value: unknown): OAuthAuthorizationParametersV1
 export const parseConnectionCredential = (value: unknown): ConnectionCredentialInputV1 | undefined => {
   if (!record(value)) return undefined;
   if (value.kind === "none") return { kind: "none" };
+  if (value.kind === "detect") return { kind: "detect" };
   if (value.kind === "api_key" && text(value.value)) return { kind: "api_key", value: value.value };
   if (value.kind === "agentcard_user_token" && text(value.value)) return { kind: "agentcard_user_token", value: value.value };
   if (value.kind === "oauth" && text(value.provider) && text(value.authorizationEndpoint) && text(value.tokenEndpoint) && text(value.clientId) && (value.clientSecret === undefined || text(value.clientSecret)) && (value.revocationEndpoint === undefined || text(value.revocationEndpoint)) && Array.isArray(value.scopes) && value.scopes.every(text) && (value.deliveryAudience === undefined || text(value.deliveryAudience)) && (value.subscriptionProfile === undefined || isOAuthSubscriptionProfile(value.subscriptionProfile))) {

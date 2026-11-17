@@ -60,3 +60,17 @@ export const toolScopeRefusal = (db: DatabaseSync, attachmentId: string | undefi
   if (renewAt !== undefined) db.prepare("UPDATE tool_scopes SET used_at = ? WHERE agent_id = ? AND connection_id = ?").run(renewAt, attachment.agentId, address.connectionId);
   return undefined;
 };
+
+/** What a harness can reach now, in the words the owner sees in Connect: no ids. */
+export const harnessWhoami = (db: DatabaseSync, agentId: string | undefined, harness: string): Record<string, unknown> => {
+  const paused = connectPaused(db);
+  const detached = agentId !== undefined && isHeld(db, "harness", agentId);
+  const now = Date.now();
+  const rows = db.prepare("SELECT connection_id AS connectionId, label FROM tool_connections WHERE lifecycle_state = 'connected' AND enabled = 1 ORDER BY label").all() as { connectionId: string; label: string }[];
+  const connections = agentId === undefined ? [] : rows.map(({ connectionId, label }) => {
+    const scope = scopeOf(db, agentId, connectionId, now);
+    return { connection: label, access: scope.ended ? `ended after ${IDLE_DAYS} days without use; the owner can give it back` : scope.kind === "all" ? "every tool" : scope.kind === "read" ? "only the tools that read" : `${scope.names.length} chosen tools` };
+  });
+  const state = paused ? PAUSED_TEXT : detached ? "The owner detached this harness in Connect, so it cannot call tools." : "Ready to call tools.";
+  return { schema: "ConnectWhoamiV1", harness, canCallTools: !paused && !detached, state, connections };
+};

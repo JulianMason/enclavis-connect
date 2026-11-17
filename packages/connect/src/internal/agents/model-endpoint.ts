@@ -15,7 +15,9 @@ import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-g
 import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
 import { anthropicToChatCompletion, chatToAnthropic, speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
-import { waitForOwner } from "./approval-wait.js";
+import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
+import { endHeldCall, heldCallsSince } from "../persistence/held-call-store.js";
+import { projectionChanged } from "../persistence/projection-changes.js";
 import { chatRequestToResponses, completedCodexResponse, createResponsesToChatCompletionsStreamRewriter, hasResponsesTerminal, responsesToChatCompletion, responsesToChatCompletions } from "./codex-chat-compat.js";
 import { chatToMessage, chatToMessages, chatToResponse, chatToResponses, hasAdditionalTools, lowerOllamaAdditionalTools, messagesToChat, needsChatCompatibility, responsesToChat, type ModelConversionFailure, type ModelConversionState } from "./opencode-responses-compat.js";
 import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./wire-value.js";
@@ -27,7 +29,8 @@ import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js"
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
 import { currentModelAttempt } from "../persistence/invocation-store.js";
-import { externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
+import { externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
+import { harnessWhoami } from "../persistence/tool-scope-store.js";
 
 import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
@@ -53,6 +56,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   // not asked again. This is held in memory only, so a restart asks once more.
   const refusingStreamUsage = new Set<string>();
   const elicitations = createElicitationBroker();
+  // Tool requests still open, by caller and MCP request id, so a cancellation notice can name one.
+  const openRequests = new Map<string, { readonly attachmentId: string; readonly since: string; stopped: boolean }>();
   let reading = 0;
   const { hostedModels, hostedModelNamed, relayHostedModel } = createHostedModelRelay(enclavis, witness);
 
@@ -311,7 +316,23 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // slowly enough that the pass it arrived with has since ended, and work
         // done after that is work nobody authorized.
         if (!principal.isCurrent()) { send(response, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "This request's Connect authority ended before its message arrived." } }); return; }
+        // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer.
+        if (asks(message, "tools/call") && toolNamed(message) === "whoami") {
+          const whoami = harnessWhoami(database, principal.agentId, (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId)) ?? externalMcpDisplayName);
+          send(response, 200, { jsonrpc: "2.0", id: (message as { id?: unknown }).id ?? null, result: { content: [{ type: "text", text: JSON.stringify(whoami) }], structuredContent: whoami, isError: false } });
+          return;
+        }
         const principalKey = principal.kind === "attachment" ? `attachment:${principal.attachmentId}:${principal.generation}` : `grant:${createHash("sha256").update(token ?? "").digest("hex")}`;
+        // The harness took back a request: its waiting approval or held send ends; a call already sent upstream runs on.
+        if (asks(message, "notifications/cancelled")) {
+          const open = openRequests.get(`${principalKey}\n${JSON.stringify((message as { params?: { requestId?: unknown } }).params?.requestId ?? null)}`);
+          if (open !== undefined) {
+            open.stopped = true;
+            const ended = heldCallsSince(database, open.attachmentId, open.since).filter((invocationId) => endHeldCall(database, invocationId, "cancelled", HARNESS_STOPPED_TEXT, new Date().toISOString()));
+            if (ended.length > 0) projectionChanged(database);
+          }
+          response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return;
+        }
         if (stopped !== undefined && !asks(message, "initialize") && !asks(message, "notifications/initialized") && !asks(message, "tools/list") && !asks(message, "ping")) {
           send(response, 403, { jsonrpc: "2.0", id: typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id ?? null : null, error: { code: -32003, message: stopped.text } });
           return;
@@ -331,6 +352,8 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         const stream = elicitations.open(principalKey, request, response, headers, mcpProtocolVersion, principal.budgetMs);
         let gone = false;
         response.once("close", () => { gone = true; });
+        const requestKey = typeof message === "object" && message !== null && "id" in message ? `${principalKey}\n${JSON.stringify((message as { id?: unknown }).id ?? null)}` : undefined;
+        const open = { attachmentId: "", since: new Date().toISOString(), stopped: false };
         let answer: McpAnswer;
         let completedInvocation = false;
         let invocationOutcome: string | undefined;
@@ -345,7 +368,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // The grant owner is the endpoint's authenticated agent identity. Use
           // its current durable attachment for Toolkit policy resolution; the
           // old literal was only a pre-Toolkit compatibility fallback.
-          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); }, stream.elicit, async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone));
+          open.attachmentId = currentAttachment?.attachmentId ?? "local-agent";
+          if (requestKey !== undefined) openRequests.set(requestKey, open);
+          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); }, stream.elicit, async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped));
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
@@ -354,6 +379,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           answer = { status: 200, value: { jsonrpc: "2.0", id: errorId, error: { code: -32603, message: "Connect could not complete this tool operation." } } };
         } finally {
           carrying -= 1;
+          if (requestKey !== undefined && openRequests.get(requestKey) === open) openRequests.delete(requestKey);
         }
         // A listing proves only that the agent can reach Connect and discover
         // the catalogue. It must never satisfy the attachment tool canary:

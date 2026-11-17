@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "
 import { join } from "node:path";
 import { verifiedPinnedSources } from "./public-source-lib.mjs";
 import { parseCLIProxyAPISourceLeaves } from "./source-admission-manifest-parser.mjs";
-import { parsePresetDirectoryRecords, parseSemanticBehaviorInventory } from "./executor-manifest-parser.mjs";
+import { parsePresetDirectoryRecords } from "./executor-manifest-parser.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const admissionBaseline = "0d33d769d19068dda238c3191fdfd232183086e0";
@@ -31,17 +31,18 @@ const sourceLeavesFor = (source, entry) => {
 
 const sources = verifiedPinnedSources();
 const executor = sourceFor(sources, "Executor");
+const executorV1 = sourceFor(sources, "Executor v1");
 const cliProxyApi = sourceFor(sources, "CLIProxyAPI");
 const composio = sourceFor(sources, "Composio");
 if (!/^[0-9a-f]{40}$/.test(admissionBaseline)) throw new Error("invalid audited admission baseline");
 
-const candidateRecords = parsePresetDirectoryRecords(executor.checkout).map((record) => ({
+const candidateRecords = parsePresetDirectoryRecords(executorV1.checkout).map((record) => ({
   ...record,
   attribution: {
-    repository: executor.repository,
-    commit: executor.commit,
-    license_path: executor.license_path,
-    evidence_ref: evidenceUrl(executor, record.source_locator),
+    repository: executorV1.repository,
+    commit: executorV1.commit,
+    license_path: executorV1.license_path,
+    evidence_ref: evidenceUrl(executorV1, record.source_locator),
   },
 }));
 const expectedCounts = { openapi: 19, graphql: 5, mcp: 14, google_discovery: 21, microsoft_graph: 27 };
@@ -51,10 +52,10 @@ for (const [category, expected] of Object.entries(expectedCounts)) {
 }
 const candidateBase = {
   schema: "PackageSourceCandidateManifestV1",
-  source_repository: executor.repository,
-  source_commit: executor.commit,
-  source_license_path: executor.license_path,
-  source_license_digest: executor.license_digest,
+  source_repository: executorV1.repository,
+  source_commit: executorV1.commit,
+  source_license_path: executorV1.license_path,
+  source_license_digest: executorV1.license_digest,
   records: candidateRecords,
 };
 const candidateManifest = { ...candidateBase, directory_digest: hash(JSON.stringify(candidateBase)) };
@@ -79,7 +80,7 @@ const addOutcome = ({ outcome_id, user_outcome, owner, phase, status, implementa
 
 const candidateLeaves = candidateRecords.map((record) => {
   const locator = record.source_locator;
-  return { leaves: [{ source: executor.repository, locators: [locator], source_digest: record.source_digest }], evidence: [record.attribution.evidence_ref] };
+  return { leaves: [{ source: executorV1.repository, locators: [locator], source_digest: record.source_digest }], evidence: [record.attribution.evidence_ref] };
 });
 for (const item of candidateLeaves) addOutcome({
   outcome_id: "executor-package-source-candidates",
@@ -93,57 +94,15 @@ for (const item of candidateLeaves) addOutcome({
   ...item,
 });
 
-const behaviorMap = {
-  "behavior.discovery": { id: "executor-discovery", user: "Protocol and provider discovery", owner: "Connections", phase: "C2", implementation_package: "P7.2", status: "equivalent_unproven", assertion: "C2 packaged discovery exposes the admitted protocol and provider records through the Connect-owned connection surface." },
-  "behavior.qualified_search_describe_invoke": { id: "executor-qualified-catalogue", user: "Qualified catalogue search, describe and invocation", owner: "Catalogue", phase: "C2", implementation_package: "P7.7", status: "equivalent_unproven", assertion: "C2 packaged catalogue search, describe and invoke exercises the Connect-owned qualified outcome." },
-  "behavior.artifact_crud_mcp_apps": { id: "executor-artifact-mcp-apps", user: "Durable artifacts and MCP Apps", owner: "Catalogue", phase: "C2", implementation_package: "P7.7", status: "equivalent_unproven", assertion: "C2 packaged artifact and MCP App flows exercise the Connect-owned durable outcome." },
-  "behavior.quickjs_code_mode_deterministic_resume": { id: "executor-confined-composition", user: "Confined composition and deterministic resume", owner: "Catalogue", phase: "C3", implementation_package: "P7.7", status: "equivalent_unproven", assertion: "C3 packaged composition and resume exercises the Connect-owned confined outcome." },
-};
-const largeLeafMappings = new Map([
-  ["executor.cli.command.serverAdd", { id: "executor-server-profile-non-goal", user: "Upstream server profile management outside the local parity claim", owner: "HostComposition", phase: "post-beta-unsupported", implementation_package: "P7.9", status: "deliberate_non_goal", assertion: "The upstream server profile management surface remains explicitly outside the local packaged product claim." }],
-  ["executor.cli.command.serverList", { id: "executor-server-profile-non-goal", user: "Upstream server profile management outside the local parity claim", owner: "HostComposition", phase: "post-beta-unsupported", implementation_package: "P7.9", status: "deliberate_non_goal", assertion: "The upstream server profile management surface remains explicitly outside the local packaged product claim." }],
-  ["executor.cli.command.serverUse", { id: "executor-server-profile-non-goal", user: "Upstream server profile management outside the local parity claim", owner: "HostComposition", phase: "post-beta-unsupported", implementation_package: "P7.9", status: "deliberate_non_goal", assertion: "The upstream server profile management surface remains explicitly outside the local packaged product claim." }],
-  ["executor.cli.command.serverRemove", { id: "executor-server-profile-non-goal", user: "Upstream server profile management outside the local parity claim", owner: "HostComposition", phase: "post-beta-unsupported", implementation_package: "P7.9", status: "deliberate_non_goal", assertion: "The upstream server profile management surface remains explicitly outside the local packaged product claim." }],
-  ["executor.cli.command.server", { id: "executor-server-profile-non-goal", user: "Upstream server profile management outside the local parity claim", owner: "HostComposition", phase: "post-beta-unsupported", implementation_package: "P7.9", status: "deliberate_non_goal", assertion: "The upstream server profile management surface remains explicitly outside the local packaged product claim." }],
-  ["executor.cli.command.web", { id: "executor-local-access-documentation", user: "Local CLI access and documentation surfaces", owner: "HostComposition", phase: "C5", implementation_package: "P7.9", status: "equivalent_unproven", assertion: "C5 packaged local access and documentation flows exercise the Connect-owned host surface." }],
-  ["executor.cli.command.open", { id: "executor-local-access-documentation", user: "Local CLI access and documentation surfaces", owner: "HostComposition", phase: "C5", implementation_package: "P7.9", status: "equivalent_unproven", assertion: "C5 packaged local access and documentation flows exercise the Connect-owned host surface." }],
-  ["executor.cli.command.docs", { id: "executor-local-access-documentation", user: "Local CLI access and documentation surfaces", owner: "HostComposition", phase: "C5", implementation_package: "P7.9", status: "equivalent_unproven", assertion: "C5 packaged local access and documentation flows exercise the Connect-owned host surface." }],
-  ["executor.mcp.tool.execute", { id: "executor-confined-execution", user: "Confined execution and canonical invocation", owner: "Catalogue", phase: "C3", implementation_package: "P7.7", status: "equivalent_unproven", assertion: "C3 packaged confined execution exercises the Connect-owned canonical invocation outcome." }],
-  ["executor.mcp.tool.skills", { id: "executor-skills-guidance", user: "Named how-to guidance for native tools", owner: "Catalogue", phase: "C3", implementation_package: "P7.7", status: "equivalent_unproven", assertion: "C3 packaged composition guidance fetches the named how-to material exposed by the native skills tool." }],
-]);
-const externalClientIds = new Set([
-  "executor.e2e.e2e.cloud.connect-panel.connect-the-agent-connect-panel-gives-working-copy-for-both-transports",
-  "executor.e2e.e2e.cloud.mcp-protocol.mcp-protocol-mcp-answers-a-cors-preflight-allowing-the-headers-an-mcp-client-sends",
-  "executor.e2e.e2e.cloud.toolkit-opencode-real.toolkits-the-real-opencode-binary-connects-to-a-toolkit-over-a-large-catalog",
-  "executor.e2e.e2e.scenarios.connect-handoff-session.connect-developer-session-agent-chat-handoff-link-paste-key-verified-send",
-  "executor.e2e.e2e.scenarios.connect-handoff.connect-the-agentic-handoff-url-opens-this-deployment",
-  "executor.e2e.e2e.scenarios.mcp-opencode-real.mcp-oauth-lifecycle-the-real-opencode-binary-stays-signed-in-across-token-expiry",
-  "executor.e2e.e2e.scenarios.oauth-client-handoff.oauth-client-createhandoff-returns-a-secret-free-deep-link-and-is-not-approval-gated",
-  "executor.e2e.e2e.scenarios.oauth-client-handoff.oauth-client-oauth-clients-create-still-pauses-for-human-approval-and-a-decline-writes-nothing",
-  "executor.e2e.e2e.scenarios.oauth-client-handoff.oauth-client-agent-hands-off-the-human-enters-the-secret-in-the-browser-and-the-app-connects",
-]);
-for (const entry of parseSemanticBehaviorInventory(executor.checkout)) {
-  if (entry.category === "behavior.qualified_search_describe_invoke" && entry.capability_id.startsWith("executor.e2e.e2e.cloud.mcp-client-sessions.")) externalClientIds.add(entry.capability_id);
-}
-const externalClientMapping = { id: "executor-external-client-suite", user: "External client session and handoff compatibility", owner: "AgentAccess", phase: "C3", implementation_package: "P7.4", status: "equivalent_unproven", assertion: "C3 packaged external client session and handoff flows exercise the Connect-owned AgentAccess outcome." };
-const explicitDeploymentNonGoals = new Set([
-  "executor.package.@executor-js/cloud", "executor.package.@executor-js/host-cloudflare", "executor.package.@executor-js/host-selfhost", "executor.package.@executor-js/marketing", "executor.package.@executor-js/example-all-plugins", "executor.package.@executor-js/example-docs-sdk-quickstart", "executor.package.@executor-js/example-promise-sdk", "executor.package.executor-workspace", "executor.package.@executor-js/cloudflare", "executor.packaging.docker.host-selfhost",
-]);
-const policyOutcome = (entry) => /(?:auth|oauth|credential|login|logout|whoami|scope|token)/i.test(`${entry.capability_id} ${entry.locators.map((locator) => locator.path).join(" ")}`)
-  ? { id: "executor-auth-continuation", user: "Provider authorization and credential continuation", owner: "Connections", phase: "C2", implementation_package: "P7.3", status: "equivalent_unproven", assertion: "C2 packaged authorization continuation exercises the Connect-owned credential outcome." }
-  : { id: "executor-policy-approval", user: "Policy approval and authorization continuation", owner: "Catalogue", phase: "C3", implementation_package: "P7.7", status: "equivalent_unproven", assertion: "C3 packaged policy and approval continuation exercises the Connect-owned governed outcome." };
-for (const entry of parseSemanticBehaviorInventory(executor.checkout)) {
-  const explicitNonGoal = explicitDeploymentNonGoals.has(entry.capability_id);
-  const mapping = explicitNonGoal
-    ? { id: "executor-deployment-non-goals", user: "Declared hosted, self-hosted, Docker and Cloudflare deployment surfaces outside the local claim", owner: "HostComposition", phase: "post-beta-unsupported", implementation_package: "P7.9", status: "deliberate_non_goal", assertion: "The explicitly declared deployment surface remains outside the local packaged product claim." }
-    : externalClientIds.has(entry.capability_id) ? externalClientMapping
-    : entry.category === "behavior.large_catalogue_real_agent" ? largeLeafMappings.get(entry.capability_id)
-      : entry.category === "behavior.policy_approval_auth_continuation" ? policyOutcome(entry)
-        : entry.category === "behavior.cli_desktop_cloud_selfhost_docker_cloudflare_packaging"
-          ? { id: "executor-local-packaging", user: "Local CLI and Desktop packaging", owner: "HostComposition", phase: "C5", implementation_package: "P7.9", status: "equivalent_unproven", assertion: "C5 packaged local CLI and Desktop flows exercise the Connect-owned local packaging outcome." }
-          : behaviorMap[entry.category];
-  if (mapping === undefined) throw new Error(`unclassified Executor semantic leaf ${entry.capability_id}`);
-  addOutcome({ outcome_id: mapping.id, user_outcome: mapping.user, owner: mapping.owner, phase: mapping.phase, implementation_package: mapping.implementation_package, status: mapping.status, live_assertion: mapping.assertion, leaves: sourceLeavesFor(executor, entry), evidence: entry.locators.map((locator) => evidenceUrl(executor, lineLocator(locator.path, locator.line, locator.suffix ?? ""))) });
+// Executor v2 has no static inventory to parse, so each row of its gap table is settled by hand
+// in sources/executor-v2-parity.json and admitted here against the pinned v2 checkout.
+const rowStatuses = new Set(["done", "ahead", "deliberate_non_goal", "later"]);
+const v2Rows = JSON.parse(readFileSync(join(root, "sources/executor-v2-parity.json"), "utf8")).rows;
+for (const row of v2Rows) {
+  const [path, line] = row.executor_locator.split("#L");
+  if (!rowStatuses.has(row.status) || !existsSync(join(executor.checkout, path)) || readFileSync(join(executor.checkout, path), "utf8").split("\n").length < Number(line)) throw new Error(`unsettled or unlocated Executor v2 row ${row.row}`);
+  if (row.status === "later" && !row.batch.startsWith("Later: ")) throw new Error(`Executor v2 row ${row.row} is later without a batch name`);
+  addOutcome({ outcome_id: `executor-v2-row-${String(row.row).padStart(3, "0")}`, user_outcome: row.capability, owner: row.owner, phase: row.batch, implementation_package: "Executor v2 parity", status: row.status, live_assertion: row.note, leaves: [{ source: executor.repository, locators: [row.executor_locator], source_digest: sourceDigest(executor.checkout, path) }], evidence: [evidenceUrl(executor, row.executor_locator)] });
 }
 
 const cliCategoryMap = {
@@ -198,6 +157,12 @@ for (const [outcomeId, verdict] of Object.entries(liveVerdicts)) {
   if (outcome === undefined || outcome.status === "deliberate_non_goal") throw new Error(`live verdict has no admitted outcome: ${outcomeId}`);
   outcome.status = verdict.status;
   outcome.evidence_refs.push(`${liveEvidencePath}#${outcomeId}`);
+}
+// Every row ends settled: a proven outcome is done; one not yet proven names the later batch that owns it.
+const laterBatch = (outcome) => outcome.outcome_id.startsWith("cliproxyapi-") ? "Later: model provider coverage" : "Later: sources and catalogue breadth";
+for (const outcome of outcomes.values()) {
+  if (outcome.status === "equivalent_proven") outcome.status = "done";
+  else if (!rowStatuses.has(outcome.status)) { outcome.status = "later"; outcome.delivery_phase = laterBatch(outcome); }
 }
 const ledgerBase = {
   schema: "ParityOutcomeLedgerV1",

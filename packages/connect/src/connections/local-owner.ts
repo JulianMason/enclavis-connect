@@ -6,6 +6,7 @@ import type { Connections } from "./index.js";
 import type {
   ConnectionCommandV1,
   ConnectionPlanV1,
+  RejectedConnectionPlanV1,
   ConnectionQueryV1,
   ConnectionResultV1,
   ConnectionSnapshotV1,
@@ -62,6 +63,7 @@ import {
   type DisconnectDraft,
 } from "./connection-writes.js";
 import { recoverOAuthPlan } from "./oauth-plan-recovery.js";
+import { resolveDetectedSignIn } from "../internal/credentials/oauth-discovery.js";
 import { createCredentialRecovery, purgeTarget } from "./credential-recovery.js";
 import { buildConnectionPlan, holdsSubscription, type PlannedChange } from "./connection-plan-builder.js";
 import type { ExecutableIntegrationPackageBindingV1, ExecutableIntegrationRegistrationMap } from "../internal/executable-integrations/registration.js";
@@ -149,7 +151,7 @@ export interface LocalConnectionsOptions {
   readonly newId?: () => string;
 }
 
-const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected"): ConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
+const rejectedPlan = (planId: string, reason: "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" | "sign_in_unavailable"): RejectedConnectionPlanV1 => ({ schema: "ConnectionPlanV1", planId, status: "rejected", reason });
 const rejectedResult = (planId: string, reason: ResultRejectReasonV1, detail?: string): ConnectionResultV1 => ({ schema: "ConnectionResultV1", planId, status: "rejected", reason, ...(detail === undefined ? {} : { detail }) });
 
 const snapshotWithPending = (snapshot: ConnectionSnapshotV1, pendingAuthorizations: readonly PendingConnectionAuthorizationV1[]): ConnectionSnapshotV1 => pendingAuthorizations.length === 0 ? snapshot : { ...snapshot, pendingAuthorizations };
@@ -616,12 +618,14 @@ export const createLocalConnections = ({
       return snapshotOf(database, currentState(), pendingAuthorizations);
     },
 
-    prepare: async (command: ConnectionCommandV1, session: string | undefined): Promise<ConnectionPlanV1> => {
+    prepare: async (requested: ConnectionCommandV1, session: string | undefined): Promise<ConnectionPlanV1> => {
       const holdNewest = supersede.claim();
       await ensureRecovered();
+      const planId = newId();
+      const command = requested.kind === "add_tool_source" && requested.credential.kind === "detect" ? await resolveDetectedSignIn(requested, oauthRedirectFor("generic_oauth"), credentials) : requested;
+      if ("cause" in command) return { ...rejectedPlan(planId, "sign_in_unavailable"), cause: command.cause, fix: command.fix };
       const at = now();
       dropExpired(elapsedMs(), at.getTime());
-      const planId = newId();
       if (command.kind !== "add_model" && command.kind !== "add_tool_source" && command.kind !== "add_agentcard" && command.kind !== "select_model" && command.kind !== "disconnect" && command.kind !== "reauthorize" && command.kind !== "configure_model_route") return rejectedPlan(planId, "unsupported_in_c0");
       // Surrounding whitespace is refused rather than trimmed: the credential
       // store must hand back the exact bytes it was given, and a secret nobody

@@ -89,7 +89,9 @@ export type ConnectionCredentialInputV1 =
   /** A personal AgentCard connection token. It is kept in the OS credential store under the ordinary Connection lifecycle. */
   | { readonly kind: "agentcard_user_token"; readonly value: string }
   | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; /** Optional provider client material. It crosses this input boundary only and is stored in Keychain with the grant. */ readonly clientSecret?: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** The provider's RFC 7009 revocation endpoint. When it is set, removing the connection ends the grant at the provider too. */ readonly revocationEndpoint?: string; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile }
-  | { readonly kind: "none" };
+  | { readonly kind: "none" }
+  /** A tool source added by address: Connect asks the address whether it needs a sign in and, when it does, finds how from the provider's metadata. */
+  | { readonly kind: "detect" };
 
 /** The source kinds Connect can speak. Only `mcp` answers before C2. */
 export type ToolProtocolV1 = "mcp" | "openapi" | "graphql" | "discovery" | "website" | "custom" | "executable";
@@ -407,7 +409,7 @@ export interface DegradedCatalogueSnapshotV1 {
 export type CatalogueSnapshotV1 = EmptyCatalogueSnapshotV1 | AvailableCatalogueSnapshotV1 | DegradedCatalogueSnapshotV1;
 
 export interface PlanChangeSummaryV1 { readonly redactedChanges: readonly string[] }
-export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | "leftover_connect_lines" | "agent_version_unproved" | "agent_settings_too_large" | "agent_settings_conflict" | "platform_not_supported";
+export type PlanRejectReasonV1 = "unsupported_in_c0" | "invalid_command" | "conflict" | "already_connected" | "not_authorized" | "source_changed" | "model_selection_required" | "model_not_configured" | "tools_not_configured" | "tools_not_eligible" | "leftover_connect_lines" | "agent_version_unproved" | "agent_settings_too_large" | "agent_settings_conflict" | "platform_not_supported" | "sign_in_unavailable";
 export type PlanExpiredReasonV1 = "expired";
 
 export interface ReadyConnectionPlanV1 {
@@ -421,7 +423,7 @@ export interface ReadyConnectionPlanV1 {
   readonly expectedSourceDigest: string;
   readonly changeSummary: PlanChangeSummaryV1;
 }
-export interface RejectedConnectionPlanV1 { readonly schema: "ConnectionPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1 }
+export interface RejectedConnectionPlanV1 { readonly schema: "ConnectionPlanV1"; readonly planId: string; readonly status: "rejected"; readonly reason: PlanRejectReasonV1; /** What was found and what to do, in words the owner can act on. */ readonly cause?: string; readonly fix?: string }
 export interface ExpiredConnectionPlanV1 { readonly schema: "ConnectionPlanV1"; readonly planId: string; readonly status: "expired"; readonly reason: PlanExpiredReasonV1; readonly expiredAt: string }
 export type ConnectionPlanV1 = ReadyConnectionPlanV1 | RejectedConnectionPlanV1 | ExpiredConnectionPlanV1;
 
@@ -554,7 +556,8 @@ export interface BrowserOpenReceiptV1 {
   readonly raw_capability_persisted: false;
 }
 
-export type ParityOutcomeStatusV1 = "equivalent_proven" | "equivalent_unproven" | "partial" | "genuine_gap" | "deliberate_non_goal";
+/** Every row is settled: done, ahead of the source, not a goal (with the reason), or later (with the batch name). */
+export type ParityOutcomeStatusV1 = "done" | "ahead" | "deliberate_non_goal" | "later";
 export interface ParityOutcomeSourceLeafV1 { readonly source: string; readonly locators: readonly string[]; readonly source_digest: string }
 export interface ParityOutcomeV1 {
   readonly outcome_id: string;
@@ -563,7 +566,7 @@ export interface ParityOutcomeV1 {
   readonly status: ParityOutcomeStatusV1;
   readonly connect_owner: ConnectOwnerV1;
   readonly implementation_package: string;
-  readonly delivery_phase: DeliveryTaskV1 | "post-beta-unsupported";
+  readonly delivery_phase: string;
   readonly same_cutover_deletions: readonly string[];
   readonly live_assertion: string;
   readonly evidence_refs: readonly string[];

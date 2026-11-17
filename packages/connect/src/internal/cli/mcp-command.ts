@@ -1,0 +1,67 @@
+import { createInterface } from "node:readline";
+import { AGENT_METADATA } from "../agents/agent-adapter.js";
+import { requestGrant, type AgentGrantV1 } from "../control/control-client.js";
+
+const write = (message: unknown): void => { process.stdout.write(`${JSON.stringify(message)}\n`); };
+const idOf = (message: unknown): unknown => typeof message === "object" && message !== null && "id" in message ? (message as { id?: unknown }).id : undefined;
+const methodOf = (message: unknown): unknown => typeof message === "object" && message !== null ? (message as { method?: unknown }).method : undefined;
+
+/**
+ * `enclavis-connect mcp <harness>`: Connect's tools over stdio for a harness that cannot speak
+ * HTTP MCP. Each line on standard input goes to Connect's local MCP address with that harness's
+ * pass, and every answer, streamed or not, comes back as one line. It runs until input ends.
+ */
+export const runMcpCommand = async (args: readonly string[]): Promise<number> => {
+  const agentId = args[0];
+  if (args.length !== 1 || AGENT_METADATA.every(([id]) => id !== agentId)) {
+    console.error(`Usage: enclavis-connect mcp <harness>\nHarnesses Connect can serve: ${AGENT_METADATA.map(([id]) => id).join(", ")}`);
+    return 2;
+  }
+  // One pass is kept while it lasts, so a cancellation reaches Connect as the same caller as the call it names.
+  let grant: AgentGrantV1 | undefined;
+  const pass = async (): Promise<AgentGrantV1> => {
+    if (grant === undefined || Date.parse(grant.expires_at) - Date.now() < 30_000) grant = await requestGrant(agentId!);
+    return grant;
+  };
+  let protocolVersion: string | undefined;
+  const forward = async (message: unknown): Promise<void> => {
+    const id = idOf(message);
+    try {
+      const { model_origin: origin, token } = await pass();
+      const response = await fetch(`${origin}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(protocolVersion === undefined ? {} : { "mcp-protocol-version": protocolVersion }) }, body: JSON.stringify(message) });
+      if (response.status === 202) return;
+      if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) {
+        const answer = await response.json() as { result?: { protocolVersion?: unknown } };
+        if (methodOf(message) === "initialize" && typeof answer.result?.protocolVersion === "string") protocolVersion = answer.result.protocolVersion;
+        write(answer);
+        return;
+      }
+      let buffered = "";
+      for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
+        buffered += chunk;
+        let end: number;
+        while ((end = buffered.indexOf("\n\n")) >= 0) {
+          const data = buffered.slice(0, end).split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
+          buffered = buffered.slice(end + 2);
+          if (data.length > 0) write(JSON.parse(data));
+        }
+      }
+    } catch (error) {
+      const text = error instanceof Error && error.message.length > 0 ? error.message : "Connect did not answer.";
+      if (id === undefined) console.error(`enclavis-connect mcp: ${text}`);
+      else write({ jsonrpc: "2.0", id, error: { code: -32603, message: `Connect did not answer this request. Check that Connect is running and this harness is attached. ${text}` } });
+    }
+  };
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const open = new Set<Promise<void>>();
+  for await (const line of lines) {
+    if (line.trim().length === 0) continue;
+    let message: unknown;
+    try { message = JSON.parse(line); } catch { write({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Connect could not read that message." } }); continue; }
+    // Requests run side by side, so a cancellation or an elicitation answer is not stuck behind the call it belongs to.
+    const sent = forward(message).finally(() => open.delete(sent));
+    open.add(sent);
+  }
+  await Promise.all(open);
+  return 0;
+};

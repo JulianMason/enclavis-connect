@@ -113,6 +113,8 @@ export const buildConnectionPlan = ({ database, protocolRegistry, state, command
       changes: draft.kind === "model" ? [`disconnect ${draft.row.label}`, `endpoint ${draft.row.endpoint}`, held, "your harnesses stop seeing the models it serves"] : [`disconnect ${draft.row.label}`, `address ${draft.row.source}`, held, "your harnesses stop seeing the tools it offers"],
     };
   }
+  // Owner preparation resolves a detected sign in first, so one reaching here was never resolved.
+  if (command.credential.kind === "detect") return { reason: "invalid_command" };
   if (command.kind === "add_model") {
     const provider = command.provider.trim();
     const endpoint = normalizedAddress(command.endpoint.trim());

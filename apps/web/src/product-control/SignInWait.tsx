@@ -8,7 +8,7 @@ import { mayHaveRun } from "./transport";
 import type { ControlTransport } from "./types";
 
 /** A plan sign in that went to the browser. The plan stays here so Connect can finish it. */
-export type SignInWaiting = { readonly actionId: "connections.add" | "connections.reauthorize"; readonly planId: string; readonly planDigest: string; readonly label: string; readonly connectionId?: string };
+export type SignInWaiting = { readonly actionId: "connections.add" | "connections.add_tool_source" | "connections.reauthorize"; readonly planId: string; readonly planDigest: string; readonly label: string; readonly connectionId?: string };
 type Decision = "approve" | "deny";
 type Stage = { readonly at: "waiting" | "finishing" | "connected" | "ended" } | { readonly at: "failed"; readonly message: string; readonly replan: boolean; /** Sent and not answered, so sending it again reads the answer Connect kept. */ readonly resend?: Decision };
 type Answer = { readonly status?: unknown; readonly reason?: unknown; readonly detail?: unknown; readonly authorizationUrl?: unknown };
