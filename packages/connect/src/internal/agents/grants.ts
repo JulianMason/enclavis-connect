@@ -123,7 +123,8 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
     // An expired grant is removed on sight, so a stolen one cannot be replayed
     // later against a daemon that simply never swept.
     if (remaining <= 0) { grants.delete(token); owners.delete(token); return 0; }
-    return remaining;
+    // Whole milliseconds, since a run's time limit must be a whole number.
+    return Math.ceil(remaining);
   };
   return {
     issue: (agentId) => {

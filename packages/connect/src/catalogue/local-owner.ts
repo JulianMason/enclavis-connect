@@ -35,7 +35,9 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { codeModeEgress } from "./code-mode-egress.js";
 import { locateTool, missingText, toolPath } from "./tool-path.js";
-import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, sendsHeld, type HttpGate } from "./built-tools.js";
+import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, invocationName, ordered, removedUnder, storedInlineOutput } from "./local-owner-parts.js";
+import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
+import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
 import { proposeSchedule } from "./schedules.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
@@ -85,65 +87,8 @@ const maximumConductorOutputBytes = maximumInlineBytes;
 /** A small fixed page makes an attached agent's catalogue reads predictable. */
 const searchPageSize = 50;
 
-const digest = (value: string): string => createHash("sha256").update(value).digest("hex");
-
 type ConductorRuntime = typeof import("@enclavis/connect-sdk/conductor");
 const loadConductor = (): Promise<ConductorRuntime> => loadConductorRuntime();
-
-/** The one text that names a resource, used wherever an address must be compared or hashed. */
-const addressText = (address: ResourceAddressV1): string =>
-  [address.authorityId, address.resourceKind, address.connectionId, String(address.connectionGeneration), address.operationKey].join(" ");
-
-/**
- * The name of one call, derived from what the call is rather than from a clock.
- *
- * The same request asked twice is the same invocation, so the same name comes
- * back. This build holds no invocation table yet, so the name is an identity
- * and a durable row: a repeat returns its first settled answer rather than
- * reaching the source twice.
- */
-const invocationName = (request: InvocationRequestV1, inputDigest: string): string =>
-  digest([request.attachmentId, request.clientRequestId, addressText(request.address), String(request.catalogueRevision), inputDigest].join(" "));
-
-const conductorAddress = canonicalJson({ schema: "ConductorAddressV1", authorityId: "local", operationKey: "run" });
-const conductorInvocationName = (request: ConductorRunRequestV1, codeDigest: string): string =>
-  digest([request.attachmentId, request.clientRequestId, "conductor", codeDigest].join(" "));
-const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? value as Readonly<Record<string, unknown>> : undefined;
-
-/** The name a tool source, or the Package it came with, was removed under while its Undo waits. A removal the owner can still undo is already a removal for every harness. */
-const removedUnder = (database: DatabaseSync, connection: { readonly connectionId: string; readonly packageId?: string }): string | undefined =>
-  heldLabel(database, ["provider", "connection"], connection.connectionId) ?? (connection.packageId === undefined ? undefined : heldLabel(database, ["skill", "package"], connection.packageId));
-const failed = (invocationId: string, reason: InvocationFailedV1["reason"], message: string): InvocationFailedV1 =>
-  ({ schema: "InvocationResultV1", status: "failed", invocationId, reason, message });
-
-type StoredInlineOutput = { readonly status: "valid"; readonly value: unknown } | { readonly status: "not_inline" } | { readonly status: "invalid" };
-const storedInlineOutput = (database: DatabaseSync, outcome: InvocationOutcomeV1): StoredInlineOutput => {
-  if (outcome.status !== "completed" || outcome.output.kind !== "inline_json") return { status: "not_inline" };
-  const canonical = outcome.output.canonicalJson;
-  const persisted = database.prepare("SELECT result_media_type FROM invocations WHERE invocation_id = ?").get(outcome.invocationId) as { readonly result_media_type?: unknown } | undefined;
-  if (persisted?.result_media_type !== "application/json" || outcome.output.mediaType !== "application/json" || outcome.output.size !== Buffer.byteLength(canonical) || outcome.output.sha256 !== digest(canonical)) return { status: "invalid" };
-  let value: unknown;
-  try { value = JSON.parse(canonical) as unknown; } catch { return { status: "invalid" }; }
-  return canonicalJson(value) === canonical ? { status: "valid", value } : { status: "invalid" };
-};
-
-/* A harness asks in a sentence ("get an XKCD comic by comic number"), not in the words a tool happens to use.
-   Each word of three letters or more that an item holds counts once; the whole text found as it was typed
-   counts above every word. An item matches when it holds any of them, and the best match comes first. */
-const relevance = (item: ResourceSummaryV1, text: string): number => {
-  const held = [item.label, item.description, item.sourceLabel ?? "", item.address.operationKey].join("\n").toLowerCase();
-  const words = [...new Set(text.split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 2))];
-  return (held.includes(text) ? words.length + 1 : 0) + words.filter((word) => held.includes(word)).length;
-};
-
-const ordered = (items: readonly ResourceSummaryV1[], text: string): readonly ResourceSummaryV1[] => {
-  const scored = items.map((item) => ({ item, score: text.length === 0 ? 1 : relevance(item, text) })).filter(({ score }) => score > 0);
-  return scored.sort((left, right) => right.score - left.score || addressText(left.item.address).localeCompare(addressText(right.item.address))).map(({ item }) => item);
-};
-const compactSearchSummary = (item: ResourceSummaryV1): ResourceSummaryV1 => ({
-  ...item, ...(item.address.resourceKind === "tool" ? { path: toolPath(item) } : {}), ...(item.description.length <= 320 ? {} : { description: `${item.description.slice(0, 317)}...` }) });
-
 export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
   // A cursor is a read capability for one exact query/revision. It contains no
@@ -354,7 +299,9 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (address.resourceKind !== "tool") return failed(invocationId, "invalid_request", "a model is used through the model endpoint, not through a tool call");
       const resourceAddress = canonicalJson(address);
       if (resourceAddress === undefined) return failed(invocationId, "invalid_request", "the call carried an address this product cannot write");
-      const availableTools = listCatalogueTools(database);
+      // A trial the person started from the review sheet runs the version under review in place of the live one, under the same rules.
+      const trial = trialFor(database, request.clientRequestId, request.attachmentId);
+      const availableTools = withTrial(database, listCatalogueTools(database), address, trial);
       const policies = policiesFor(availableTools);
       const capabilities = capabilitiesFor(availableTools);
       const policy = policyForAttachment(request.attachmentId, address, sourcePolicyFor(address, policies), requiredCapabilityFor(address, capabilities));
@@ -363,6 +310,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       conductorInvocationLineage.delete(lineageKey(request));
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
+      if (trial !== undefined) markTrial(database, request.clientRequestId, invocationId);
       const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => {
         if (outcome.status === "continuation") return outcome;
         return settleInvocation(database, outcome, new Date().toISOString());
@@ -372,7 +320,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       // publishes no tools at all, and "no such tool" would be the wrong answer
       // to give an owner who simply switched it off.
       const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
-      const notBuilt = builtToolUnavailable(database, address.connectionId, address.operationKey);
+      const notBuilt = trial === undefined ? builtToolUnavailable(database, address.connectionId, address.operationKey) : undefined;
       if (notBuilt !== undefined) return finish(failed(invocationId, "permission_denied", notBuilt));
       if (connection === undefined || connection.lifecycleState !== "connected" || connection.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));

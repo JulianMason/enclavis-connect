@@ -10,6 +10,7 @@ import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
 import { createModelDelivery } from "../../catalogue/model-delivery.js";
 import { startScheduleRunner } from "../../catalogue/schedules.js";
+import { startEventSender } from "../../catalogue/event-hooks.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
@@ -326,6 +327,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     refusePendingApprovals(database.database, "Connect restarted before anyone answered this approval, so the call did not run.", new Date().toISOString());
     // Schedules start after the restart settled, so a run never meets a call the restart is still closing.
     startScheduleRunner(database.database, localCatalogue);
+    startEventSender(database.database, credentials);
     await packages.reconcile?.();
     // An attach approved before the stop still owes its harness the Skills it named.
     await recoverAttachSkills(ownerAgentAccess, packages, database.database).catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })));
@@ -333,10 +335,10 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     await registrationsChanged().catch(() => undefined);
     const imports = { ...createAgentImports({ adapters, connections, packages }), browser: createBrowserSetup(connections) };
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
-    const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces);
+    const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces, credentials, localCatalogue);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
     browser = startedBrowser;
-    const startedControl = await startControlServer({ projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
+    const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
     control = startedControl;
     /* An OpenCode attached before this start, from an older version or with its pane files taken away, gets them now. */
     void herdr.settleOpenCode().catch(() => undefined);

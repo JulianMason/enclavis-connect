@@ -31,6 +31,7 @@ import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeli
 import { currentModelAttempt } from "../persistence/invocation-store.js";
 import { externalMcpDisplayName, externalMcpScopedPath, isExternalMcpAttachment } from "./external-mcp-client.js";
 import { harnessWhoami } from "../persistence/tool-scope-store.js";
+import { receiveWebhook } from "../../catalogue/webhook-trigger.js";
 
 import { modelCards } from "./model-endpoint-cards.js";
 import { createHostedModelRelay } from "./model-endpoint-hosted.js";
@@ -257,6 +258,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      // A webhook trigger: a signed call from a program on this Mac starts a built tool run, under the rules of a schedule.
+      const webhook = /^\/webhooks\/([0-9a-f-]{36})$/.exec(path);
+      if (webhook !== null) { const body = request.method === "POST" ? await readBody(request).catch(() => undefined) : undefined; const answer = body === undefined ? { status: request.method === "POST" ? 413 : 405, message: request.method === "POST" ? "Send a JSON body of at most 64 KiB." : "Send a POST." } : await receiveWebhook(database, credentials, webhook[1]!, request.headers, body); send(response, answer.status, { message: answer.message }); return; }
       const ticketedArtifact = /^\/artifacts\/([0-9a-f-]{36})\/([A-Za-z0-9_-]{43})$/.exec(path);
       if (ticketedArtifact !== null && request.method === "GET") {
         if (!redeemArtifactTicket(ticketedArtifact[2], ticketedArtifact[1], artifacts)) { send(response, 401, failure("This artifact link is invalid or expired.", "invalid_grant")); return; }

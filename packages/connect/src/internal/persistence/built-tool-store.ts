@@ -98,8 +98,38 @@ export const decideBuiltTool = (db: DatabaseSync, name: string, version: number,
   return undefined;
 };
 
-/** The Built tools connection, made the first time a tool goes live. */
-const builtToolsConnection = (db: DatabaseSync, at: string): ToolConnectionRow => {
+/**
+ * The person renames a built tool. Every version, its history, its schedules,
+ * its trials and any Always allow move with it, and harnesses find it under
+ * the new name from the next search. The live version is published again, so
+ * a call bound to the old name is stale rather than run under the new one.
+ */
+export const renameBuiltTool = (db: DatabaseSync, name: string, to: string, at: string): string | undefined => {
+  if (!/^[a-z][a-z0-9_]{0,62}$/.test(to)) return "A name starts with a small letter and has only small letters, numbers and underscores.";
+  if (to === name) return undefined;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    if (db.prepare("SELECT 1 AS hit FROM built_tool_versions WHERE name = ?").get(to) !== undefined) { db.exec("ROLLBACK"); return "Another built tool has that name. Choose a different one."; }
+    if (db.prepare("UPDATE built_tool_versions SET name = ? WHERE name = ?").run(to, name).changes === 0) { db.exec("ROLLBACK"); return "This tool changed. Look again."; }
+    db.prepare("UPDATE built_tool_events SET name = ? WHERE name = ?").run(to, name);
+    db.prepare("UPDATE schedules SET tool_name = ? WHERE tool_name = ?").run(to, name);
+    db.prepare("UPDATE trial_runs SET tool_name = ? WHERE tool_name = ?").run(to, name);
+    const built = listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
+    if (built !== undefined) {
+      db.prepare("UPDATE approval_rules SET operation_key = ? WHERE connection_id = ? AND operation_key = ?").run(to, built.connectionId, name);
+      for (const row of db.prepare("SELECT agent_id, names_json FROM tool_scopes WHERE connection_id = ? AND kind = 'selected'").all(built.connectionId) as { agent_id: string; names_json: string }[]) {
+        const names = JSON.parse(row.names_json) as string[];
+        if (names.includes(name)) db.prepare("UPDATE tool_scopes SET names_json = ? WHERE agent_id = ? AND connection_id = ?").run(JSON.stringify(names.map((item) => item === name ? to : item)), row.agent_id, built.connectionId);
+      }
+    }
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+  if (listBuiltTools(db).some((tool) => tool.name === to && tool.status === "live")) publishBuiltTools(db, at);
+  return undefined;
+};
+
+/** The Built tools connection, made the first time a tool goes live or runs as a trial. */
+export const builtToolsConnection = (db: DatabaseSync, at: string): ToolConnectionRow => {
   const found = listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
   if (found !== undefined) return found;
   const planId = randomUUID();

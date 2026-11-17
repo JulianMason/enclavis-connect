@@ -44,7 +44,7 @@ export const parsedSchema = (value: string): Readonly<Record<string, unknown>> =
   }
 };
 
-type InputValidator = (input: unknown) => boolean;
+type InputValidator = ((input: unknown) => boolean) & { errors?: readonly { readonly instancePath: string; readonly message?: string; readonly params?: Readonly<Record<string, unknown>> }[] | null };
 const inputValidators = new Map<string, InputValidator>();
 const maximumCachedValidators = 128;
 const ajvConstructor = AjvModule.default as unknown as new (options: { allErrors: boolean; strict: boolean }) => { compile(value: Readonly<Record<string, unknown>>): InputValidator };
@@ -109,6 +109,12 @@ export const prepareInput = (input: Readonly<Record<string, unknown>>, schema: s
     if (cached !== undefined) inputValidators.delete(key);
     inputValidators.set(key, validate);
     while (inputValidators.size > maximumCachedValidators) inputValidators.delete(inputValidators.keys().next().value as string);
-    return validate(input) ? undefined : "the tool input does not match the declared schema";
+    if (validate(input)) return undefined;
+    // Name where the input went wrong and the keys the tool expects, from the schema only, never echoing a value.
+    const error = validate.errors?.[0];
+    const where = error === undefined ? "" : `${error.instancePath === "" ? "the input" : error.instancePath}${typeof error.params?.missingProperty === "string" ? ` needs ${error.params.missingProperty}` : typeof error.params?.additionalProperty === "string" ? ` does not take ${error.params.additionalProperty}` : ` ${error.message ?? "is not valid"}`}`;
+    const properties = typeof contract.properties === "object" && contract.properties !== null ? Object.keys(contract.properties).slice(0, 40) : [];
+    const required = Array.isArray(contract.required) ? contract.required.filter((key): key is string => typeof key === "string") : [];
+    return ["the tool input does not match the declared schema", where, properties.length === 0 ? "" : `expected keys: ${properties.map((key) => required.includes(key) ? `${key} (required)` : key).join(", ")}`].filter(Boolean).join("; ").slice(0, 1000);
   } catch { return "the tool input schema could not be validated"; }
 };

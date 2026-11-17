@@ -2,18 +2,26 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
-import type { BuiltToolDecisionV1, BuiltToolsReadV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolDecisionV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import { WarnNote } from "./Note";
 import { ago, plural } from "./RoomWakeRows";
-import { PastRuns, ToolSchedules, nextRun } from "./Schedules";
+import { PastRuns, ToolSchedules, nextRun, useInputForm } from "./Schedules";
+import { Rename } from "./Rename";
 import { Sheet } from "./Sheet";
 
 /** Reads every built tool version, and applies the owner's decision on one. A refusal throws with Connect's reason. */
 export interface BuiltToolControl {
   read(): Promise<BuiltToolsReadV1>;
   decide(name: string, version: number, decision: BuiltToolDecisionV1): Promise<void>;
-  schedule(change: ScheduleChangeV1): Promise<void>;
+  /** Renames a tool and everything that names it. A refusal throws with Connect's reason. */
+  rename(name: string, to: string): Promise<void>;
+  schedule(change: ScheduleChangeV1): Promise<ScheduleChangedV1>;
+  /** Runs a version that waits for review once, as the harness that proposed it. It never makes the version live. */
+  trial(name: string, version: number, input: Record<string, unknown>): Promise<void>;
+  /** Addresses that receive signed events, each with its delivery log. */
+  events(): Promise<EventHooksReadV1>;
+  changeEvents(change: EventHookChangeV1): Promise<EventHookChangedV1>;
 }
 type Version = BuiltToolsReadV1["tools"][number];
 type Line = { kind: "add" | "del" | "same"; text: string };
@@ -75,7 +83,42 @@ const reachChanges = (live: Version, next: Version): string[] => {
   ].filter(Boolean);
 };
 
-function Review({ versions, read, control, onDone, onClose }: { versions: readonly Version[]; read: BuiltToolsReadV1; control: BuiltToolControl; onDone: () => void; onClose: () => void }) {
+/* One run of a version that waits for review, with input from its own schema. Approval and Hold apply as for any call, and Activity marks it Trial. */
+function Trial({ version, control }: { version: Version; control: BuiltToolControl }) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const { fields, read } = useInputForm(version.inputSchema);
+  const run = async () => {
+    const input = read();
+    if (typeof input === "string") { setRefused(input); return; }
+    setBusy(true);
+    setRefused(null);
+    try { await control.trial(version.name, version.version, input); toast(`${toolWords(version.name)} is running as a trial. See it in Activity.`); setOpen(false); }
+    catch (error) { setRefused(said(error)); }
+    finally { setBusy(false); }
+  };
+  return (
+    <section className="acct-diff sched-list" aria-label="Try it">
+      <h4>Try it</h4>
+      <p className="k-said">Run this version once before you decide. It runs as {version.proposerLabel}, asks as any call does, and stays waiting for review.</p>
+      {open ? (
+        <div className="sched-form">
+          {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
+          {fields}
+          <div className="note-acts">
+            <button type="button" className="cta" disabled={busy} onClick={() => void run()}>{busy ? "Working" : "Run once"}</button>
+            <button type="button" className="pill" disabled={busy} onClick={() => { setOpen(false); setRefused(null); }}>Cancel</button>
+          </div>
+        </div>
+      ) : <div className="note-acts"><button type="button" className="pill" onClick={() => setOpen(true)}>Try it once</button></div>}
+    </section>
+  );
+}
+
+const slugOf = (words: string): string => words.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+function Review({ versions, read, control, onDone, onRenamed, onClose }: { versions: readonly Version[]; read: BuiltToolsReadV1; control: BuiltToolControl; onDone: () => void; onRenamed: (name: string) => void; onClose: () => void }) {
+  const [renaming, setRenaming] = useState(false);
   const first = versions.find((version) => version.status === "proposed") ?? versions.find((version) => version.status === "live") ?? versions[0]!;
   const [shown, setShown] = useState(first.version);
   const [busy, setBusy] = useState(false);
@@ -109,6 +152,9 @@ function Review({ versions, read, control, onDone, onClose }: { versions: readon
         ) : null}
         {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
         <div className="scroll">
+          {renaming ? <Rename name={title} hint="Its versions, schedules and Always allow move with it. Harnesses find it under the new name from their next search."
+            onSave={async (words) => { try { const to = slugOf(words); await control.rename(version.name, to); toast(`${title} is now ${toolWords(to)}`); onRenamed(to); return undefined; } catch (error) { return said(error); } }}
+            onCancel={() => setRenaming(false)} /> : null}
           <dl className="fields">
             <div><dt>Proposed by</dt><dd>{version.proposerLabel}, {ago(version.proposedAt)}</dd></div>
             <div><dt>State</dt><dd>Version {version.version} · {STATE[version.status]}</dd></div>
@@ -118,7 +164,8 @@ function Review({ versions, read, control, onDone, onClose }: { versions: readon
             <div><dt>Gets keys for</dt><dd className="said-value">{keysOf(version).join("\n")}</dd></div>
             <div><dt>Input</dt><dd className="said-value">{fieldsOf(version.inputSchema)}</dd></div>
           </dl>
-          <ToolSchedules tool={version.name} schema={(live ?? version).inputSchema} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} onChange={async (change) => { await control.schedule(change); onDone(); }} />
+          {version.status === "proposed" ? <Trial key={version.version} version={version} control={control} /> : null}
+          <ToolSchedules tool={version.name} schema={(live ?? version).inputSchema} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} onChange={async (change) => { const changed = await control.schedule(change); onDone(); return changed; }} />
           <section className="acct-diff wraps" aria-label="Program">
             <h4>{against ? `Program, against version ${against.version}` : "Program"}</h4>
             <pre>{(lines ?? version.source.split("\n").map((text): Line => ({ kind: "same", text }))).map((line, at) => (
@@ -132,6 +179,7 @@ function Review({ versions, read, control, onDone, onClose }: { versions: readon
             {version.status === "proposed" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("decline")}>Decline</button> : null}
             {version.status === "retired" ? <button type="button" className="cta" disabled={busy} onClick={() => void decide("rollback")}>{busy ? "Working" : "Roll back to this version"}</button> : null}
             {version.status === "live" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("retire")}>Retire</button> : null}
+            <button type="button" className="pill" disabled={busy || renaming} onClick={() => setRenaming(true)}>Rename</button>
           </div>
         )}
       </div>
@@ -204,7 +252,7 @@ export function BuiltTools({ control, opens }: { control?: BuiltToolControl; ope
         {read && read.pastRuns.length > 0 ? <button type="button" className="a-more" onClick={() => setPast(true)}>Past scheduled runs</button> : null}
       </div>
       {/* The dialog sits over the whole window, as the Approval dialog does. Inside the panel its scrim and blur stop at the panel edge. */}
-      {control && read && opened.length > 0 ? createPortal(<Review key={open} versions={opened} read={read} control={control} onDone={() => setTick((value) => value + 1)} onClose={() => setOpen(null)} />, document.body) : null}
+      {control && read && opened.length > 0 ? createPortal(<Review key={open} versions={opened} read={read} control={control} onDone={() => setTick((value) => value + 1)} onRenamed={(name) => { setOpen(name); setTick((value) => value + 1); }} onClose={() => setOpen(null)} />, document.body) : null}
       {past && read ? createPortal(<PastRuns runs={read.pastRuns} onClose={() => setPast(false)} />, document.body) : null}
     </div>
   );

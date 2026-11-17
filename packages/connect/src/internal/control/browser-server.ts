@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { OwnerDatabase } from "../persistence/owner-database.js";
 import type { ProductProjection } from "../projection/product-projection.js";
@@ -123,7 +124,7 @@ const bearer = (request: IncomingMessage): string | undefined => {
   return isText(value) && /^Bearer [A-Za-z0-9_-]{43}$/.test(value) ? value.slice(7) : undefined;
 };
 
-export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageQueryV1) => Promise<UsageReportV1>, imports?: AgentImports, updater?: AppUpdater, toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>, workspaces?: Workspaces): Promise<BrowserServer> => {
+export const startBrowserServer = async (projection: ProductProjection, database: OwnerDatabase, connections: Connections, agents: AgentAccess, agent: AgentOrigin, catalogue?: Catalogue, artifacts?: ArtifactStore, packages?: Packages, toolkits?: Toolkits, herdr?: HerdrHost, productState?: ProductState, suppliedRuntimeIdentity?: RuntimeIdentitySource, enclavis?: EnclavisAuthorityAdapter, registrationsChanged?: () => Promise<void>, usage?: (query: UsageQueryV1) => Promise<UsageReportV1>, imports?: AgentImports, updater?: AppUpdater, toolCalls?: (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>, workspaces?: Workspaces, credentials?: CredentialStore, localOwner?: Pick<Catalogue, "invoke">): Promise<BrowserServer> => {
   const tickets = new Map<string, Capability>();
   const receipts = new Map<string, TicketReceipt>();
   const sessions = new Map<string, SessionCapability>();
@@ -169,6 +170,8 @@ export const startBrowserServer = async (projection: ProductProjection, database
     registrationsChanged,
     imports,
     updater,
+    ...(credentials === undefined ? {} : { webhooks: { credentials, origin: () => agent.origin } }),
+    ...(localOwner === undefined ? {} : { localOwner }),
   });
   const valid = (map: Map<string, Capability>, value: string | undefined): boolean => {
     if (!value) return false;

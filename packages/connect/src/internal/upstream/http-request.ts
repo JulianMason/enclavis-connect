@@ -34,6 +34,8 @@ export interface OutboundResponse {
   /** Header names lower-cased; repeated headers joined with ", ". */
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  /** The bytes of a successful image or audio answer, which is not text; body is empty then. */
+  readonly media?: Buffer;
 }
 
 export interface OutboundRequest {
@@ -179,14 +181,16 @@ export const sendOutbound = ({ url, method, headers = {}, body, timeoutMs, overa
         const answer = (): void => {
           if (settled) return;
           let value = "";
-          if (incremental === undefined || (response.statusCode ?? 0) < 200 || (response.statusCode ?? 0) > 299) {
+          const ok = (response.statusCode ?? 0) >= 200 && (response.statusCode ?? 0) <= 299;
+          const media = ok && incremental === undefined && /^(image|audio)\/[\w.+-]+$/.test((received["content-type"] ?? "").split(";")[0]!.trim().toLowerCase()) ? Buffer.concat(chunks) : undefined;
+          if (media === undefined && (incremental === undefined || !ok)) {
             try { value = new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)); }
             catch { fail(new Error("the answer was not valid text")); return; }
           }
           settled = true;
           clearTimeout(deadline);
           clearTimeout(ceiling);
-          resolve({ status: response.statusCode ?? 0, headers: received, body: value });
+          resolve({ status: response.statusCode ?? 0, headers: received, body: value, ...(media === undefined ? {} : { media }) });
         };
         // Nothing may be delivered to the caller before the head, because the
         // caller cannot send a status after it has sent a byte.

@@ -19,8 +19,9 @@ export const scheduleMinuteMs = (): number => !isSea() && process.env.ENCLAVIS_C
 
 /** A timetable as a harness or the person sent it, or a sentence that says how to fix it. */
 export const parseTimetable = (value: unknown): ScheduleTimetableV1 | string => {
-  const help = "when must be { kind: \"every\", minutes } from 5 to 10080, { kind: \"daily\", at: \"HH:MM\" } or { kind: \"weekly\", days: [\"mon\", ...], at: \"HH:MM\" }, in this Mac's time zone, or { kind: \"cron\", cron: \"30 9 * * 1-5\", zone?: \"Europe/London\" } with five fields and an IANA time zone.";
+  const help = "when must be { kind: \"every\", minutes } from 5 to 10080, { kind: \"daily\", at: \"HH:MM\" } or { kind: \"weekly\", days: [\"mon\", ...], at: \"HH:MM\" }, in this Mac's time zone, or { kind: \"cron\", cron: \"30 9 * * 1-5\", zone?: \"Europe/London\" } with five fields and an IANA time zone, or { kind: \"webhook\" } to run when a signed call reaches its address.";
   if (!isObject(value)) return help;
+  if (value.kind === "webhook") return { kind: "webhook" };
   if (value.kind === "cron") {
     const zone = value.zone === undefined ? macZone() : value.zone;
     if (typeof value.cron !== "string" || parseCron(value.cron) === undefined) return `That cron is not valid. ${help}`;
@@ -36,6 +37,7 @@ export const parseTimetable = (value: unknown): ScheduleTimetableV1 | string => 
 
 /** The first time after `from` that the timetable names. */
 export const nextAfter = (when: ScheduleTimetableV1, from: number): number => {
+  if (when.kind === "webhook") return Number.NaN;
   if (when.kind === "every") return from + when.minutes * scheduleMinuteMs();
   if (when.kind === "cron") { const cron = parseCron(when.cron); const next = cron === undefined ? undefined : nextCron(cron, when.zone, from); return next ?? Number.NaN; }
   const [hours, minutes] = when.at.split(":").map(Number) as [number, number];
@@ -104,7 +106,7 @@ export const pauseSchedulesForTool = (db: DatabaseSync, tool: string, reason: st
 
 export const dueSchedules = (db: DatabaseSync, at: string): readonly ScheduleV1[] => (db.prepare("SELECT * FROM schedules WHERE status = 'live' AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at").all(at) as ScheduleRow[]).map((row) => scheduleOf(db, row, 1));
 /** Moves a due schedule on to its next slot. False when another tick or a change got there first. */
-export const claimSlot = (db: DatabaseSync, scheduleId: string, slot: string, next: string, at: string): boolean => db.prepare("UPDATE schedules SET next_at = ?, updated_at = ? WHERE schedule_id = ? AND status = 'live' AND next_at = ?").run(next, at, scheduleId, slot).changes === 1;
+export const claimSlot = (db: DatabaseSync, scheduleId: string, slot: string, next: string | null, at: string): boolean => db.prepare("UPDATE schedules SET next_at = ?, updated_at = ? WHERE schedule_id = ? AND status = 'live' AND next_at = ?").run(next, at, scheduleId, slot).changes === 1;
 
 export const addScheduleRun = (db: DatabaseSync, run: { readonly scheduleId: string; readonly slotAt: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string }, at: string): number =>
   Number(db.prepare("INSERT INTO schedule_runs (schedule_id, slot_at, started_at, finished_at, result, version, reason, invocation_id) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)").run(run.scheduleId, run.slotAt, at, run.result === "running" ? null : at, run.result, run.version ?? null, run.reason?.slice(0, 600) ?? null).lastInsertRowid);

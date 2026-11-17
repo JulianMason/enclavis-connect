@@ -14,6 +14,7 @@ import { connectionsHoldingSendsTable, heldCallsTable } from "./migration-v81-he
 import { toolScopesBackfill, toolScopesTable } from "./migration-v82-tool-scopes.js";
 import { builtToolEventsTable, builtToolLiveIndex, builtToolVersionsTable } from "./migration-v83-built-tools.js";
 import { builtToolStepsTable, builtToolStopsTable, scheduleRunsTable, schedulesTable } from "./migration-v84-schedules.js";
+import { connectionNotesTable, eventDeliveriesTable, eventHooksTable, trialRunsTable, webhookCallsTable } from "./migration-v85-events-and-trials.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -599,6 +600,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 83, statements: [builtToolVersionsTable, builtToolLiveIndex, builtToolEventsTable] },
   // Built tools that run on a timetable, their runs, and the saved steps that let a stopped run go on without sending twice.
   { version: 84, statements: [schedulesTable, scheduleRunsTable, builtToolStepsTable, builtToolStopsTable] },
+  // Trial runs from the review sheet, webhook calls that start a schedule, and addresses that receive signed events.
+  { version: 85, statements: [trialRunsTable, webhookCallsTable, eventHooksTable, eventDeliveriesTable, connectionNotesTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

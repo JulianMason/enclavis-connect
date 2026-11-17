@@ -1,9 +1,9 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
-import type { BuiltToolsReadV1, ScheduleChangeV1, ScheduleDayV1, ScheduleRunV1, ScheduleTimetableV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolsReadV1, ScheduleChangedV1, ScheduleChangeV1, ScheduleDayV1, ScheduleRunV1, ScheduleTimetableV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
-import { WarnNote } from "./Note";
+import { CopyName, WarnNote } from "./Note";
 import { plural } from "./RoomWakeRows";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 import { Sheet } from "./Sheet";
@@ -11,12 +11,12 @@ import { Switch } from "./Switch";
 
 type Schedule = BuiltToolsReadV1["schedules"][number];
 type Harness = BuiltToolsReadV1["harnesses"][number];
-type Change = (change: ScheduleChangeV1) => Promise<void>;
+type Change = (change: ScheduleChangeV1) => Promise<ScheduleChangedV1>;
 
 const DAYS: readonly ScheduleDayV1[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
 const STATUS: Record<Schedule["status"], string> = { proposed: "Waits for you", live: "On", paused: "Paused", declined: "Declined", removed: "Removed" };
 const RESULT: Record<ScheduleRunV1["result"], string> = { running: "Running", waiting: "Waits for your answer", succeeded: "Done", failed: "Failed", denied: "Did not run", expired: "Did not run", skipped: "Skipped", stopped: "Stopped" };
-const DONE: Record<ScheduleChangeV1["op"], string> = { create: "is on", make_live: "is on", resume: "is on", edit: "is saved", pause: "is paused", decline: "is declined", remove: "is removed", run_now: "runs now", stop: "is stopping" };
+const DONE: Record<ScheduleChangeV1["op"], string> = { create: "is on", make_live: "is on", resume: "is on", edit: "is saved", pause: "is paused", decline: "is declined", remove: "is removed", run_now: "runs now", stop: "is stopping", new_secret: "has a new secret" };
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 
 /* Times read the way this Mac shows them, in its own locale. */
@@ -62,6 +62,7 @@ export const inputWords = (input: Readonly<Record<string, unknown>>, schema?: st
 
 export const whenWords = (schedule: Pick<Schedule, "when" | "whenText">): string => {
   const when = schedule.when;
+  if (when.kind === "webhook") return "When called";
   if (when.kind === "cron") return schedule.whenText ?? "On its own timetable";
   if (when.kind === "every") return when.minutes % 60 === 0 ? when.minutes === 60 ? "Every hour" : `Every ${when.minutes / 60} hours` : `Every ${when.minutes} minutes`;
   return when.kind === "daily" ? `Every day at ${clock(when.at)}` : `Every ${listed(when.days.map(dayName))} at ${clock(when.at)}`;
@@ -87,6 +88,52 @@ export function RunLine({ run, tool, as }: { run: ScheduleRunV1; tool?: string; 
   );
 }
 
+/** A tool's input as a form built from its schema, or as JSON when the form cannot show it. A schedule and a trial run share it. */
+export function useInputForm(schema?: string, initial?: Readonly<Record<string, unknown>>): { fields: ReactNode; read: () => Record<string, unknown> | string } {
+  const form = formOf(schema);
+  const [input, setInput] = useState(initial ? JSON.stringify(initial) : "{}");
+  const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(Object.entries(initial ?? {}).map(([key, value]) => [key, typeof value === "number" ? String(value) : value])));
+  const set = (key: string, value: unknown) => setValues({ ...values, [key]: value });
+  const read = (): Record<string, unknown> | string => {
+    let parsed: unknown;
+    if (form) {
+      const kept = form.flatMap((field): [string, unknown][] => { const value = values[field.key]; return value === undefined || value === "" ? [] : [[field.key, field.kind === "number" ? Number(value) : value]]; });
+      const missing = form.find((field) => field.required && !kept.some(([key]) => key === field.key));
+      const notNumber = form.find((field) => field.kind === "number" && kept.some(([key, value]) => key === field.key && !Number.isFinite(value)));
+      if (missing || notNumber) return missing ? `Fill in ${missing.label}.` : `Write a number for ${notNumber!.label}.`;
+      parsed = Object.fromEntries(kept);
+    } else { try { parsed = JSON.parse(input); } catch { parsed = undefined; } }
+    return typeof parsed !== "object" || parsed === null || Array.isArray(parsed) ? "Write the input as a JSON object, such as {}." : parsed as Record<string, unknown>;
+  };
+  const fields = (
+    <>
+      {form ? form.map((field) => {
+        const id = `sched-${field.key}`;
+        const label = `${field.label}${field.required ? ", required" : ""}`;
+        if (field.kind === "switch") return <div key={field.key} className="sched-line"><Switch id={id} checked={values[field.key] === true} onCheckedChange={(on) => set(field.key, on)} /><label className="k-said" htmlFor={id}>{label}</label></div>;
+        return (
+          <div key={field.key} className="field">
+            <label htmlFor={id}>{label}</label>
+            {field.kind === "choice" ? (
+              <Select value={typeof values[field.key] === "string" ? values[field.key] as string : ""} onValueChange={(value) => set(field.key, value)}>
+                <SelectTrigger id={id}><SelectValue placeholder="Choose one" /></SelectTrigger>
+                <SelectContent>{field.options!.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent>
+              </Select>
+            ) : <input id={id} type={field.kind === "number" ? "number" : "text"} value={typeof values[field.key] === "string" ? values[field.key] as string : ""} onChange={(event) => set(field.key, event.target.value)} spellCheck={false} autoComplete="off" />}
+          </div>
+        );
+      }) : (
+        <div className="field">
+          <label htmlFor="sched-input">Input, as JSON</label>
+          <input id="sched-input" value={input} onChange={(event) => setInput(event.target.value)} spellCheck={false} autoComplete="off" />
+          <span className="k-said">This tool takes input the form cannot show, so write it as JSON.</span>
+        </div>
+      )}
+    </>
+  );
+  return { fields, read };
+}
+
 function Timetable({ initial, schema, harnesses, onSave, onCancel }: { initial?: Schedule; schema?: string; harnesses?: readonly Harness[]; onSave: (when: ScheduleTimetableV1, input: Record<string, unknown>, agentId?: string) => Promise<void>; onCancel: () => void }) {
   const was = initial?.when;
   const [kind, setKind] = useState<ScheduleTimetableV1["kind"]>(was?.kind ?? "every");
@@ -94,37 +141,28 @@ function Timetable({ initial, schema, harnesses, onSave, onCancel }: { initial?:
   const [unit, setUnit] = useState(was?.kind === "every" && was.minutes % 60 !== 0 ? "minutes" : "hours");
   const [at, setAt] = useState(was?.kind === "daily" || was?.kind === "weekly" ? was.at : "09:00");
   const [days, setDays] = useState<readonly ScheduleDayV1[]>(was?.kind === "weekly" ? was.days : ["mon"]);
-  const form = formOf(schema);
-  const [input, setInput] = useState(initial ? JSON.stringify(initial.input) : "{}");
-  const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(Object.entries(initial?.input ?? {}).map(([key, value]) => [key, typeof value === "number" ? String(value) : value])));
-  const set = (key: string, value: unknown) => setValues({ ...values, [key]: value });
+  const { fields, read } = useInputForm(schema, initial?.input);
   const [agentId, setAgentId] = useState(harnesses?.[0]?.agentId ?? "");
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const save = async () => {
-    let parsed: unknown;
-    if (form) {
-      const kept = form.flatMap((field): [string, unknown][] => { const value = values[field.key]; return value === undefined || value === "" ? [] : [[field.key, field.kind === "number" ? Number(value) : value]]; });
-      const missing = form.find((field) => field.required && !kept.some(([key]) => key === field.key));
-      const notNumber = form.find((field) => field.kind === "number" && kept.some(([key, value]) => key === field.key && !Number.isFinite(value)));
-      if (missing || notNumber) { setRefused(missing ? `Fill in ${missing.label}.` : `Write a number for ${notNumber!.label}.`); return; }
-      parsed = Object.fromEntries(kept);
-    } else { try { parsed = JSON.parse(input); } catch { parsed = undefined; } }
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) { setRefused("Write the input as a JSON object, such as {}."); return; }
-    const when: ScheduleTimetableV1 = kind === "cron" && was?.kind === "cron" ? was : kind === "every" ? { kind, minutes: Number(count) * (unit === "hours" ? 60 : 1) } : kind === "daily" ? { kind, at } : { kind: "weekly", days: DAYS.filter((day) => days.includes(day)), at };
+    const parsed = read();
+    if (typeof parsed === "string") { setRefused(parsed); return; }
+    const when: ScheduleTimetableV1 = kind === "cron" && was?.kind === "cron" ? was : kind === "webhook" ? { kind } : kind === "every" ? { kind, minutes: Number(count) * (unit === "hours" ? 60 : 1) } : kind === "daily" ? { kind, at } : { kind: "weekly", days: DAYS.filter((day) => days.includes(day)), at };
     setBusy(true);
     setRefused(null);
-    try { await onSave(when, parsed as Record<string, unknown>, harnesses ? agentId : undefined); } catch (error) { setRefused(said(error)); } finally { setBusy(false); }
+    try { await onSave(when, parsed, harnesses ? agentId : undefined); } catch (error) { setRefused(said(error)); } finally { setBusy(false); }
   };
   return (
     <div className="sched-form">
       {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
       <div className="seg" role="group" aria-label="How often">
-        {(was?.kind === "cron" ? ["cron", "every", "daily", "weekly"] as const : ["every", "daily", "weekly"] as const).map((item) => (
-          <button key={item} type="button" aria-pressed={kind === item} onClick={() => setKind(item)}>{item === "cron" ? "As proposed" : item === "every" ? "Repeat" : item === "daily" ? "Daily" : "Weekly"}</button>
+        {(was?.kind === "cron" ? ["cron", "every", "daily", "weekly", "webhook"] as const : ["every", "daily", "weekly", "webhook"] as const).map((item) => (
+          <button key={item} type="button" aria-pressed={kind === item} onClick={() => setKind(item)}>{item === "cron" ? "As proposed" : item === "every" ? "Repeat" : item === "daily" ? "Daily" : item === "weekly" ? "Weekly" : "When called"}</button>
         ))}
       </div>
       {kind === "cron" ? <p className="k-said">{whenWords(initial!)}</p> : null}
+      {kind === "webhook" ? <p className="k-said">A program on this Mac starts a run with a signed call to its own address. The fields it sends join the input below.</p> : null}
       {kind === "every" ? (
         <div className="sched-line">
           <span className="k-said">Every</span>
@@ -152,32 +190,23 @@ function Timetable({ initial, schema, harnesses, onSave, onCancel }: { initial?:
           )}
         </div>
       ) : null}
-      {form ? form.map((field) => {
-        const id = `sched-${field.key}`;
-        const label = `${field.label}${field.required ? ", required" : ""}`;
-        if (field.kind === "switch") return <div key={field.key} className="sched-line"><Switch id={id} checked={values[field.key] === true} onCheckedChange={(on) => set(field.key, on)} /><label className="k-said" htmlFor={id}>{label}</label></div>;
-        return (
-          <div key={field.key} className="field">
-            <label htmlFor={id}>{label}</label>
-            {field.kind === "choice" ? (
-              <Select value={typeof values[field.key] === "string" ? values[field.key] as string : ""} onValueChange={(value) => set(field.key, value)}>
-                <SelectTrigger id={id}><SelectValue placeholder="Choose one" /></SelectTrigger>
-                <SelectContent>{field.options!.map((option) => <SelectItem key={option} value={option}>{option}</SelectItem>)}</SelectContent>
-              </Select>
-            ) : <input id={id} type={field.kind === "number" ? "number" : "text"} value={typeof values[field.key] === "string" ? values[field.key] as string : ""} onChange={(event) => set(field.key, event.target.value)} spellCheck={false} autoComplete="off" />}
-          </div>
-        );
-      }) : (
-        <div className="field">
-          <label htmlFor="sched-input">Input, as JSON</label>
-          <input id="sched-input" value={input} onChange={(event) => setInput(event.target.value)} spellCheck={false} autoComplete="off" />
-          <span className="k-said">This tool takes input the form cannot show, so write it as JSON.</span>
-        </div>
-      )}
+      {fields}
       <div className="note-acts">
         <button type="button" className="cta" disabled={busy || (harnesses !== undefined && agentId === "") || (kind === "weekly" && days.length === 0)} onClick={() => void save()}>{busy ? "Working" : initial ? "Save" : "Turn on"}</button>
         <button type="button" className="pill" disabled={busy} onClick={onCancel}>Cancel</button>
       </div>
+    </div>
+  );
+}
+
+/** A webhook trigger's address and secret, shown once. Connect keeps the secret in the Keychain and never shows it again. */
+function WebhookKey({ changed, onClose }: { changed: ScheduleChangedV1; onClose: () => void }) {
+  return (
+    <div className="sched-form" role="status">
+      <p className="k-said">Send a POST with a JSON body to this address, signed with this secret the Standard Webhooks way. The secret shows only now.</p>
+      <div className="sched-line"><span className="k-name">Address</span><CopyName name={changed.address!} label="Copy address" /></div>
+      <div className="sched-line"><span className="k-name">Secret</span><CopyName name={changed.secret!} label="Copy secret" /></div>
+      <div className="note-acts"><button type="button" className="pill" onClick={onClose}>Done</button></div>
     </div>
   );
 }
@@ -187,11 +216,12 @@ function Row({ schedule, schema, onChange, onAdd }: { schedule: Schedule; schema
   const [refused, setRefused] = useState<string | null>(null);
   const [past, setPast] = useState(false);
   const [editing, setEditing] = useState(false);
+  const [key, setKey] = useState<ScheduleChangedV1 | null>(null);
   const going = schedule.runs[0]?.result === "running" || schedule.runs[0]?.result === "waiting";
   const act = async (op: ScheduleChangeV1["op"]) => {
     setBusy(true);
     setRefused(null);
-    try { await onChange({ op, scheduleId: schedule.scheduleId, tool: schedule.tool }); toast(`The schedule ${DONE[op]}`); }
+    try { const changed = await onChange({ op, scheduleId: schedule.scheduleId, tool: schedule.tool }); if (changed.secret) setKey(changed); toast(`The ${schedule.when.kind === "webhook" ? "trigger" : "schedule"} ${DONE[op]}`); }
     catch (error) { setRefused(said(error)); }
     finally { setBusy(false); }
   };
@@ -212,11 +242,13 @@ function Row({ schedule, schema, onChange, onAdd }: { schedule: Schedule; schema
           {schedule.status === "live" ? pill("Pause", "pause") : null}
           {schedule.status === "proposed" ? pill("Decline", "decline") : null}
           {schedule.status !== "declined" ? <button type="button" className="pill" disabled={busy} onClick={() => setEditing(true)}>Edit</button> : null}
+          {schedule.when.kind === "webhook" && schedule.status !== "declined" ? pill("New secret", "new_secret") : null}
           {schedule.status !== "proposed" ? pill("Remove", "remove") : null}
           {onAdd ? <button type="button" className="pill" disabled={busy} onClick={onAdd}>Add another schedule</button> : null}
           {schedule.runs.length > 0 ? <button type="button" className="a-more" aria-expanded={past} onClick={() => setPast(!past)}>{past ? "Hide past runs" : "Past runs"}</button> : null}
         </div>
       )}
+      {key ? <WebhookKey changed={key} onClose={() => setKey(null)} /> : null}
       {past ? <ul className="sched-runs">{schedule.runs.map((run, at) => <RunLine key={at} run={run} />)}</ul> : null}
     </li>
   );
@@ -225,6 +257,7 @@ function Row({ schedule, schema, onChange, onAdd }: { schedule: Schedule; schema
 /** The Schedule row of a built tool: when it runs, as which harness, and what happened each time. */
 export function ToolSchedules({ tool, schema, live, schedules, harnesses, onChange }: { tool: string; schema: string; live: boolean; schedules: readonly Schedule[]; harnesses: readonly Harness[]; onChange: Change }) {
   const [adding, setAdding] = useState(false);
+  const [key, setKey] = useState<ScheduleChangedV1 | null>(null);
   const shown = schedules.filter((item) => item.tool === tool && item.status !== "removed" && item.status !== "declined");
   return (
     <section className="acct-diff sched-list" aria-label="Schedule">
@@ -232,8 +265,9 @@ export function ToolSchedules({ tool, schema, live, schedules, harnesses, onChan
       {shown.length === 0 && !adding ? <p className="k-said">{live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
       {/* More than one schedule may run a tool: the last row offers another in its own buttons. */}
       <ul className="sched-rows">{shown.map((schedule, at) => <Row key={schedule.scheduleId} schedule={schedule} schema={schema} onChange={onChange} {...(live && !adding && at === shown.length - 1 ? { onAdd: () => setAdding(true) } : {})} />)}</ul>
-      {adding ? <Timetable schema={schema} harnesses={harnesses} onSave={async (when, input, agentId) => { await onChange({ op: "create", tool, when, input, ...(agentId ? { agentId } : {}) }); toast("The schedule is on"); setAdding(false); }} onCancel={() => setAdding(false)} />
+      {adding ? <Timetable schema={schema} harnesses={harnesses} onSave={async (when, input, agentId) => { const changed = await onChange({ op: "create", tool, when, input, ...(agentId ? { agentId } : {}) }); if (changed.secret) setKey(changed); toast(when.kind === "webhook" ? "The trigger is on" : "The schedule is on"); setAdding(false); }} onCancel={() => setAdding(false)} />
         : live && shown.length === 0 ? <div className="note-acts"><button type="button" className="pill" onClick={() => setAdding(true)}>Run on a schedule</button></div> : null}
+      {key ? <WebhookKey changed={key} onClose={() => setKey(null)} /> : null}
     </section>
   );
 }

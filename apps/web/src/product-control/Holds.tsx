@@ -19,6 +19,10 @@ export interface Holds {
   /** Which tools of a connection a harness may use; nothing means every tool. */
   toolScope(agentId: string, connectionId: string): ToolScopeV1 | undefined;
   setToolScope(agentId: string, connectionId: string, scope: ToolScopeV1["kind"], names: readonly string[]): Promise<void>;
+  /** The line agents read about a connection, if the person wrote one. */
+  note(connectionId: string): string;
+  /** Renames a connection and sets its line for agents; answers Connect's reason when it did not. */
+  rename(connectionId: string, label: string, description: string): Promise<string | undefined>;
 }
 
 const HoldContext = createContext<Holds | null>(null);
@@ -37,6 +41,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
   const heldCalls = status?.heldCalls;
   const holding = status?.holdingSends;
   const scopes = status?.toolScopes;
+  const notes = status?.connectionNotes;
   /* A held send has the same toast: its Undo cancels the call before it runs. */
   useEffect(() => {
     if (heldCalls === undefined) return;
@@ -103,5 +108,11 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       catch (error) { toast(said(error)); }
       finally { await refresh(); }
     },
-  }), [status?.paused, held, holding, scopes, refresh, transport]);
+    note: (connectionId) => notes?.find((item) => item.connectionId === connectionId)?.description ?? "",
+    rename: async (connectionId, label, description) => {
+      try { await transport.action({ schema: "connect.control.v1", actionId: "connections.rename", operation: "commit", input: { connectionId, label, description } }); return undefined; }
+      catch (error) { return said(error); }
+      finally { await refresh(); }
+    },
+  }), [status?.paused, held, holding, scopes, notes, refresh, transport]);
 }

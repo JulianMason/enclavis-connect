@@ -44,6 +44,8 @@ export interface CatalogueToolRow {
   readonly operationKey: string;
   readonly label: string;
   readonly sourceLabel?: string;
+  /** What the person told agents about the connection. */
+  readonly sourceDescription?: string;
   readonly description: string;
   readonly inputSchema: string;
   /** Normalized secret-free transport recipe; old fixture callers may omit it. */
@@ -119,6 +121,7 @@ const catalogueRow = (raw: SqliteRow): CatalogueToolRow => ({
   operationKey: rowText(raw, "operation_key"),
   label: rowText(raw, "label"),
   sourceLabel: rowText(raw, "source_label"),
+  ...(typeof raw.source_description === "string" ? { sourceDescription: raw.source_description } : {}),
   description: rowText(raw, "description"),
   inputSchema: rowText(raw, "input_schema"),
   deliveryRecipe: rowText(raw, "delivery_recipe"),
@@ -298,9 +301,10 @@ export const publishRefreshedToolSource = (db: DatabaseSync, row: Pick<ToolConne
 /** Everything every settled source offers, in one list, for the catalogue projection. */
 export const listCatalogueTools = (db: DatabaseSync): readonly CatalogueToolRow[] =>
   db.prepare(
-    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
+    "SELECT tool_catalogue.connection_id, tool_catalogue.connection_generation, tool_connections.source, tool_connections.label AS source_label, connection_notes.description AS source_description, tool_catalogue.operation_key, tool_catalogue.label, tool_catalogue.description, tool_catalogue.input_schema, tool_catalogue.delivery_recipe, tool_catalogue.app_artifact_id"
     + " FROM tool_catalogue JOIN tool_connections ON tool_connections.connection_id = tool_catalogue.connection_id"
     + " AND tool_connections.generation = tool_catalogue.connection_generation"
+    + " LEFT JOIN connection_notes ON connection_notes.connection_id = tool_connections.connection_id"
     + ` WHERE tool_connections.${live} AND tool_connections.enabled = 1`
     + " ORDER BY tool_catalogue.connection_id, tool_catalogue.operation_key",
   ).all().map(catalogueRow);
@@ -399,5 +403,35 @@ export const catalogueToolSummary = (row: CatalogueToolRow): ResourceSummaryV1 =
   },
   label: row.label,
   sourceLabel: row.sourceLabel,
+  ...(row.sourceDescription === undefined ? {} : { sourceDescription: row.sourceDescription }),
   description: row.description,
 });
+
+/**
+ * The person renames a connection and tells agents what it is for. Its tools
+ * take the new name in their paths at once; the address stays the same, so a
+ * call already bound to it still runs.
+ */
+export const renameToolConnection = (db: DatabaseSync, connectionId: string, label: string, description: string, at: string): string | undefined => {
+  const name = label.trim();
+  const note = description.trim();
+  const slug = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+  if (name.length === 0 || name.length > 128 || slug(name) === "") return "Give it a name with a letter or a number.";
+  if (note.length > 300) return "Keep the line for agents under 300 characters.";
+  const rows = listToolConnections(db).filter((row) => row.lifecycleState !== "disconnected");
+  const target = rows.find((row) => row.connectionId === connectionId);
+  if (target === undefined) return "This connection changed. Look again.";
+  if (rows.some((row) => row.connectionId !== connectionId && slug(row.label) === slug(name))) return "Another connection has that name. Choose a different one.";
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    db.prepare("UPDATE tool_connections SET label = ?, updated_at = ? WHERE connection_id = ?").run(name, at, connectionId);
+    if (note === "") db.prepare("DELETE FROM connection_notes WHERE connection_id = ?").run(connectionId);
+    else db.prepare("INSERT INTO connection_notes (connection_id, description, updated_at) VALUES (?, ?, ?) ON CONFLICT (connection_id) DO UPDATE SET description = excluded.description, updated_at = excluded.updated_at").run(connectionId, note, at);
+    db.exec("COMMIT");
+  } catch (error) { db.exec("ROLLBACK"); throw error; }
+  return undefined;
+};
+
+/** What the person told agents about each connection. */
+export const connectionNotes = (db: DatabaseSync): readonly { readonly connectionId: string; readonly description: string }[] =>
+  (db.prepare("SELECT connection_id, description FROM connection_notes ORDER BY connection_id").all() as { connection_id: string; description: string }[]).map((row) => ({ connectionId: row.connection_id, description: row.description }));

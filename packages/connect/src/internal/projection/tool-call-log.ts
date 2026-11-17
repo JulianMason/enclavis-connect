@@ -1,3 +1,4 @@
+import { startedByAll } from "../persistence/trial-store.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/types.js";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1, ToolCallOutcomeV1 } from "../../contracts/tool-call-types.js";
@@ -54,7 +55,7 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   // A schedule's own run row names the call, so a harness cannot pass its call off as scheduled.
   // Stop works at a step, wait or sleep, so only a run that has reached one offers it.
   const stepping = new Set((database.prepare("SELECT DISTINCT invocation_id FROM built_tool_steps").all() as { invocation_id: string }[]).map((row) => row.invocation_id));
-  const scheduled = new Set((database.prepare("SELECT invocation_id FROM schedule_runs WHERE invocation_id IS NOT NULL").all() as { invocation_id: string }[]).map((row) => row.invocation_id));
+  const started = startedByAll(database);
   const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, parent_invocation_id, created_at, updated_at
     FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
@@ -88,7 +89,8 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(durationMs === undefined ? {} : { durationMs }),
       ...(approval === undefined ? {} : { approval }),
       ...(row.parent_invocation_id === null ? {} : { parentInvocationId: row.parent_invocation_id }),
-      ...(scheduled.has(row.invocation_id) ? { scheduled: true as const } : {}),
+      ...(started.get(row.invocation_id) === "schedule" ? { scheduled: true as const } : {}),
+      ...(started.has(row.invocation_id) ? { startedBy: started.get(row.invocation_id)! } : {}),
       ...(outcome === "running" && connectionId !== undefined && built.has(connectionId) && stepping.has(row.invocation_id) ? { stoppable: true as const } : {}),
     });
   }

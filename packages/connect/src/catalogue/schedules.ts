@@ -15,11 +15,12 @@ import { runStopped, stopRun } from "../internal/persistence/built-tool-step-sto
 import { STOPPED_TEXT, wakeRun } from "./built-tool-steps.js";
 import { addScheduleRun, claimSlot, dueSchedules, findSchedule, insertSchedule, nextAfter, nextAfterDue, openScheduleRuns, parseTimetable, scheduleMinuteMs, updateSchedule, updateScheduleRun, type OpenScheduleRun } from "../internal/persistence/schedule-store.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
+import { claimWebhookCall, nextWebhookCall, type WebhookCall } from "./webhook-trigger.js";
 
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const dayWords: Readonly<Record<string, string>> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 /** A timetable in words for a harness. The Connect window shows it in the person's own locale. */
-export const timetableWords = (when: ScheduleTimetableV1): string => when.kind === "cron"
+export const timetableWords = (when: ScheduleTimetableV1): string => when.kind === "webhook" ? "when a signed call reaches its webhook address" : when.kind === "cron"
   ? (() => { const cron = parseCron(when.cron); return cron === undefined ? when.cron : cronWords(cron, when.zone).replace(/^./, (first) => first.toLowerCase()); })()
   : when.kind === "every"
   ? when.minutes % 60 === 0 ? `every ${when.minutes / 60 === 1 ? "hour" : `${when.minutes / 60} hours`}` : `every ${when.minutes} minutes`
@@ -120,8 +121,10 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
         fail(run.scheduleId, run.runId, "The run stopped after it may have sent a change, so Connect did not send it again. Check it before the next run.", at);
     }
   };
-  const start = (schedule: ReturnType<typeof dueSchedules>[number], slot: string, at: string): void => {
-    const skip = (reason: string): void => { addScheduleRun(database, { scheduleId: schedule.scheduleId, slotAt: slot, result: "skipped", ...(schedule.version === undefined ? {} : { version: schedule.version }), reason }, at); };
+  const start = (schedule: ReturnType<typeof dueSchedules>[number], slot: string, at: string, call?: WebhookCall): void => {
+    // A run a webhook call started takes that call, so the call never runs twice.
+    const addRun = (...args: Parameters<typeof addScheduleRun>): number => { const runId = addScheduleRun(...args); if (call !== undefined) claimWebhookCall(database, schedule.scheduleId, call.deliveryId, runId); return runId; };
+    const skip = (reason: string): void => { addRun(database, { scheduleId: schedule.scheduleId, slotAt: slot, result: "skipped", ...(schedule.version === undefined ? {} : { version: schedule.version }), reason }, at); };
     const pause = (reason: string): void => { updateSchedule(database, schedule.scheduleId, ["live"], { status: "paused", pauseReason: reason }, at); skip(reason); };
     if (openScheduleRuns(database).some((run) => run.scheduleId === schedule.scheduleId)) return skip("The last run had not finished, so this one did not start.");
     if (connectPaused(database)) return skip("Connect is paused, so this run did not start.");
@@ -130,11 +133,11 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     if (live.version !== schedule.version) return pause(`Version ${live.version} is now live. Confirm it to run this schedule again.`);
     const connection = listToolConnections(database).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
     const attachment = database.prepare("SELECT attachment_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached' ORDER BY created_at DESC LIMIT 1").get(schedule.agentId) as { attachment_id: string } | undefined;
-    const runId = addScheduleRun(database, { scheduleId: schedule.scheduleId, slotAt: slot, result: "running", version: live.version }, at);
+    const runId = addRun(database, { scheduleId: schedule.scheduleId, slotAt: slot, result: "running", version: live.version }, at);
     if (connection === undefined) return fail(schedule.scheduleId, runId, "Built tools is not connected, so this run did not start.", at);
     if (attachment === undefined) return fail(schedule.scheduleId, runId, "The harness this schedule belongs to is not attached. Attach it again in Enclavis Connect.", at);
     void owner.invoke({
-      schema: "InvocationRequestV1", clientRequestId: requestId(schedule.scheduleId, runId), attachmentId: attachment.attachment_id, catalogueRevision: currentAuthorityRevision(database), input: schedule.input as never,
+      schema: "InvocationRequestV1", clientRequestId: requestId(schedule.scheduleId, runId), attachmentId: attachment.attachment_id, catalogueRevision: currentAuthorityRevision(database), input: (call === undefined ? schedule.input : { ...schedule.input, ...call.input }) as never,
       address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: schedule.tool },
     }).then((outcome) => {
       // A call refused before Connect wrote it down leaves no ledger row to read back, so its reason lands here.
@@ -154,6 +157,15 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
       let started = false;
       for (const schedule of dueSchedules(database, at)) {
         const slot = schedule.nextAt!;
+        if (schedule.when.kind === "webhook") {
+          // One call at a time, oldest first; the rest wait for the run before them to finish.
+          if (openScheduleRuns(database).some((run) => run.scheduleId === schedule.scheduleId)) continue;
+          const { call, more } = nextWebhookCall(database, schedule.scheduleId);
+          if (!claimSlot(database, schedule.scheduleId, slot, more ? at : null, at)) continue;
+          start(schedule, call?.receivedAt ?? slot, at, call);
+          started = true;
+          continue;
+        }
         const next = typeof parseTimetable(schedule.when) === "string" ? Number.NaN : nextAfterDue(schedule.when, Date.parse(slot), now);
         if (!Number.isFinite(next)) { invalid(schedule.scheduleId, undefined, "Its timetable names no time Connect can run it.", at); started = true; continue; }
         if (!claimSlot(database, schedule.scheduleId, slot, new Date(next).toISOString(), at)) continue;
@@ -172,7 +184,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
  * The person's change to a schedule, or a sentence when it no longer fits.
  * Turning a schedule on confirms the tool version that is live now.
  */
-export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1): string | undefined => {
+export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1): string | { readonly scheduleId: string } | undefined => {
   const at = new Date().toISOString();
   const next = (when: ScheduleTimetableV1): string | null => { const at = nextAfter(when, Date.now()); return Number.isFinite(at) ? new Date(at).toISOString() : null; };
   const liveVersion = (tool: string): number | undefined => listBuiltTools(database).find((item) => item.name === tool && item.status === "live")?.version;
@@ -186,9 +198,8 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
     if (typeof when === "string") return "Choose when it runs.";
     if (database.prepare("SELECT 1 AS found FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get(change.agentId ?? "") === undefined) return "Choose an attached harness to run it as.";
     const first = next(when);
-    if (first === null) return "That timetable names no time to run.";
-    insertSchedule(database, { tool: change.tool, input, when, agentId: change.agentId!, status: "live", version, nextAt: first }, at);
-    return undefined;
+    if (first === null && when.kind !== "webhook") return "That timetable names no time to run.";
+    return { scheduleId: insertSchedule(database, { tool: change.tool, input, when, agentId: change.agentId!, status: "live", version, ...(first === null ? {} : { nextAt: first }) }, at) };
   }
   if (change.op === "stop" && change.invocationId !== undefined) {
     // A built tool run a harness started stops the same way: it fails at its next step, wait or change.

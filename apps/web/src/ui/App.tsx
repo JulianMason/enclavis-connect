@@ -11,7 +11,7 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1 } from "../../../../pac
 import type { UsageQueryV1, UsageReportV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
-import type { BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolsReadV1, EventHookChangedV1, EventHooksReadV1, ScheduleChangedV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { BuiltToolControl } from "./BuiltTools";
 import { useBox } from "./box";
 import { Connect } from "./Connect";
@@ -176,8 +176,12 @@ export function App() {
   const toolCalls = useCallback(async (query: ToolCallLogQueryV1) => transport.action<ToolCallLogV1>({ schema: "connect.control.v1", actionId: "invocations.tool_calls", operation: "query", input: { ...query } }), [transport]);
   const builtTools = useMemo<BuiltToolControl>(() => ({
     read: async () => transport.action<BuiltToolsReadV1>({ schema: "connect.control.v1", actionId: "built_tools.read", operation: "query", input: {} }),
+    rename: async (name, to) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.rename", operation: "commit", input: { name, to } }); await refresh(); },
     decide: async (name, version, decision) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.decide", operation: "commit", input: { name, version, decision } }); await refresh(); },
-    schedule: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "schedules.change", operation: "commit", input: { ...change } }); await refresh(); },
+    schedule: async (change) => { const changed = await transport.action<ScheduleChangedV1>({ schema: "connect.control.v1", actionId: "schedules.change", operation: "commit", input: { ...change } }); await refresh(); return changed; },
+    trial: async (name, version, input) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.trial", operation: "commit", input: { name, version, input } }); await refresh(); },
+    events: async () => transport.action<EventHooksReadV1>({ schema: "connect.control.v1", actionId: "events.read", operation: "query", input: {} }),
+    changeEvents: async (change) => transport.action<EventHookChangedV1>({ schema: "connect.control.v1", actionId: "events.change", operation: "commit", input: { ...change } }),
   }), [refresh, transport]);
   const exportDiagnostics = useCallback(() => {
     if (status === null) return;

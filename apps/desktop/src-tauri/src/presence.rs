@@ -43,8 +43,15 @@ pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
         return Some(format!("make {name} live"));
     }
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.trial") {
+        let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
+        return Some(format!("try {name} once"));
+    }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("schedules.change") {
         let name = input.get("tool").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
+        if input.get("op").and_then(serde_json::Value::as_str) == Some("new_secret") {
+            return Some(format!("show a new webhook secret for {name}"));
+        }
         return Some(format!("run {name} on a schedule"));
     }
     let always = input.get("remember").and_then(serde_json::Value::as_bool) == Some(true);

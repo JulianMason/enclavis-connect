@@ -2,11 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequestV1, BuiltToolProposalV1 } from "../contracts/built-tool-types.js";
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
-import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection, listBuiltTools, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
+import { builtToolRecipe, findBuiltTool, type BuiltToolRecipeV1, isBuiltToolsConnection, listBuiltTools, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { clearSteps, markStepSending } from "../internal/persistence/built-tool-step-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
-import { listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
+import { listToolConnections, type CatalogueToolRow, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
+import { toolWords } from "../contracts/operation-label.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import type { ToolCallResult } from "../internal/upstream/mcp-client.js";
@@ -100,6 +101,16 @@ export const builtToolUnavailable = (database: DatabaseSync, connectionId: strin
   const versions = listBuiltTools(database).filter((tool) => tool.name === name);
   if (versions.some((tool) => tool.status === "live")) return undefined;
   return versions.length === 0 ? "No built tool has this name. Search again for the tools you can use." : notLive[versions[0]!.status];
+};
+
+/** The catalogue as a trial sees it: the version under trial stands in for the tool's live row, so scope, approval and hold apply to it unchanged. */
+export const withTrial = (database: DatabaseSync, tools: readonly CatalogueToolRow[], address: { readonly connectionId: string; readonly connectionGeneration: number }, trial: { readonly tool: string; readonly version: number } | undefined): readonly CatalogueToolRow[] => {
+  const tool = trial === undefined ? undefined : findBuiltTool(database, trial.tool, trial.version);
+  const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
+  if (tool === undefined || connection === undefined || !isBuiltToolsConnection(connection)) return tools;
+  const recipe: BuiltToolRecipeV1 = { schema: "BuiltToolDeliveryRecipeV1", name: tool.name, version: tool.version, readOnly: tool.class === "read" };
+  return [...tools.filter((row) => !(row.connectionId === connection.connectionId && row.operationKey === tool.name)),
+    { connectionId: connection.connectionId, connectionGeneration: connection.generation, operationKey: tool.name, label: toolWords(tool.name), sourceLabel: connection.label, description: tool.description, inputSchema: tool.inputSchema, deliveryRecipe: JSON.stringify(recipe) }];
 };
 
 /** A send by a built tool waits for Undo when Built tools holds sends, or when any connection it sends through does. */

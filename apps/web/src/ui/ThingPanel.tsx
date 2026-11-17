@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 
 import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
 import { packageCommand, packageMend } from "../product-control/package-truth";
@@ -44,6 +44,7 @@ import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts
 import { SkillCopies } from "./SkillCopies";
 import { StartInTerminal } from "./StartInTerminal";
 import { Trail } from "./Trail";
+import { Rename } from "./Rename";
 
 /** What the provider granted, under the line that counts it.
  *
@@ -332,6 +333,7 @@ export function ThingPanel({
           {thing.control.fixed ? null : <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Remove</button>}
         </div>
       ) : null}
+      {section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <RenameRow connectionId={thing.control.connectionId} name={thing.name} /> : null}
       {section.key === "connections" && thing.control?.authorityId === "local" ? <HoldSendsRow connectionId={thing.control.connectionId} name={thing.name} /> : null}
       {section.key === "agents" && thing.agentControl && onAgentAction ? (
         <div className="thing-do">
@@ -548,6 +550,23 @@ export function ThingPanel({
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/* The connection's name, which is also the start of its tools' paths, and the line agents read about it in search. */
+function RenameRow({ connectionId, name }: { connectionId: string; name: string }) {
+  const holds = useHolds();
+  const [open, setOpen] = useState(false);
+  if (!holds) return null;
+  const note = holds.note(connectionId);
+  return open ? (
+    <Rename name={name} description={note} hint="Harnesses find its tools under the new name from their next search. Calls already made are not affected."
+      onSave={(label, description) => holds.rename(connectionId, label, description)} onCancel={() => setOpen(false)} />
+  ) : (
+    <div className="thing-do mdl-own">
+      <button type="button" className="pill" onClick={() => setOpen(true)}>Rename</button>
+      <span>{note ? `Agents read: ${note}` : "Agents see only its name. Add a line that says what it is for."}</span>
     </div>
   );
 }

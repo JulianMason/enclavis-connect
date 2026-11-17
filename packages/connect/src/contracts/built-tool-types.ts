@@ -45,7 +45,9 @@ export type ScheduleTimetableV1 =
   | { readonly kind: "daily"; readonly at: string }
   | { readonly kind: "weekly"; readonly days: readonly ScheduleDayV1[]; readonly at: string }
   /** Five field cron in an IANA time zone. A harness may propose it; the person sees it in words. */
-  | { readonly kind: "cron"; readonly cron: string; readonly zone: string };
+  | { readonly kind: "cron"; readonly cron: string; readonly zone: string }
+  /** Runs when a signed call reaches its webhook address on this Mac. */
+  | { readonly kind: "webhook" };
 export type ScheduleRunResultV1 = "running" | "waiting" | "succeeded" | "failed" | "denied" | "expired" | "skipped" | "stopped";
 export interface ScheduleRunV1 { readonly slotAt: string; readonly startedAt: string; readonly finishedAt?: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string }
 /** One live built tool with a fixed input on a timetable. It runs the live version under the scope of the harness it belongs to. */
@@ -70,7 +72,7 @@ export interface ScheduleV1 {
 }
 /** A person's change to a schedule. create, make_live, edit, resume and run_now give power and take the Connect window; pause, decline, remove and stop only take it away. Stop with an invocationId stops a built tool run a harness started. */
 export interface ScheduleChangeV1 {
-  readonly op: "create" | "make_live" | "decline" | "edit" | "resume" | "pause" | "remove" | "run_now" | "stop";
+  readonly op: "create" | "make_live" | "decline" | "edit" | "resume" | "pause" | "remove" | "run_now" | "stop" | "new_secret";
   readonly scheduleId?: string;
   readonly tool?: string;
   readonly input?: Readonly<Record<string, unknown>>;
@@ -95,3 +97,14 @@ export interface BuiltToolProposalRequestV1 {
   readonly connections: unknown;
   readonly class: unknown;
 }
+
+/** A schedule change done. A webhook trigger's address and secret come back once, when it is made or given a new secret. */
+export type ScheduleChangedV1 = { readonly schema: "ScheduleChangedV1"; readonly op: ScheduleChangeV1["op"]; readonly address?: string; readonly secret?: string };
+
+export type EventHookNameV1 = "approval.waiting" | "run.finished" | "run.failed" | "schedule.paused" | "needs.attention";
+/** The person's change to an address that receives signed events. The secret comes back once, when it is added or given a new secret. */
+export type EventHookChangeV1 = { readonly op: "add" | "pause" | "resume" | "remove" | "new_secret"; readonly hookId?: string; readonly address?: string; readonly events?: readonly EventHookNameV1[] };
+export type EventDeliveryV1 = { readonly name: EventHookNameV1; readonly title: string; readonly status: "waiting" | "delivered" | "failed"; readonly attempts: number; readonly responseStatus?: number; readonly error?: string; readonly nextTryAt?: string; readonly createdAt: string };
+export type EventHookV1 = { readonly hookId: string; readonly address: string; readonly events: readonly EventHookNameV1[]; readonly status: "on" | "paused"; readonly createdAt: string; readonly deliveries: readonly EventDeliveryV1[] };
+export type EventHooksReadV1 = { readonly schema: "EventHooksReadV1"; readonly hooks: readonly EventHookV1[] };
+export type EventHookChangedV1 = { readonly schema: "EventHookChangedV1"; readonly op: EventHookChangeV1["op"]; readonly hookId?: string; readonly secret?: string };

@@ -194,6 +194,23 @@ const asRevision = (value: unknown): number | undefined => Number.isSafeInteger(
 const content = (id: unknown, structuredContent: object, isError = false): McpAnswer =>
   result(id, { content: [{ type: "text", text: JSON.stringify(structuredContent) }], structuredContent, isError });
 
+/** Images and audio a tool returned travel as MCP content blocks the harness can see or hear, not as text. */
+const mediaLimit = 5 * 1024 * 1024;
+const isMedia = (type: string): type is "image" | "audio" => type === "image" || type === "audio";
+const mediaBlocks = (output: unknown): { readonly blocks: object[]; readonly text: unknown } => {
+  const record = output !== null && typeof output === "object" && !Array.isArray(output) ? output as Record<string, unknown> : undefined;
+  if (!Array.isArray(record?.content)) return { blocks: [], text: output };
+  const blocks = record.content.filter((block): block is { type: "image" | "audio"; data: string; mimeType: string } => block !== null && typeof block === "object" && isMedia(String((block as Record<string, unknown>).type)) && typeof (block as Record<string, unknown>).data === "string" && typeof (block as Record<string, unknown>).mimeType === "string" && ((block as Record<string, unknown>).data as string).length <= mediaLimit * 4 / 3);
+  return blocks.length === 0 ? { blocks, text: output } : { blocks: blocks.map(({ type, data, mimeType }) => ({ type, data, mimeType })), text: { ...record, content: record.content.map((block) => blocks.includes(block as never) ? { type: (block as Record<string, unknown>).type, mimeType: (block as Record<string, unknown>).mimeType, shown: "as its own content block" } : block) } };
+};
+const withMedia = (id: unknown, structuredContent: Record<string, unknown>): McpAnswer => {
+  const { blocks, text } = mediaBlocks(structuredContent.output);
+  if (blocks.length === 0) return content(id, structuredContent);
+  // The bytes travel once, in their own block; the text and structured content say where.
+  const shownOnce = { ...structuredContent, output: text };
+  return result(id, { content: [{ type: "text", text: JSON.stringify(shownOnce) }, ...blocks], structuredContent: shownOnce, isError: false });
+};
+
 /** An inline invocation result is canonical JSON, not necessarily an object. */
 const parsedOutput = (value: string): unknown | undefined => {
   try { return JSON.parse(value) as unknown; } catch { return undefined; }
@@ -300,10 +317,14 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     if (outcome.status === "completed" && outcome.output.kind !== "inline_json") {
       if (artifactUri === undefined) return toolTrouble(id, `The ${noun.toLowerCase()} returned an artifact but this Connect endpoint cannot deliver it.`);
       const output = outcome.output;
-      return result(id, { content: [{ type: "resource_link", uri: artifactUri(output.artifactId), name: `${noun} result ${output.artifactId}`, mimeType: output.mediaType }], structuredContent: { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output }, isError: false });
+      const kind = output.mediaType.split("/")[0] ?? "";
+      // A large result spills to an artifact; its images and audio still come as blocks.
+      const stored = (isMedia(kind) || output.mediaType === "application/json") && output.size <= mediaLimit * 2 ? artifacts?.readCurrent(output.artifactId) : undefined;
+      const media = stored === undefined ? [] : isMedia(kind) ? [{ type: kind, data: stored.bytes.toString("base64"), mimeType: stored.mediaType }] : mediaBlocks(parsedOutput(stored.bytes.toString("utf8"))).blocks;
+      return result(id, { content: [{ type: "resource_link", uri: artifactUri(output.artifactId), name: `${noun} result ${output.artifactId}`, mimeType: output.mediaType }, ...media], structuredContent: { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output }, isError: false });
     }
     const { ok, ...shownValue } = await shown(outcome, noun);
-    if (ok === true) return content(id, shownValue);
+    if (ok === true) return withMedia(id, shownValue);
     return outcome.status === "completed" ? toolTrouble(id, String(shownValue.message)) : content(id, shownValue, true);
   };
   // One call, by path or address. A batch slot never asks for missing input and never waits for the person.

@@ -7,6 +7,7 @@ import { connectionsHoldingSendsColumns, heldCallsColumns } from "./migration-v8
 import { toolScopesColumns } from "./migration-v82-tool-scopes.js";
 import { builtToolEventsColumns, builtToolLiveIndexExpectation, builtToolVersionsColumns } from "./migration-v83-built-tools.js";
 import { builtToolStepsColumns, builtToolStopsColumns, scheduleRunsColumns, schedulesColumns } from "./migration-v84-schedules.js";
+import { connectionNotesColumns, eventDeliveriesColumns, eventHooksColumns, trialRunsColumns, webhookCallsColumns } from "./migration-v85-events-and-trials.js";
 
 interface TableExpectation {
   readonly name: string;
@@ -242,6 +243,7 @@ const v81Expectation: SchemaExpectation = { ...v80Expectation, version: 81, tabl
 const v82Expectation: SchemaExpectation = { ...v81Expectation, version: 82, tables: [...v81Expectation.tables, { name: "tool_scopes", columns: [...toolScopesColumns] }] };
 const v83Expectation: SchemaExpectation = { ...v82Expectation, version: 83, tables: [...v82Expectation.tables, { name: "built_tool_versions", columns: [...builtToolVersionsColumns] }, { name: "built_tool_events", columns: [...builtToolEventsColumns] }], indexes: [...v82Expectation.indexes, { ...builtToolLiveIndexExpectation, columns: [...builtToolLiveIndexExpectation.columns] }] };
 const v84Expectation: SchemaExpectation = { ...v83Expectation, version: 84, tables: [...v83Expectation.tables, { name: "schedules", columns: [...schedulesColumns] }, { name: "schedule_runs", columns: [...scheduleRunsColumns] }, { name: "built_tool_steps", columns: [...builtToolStepsColumns] }, { name: "built_tool_stops", columns: [...builtToolStopsColumns] }] };
+const v85Expectation: SchemaExpectation = { ...v84Expectation, version: 85, tables: [...v84Expectation.tables, { name: "trial_runs", columns: [...trialRunsColumns] }, { name: "webhook_calls", columns: [...webhookCallsColumns] }, { name: "event_hooks", columns: [...eventHooksColumns] }, { name: "event_deliveries", columns: [...eventDeliveriesColumns] }, { name: "connection_notes", columns: [...connectionNotesColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -522,6 +524,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v82Expectation,
   v83Expectation,
   v84Expectation,
+  v85Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

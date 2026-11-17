@@ -302,6 +302,8 @@ export const createOpenApiProtocolAdapter = (): ProtocolAdapter => ({
         catch (error) { const refused = addressRefusal(error); if (refused !== undefined) return unfollowed(refused); throw error; }
       }
       if (answer.status < 200 || answer.status > 299) return { outcome: "refused", message: `The OpenAPI server returned HTTP ${answer.status}.` };
+      // An image or audio answer comes back as an MCP content block, so the harness sees or hears it.
+      if (answer.media !== undefined) { const mimeType = answer.headers["content-type"]!.split(";")[0]!.trim().toLowerCase(); return { outcome: "answered", result: { content: [{ type: mimeType.split("/")[0], data: answer.media.toString("base64"), mimeType }] } }; }
       const result = parse(answer.body);
       return { outcome: "answered", result: result ?? { contentType: answer.headers["content-type"] ?? "", body: answer.body } };
     } catch { return { outcome: "unreachable", message: "The OpenAPI server did not answer." }; }

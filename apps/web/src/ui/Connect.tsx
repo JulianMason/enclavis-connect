@@ -565,7 +565,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onAct={recover}
           />
         ) : activity ? (
-          <Activity read={onToolCalls} onStop={builtTools ? (invocationId) => builtTools.schedule({ op: "stop", invocationId }) : undefined} />
+          <Activity read={onToolCalls} events={builtTools} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
         ) : built ? (
           <BuiltTools control={builtTools} opens={detail ?? undefined} />
         ) : usage ? (

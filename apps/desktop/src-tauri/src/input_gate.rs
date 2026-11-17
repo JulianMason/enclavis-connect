@@ -27,13 +27,14 @@ const SLACK: f64 = 2.0;
 #[derive(serde::Deserialize, Clone, Copy)]
 pub(crate) struct At { x: f64, y: f64, width: f64, height: f64 }
 
-/// Whether this envelope says yes to a waiting approval, puts a tool a harness built live, or gives a schedule power.
+/// Whether this envelope says yes to a waiting approval, puts a tool a harness built live, runs one as a trial, or gives a schedule power.
 pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
     let decision = envelope.get("input").and_then(|input| input.get("decision")).and_then(serde_json::Value::as_str);
     match envelope.get("actionId").and_then(serde_json::Value::as_str) {
         Some("invocations.resume") => decision != Some("deny"),
         Some("built_tools.decide") => decision != Some("decline") && decision != Some("retire"),
-        Some("schedules.change") => matches!(envelope.get("input").and_then(|input| input.get("op")).and_then(serde_json::Value::as_str), Some("create" | "make_live" | "edit" | "resume" | "run_now")),
+        Some("built_tools.trial") => true,
+        Some("schedules.change") => matches!(envelope.get("input").and_then(|input| input.get("op")).and_then(serde_json::Value::as_str), Some("create" | "make_live" | "edit" | "resume" | "run_now" | "new_secret")),
         _ => false,
     }
 }

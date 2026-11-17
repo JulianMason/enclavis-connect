@@ -30,6 +30,7 @@ import { rememberApproval } from "../persistence/approval-rule-store.js";
 import { connectPaused } from "../persistence/connect-hold-store.js";
 import { setHoldsSends } from "../persistence/held-call-store.js";
 import { setToolScope } from "../persistence/tool-scope-store.js";
+import { renameToolConnection } from "../persistence/tool-connection-store.js";
 import { outboundProxyStatus, setOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
 import type { SurfaceCallerV1, SurfaceSessionAuthority } from "./surface-session-authority.js";
 import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-authority-adapter.js";
@@ -39,7 +40,7 @@ import type { AppUpdater } from "../update/app-updater.js";
 import { startInTerminal } from "../agents/terminal-start.js";
 import { createAttachSkills } from "./attach-skills.js";
 import { createHeldRemovals, type HeldRemovalRequestV1 } from "./held-removals.js";
-import { handleBuiltTools } from "./built-tool-commands.js";
+import { handleBuiltTools, type WebhookPlace } from "./built-tool-commands.js";
 
 type CommandSource = "desktop-window" | "desktop-browser";
 /** Whose newer plan replaces an older one: each browser page, and the Connect window. A caller with no surface replaces none. */
@@ -67,6 +68,9 @@ type DispatcherParts = {
   readonly updater?: AppUpdater;
   /** The owner database, for the owner's switch on each model. */
   readonly database?: DatabaseSync;
+  readonly webhooks?: WebhookPlace;
+  /** This Mac's own catalogue, which a trial run calls at its own revision, as a schedule does. */
+  readonly localOwner?: Pick<Catalogue, "invoke">;
 };
 
 const unavailable = (error: string): CommandResponse => ({ status: 503, body: JSON.stringify({ error }) });
@@ -93,11 +97,11 @@ const requestedConnectionId = (action: { readonly kind: string; readonly connect
  * bounded JSON body. Browser and Unix transports deliberately share this
  * dispatcher so their capability surface cannot drift.
  */
-export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database }: DispatcherParts) => {
+export const createPostAuthenticationCommandDispatcher = ({ connections, agents, apps, catalogue, packages, toolkits, channels, herdr, workspaces, productState, status, usage, toolCalls, lifecycle, presentation, enclavis, registrationsChanged, imports, updater, database, webhooks, localOwner }: DispatcherParts) => {
   const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/hold-sends", "/connections/tool-scope", "/approvals/remember"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/hold-sends", "/connections/tool-scope", "/connections/rename", "/approvals/remember"].includes(path)) return undefined;
     if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
     if (path === "/pause") return held === undefined ? unavailable("pause_unavailable") : held.pause((JSON.parse(raw) as { paused: boolean }).paused);
@@ -105,8 +109,9 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/removals/undo") return held === undefined ? unavailable("removals_unavailable") : held.undo((JSON.parse(raw) as { holdId: string }).holdId);
     if (path === "/calls/undo") return held === undefined ? unavailable("removals_unavailable") : held.undoCall((JSON.parse(raw) as { invocationId: string }).invocationId);
     if (path === "/connections/hold-sends") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { connectionId: string; on: boolean }; setHoldsSends(database, asked.connectionId, asked.on, new Date().toISOString()); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "HoldSendsV1", ...asked }) }; }
+    if (path === "/connections/rename") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { connectionId: string; label: string; description: string }; const refused = renameToolConnection(database, asked.connectionId, asked.label, asked.description, new Date().toISOString()); if (refused !== undefined) return { status: 409, body: JSON.stringify({ error: "connection_changed", message: refused }) }; projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "ConnectionRenamedV1", connectionId: asked.connectionId }) }; }
     if (path === "/connections/tool-scope") { if (database === undefined) return unavailable("connections_unavailable"); const asked = JSON.parse(raw) as { agentId: string; connectionId: string; scope: "all" | "read" | "selected"; names: string[] }; setToolScope(database, asked.agentId, asked.connectionId, asked.scope, asked.names, new Date().toISOString()); projectionChanged(database); return { status: 200, body: JSON.stringify({ schema: "ToolScopeV1", ...asked }) }; }
-    if (path.startsWith("/built-tools/")) return internal ? handleBuiltTools(path, raw, database, agents) : undefined;
+    if (path.startsWith("/built-tools/")) return internal ? handleBuiltTools(path, raw, database, agents, localOwner, webhooks) : undefined;
     if (path.startsWith("/workspaces/")) return internal ? (workspaces === undefined ? unavailable("workspaces_unavailable") : handleWorkspaces(workspaces, path, raw, source)) : undefined;
     if (path === "/workbench/folder" && source === "desktop-browser") return { status: 400, body: JSON.stringify({ error: "unsupported_host" }) };
     if ((path === "/workbench/open" || path === "/agents/start-in-terminal") && (!internal || source === "desktop-browser")) return { status: 400, body: JSON.stringify({ error: source === "desktop-browser" ? "unsupported_host" : "control_route_required" }) };

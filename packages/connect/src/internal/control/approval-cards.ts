@@ -1,3 +1,4 @@
+import { startedBy, startedByWords } from "../persistence/trial-store.js";
 import type { DatabaseSync } from "node:sqlite";
 import type { ApprovalCardV1, ApprovalRuleV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
@@ -77,8 +78,8 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
       return { ...approval, card };
     }
     const tool = names.tool(address.connectionId, address.operationKey);
-    const scheduled = database.prepare("SELECT 1 FROM schedule_runs WHERE invocation_id = ?").get(approval.invocationId) !== undefined;
-    const fields = [...(scheduled ? [{ label: "Started by", value: "A schedule" }] : []), ...fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {})];
+    const started = startedBy(database, approval.invocationId);
+    const fields = [...(started === undefined ? [] : [{ label: "Started by", value: startedByWords[started] }]), ...fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {})];
     const built = names.built(address.connectionId, tool?.deliveryRecipe);
     const connection = built === undefined ? names.connection(address.connectionId) : undefined;
     const label = tool?.label ?? humanised(address.operationKey);

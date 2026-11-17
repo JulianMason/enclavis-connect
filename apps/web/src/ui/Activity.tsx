@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
 import { HARNESS_STOPPED_TEXT, refusalForPerson, STOPPED_TEXT, toolCallName } from "../../../../packages/connect/src/contracts/operation-label";
@@ -8,6 +9,8 @@ import { plain } from "../product-control/plain";
 import { AgentFace } from "./RoomWakeRows";
 import { CopyName } from "./Note";
 import { ICONS } from "./icons";
+import type { BuiltToolControl } from "./BuiltTools";
+import { EventHooks } from "./EventHooks";
 
 export type ToolCallReader = (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
 type Entry = ToolCallLogEntryV1;
@@ -26,6 +29,7 @@ const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
 const BUILT: Record<Exclude<NonNullable<Entry["builtTool"]>["event"], "ran">, string> = {
   proposed: "Proposed", made_live: "Made live", declined: "Declined", rolled_back: "Rolled back", retired: "Retired", allow_ended: "Asks again",
 };
+const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial" };
 const PAGE = 100;
 
 const when = (iso: string): string => {
@@ -33,7 +37,7 @@ const when = (iso: string): string => {
   return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${dayName(at)}, ${clock(at)}`;
 };
 const about = (entry: Entry, kid?: boolean): string => [
-  kid ? undefined : entry.scheduled ? `A schedule, as ${entry.agent.label}` : entry.agent.label,
+  kid ? undefined : entry.startedBy ? `${STARTED[entry.startedBy]}, as ${entry.agent.label}` : entry.scheduled ? `A schedule, as ${entry.agent.label}` : entry.agent.label,
   entry.account?.label,
   entry.approval && !(entry.approval.status === "not_answered" && entry.failure?.message === HARNESS_STOPPED_TEXT) ? APPROVAL[entry.approval.status] : undefined,
   entry.builtTool ? `Version ${entry.builtTool.version}` : undefined,
@@ -94,7 +98,8 @@ const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (i
 
 /** Every tool call your agents made through Connect: who, what, through which
  *  account, and how it ended. What was asked and what came back are not kept. */
-export function Activity({ read, onStop }: { read?: ToolCallReader; onStop?: (invocationId: string) => Promise<void> }) {
+export function Activity({ read, events, onStop }: { read?: ToolCallReader; events?: Pick<BuiltToolControl, "events" | "changeEvents">; onStop?: (invocationId: string) => Promise<void> }) {
+  const [sending, setSending] = useState(false);
   const [failed, setFailed] = useState(false);
   const [text, setText] = useState("");
   const [seek, setSeek] = useState("");
@@ -162,7 +167,9 @@ export function Activity({ read, onStop }: { read?: ToolCallReader; onStop?: (in
           </p>
         ) : null}
         <p className="a-note">Connect keeps when a tool ran, which harness ran it and how it ended. It does not keep what was asked or what came back.</p>
+        {events ? <button type="button" className="a-more" onClick={() => setSending(true)}>Send events to an address</button> : null}
       </div>
+      {events && sending ? createPortal(<EventHooks control={events} onClose={() => setSending(false)} />, document.body) : null}
     </div>
   );
 }

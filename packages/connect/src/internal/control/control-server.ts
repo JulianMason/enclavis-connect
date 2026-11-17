@@ -116,6 +116,7 @@ export interface ControlServerParts {
    */
   readonly agentIds: readonly string[];
   readonly credentials?: CredentialStore;
+  readonly localOwner?: Pick<Catalogue, "invoke">;
   readonly socketPath?: string;
   readonly enclavis?: EnclavisAuthorityAdapter;
   readonly usage?: (query: UsageQueryV1) => Promise<UsageReportV1>;
@@ -147,6 +148,7 @@ export const startControlServer = async ({
   productState,
   agentIds,
   credentials,
+  localOwner,
   enclavis,
   usage,
   toolCalls,
@@ -176,6 +178,8 @@ export const startControlServer = async ({
     registrationsChanged,
     imports,
     updater,
+    ...(credentials === undefined ? {} : { webhooks: { credentials, origin: () => agent.origin } }),
+    ...(localOwner === undefined ? {} : { localOwner }),
   });
   /**
    * Whether a pass may be issued for the agent this request names.
