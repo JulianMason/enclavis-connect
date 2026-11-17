@@ -20,6 +20,7 @@ import type { AgentImports } from "../agents/agent-imports.js";
 import type { AppUpdater } from "../update/app-updater.js";
 import { createControlStatus, type AgentOrigin } from "./control-status.js";
 import { peerIsConnectWindow } from "./window-peer.js";
+import { sendLoopback } from "../upstream/http-request.js";
 import type { ProductState } from "./product-state.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { liveAttachments } from "../persistence/attachment-store.js";
@@ -73,7 +74,8 @@ export const removeStaleControlSocket = (socketPath: string): void => {
   }
 };
 
-const maxCommandBytes = 8 * 1024;
+// The largest command carries a shared tool file or a skill's text, so Bring in and skill edits of normal size fit.
+const maxCommandBytes = 1024 * 1024;
 
 /** Reads a bounded body. A caller that overruns the limit is disconnected, not buffered. */
 const readCommandBody = (request: IncomingMessage, most = maxCommandBytes): Promise<string> => new Promise((resolve, reject) => {
@@ -335,10 +337,13 @@ export const startControlServer = async ({
     if (req.method === "POST" && req.url === "/v1/control/mcp") {
       const authorization = req.headers.authorization;
       void readCommandBody(req, 1_048_576).then(async (raw) => {
-        const answer = await fetch(`${agent.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", "mcp-protocol-version": "2025-06-18", ...(authorization === undefined ? {} : { authorization }) }, body: raw });
-        const body = await answer.text();
-        res.writeHead(answer.status, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body);
-      }).catch(() => { if (!res.headersSent) { res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "mcp_unreachable" })); } });
+        const answer = await sendLoopback(`${agent.origin}/mcp`, { "content-type": "application/json", accept: "application/json", "mcp-protocol-version": "2025-06-18", ...(authorization === undefined ? {} : { authorization }) }, raw);
+        res.writeHead(answer.status, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(answer.body) }); res.end(answer.body);
+      }).catch((error: unknown) => {
+        if (res.headersSent) return;
+        const cause = error instanceof Error && error.message ? error.message.slice(0, 300) : "no cause given";
+        res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "mcp_unreachable", message: `connectd could not pass this to its own tool address: ${cause}.` }));
+      });
       return;
     }
     // The socket is mode 0600, so its only reachable caller is this user. It

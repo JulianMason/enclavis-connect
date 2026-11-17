@@ -25,6 +25,11 @@ export const rememberApproval = (db: DatabaseSync, invocationId: string, at: str
     ON CONFLICT (agent_id, connection_id, operation_key) DO NOTHING`).run(randomUUID(), at, invocationId);
 };
 
+/** Notes that the person answered this waiting call from a macOS notification. A call that no longer waits keeps what it had. */
+export const noteAnsweredFromNotification = (db: DatabaseSync, invocationId: string, at: string): void => {
+  db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, 'notification', ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(at, invocationId);
+};
+
 /** Whether the owner always allows this call from the harness behind this attachment. An Always allow older than `lifetimeMs` has ended. */
 export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string, lifetimeMs?: number): boolean =>
   sessionRules.has(sessionKey(attachmentId, connectionId, operationKey)) || db.prepare(`SELECT 1 AS hit FROM approval_rules r JOIN attachments a ON a.agent_id = r.agent_id WHERE a.attachment_id = ? AND r.connection_id = ? AND r.operation_key = ? AND r.created_at >= ? AND ${live}`).get(attachmentId, connectionId, operationKey, lifetimeMs === undefined ? "" : new Date(Date.now() - lifetimeMs).toISOString()) !== undefined;

@@ -535,6 +535,8 @@ export const answeredApproval = (db: DatabaseSync, invocationId: string): Invoca
   const value = row(db, invocationId);
   return value === undefined || ["approval_pending", "accepted", "dispatching"].includes(value.lifecycle_state) ? undefined : replay(value);
 };
+/** A call that is held or running has no outcome yet, though its replay reads as a crash. */
+export const stillRunning = (db: DatabaseSync, invocationId: string): boolean => { const state = row(db, invocationId)?.lifecycle_state; return state === "accepted" || state === "dispatching"; };
 /** Refuses approvals nobody can answer any more: one call or program with its waiting step, or every one this Connect holds. */
 export const refusePendingApprovals = (db: DatabaseSync, message: string, at: string, invocationId?: string, reason: "permission_denied" | "cancelled" = "permission_denied"): number =>
   Number(db.prepare(`UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = ?, failure_message = ?, updated_at = ? WHERE lifecycle_state = 'approval_pending'${invocationId === undefined ? "" : " AND (invocation_id = ? OR parent_invocation_id = ?)"}`)

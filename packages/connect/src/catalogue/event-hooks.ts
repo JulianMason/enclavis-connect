@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { EventDeliveryV1, EventHookChangeV1, EventHookNameV1, EventHooksReadV1 } from "../contracts/built-tool-types.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
+import { sendOutbound } from "../internal/upstream/http-request.js";
 import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
 import { endExpiredSubscriptions, queueForHarnesses } from "./event-subscriptions.js";
 import { PERSON_EVENT_NAMES, personEventsSince } from "./person-events.js";
@@ -105,11 +106,11 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
       if (held.ended) throw new Error(`This address's secret ended after ${durationWords(trustAmount(database, "webhook_secret_lifetime") ?? null)}. Choose New secret.`);
       const secret = held.secret;
       const timestamp = String(Math.floor(Date.now() / 1000));
-      const response = await fetch(row.address, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(TRY_MS), headers: { "content-type": "application/json", "webhook-id": row.event_id, "webhook-timestamp": timestamp, "webhook-signature": webhookSignature(secret, row.event_id, timestamp, row.body), ...(row.agent_id === null ? {} : { "x-mcp-subscription-id": row.hook_id }) }, body: row.body });
+      // The shipped daemon has no fetch that can read an answer, so this goes the one outbound way, which follows no redirect.
+      const response = await sendOutbound({ url: row.address, method: "POST", timeoutMs: TRY_MS, overallTimeoutMs: TRY_MS, maximumBytes: 1_048_576, headers: { "content-type": "application/json", "webhook-id": row.event_id, "webhook-timestamp": timestamp, "webhook-signature": webhookSignature(secret, row.event_id, timestamp, row.body), ...(row.agent_id === null ? {} : { "x-mcp-subscription-id": row.hook_id }) }, body: row.body });
       status = response.status;
-      await response.body?.cancel();
       if (status < 200 || status > 299) error = status >= 300 && status < 400 ? "The address answered with a redirect, which Connect does not follow." : `The address answered ${status}.`;
-    } catch (cause) { error = cause instanceof Error && cause.name === "TimeoutError" ? "The address did not answer within 10 seconds." : cause instanceof Error ? cause.message.slice(0, 300) : "Connect could not reach the address."; }
+    } catch (cause) { error = cause instanceof Error && /in time|longest time/.test(cause.message) ? "The address did not answer within 10 seconds." : cause instanceof Error ? cause.message.slice(0, 300) : "Connect could not reach the address."; }
     const attempts = row.attempts + 1;
     // 410 Gone and 413 Too large end this delivery at once, as they do in Executor.
     const gaveUp = error !== undefined && (status === 410 || status === 413 || attempts >= MOST_TRIES);

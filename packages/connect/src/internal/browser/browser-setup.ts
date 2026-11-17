@@ -11,7 +11,7 @@ import type { BrowserStateV1, BrowserStatusV1 } from "../../contracts/browser-se
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import { dataDirectory } from "../persistence/owner-database.js";
 import { BROWSE_PIN } from "../upstream/browse-pin.js";
-import { sendOutbound } from "../upstream/http-request.js";
+import { sendLoopback, sendOutbound } from "../upstream/http-request.js";
 import { fileSha256, stdioSource } from "../upstream/stdio-source.js";
 
 /**
@@ -126,7 +126,7 @@ export const createBrowserSetup = (connections: Connections): BrowserSetup => {
     const token = await readFile(join(root(), "home", "relay-token"), "utf8").catch(() => undefined);
     const running = token === undefined ? undefined : (await relay().catch(() => undefined))?.relay;
     const endpoint = running?.endpoint;
-    if (token !== undefined && endpoint !== undefined && /^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) await fetch(`${endpoint}/shutdown`, { method: "POST", headers: { Authorization: `Bearer ${token.trim()}` } }).catch(() => undefined);
+    if (token !== undefined && endpoint !== undefined && /^http:\/\/127\.0\.0\.1:\d+$/.test(endpoint)) await sendLoopback(`${endpoint}/shutdown`, { authorization: `Bearer ${token.trim()}` }, "").catch(() => undefined);
     // The relay writes its last log line and tabs file on the way out, so wait for it to exit before removing its folder.
     for (let tries = 0; running?.pid !== undefined && tries < 50 && alive(running.pid); tries += 1) await new Promise((done) => setTimeout(done, 100));
     await undoFiles(record);

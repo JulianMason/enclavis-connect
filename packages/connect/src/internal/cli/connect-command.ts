@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { request } from "node:http";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
@@ -30,7 +31,8 @@ const USAGE = `Usage: connect <command> [arguments] [--token TOKEN | --as HARNES
 A harness token comes from Connect, on the harness's page under Tokens.
 Harnesses: ${AGENT_METADATA.map(([id]) => id).join(", ")}`;
 
-class Refusal extends Error {}
+/** A refusal as one plain sentence with its cause and its fix, and the reason code a program can read. */
+class Refusal extends Error { constructor(message: string, readonly code = "input_invalid", readonly status?: number) { super(message); } }
 type Who = { readonly token?: string; readonly agentId?: string };
 
 const parseArgs = (args: readonly string[]): { readonly words: string[]; readonly flags: Map<string, string> } => {
@@ -44,34 +46,68 @@ const parseArgs = (args: readonly string[]): { readonly words: string[]; readonl
   return { words, flags };
 };
 
+// connectd closes the socket on a message over 1 MiB without reading it, so the command says so before it sends.
+const MOST_BYTES = 1_048_576;
 const viaSocket = (bearer: string, message: object): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
   const raw = JSON.stringify(message);
-  const req = request({ socketPath: controlSocketPath(), path: "/v1/control/mcp", method: "POST", headers: { "content-type": "application/json", "content-length": Buffer.byteLength(raw), authorization: `Bearer ${bearer}` } }, (res) => {
+  const size = Buffer.byteLength(raw);
+  if (size > MOST_BYTES) { reject(new Refusal(`This message is ${Math.ceil(size / 1024)} KiB, and Connect takes at most 1024 KiB in one message. Make the program, input or files smaller, then try again.`, "message_too_large")); return; }
+  const req = request({ socketPath: controlSocketPath(), path: "/v1/control/mcp", method: "POST", headers: { "content-type": "application/json", "content-length": size, authorization: `Bearer ${bearer}` } }, (res) => {
     let body = "";
     res.setEncoding("utf8");
     res.on("data", (chunk: string) => { body += chunk; });
     res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
   });
-  req.on("error", () => reject(new Refusal("connectd is not answering. Start Enclavis Connect, then try again.")));
+  req.on("error", (error: NodeJS.ErrnoException) => reject(new Refusal(`connectd is not answering on its socket (${error.code ?? error.message}). Open Enclavis Connect, then try again.`, "connectd_not_answering")));
   req.end(raw);
 });
 
 const parsed = (text: unknown): unknown => { if (typeof text !== "string") return text; try { return JSON.parse(text) as unknown; } catch { return text; } };
+const words = (value: unknown): string | undefined => typeof value === "string" && value.trim() !== "" ? value.trim() : undefined;
+
+/* What the person does next, by the HTTP answer connectd gave. */
+const FIX: Readonly<Record<number, string>> = {
+  401: "Make a new token on the harness's page in Connect, or attach the harness again.",
+  403: "Check the harness's Toolkit and Trust settings in Connect.",
+  502: "Quit Enclavis Connect and open it again, then try again.",
+};
+/* The fix for a reason connectd names, which says more than its HTTP answer. */
+const REASON_FIX: Readonly<Record<string, string>> = {
+  connect_paused: "Turn Connect back on in its window or menu bar, then try again.",
+  harness_detached: "Attach the harness again on its page in Connect.",
+};
+
+/* An answer that is no result: connectd's own reason code and words carried through, with the fix. */
+const refusalOf = (status: number, value: unknown): Refusal => {
+  const error = typeof value === "object" && value !== null ? (value as { error?: unknown }).error : undefined;
+  const detail = (typeof error === "object" && error !== null ? error : {}) as { message?: unknown; type?: unknown; data?: { reason?: unknown } };
+  const code = words(error) ?? words(detail.type) ?? words(detail.data?.reason) ?? (status === 401 ? "token_refused" : status === 403 ? "not_allowed" : status >= 500 ? `connectd_${status}` : "request_refused");
+  const cause = status === 401 ? "Connect did not accept this token. It may be revoked or past its end, or its harness detached."
+    : words(detail.message) ?? words((value as { message?: unknown } | null)?.message) ?? (typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, 300) : `connectd answered HTTP ${status} with no reason.`);
+  return new Refusal([cause, REASON_FIX[code] ?? FIX[status]].filter(Boolean).join(" "), code, status);
+};
+
+/* A tool's own refusal: its message, or its cause and fix, with its reason. */
+const toolRefusal = (out: unknown, fallback: string): Refusal => {
+  if (typeof out !== "object" || out === null) return new Refusal(words(out) ?? fallback, "tool_failed");
+  const record = out as { reason?: unknown; code?: unknown; message?: unknown; cause?: unknown; fix?: unknown };
+  const said = words(record.message) ?? ([words(record.cause), words(record.fix)].filter(Boolean).join(" ") || JSON.stringify(out));
+  return new Refusal(said, words(record.reason) ?? words(record.code) ?? fallback.replace(/\W+/g, "_"));
+};
 
 /** One of Connect's MCP tools, called as the harness. */
 const tool = async (who: Who, name: string, args: object): Promise<Record<string, unknown>> => {
   if (who.token === undefined && who.agentId === undefined) throw new Refusal("Pass a harness token with --token or ENCLAVIS_CONNECT_TOKEN, or name the harness to act as with --as.");
-  const bearer = who.token ?? (await requestGrant(who.agentId!).catch(() => { throw new Refusal("Connect gave no pass for this harness. Attach it in Connect first."); })).token;
+  const bearer = who.token ?? (await requestGrant(who.agentId!).catch((error: Error) => { throw new Refusal(`Connect gave no pass for this harness: ${error.message}. Attach it on its page in Connect, then try again.`, "no_pass"); })).token;
   const answer = await viaSocket(bearer, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
   const value = parsed(answer.body) as { result?: { structuredContent?: unknown; content?: { text?: unknown }[]; isError?: boolean }; error?: { message?: unknown } } | string;
-  if (typeof value !== "object" || value === null) throw new Refusal(`Connect answered HTTP ${answer.status}.`);
-  if (value.error !== undefined) throw new Refusal(answer.status === 401 ? "Connect did not accept this token. It may be revoked or past its end, or its harness detached." : String(value.error.message ?? "Connect refused this."));
+  if (typeof value !== "object" || value === null || value.error !== undefined) throw refusalOf(answer.status, value);
   const out = value.result?.structuredContent ?? parsed(value.result?.content?.[0]?.text);
   // A call that waits for the person prints its request, as Executor's CLI does; connect resume takes it from there.
   const waits = typeof out === "object" && out !== null && (out as { status?: unknown }).status === "continuation";
-  if (value.result?.isError === true && !waits) throw new Refusal(typeof out === "string" ? out : JSON.stringify(out));
+  if (value.result?.isError === true && !waits) throw toolRefusal(out, "tool_failed");
   const record = (typeof out === "object" && out !== null ? out : { output: out }) as Record<string, unknown>;
-  if (record.status === "refused") throw new Refusal(String(record.message ?? "Connect refused this."));
+  if (record.status === "refused") throw toolRefusal(record, "refused");
   return record;
 };
 
@@ -102,20 +138,32 @@ const folder = (directory: string): { readonly meta: Record<string, unknown>; re
 };
 const shape = (meta: Record<string, unknown>): Record<string, unknown> => Object.fromEntries(["description", "inputSchema", "hosts", "connections", "class"].filter((key) => meta[key] !== undefined).map((key) => [key, meta[key]]));
 
-const builtTools = async (who: Who): Promise<Array<Record<string, unknown>>> =>
-  ((await tool(who, "search", { sourceLabel: "Built tools", limit: 50 })).items as Array<Record<string, unknown>> | undefined) ?? [];
+/** Every tool the search finds, page by page, with no cap on how many. A catalogue that changes midway starts again. */
+const everyTool = async (who: Who, filter: object): Promise<Array<Record<string, unknown>>> => {
+  const items: Array<Record<string, unknown>> = [];
+  for (let cursor: unknown, pages = 0; ; pages += 1) {
+    const page = await tool(who, "search", { ...filter, limit: 50, ...(cursor === undefined ? {} : { cursor }) });
+    if (page.status === "catalogue_changed" && pages < 5) { items.length = 0; cursor = undefined; continue; }
+    items.push(...((page.items as Array<Record<string, unknown>> | undefined) ?? []));
+    if (typeof page.nextCursor !== "string") return items;
+    cursor = page.nextCursor;
+  }
+};
+const builtTools = async (who: Who): Promise<Array<Record<string, unknown>>> => everyTool(who, { sourceLabel: "Built tools" });
 const versionOf = async (who: Who, name: string, version?: number): Promise<Record<string, unknown>> => await tool(who, "tool_files", { name, ...(version === undefined ? {} : { version }) });
 
+// Every command line is a new call. Without its own request id, each run sends the same envelope id, so Connect
+// would replay the first run's answer, or refuse the run when another token sent the same work before.
 const commands: Readonly<Record<string, (who: Who, words: string[], flags: Map<string, string>) => Promise<unknown>>> = {
-  list: async (who) => (await tool(who, "search", { limit: 50 })).items,
+  list: async (who) => everyTool(who, {}),
   search: async (who, [text]) => { if (text === undefined) throw new Refusal("connect search TEXT"); return (await tool(who, "search", { text, limit: 20 })).items; },
   describe: async (who, [path]) => { if (path === undefined) throw new Refusal("connect describe PATH"); return await tool(who, "describe", { path }); },
-  call: async (who, [path, input]) => { if (path === undefined) throw new Refusal("connect call PATH [JSON]"); return await tool(who, "invoke", { path, input: json(input) }); },
+  call: async (who, [path, input]) => { if (path === undefined) throw new Refusal("connect call PATH [JSON]"); return await tool(who, "invoke", { path, input: json(input), clientRequestId: randomUUID() }); },
   execute: async (who, [file]) => {
     if (file === undefined) throw new Refusal("connect execute FILE");
     let code: string;
     try { code = readFileSync(file === "-" ? 0 : file, "utf8"); } catch { throw new Refusal(`Connect could not read ${file}.`); }
-    return await tool(who, "execute", { code, wait: false });
+    return await tool(who, "execute", { code, wait: false, clientRequestId: randomUUID() });
   },
   resume: async (who, [requestId]) => { if (requestId === undefined) throw new Refusal("connect resume REQUEST"); return await tool(who, "resume", { requestId }); },
   skills: async (who, [name]) => (await tool(who, "skills", name === undefined ? {} : { name })).skills,
@@ -157,20 +205,23 @@ const commands: Readonly<Record<string, (who: Who, words: string[], flags: Map<s
   run: async (who, [name, input]) => {
     if (name === undefined) throw new Refusal("connect run NAME [JSON]");
     const found = (await builtTools(who)).find((item) => typeof item.path === "string" && item.path.endsWith(`.${name}`));
-    if (found === undefined) throw new Refusal("No live built tool with this name that this harness may use. See connect tools.");
-    return await tool(who, "invoke", { path: found.path, input: json(input) });
+    if (found === undefined) throw new Refusal("No live built tool with this name that this harness may use. See connect tools.", "not_found");
+    return await tool(who, "invoke", { path: found.path, input: json(input), clientRequestId: randomUUID() });
   },
   export: async (who, [name]) => {
     if (name === undefined) throw new Refusal("connect export NAME");
-    if (who.token !== undefined) throw new Refusal("A tool's data is the person's own. The person exports it, in Connect or with connect export and no token.");
-    return await requestControl("built_tools.data_change", "commit", { name, change: "export" }).catch((error: Error) => { throw new Refusal(/HTTP 409/.test(error.message) ? (parsed(error.message.replace(/^[^{]*/, "")) as { message?: string }).message ?? error.message : error.message); });
+    if (who.token !== undefined) throw new Refusal("A tool's data is the person's own. The person exports it, in Connect or with connect export and no token.", "person_only");
+    return await requestControl("built_tools.data_change", "commit", { name, change: "export" }).catch((error: Error) => {
+      const status = Number(/HTTP (\d+)/.exec(error.message)?.[1]);
+      throw Number.isSafeInteger(status) ? refusalOf(status, parsed(error.message.replace(/^[^{]*/, ""))) : new Refusal(`${error.message} Open Enclavis Connect, then try again.`, "connectd_not_answering");
+    });
   },
 };
 
 export const runConnectCommand = async (args: readonly string[]): Promise<number> => {
-  const fail = (message: string): number => {
-    console.error(message);
-    if (!process.stdout.isTTY) process.stdout.write(`${JSON.stringify({ error: message })}\n`);
+  const fail = (message: string, code: string, status?: number): number => {
+    console.error(`${message}\nReason: ${code}${status === undefined ? "" : ` (HTTP ${status})`}`);
+    if (!process.stdout.isTTY) process.stdout.write(`${JSON.stringify({ error: message, code, ...(status === undefined ? {} : { status }) })}\n`);
     return 1;
   };
   try {
@@ -181,11 +232,11 @@ export const runConnectCommand = async (args: readonly string[]): Promise<number
     const token = flags.get("--token") ?? process.env.ENCLAVIS_CONNECT_TOKEN;
     const as = flags.get("--as");
     const agentId = as === undefined ? undefined : agentIdNamed(as);
-    if (as !== undefined && agentId === undefined) return fail(`Connect knows no harness named ${as}.`);
+    if (as !== undefined && agentId === undefined) return fail(`Connect knows no harness named ${as}. Harnesses: ${AGENT_METADATA.map(([id]) => id).join(", ")}.`, "unknown_harness");
     const value = await command({ ...(token === undefined || token === "" ? {} : { token }), ...(agentId === undefined ? {} : { agentId }) }, rest, flags);
     process.stdout.write(`${JSON.stringify(value ?? null, null, 2)}\n`);
     return 0;
   } catch (error) {
-    return fail(error instanceof Refusal ? error.message : "Connect could not do this.");
+    return error instanceof Refusal ? fail(error.message, error.code, error.status) : fail(`Connect could not do this: ${error instanceof Error ? error.message : String(error)}.`, "cli_failed");
   }
 };

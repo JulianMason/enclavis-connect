@@ -88,7 +88,7 @@ try {
   const launchAgent = join(home, `Library/LaunchAgents/${launchLabel}.plist`);
   if (!existsSync(launchAgent)) throw new Error("install did not create the per-user LaunchAgent");
   const plist = readFileSync(launchAgent, "utf8");
-  const stableSidecar = join(data, "runtime", runtimeVersion, "connectd-macos-arm64");
+  const stableSidecar = join(data, "runtime", runtimeVersion, "Enclavis Connect");
    if (!plist.includes(stableSidecar) || plist.includes(sidecar) || !plist.includes(data) || !plist.includes(join(data, "connectd.sock")) || !plist.includes(`<key>HOME</key><string>${home}</string>`) || !plist.includes("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>")) throw new Error("LaunchAgent does not bind the stable Connect-owned sidecar, exact data/socket paths, install-time HOME, and conditional crash-only KeepAlive");
   const unchangedBytes = readFileSync(launchAgent);
   const unchangedMtime = statSync(launchAgent).mtimeMs;

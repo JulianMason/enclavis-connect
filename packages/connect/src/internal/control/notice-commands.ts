@@ -7,8 +7,13 @@ import { schedulesNeedingYou } from "../persistence/schedule-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 import { withApprovalCards } from "./approval-cards.js";
 
-/** One macOS notice: a short title and line, never the input, a secret or an id the person sees. The id names the item the window opens on a click. */
-export interface NoticeV1 { readonly id: string; readonly title: string; readonly body: string }
+/**
+ * One macOS notice: a short title and line, never the input, a secret or an id the person sees. The id names the item the window opens on a click.
+ * An approval also names the buttons its notice carries, the same answers as its card: Allow once, Always allow where the card offers it, and Deny.
+ * One with no card to name the call carries Open only, so it is answered in the window.
+ */
+export type NoticeActionV1 = "allow" | "always" | "deny" | "open";
+export interface NoticeV1 { readonly id: string; readonly title: string; readonly body: string; readonly actions?: readonly NoticeActionV1[] }
 export interface NoticesReadV1 { readonly schema: "NoticesReadV1"; readonly notices: readonly NoticeV1[] }
 
 /**
@@ -22,7 +27,8 @@ export const readNotices = (db: DatabaseSync, authorizations: readonly PendingCo
   if (trustOn(db, "notify_approvals")) for (const approval of [...withApprovalCards(db, listPendingInvocationApprovals(db)), ...hosted]) {
     const card = approval.card;
     const reaches = card?.connection ?? card?.sendsTo;
-    notices.push({ id: `approval-${approval.invocationId}`, title: card ? `${card.harness} wants to use ${card.tool}` : "A harness is waiting for your approval", body: `The call waits until you answer. Allow it, or deny it${reaches ? ` before it reaches ${reaches}` : ""}.` });
+    const actions: readonly NoticeActionV1[] = card ? ["allow", ...(card.remember && approval.authorityId !== "enclavis" ? ["always" as const] : []), "deny"] : ["open"];
+    notices.push({ id: `approval-${approval.invocationId}`, title: card ? `${card.harness} wants to use ${card.tool}` : "A harness is waiting for your approval", body: `The call waits until you answer. Allow it, or deny it${reaches ? ` before it reaches ${reaches}` : ""}.`, actions });
   }
   if (!trustOn(db, "notify_needs")) return { schema: "NoticesReadV1", notices };
   for (const { connectionId, label, state } of authorizations) notices.push(state === "authorized"

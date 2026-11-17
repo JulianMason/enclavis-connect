@@ -16,7 +16,8 @@ import { ToolSheet } from "./ToolSheet";
 
 /** Reads every built tool version, and applies the owner's decision on one. A refusal throws with Connect's reason. */
 export interface BuiltToolControl {
-  read(): Promise<BuiltToolsReadV1>;
+  /** One page of tools from start, or the page that holds the tool named in show. */
+  read(start?: number, show?: string): Promise<BuiltToolsReadV1>;
   /** One version's input and file list, with the text of the files asked for, or of those that differ from another version, while they fit one answer. */
   files(name: string, version: number, texts?: "all" | "skills" | readonly string[], against?: number): Promise<BuiltToolFilesV1>;
   decide(name: string, version: number, decision: BuiltToolDecisionV1): Promise<void>;
@@ -99,19 +100,23 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
   const [past, setPast] = useState(false);
   const [bringing, setBringing] = useState(false);
   const [tick, setTick] = useState(0);
+  // Where each page before this one starts, so Previous goes back the way Next came.
+  const [back, setBack] = useState<readonly number[]>([]);
+  const [start, setStart] = useState(0);
 
   useEffect(() => {
     if (!control) return;
     let live = true;
-    const load = () => control.read().then((got) => { if (live) { setRead(got); setLost(false); } }, () => { if (live) setLost(true); });
+    const load = () => control.read(start, open ?? undefined).then((got) => { if (live) { setRead(got); setLost(false); if (got.page.start !== start) { setBack([]); setStart(got.page.start); } } }, () => { if (live) setLost(true); });
     void load();
     const timer = window.setInterval(() => void load(), 5000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [control, tick]);
+  }, [control, tick, start, open]);
 
   const names = [...new Set((read?.tools ?? []).map((tool) => tool.name))];
   const versionsOf = (name: string) => (read?.tools ?? []).filter((tool) => tool.name === name);
-  const waiting = (read?.tools ?? []).filter((tool) => tool.status === "proposed").length + (read?.schedules ?? []).filter((item) => item.status === "proposed").length;
+  const waiting = read?.waiting ?? 0;
+  const page = read?.page;
   const schedulesOf = (name: string) => (read?.schedules ?? []).filter((item) => item.tool === name);
   const none = !control ? "Built tools appear here once Connect is running."
     : lost && !read ? "Connect could not read its built tools. It tries again in a moment."
@@ -152,6 +157,15 @@ export function BuiltTools({ control, calls, opens }: { control?: BuiltToolContr
             })}
           </ul>
         )}
+        {page && (page.next !== undefined || page.start > 0) ? (
+          <p className="a-note row">
+            <span className="num">{`${page.start + 1} to ${page.start + names.length} of ${page.total} tools`}</span>
+            <span className="pages">
+              {page.start > 0 ? <button type="button" onClick={() => { setStart(back.at(-1) ?? 0); setBack(back.slice(0, -1)); }}>Previous</button> : null}
+              {page.next !== undefined ? <button type="button" onClick={() => { setBack([...back, page.start]); setStart(page.next!); }}>Next</button> : null}
+            </span>
+          </p>
+        ) : null}
         <p className="a-note after">A harness can build a tool for itself. It runs only on the addresses it names, and it never sees a key. Turn on Review before a built tool goes live in Trust to decide each one first.</p>
         {read && read.pastRuns.length > 0 ? <button type="button" className="a-more" onClick={() => setPast(true)}>Past scheduled runs</button> : null}
         {control && read ? <button type="button" className="a-more" onClick={() => setBringing(true)}>Bring in a tool</button> : null}

@@ -15,6 +15,32 @@ export const summaryOf = ({ source, files, inputSchema, ...rest }: BuiltToolV1):
   return { ...rest, inputSha256: digestOf(inputSchema), fileCount: texts.length, folderBytes: texts.reduce((sum, text) => sum + bytesOf(text), 0) };
 };
 
+const PAGE_TOOLS = 100;
+/**
+ * One page of tools, whole tools in name order: from start, while their live and waiting versions fit one
+ * answer, and at most PAGE_TOOLS. Every tool is on some page; show picks the page that holds that tool.
+ */
+export const toolPage = (versions: readonly BuiltToolV1[], start = 0, show?: string): { readonly names: readonly string[]; readonly start: number; readonly next?: number; readonly total: number } => {
+  const names = [...new Set(versions.map((tool) => tool.name))];
+  const head = new Map<string, number>();
+  for (const tool of versions) if (tool.status === "live" || tool.status === "proposed") head.set(tool.name, (head.get(tool.name) ?? 0) + bytesOf(JSON.stringify(summaryOf(tool))) + 512);
+  const endFrom = (from: number): number => {
+    let used = 0;
+    let end = from;
+    for (; end < names.length && end - from < PAGE_TOOLS; end += 1) {
+      const size = (head.get(names[end]!) ?? 0) + 512;
+      if (end > from && used + size > VERSIONS) break;
+      used += size;
+    }
+    return end;
+  };
+  let from = Math.min(start, names.length);
+  const wanted = show === undefined ? -1 : names.indexOf(show);
+  if (wanted >= 0) for (from = 0; endFrom(from) <= wanted;) from = endFrom(from);
+  const end = endFrom(from);
+  return { names: names.slice(from, end), start: from, ...(end < names.length ? { next: end } : {}), total: names.length };
+};
+
 /** The versions that fit one answer: live and waiting ones first, then the newest. The rest are counted per tool. */
 export const fitVersions = <T extends BuiltToolSummaryV1>(versions: readonly T[]): { readonly tools: T[]; readonly older: Record<string, number> } => {
   const first = (tool: T): number => Number(tool.status !== "live" && tool.status !== "proposed");

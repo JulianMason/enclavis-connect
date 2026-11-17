@@ -18,6 +18,7 @@ import { connectionNotesTable, eventDeliveriesTable, eventHooksTable, trialRunsT
 import { builtToolVersionsTableV86, copyBuiltToolVersions, dropBuiltToolVersions, renameBuiltToolVersions, trialKindColumn } from "./migration-v86-tool-folders.js";
 import { copyTrialRuns, dropTrialRuns, renameTrialRuns, trialRunsTableV87 } from "./migration-v87-tool-screens.js";
 import { copyEventDeliveries, dropEventDeliveries, eventDeliveriesTableV88, eventHooksAgentColumn, eventHooksExpiresColumn, harnessTokensTable, renameEventDeliveries, toolEventsByTool, toolEventsTable } from "./migration-v88-events-and-tokens.js";
+import { approvalAnswersTable } from "./migration-v89-approval-answers.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -611,6 +612,7 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 87, statements: [trialRunsTableV87, copyTrialRuns, dropTrialRuns, renameTrialRuns] },
   // Events a built tool sends, harness subscriptions to signed events, and named tokens for one harness.
   { version: 88, statements: [toolEventsTable, toolEventsByTool, eventHooksAgentColumn, eventHooksExpiresColumn, eventDeliveriesTableV88, copyEventDeliveries, dropEventDeliveries, renameEventDeliveries, harnessTokensTable] },
+  { version: 89, statements: [approvalAnswersTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

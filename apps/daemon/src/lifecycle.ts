@@ -35,6 +35,12 @@ const sidecarPath = (): string => {
 const installedAppPath = (): string | undefined => {
   try { return /^(\/.+\.app)\/Contents\/MacOS\/connectd$/.exec(sidecarPath())?.[1]; } catch { return undefined; }
 };
+/** The bundle identifier of the app this service was installed from, read from its Info.plist. */
+const installedAppIdentifier = (): string | undefined => {
+  const app = installedAppPath();
+  if (app === undefined) return undefined;
+  try { return /<key>CFBundleIdentifier<\/key>\s*<string>([A-Za-z0-9.-]+)<\/string>/.exec(readFileSync(join(app, "Contents", "Info.plist"), "utf8"))?.[1]; } catch { return undefined; }
+};
 const xml = (value: string): string => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 // A SEA cannot read its checked-out package manifest at runtime, so esbuild
 // embeds this one authoritative build-time identity.  The environment remains
@@ -100,7 +106,10 @@ const c0HandoffResultPath = (): string | undefined => {
   return candidate;
 };
 const runtimeDirectory = () => join(dataDirectory(), "runtime", runtimeVersion());
-const installedSidecarPath = () => join(runtimeDirectory(), "connectd-macos-arm64");
+// macOS names a launch agent in Login Items by its program's file name unless it can tie the
+// agent to its app, so the installed copy carries the product's name.
+const installedSidecarName = "Enclavis Connect";
+const installedSidecarPath = () => join(runtimeDirectory(), installedSidecarName);
 const installedConductorRuntimePath = () => join(runtimeDirectory(), "conductor-runtime.cjs");
 const installedConductorManifestPath = () => join(runtimeDirectory(), "conductor-runtime-manifest.json");
 const installedPiExtensionPath = () => join(runtimeDirectory(), "pi-connect-extension.mjs");
@@ -152,12 +161,15 @@ export const launchAgentPlist = (): string => {
   const deployment = configuredDeployment === undefined ? undefined : configuredDeployment.trim().length === 0 ? "" : normalizeEnclavisDeployment(configuredDeployment);
   const signInOrigin = process.env.ENCLAVIS_CONNECT_SIGN_IN_ORIGIN;
   const appPath = installedAppPath();
+  const appIdentifier = installedAppIdentifier();
   const runtimeInputs = `${appPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_INSTALL_PATH</key><string>${xml(appPath)}</string>`}${runtimeBinding === undefined ? "" : `<key>ENCLAVIS_CONNECT_RUNTIME_BINDING</key><string>${xml(runtimeBinding)}</string>`}${browserPort === undefined ? "" : `<key>ENCLAVIS_CONNECT_BROWSER_PORT</key><string>${xml(browserPort)}</string>`}${isolatedAgentPath === undefined ? "" : `<key>ENCLAVIS_CONNECT_TEST_AGENT_PATH</key><string>${xml(isolatedAgentPath)}</string>`}${handoffResult === undefined ? "" : `<key>ENCLAVIS_CONNECT_C0_HANDOFF_RESULT_PATH</key><string>${xml(handoffResult)}</string>`}${deployment === undefined ? "" : `<key>ENCLAVIS_CONNECT_DEPLOYMENT</key><string>${xml(deployment)}</string>`}${signInOrigin === undefined ? "" : `<key>ENCLAVIS_CONNECT_SIGN_IN_ORIGIN</key><string>${xml(signInOrigin)}</string>`}`;
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>Label</key><string>${launchAgentLabel}</string>
-<key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
+${appIdentifier === undefined ? "" : `<!-- Login Items shows this service under the app that installed it where macOS can match their signers. -->
+<key>AssociatedBundleIdentifiers</key><array><string>${xml(appIdentifier)}</string></array>
+`}<key>ProgramArguments</key><array><string>${xml(installed)}</string></array>
 <key>EnvironmentVariables</key><dict><key>ENCLAVIS_CONNECT_SIDECAR</key><string>${xml(installed)}</string><key>ENCLAVIS_CONNECT_LAUNCH_LABEL</key><string>${xml(launchAgentLabel)}</string><key>ENCLAVIS_CONNECT_CONDUCTOR_RUNTIME_DIR</key><string>${xml(runtimeDirectory())}</string><key>ENCLAVIS_CONNECT_RUNTIME_VERSION</key><string>${xml(runtimeVersion())}</string><key>ENCLAVIS_CONNECT_DATA_DIR</key><string>${xml(data)}</string><key>ENCLAVIS_CONNECT_SOCKET</key><string>${xml(socketPath())}</string><key>HOME</key><string>${xml(homedir())}</string><key>PATH</key><string>${xml(agentSearchPath())}</string><key>ENCLAVIS_CONNECT_PI_EXTENSION</key><string>${xml(installedPiExtensionPath())}</string>${runtimeInputs}${herdrInputs}${testHerdrInputs}${codexHome === undefined ? "" : `<key>CODEX_HOME</key><string>${xml(codexHome)}</string>`}${claudeConfig === undefined ? "" : `<key>CLAUDE_CONFIG_DIR</key><string>${xml(claudeConfig)}</string>`}${piAgentDir === undefined ? "" : `<key>PI_CODING_AGENT_DIR</key><string>${xml(piAgentDir)}</string>`}${openCodeConfig === undefined ? "" : `<key>OPENCODE_CONFIG</key><string>${xml(openCodeConfig)}</string>`}${kiloHome === undefined ? "" : `<key>KILO_HOME</key><string>${xml(kiloHome)}</string>`}${keychainService === undefined ? "" : `<key>ENCLAVIS_CONNECT_KEYCHAIN_SERVICE</key><string>${xml(keychainService)}</string>`}</dict>
 <key>RunAtLoad</key><true/>
 <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
@@ -225,7 +237,7 @@ const installStableSidecar = async (source: string): Promise<boolean> => {
  * attached agent keeps asking the daemon that is running now.
  */
 const linkStableHelper = (): boolean => {
-  const target = join(runtimeVersion(), "connectd-macos-arm64");
+  const target = join(runtimeVersion(), installedSidecarName);
   try { if (readlinkSync(stableHelperPath()) === target) return false; } catch {}
   const temporary = `${stableHelperPath()}.tmp-${process.pid}`;
   try { unlinkSync(temporary); } catch {}

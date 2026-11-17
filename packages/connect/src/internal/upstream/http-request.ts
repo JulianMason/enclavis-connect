@@ -296,3 +296,24 @@ export const mayCarryCredential = (url: string): boolean => {
   const host = target.hostname.replace(/^\[|\]$/g, "");
   return host === "127.0.0.1" || host === "::1" || host === "localhost";
 };
+
+/**
+ * One POST to an address on this Mac that Connect itself runs: its own tool
+ * endpoint or the browser relay. It goes direct, never through the owner's
+ * proxy, and like every call here it does not use `fetch`, which cannot read
+ * an answer in the shipped daemon. It waits as long as the answer takes,
+ * because a tool call may wait for the person.
+ */
+export const sendLoopback = (url: string, headers: Readonly<Record<string, string>>, body: string): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
+  const target = new URL(url);
+  if (target.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(target.hostname)) { reject(new OutboundTransportError("only an address on this Mac can be called here", "not_sent")); return; }
+  const request = insecureRequest(target, { method: "POST", agent: false, headers: { ...headers, "content-length": String(Buffer.byteLength(body)) } }, (response) => {
+    const decoder = new StringDecoder("utf8");
+    let text = "";
+    response.on("data", (chunk: Buffer) => { text += decoder.write(chunk); });
+    response.on("end", () => resolve({ status: response.statusCode ?? 0, body: text + decoder.end() }));
+    response.on("error", reject);
+  });
+  request.on("error", reject);
+  request.end(body);
+});

@@ -15,7 +15,7 @@ const line = (entry: ToolCallLogEntryV1): string => {
   const at = entry.occurredAt.replace("T", " ").slice(0, 19);
   const parts = [at, entry.agent.label, toolCallName(entry.tool), entry.account?.label ?? "no account", outcomeWords[entry.outcome]];
   if (entry.durationMs !== undefined) parts.push(`${entry.durationMs} ms`);
-  if (entry.approval !== undefined) parts.push(approvalWords[entry.approval.status]);
+  if (entry.approval !== undefined) parts.push(`${approvalWords[entry.approval.status]}${entry.approval.via === "notification" ? " from the notification" : ""}`);
   if (entry.failure !== undefined) parts.push(entry.failure.message);
   return `${entry.parentInvocationId === undefined ? "" : "  inside code: "}${parts.join("  |  ")}`;
 };

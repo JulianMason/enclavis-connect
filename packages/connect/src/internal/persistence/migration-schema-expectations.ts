@@ -9,6 +9,7 @@ import { builtToolEventsColumns, builtToolLiveIndexExpectation, builtToolVersion
 import { builtToolStepsColumns, builtToolStopsColumns, scheduleRunsColumns, schedulesColumns } from "./migration-v84-schedules.js";
 import { builtToolVersionsColumnsV86, trialRunsColumnsV86 } from "./migration-v86-tool-folders.js";
 import { eventHooksColumnsV88, harnessTokensColumns, toolEventsColumns, toolEventsIndexExpectation } from "./migration-v88-events-and-tokens.js";
+import { approvalAnswersColumns } from "./migration-v89-approval-answers.js";
 import { connectionNotesColumns, eventDeliveriesColumns, eventHooksColumns, trialRunsColumns, trustChangesColumns, trustSettingsColumns, webhookCallsColumns } from "./migration-v85-events-and-trials.js";
 
 interface TableExpectation {
@@ -249,6 +250,7 @@ const v85Expectation: SchemaExpectation = { ...v84Expectation, version: 85, tabl
 const v86Expectation: SchemaExpectation = { ...v85Expectation, version: 86, tables: v85Expectation.tables.map((table) => table.name === "built_tool_versions" ? { name: table.name, columns: [...builtToolVersionsColumnsV86] } : table.name === "trial_runs" ? { name: table.name, columns: [...trialRunsColumnsV86] } : table) };
 const v87Expectation: SchemaExpectation = { ...v86Expectation, version: 87 };
 const v88Expectation: SchemaExpectation = { ...v87Expectation, version: 88, tables: [...v87Expectation.tables.map((table) => table.name === "event_hooks" ? { name: table.name, columns: [...eventHooksColumnsV88] } : table), { name: "tool_events", columns: [...toolEventsColumns] }, { name: "harness_tokens", columns: [...harnessTokensColumns] }], indexes: [...v87Expectation.indexes, { ...toolEventsIndexExpectation, columns: [...toolEventsIndexExpectation.columns] }] };
+const v89Expectation: SchemaExpectation = { ...v88Expectation, version: 89, tables: [...v88Expectation.tables, { name: "approval_answers", columns: [...approvalAnswersColumns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -533,6 +535,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v86Expectation,
   v87Expectation,
   v88Expectation,
+  v89Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

@@ -3,7 +3,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { changeSchedule } from "../../catalogue/schedules.js";
-import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, renameBuiltTool, savedByAll } from "../persistence/built-tool-store.js";
+import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, renameBuiltTool, savedByAll, waitingBuiltTools } from "../persistence/built-tool-store.js";
 import { randomUUID } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
 import { scheduleInput } from "../../catalogue/schedules.js";
@@ -16,7 +16,9 @@ import { findSchedule } from "../persistence/schedule-store.js";
 import { currentAuthorityRevision } from "../persistence/authority-revision.js";
 import { addTrial } from "../persistence/trial-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
-import { listSchedules, pastScheduleRuns } from "../persistence/schedule-store.js";
+import { pastScheduleRuns, schedulesOfTools, waitingSchedules } from "../persistence/schedule-store.js";
+
+const SCHEDULES_PER_TOOL = 50;
 import { agentLabelFor } from "../projection/agent-label.js";
 import { TRUST, trustAmount, trustOn } from "../trust/trust-settings.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
@@ -25,13 +27,18 @@ import type { CommandResponse } from "./connection-commands.js";
 import { handleToolData } from "./built-tool-data-commands.js";
 import { moveToolData } from "../persistence/built-tool-data.js";
 import { openScreen } from "./built-tool-screen.js";
-import { fitVersions, summaryOf, toolFiles } from "./built-tool-read.js";
+import { fitVersions, summaryOf, toolFiles, toolPage } from "./built-tool-read.js";
 import { harnessTokens, makeHarnessToken, revokeHarnessToken } from "../persistence/harness-token-store.js";
+import { commandLink, linkCommand } from "../cli/command-link.js";
 
-/* A harness's named tokens: the list, a new one shown once, or one revoked. */
+/* A harness's named tokens: the list, a new one shown once, or one revoked. The connect command the tokens are for can be put on PATH from here too. */
 const handleTokens = (path: string, raw: string, database: DatabaseSync): CommandResponse => {
-  const asked = JSON.parse(raw) as { readonly op?: "make" | "revoke"; readonly agentId: string; readonly name?: string; readonly lifetimeMs?: number | null; readonly tokenId?: string };
-  if (path === "/built-tools/tokens") return { status: 200, body: JSON.stringify({ schema: "HarnessTokensV1", agentId: asked.agentId, tokens: harnessTokens(database, asked.agentId), cap: trustAmount(database, "token_lifetime", { agentId: asked.agentId }) ?? null }) };
+  const asked = JSON.parse(raw) as { readonly op?: "make" | "revoke" | "link_command"; readonly agentId: string; readonly name?: string; readonly lifetimeMs?: number | null; readonly tokenId?: string };
+  if (path === "/built-tools/tokens") return { status: 200, body: JSON.stringify({ schema: "HarnessTokensV1", agentId: asked.agentId, tokens: harnessTokens(database, asked.agentId), cap: trustAmount(database, "token_lifetime", { agentId: asked.agentId }) ?? null, command: commandLink() }) };
+  if (asked.op === "link_command") {
+    const linked = linkCommand();
+    return "refused" in linked ? { status: 409, body: JSON.stringify({ error: "command_link_refused", message: linked.refused }) } : { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "link_command", path: linked.path }) };
+  }
   if (asked.op === "revoke") {
     const revoked = asked.tokenId !== undefined && revokeHarnessToken(database, asked.agentId, asked.tokenId);
     if (revoked) projectionChanged(database);
@@ -108,7 +115,13 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     const savedBy = savedByAll(database);
     const connectionLabels = new Map((database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const));
     // File text and input schemas stay out: the Files query reads one version's folder when the sheet needs it.
-    const { tools, older } = fitVersions(listBuiltTools(database).map((tool) => ({
+    // The list pages by whole tools, so no tool is ever cut off; each tool keeps its newest SCHEDULES_PER_TOOL schedules.
+    const asked = (raw.trim() === "" ? {} : JSON.parse(raw)) as { readonly start?: number; readonly show?: string };
+    const every = listBuiltTools(database);
+    const page = toolPage(every, asked.start ?? 0, asked.show);
+    const onPage = new Set(page.names);
+    const { schedules, left } = schedulesOfTools(database, page.names, SCHEDULES_PER_TOOL);
+    const { tools, older } = fitVersions(every.filter((tool) => onPage.has(tool.name)).map((tool) => ({
       ...summaryOf(tool),
       proposerLabel: agentLabelFor(snapshot, tool.proposerAgent),
       savedByLabel: ((actor) => actor === "owner" ? "You" : agentLabelFor(snapshot, actor))(savedBy.get(`${tool.name}:${tool.version}`) ?? tool.proposerAgent),
@@ -119,9 +132,12 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       schema: "BuiltToolsReadV1",
       tools,
       older,
-      schedules: listSchedules(database).map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
+      page: { start: page.start, ...(page.next === undefined ? {} : { next: page.next }), total: page.total },
+      waiting: waitingBuiltTools(database) + waitingSchedules(database),
+      schedulesLeft: left,
+      schedules: schedules.map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
       pastRuns: pastScheduleRuns(database).map(({ agentId, ...run }) => ({ ...run, agentLabel: agentLabelFor(snapshot, agentId) })),
-      events: Object.fromEntries([...new Set(listBuiltTools(database).map((tool) => tool.name))].map((name) => { const summary = toolEventsSummary(database, name); return [name, { sent: summary.sent, listeners: summary.listeners.map((item) => ({ event: item.event, status: item.status, label: item.kind === "tool" ? toolWords(item.tool ?? "") : agentLabelFor(snapshot, item.agentId ?? "") })) }] as const; })),
+      events: Object.fromEntries(page.names.map((name) => { const summary = toolEventsSummary(database, name); return [name, { sent: summary.sent, listeners: summary.listeners.map((item) => ({ event: item.event, status: item.status, label: item.kind === "tool" ? toolWords(item.tool ?? "") : agentLabelFor(snapshot, item.agentId ?? "") })) }] as const; })),
       eventNames: [...CONNECT_EVENTS, ...(database.prepare("SELECT DISTINCT name FROM tool_events WHERE tool_name <> 'connect' ORDER BY name LIMIT 500").all() as { name: string }[]).map((row) => row.name)],
       harnesses: [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id))].map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),
     };

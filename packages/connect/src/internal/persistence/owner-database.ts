@@ -85,6 +85,7 @@ export const plannedTableNames = [
   "trust_changes",
   "tool_events",
   "harness_tokens",
+  "approval_answers",
 ] as const;
 
 const defaultDataDirectory = (): string =>

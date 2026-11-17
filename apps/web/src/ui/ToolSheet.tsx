@@ -119,7 +119,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   };
   const schedules = (only: "timed" | "webhook") => (
     <div className="scroll">
-      {schemaOf(liveFiles) === undefined ? <p className="a-none">{typeof liveFiles === "string" ? liveFiles : "Reading the tool."}</p> : <ToolSchedules tool={version.name} schema={schemaOf(liveFiles)!} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} only={only} events={read.events[version.name]} eventNames={read.eventNames} onChange={async (change) => { const changed = await control.schedule(change); onDone(); return changed; }} onTrust={async (change) => { await control.trust(change); onDone(); }} />}
+      {schemaOf(liveFiles) === undefined ? <p className="a-none">{typeof liveFiles === "string" ? liveFiles : "Reading the tool."}</p> : <ToolSchedules tool={version.name} schema={schemaOf(liveFiles)!} live={live !== undefined} schedules={read.schedules} left={read.schedulesLeft[version.name] ?? 0} harnesses={read.harnesses} only={only} events={read.events[version.name]} eventNames={read.eventNames} onChange={async (change) => { const changed = await control.schedule(change); onDone(); return changed; }} onTrust={async (change) => { await control.trust(change); onDone(); }} />}
     </div>
   );
   const overview = (

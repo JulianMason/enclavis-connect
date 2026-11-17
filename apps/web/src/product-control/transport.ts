@@ -10,9 +10,9 @@ const SURFACE_KEY = "enclavis-connect-surface";
 /** The shape of a refusal code connectd answers with, which the desktop bridge passes on as is. Bridge faults are sentences. */
 const DAEMON_CODE = /^[a-z][a-z0-9_]*$/;
 /* Refusals whose message Connect wrote for the person, passed through as they are. */
-const SAYS_WHY = /^(room_wake_refused|built_tool_changed|schedule_changed|event_hook_changed|connection_changed|trial_refused|run_refused|built_tool_data_refused|screen_refused): /;
+const SAYS_WHY = /^(room_wake_refused|built_tool_changed|schedule_changed|event_hook_changed|connection_changed|trial_refused|run_refused|built_tool_data_refused|screen_refused|token_refused|command_link_refused): /;
 /* The desktop bridge could not open the socket (no such file, connection refused), so the request never left this window. */
-const NOT_SENT = /\(os error (2|61)\)$|^invalid Product Control envelope$|^unsupported connectd command path$|^connectd command exceeded 8 KiB$|^Connect could not reach its window\.$/;
+const NOT_SENT = /\(os error (2|61)\)$|^invalid Product Control envelope$|^unsupported connectd command path$|^Connect could not reach its window\.$/;
 const CHANGES: readonly ProductControlOperation[] = ["commit", "resume"];
 const ANSWERED = "connect-answered-again";
 
@@ -217,6 +217,7 @@ const tauriTransport = (): ControlTransport => {
       /* Connect answered with a refusal code, such as an action this build does not know; only a call that got no answer is "not answering". */
       if (typeof error === "string" && DAEMON_CODE.test(error)) throw new ControlTransportFailure(error, refused(error));
       if (error === "connectd refused that request") throw new ControlTransportFailure("refused", refused(error));
+      if (error === "connectd command exceeded 1 MiB") throw new ControlTransportFailure("command_too_large", "This is more than Connect takes in one change, which is 1 MiB. Make it smaller, then try again.");
       throw unanswered("unreachable", envelope.operation, !(typeof error === "string" && NOT_SENT.test(error)));
     }
     finally { if (timer !== undefined) window.clearTimeout(timer); }

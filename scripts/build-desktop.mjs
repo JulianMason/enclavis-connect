@@ -1,8 +1,9 @@
-import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { desktopBuildCommand } from "./desktop-build-command.mjs";
+import { stageDesktopInputs } from "./stage-desktop-inputs.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const cargoHome = resolve(process.env.CARGO_HOME ?? join(homedir(), ".cargo"));
@@ -35,18 +36,7 @@ if (Object.hasOwn(process.env, "RUSTFLAGS") || Object.hasOwn(process.env, "CARGO
 }
 if (!existsSync(join(root, "THIRD_PARTY_NOTICES")) || !existsSync(join(root, "docs/source/tauri-rust-license-inventory.json"))) throw new Error("Desktop packaging requires generated runtime and Tauri/Rust licence notices");
 if (!existsSync(join(root, "apps/web/dist/index.html"))) throw new Error("shared web UI is not built; run pnpm run build:web before packaging Desktop");
-cpSync(join(root, "THIRD_PARTY_NOTICES"), join(root, "apps/desktop/src-tauri/THIRD_PARTY_NOTICES"));
-cpSync(join(root, "LICENSE"), join(root, "apps/desktop/src-tauri/LICENSE"));
-const seaNode = execFileSync(process.execPath, [join(root, "scripts/verify-node-runtime.mjs"), "--path"], { cwd: root, encoding: "utf8" }).trim();
-cpSync(join(dirname(seaNode), "..", "LICENSE"), join(root, "apps/desktop/src-tauri/NODE_RUNTIME_LICENSE"));
-mkdirSync(join(root, "apps/desktop/src-tauri/binaries"), { recursive: true });
-cpSync(join(root, "artifacts/connectd-macos-arm64"), join(root, "apps/desktop/src-tauri/binaries/connectd-aarch64-apple-darwin"));
-cpSync(join(root, "artifacts/conductor-runtime.cjs"), join(root, "apps/desktop/src-tauri/resources/conductor-runtime.cjs"));
-cpSync(join(root, "artifacts/conductor-runtime-manifest.json"), join(root, "apps/desktop/src-tauri/resources/conductor-runtime-manifest.json"));
-// The connect command ships in the app and runs the app's own connectd.
-mkdirSync(join(root, "apps/desktop/src-tauri/resources/bin"), { recursive: true });
-cpSync(join(root, "scripts/connect-command.sh"), join(root, "apps/desktop/src-tauri/resources/bin/connect"));
-chmodSync(join(root, "apps/desktop/src-tauri/resources/bin/connect"), 0o755);
+stageDesktopInputs(root);
 // Tauri can reuse an existing release bundle after Cargo reports success,
 // leaving the app's external sidecar older than the freshly staged binary.
 // This directory is generated output; clearing it forces Tauri to restage and

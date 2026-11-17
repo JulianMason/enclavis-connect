@@ -399,11 +399,11 @@ describe("the one attachment transition", () => {
 
     rmSync(stage.configPath);
     await expect(access.isAttached("test-agent")).resolves.toBe(false);
-    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not connected/);
+    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not attached/);
 
     await expect(access.apply(detach.planId, approval(detach))).resolves.toMatchObject({ status: "detached" });
     await expect(access.isAttached("test-agent")).resolves.toBe(false);
-    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not connected/);
+    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not attached/);
   });
 
   it("rejects a public grant after the attached executable disappears", async () => {
@@ -420,7 +420,7 @@ describe("the one attachment transition", () => {
 
     rmSync(stage.binaryPath);
     await expect(access.isAttached("test-agent")).resolves.toBe(false);
-    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not connected/);
+    await expect(requestGrant("test-agent", socketPath)).rejects.toThrow(/not attached/);
   });
 
   it("serves a staged credential only in its watched canary window", async () => {

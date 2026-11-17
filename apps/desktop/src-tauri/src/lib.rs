@@ -467,7 +467,7 @@ pub fn run() {
                 }
             }
         })
-        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, presence::connect_touch_id, presence::connect_set_touch_id, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, terminal_window::connect_show_terminal, screen_window::connect_open_screen, deep_link::connect_take_link, notify::connect_notice_again, notify::connect_take_notification, report_rendered_frame])
+        .invoke_handler(tauri::generate_handler![connect_lifecycle, connect_control, presence::connect_touch_id, presence::connect_set_touch_id, skill_import::connect_skill_import, connect_usage_export, authorization::connect_open_authorization, room_folder::connect_choose_project_folder, room_folder::connect_reveal_project_folder, reveal_folder::connect_reveal_skill_folder, reveal_folder::connect_reveal_workspace_folder, workspace_folder::connect_workspace_folder, service_state::connect_service_state, service_state::connect_open_log, service_state::connect_relaunch, terminal_window::connect_show_terminal, screen_window::connect_open_screen, deep_link::connect_take_link, notify::connect_take_notification, report_rendered_frame])
         .run(app_context())
         .expect("error while running Enclavis Connect Desktop");
 }
@@ -521,7 +521,7 @@ mod tests {
         for path in ["/v1/control/status".to_string(), "/v1/control/lifecycle".to_string(), format!("/v1/control/{}/prepare", "connections"), format!("/v1/control/{}/apply", "toolkits"), format!("/v1/control/{}/prepare/../status", "connections"), "".to_string()] {
             assert!(super::control_post_request(&path, "{}").is_err(), "path {path} must be refused");
         }
-        assert!(super::control_post_request(&format!("/v1/control/{}/apply", "connections"), &"a".repeat(8 * 1024 + 1)).is_err());
+        assert!(super::control_post_request("/v1/control/action", &"a".repeat(crate::control_client::COMMAND_BYTES + 1)).is_err());
     }
 
     #[test]

@@ -21,7 +21,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "oxlint packages apps scripts tests",
-    "typecheck": "pnpm run build:types && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked && pnpm --filter @enclavis/daemon typecheck",
+    "typecheck": "pnpm run build:types && node scripts/stage-desktop-inputs.mjs --stub-missing && cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml --locked && pnpm --filter @enclavis/daemon typecheck",
     "guard:c4-cutover": "node scripts/check-c4-cutover.mjs",
     "typecheck:contracts": "pnpm run build:types && tsc -p tsconfig.contracts.json --noEmit",
     "guard": "node scripts/architecture-guard.mjs && node scripts/lightweight-guard.mjs && node scripts/source-scan.mjs",
@@ -36,7 +36,7 @@
     "smoke:browser": "node scripts/browser-smoke.mjs",
     "smoke:host-lifecycle": "node scripts/host-lifecycle-smoke.mjs",
     "test:installed-package": "node scripts/installed-package-test.mjs",
-    "ci": "pnpm run generate:artifacts && pnpm run typecheck && tsc -p tsconfig.contracts.json --noEmit && pnpm run test && pnpm run guard && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/package-source-candidate-manifest.json docs/source/composio-package-source-candidate-manifest.json fixtures/executor/PackageSourceCandidateManifestV1.json fixtures/composio/PackageSourceCandidateManifestV1.json docs/source/parity-outcome-ledger.json fixtures/source-admission/ParityOutcomeLedgerV1.json"
+    "ci": "pnpm run generate:artifacts && pnpm run typecheck && node scripts/build-conductor-runtime.mjs --if-missing && tsc -p tsconfig.contracts.json --noEmit && pnpm run test && pnpm run guard && git diff --exit-code -- THIRD_PARTY_NOTICES docs/source/provenance.json docs/source/package-source-candidate-manifest.json docs/source/composio-package-source-candidate-manifest.json fixtures/executor/PackageSourceCandidateManifestV1.json fixtures/composio/PackageSourceCandidateManifestV1.json docs/source/parity-outcome-ledger.json fixtures/source-admission/ParityOutcomeLedgerV1.json"
   },
   "devDependencies": {
     "@opencode-ai/plugin": "1.18.20",

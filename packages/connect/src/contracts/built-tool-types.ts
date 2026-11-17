@@ -54,6 +54,12 @@ export interface BuiltToolsReadV1 {
   readonly schema: "BuiltToolsReadV1";
   /** Per tool, how many older versions the list leaves out to stay one answer. */
   readonly older: Readonly<Record<string, number>>;
+  /** This page of tools, in name order: where it starts, where the next starts, and how many tools there are. */
+  readonly page: { readonly start: number; readonly next?: number; readonly total: number };
+  /** Tools and schedules on any page that wait for the person. */
+  readonly waiting: number;
+  /** Per tool, how many more schedules it has than the read shows. */
+  readonly schedulesLeft: Readonly<Record<string, number>>;
   readonly tools: readonly (BuiltToolSummaryV1 & { readonly proposerLabel: string; /** Who saved this version: You, or the harness. */ readonly savedByLabel: string; readonly connectionLabels: Readonly<Record<string, string>>; readonly limits: BuiltToolLimitsV1 })[];
   readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; /** Whether each run that changes something asks first. */ readonly asksEachRun: boolean })[];
   /** Past scheduled runs of every schedule, removed ones too, newest first, with the harness each ran as. */
@@ -84,8 +90,8 @@ export interface ToolEventsV1 {
 }
 /** A named token the person made for one harness, as the harness page lists it. The token itself is never read back. */
 export interface HarnessTokenV1 { readonly tokenId: string; readonly name: string; readonly createdAt: string; readonly expiresAt: string | null; readonly lastUsedAt: string | null }
-export interface HarnessTokensV1 { readonly schema: "HarnessTokensV1"; readonly agentId: string; readonly tokens: readonly HarnessTokenV1[]; readonly cap: number | null }
-export type HarnessTokenChangeV1 = { readonly op: "make"; readonly agentId: string; readonly name: string; readonly lifetimeMs: number | null } | { readonly op: "revoke"; readonly agentId: string; readonly tokenId: string };
+export interface HarnessTokensV1 { readonly schema: "HarnessTokensV1"; readonly agentId: string; readonly tokens: readonly HarnessTokenV1[]; readonly cap: number | null; /** Whether the connect command is on PATH in ~/.local/bin; no_app when Connect runs outside its app. */ readonly command: "linked" | "not_linked" | "no_app" }
+export type HarnessTokenChangeV1 = { readonly op: "make"; readonly agentId: string; readonly name: string; readonly lifetimeMs: number | null } | { readonly op: "revoke"; readonly agentId: string; readonly tokenId: string } | { readonly op: "link_command"; readonly agentId: string };
 export type ScheduleRunResultV1 = "running" | "waiting" | "succeeded" | "failed" | "denied" | "expired" | "skipped" | "stopped";
 export interface ScheduleRunV1 { readonly slotAt: string; readonly startedAt: string; readonly finishedAt?: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string }
 /** One live built tool with a fixed input on a timetable. It runs the live version under the scope of the harness it belongs to. */

@@ -177,7 +177,7 @@ export function App() {
   const usageQuery = useCallback(async (query: UsageQueryV1) => transport.action<UsageReportV1>({ schema: "connect.control.v1", actionId: "invocations.usage", operation: "query", input: { ...query } }), [transport]);
   const toolCalls = useCallback(async (query: ToolCallLogQueryV1) => transport.action<ToolCallLogV1>({ schema: "connect.control.v1", actionId: "invocations.tool_calls", operation: "query", input: { ...query } }), [transport]);
   const builtTools = useMemo<BuiltToolControl>(() => ({
-    read: async () => transport.action<BuiltToolsReadV1>({ schema: "connect.control.v1", actionId: "built_tools.read", operation: "query", input: {} }),
+    read: async (start, show) => transport.action<BuiltToolsReadV1>({ schema: "connect.control.v1", actionId: "built_tools.read", operation: "query", input: { ...(start ? { start } : {}), ...(show === undefined ? {} : { show }) } }),
     files: async (name, version, texts, against) => transport.action<BuiltToolFilesV1>({ schema: "connect.control.v1", actionId: "built_tools.files", operation: "query", input: { name, version, ...(texts === undefined ? {} : { texts }), ...(against === undefined ? {} : { against }) } }),
     add: async (from) => { const added = await transport.action<{ name: string; version: number }>({ schema: "connect.control.v1", actionId: "built_tools.add", operation: "commit", input: { ...from } }); await refresh(); return added; },
     rename: async (name, to) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.rename", operation: "commit", input: { name, to } }); await refresh(); },

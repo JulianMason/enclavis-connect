@@ -34,6 +34,9 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
     void holds.changeTokens({ op: "make", agentId, name: label.trim(), lifetimeMs: typeof lifetime === "number" ? lifetime : null })
       .then((answer) => { setMade(answer.token); setMaking(false); setLabel(""); reread(); }, (error: unknown) => toast(said(error)));
   };
+  const link = () => {
+    void holds.changeTokens({ op: "link_command", agentId }).then(() => { toast("connect is in ~/.local/bin. Open a new shell to use it."); reread(); }, (error: unknown) => toast(said(error)));
+  };
   const revoke = (token: HarnessTokenV1) => {
     void holds.changeTokens({ op: "revoke", agentId, tokenId: token.tokenId }).then(() => { toast(`${token.name} is revoked`); reread(); }, (error: unknown) => toast(said(error)));
   };
@@ -45,6 +48,9 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
     </div>
     <div className="keys tool-scope" role="group" aria-label={`${name} tokens`}>
       <p className="k-said">A token lets the connect command, or {name} from a shell, use Connect's tools as {name}, with its Toolkit and Trust settings.</p>
+      <p className="k-said">In a shell: <span className="acct-mono">ENCLAVIS_CONNECT_TOKEN=token connect tools</span></p>
+      {read.command === "not_linked" ? <div className="note-acts"><button type="button" className="pill" onClick={link}>Put connect on PATH</button></div> : null}
+      {read.command === "linked" ? <p className="k-said">connect is in ~/.local/bin. If a shell cannot find it, add ~/.local/bin to PATH.</p> : null}
       {made !== undefined ? (
         <div className="sched-form" role="status">
           <p className="k-said">Copy the token now. Connect keeps only a fingerprint and cannot show it again.</p>

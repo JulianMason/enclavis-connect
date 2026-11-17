@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { build } from "esbuild";
+import { buildConductorRuntime } from "./build-conductor-runtime.mjs";
 
 const root = new URL("..", import.meta.url).pathname;
 const fileDigest = (path) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -24,18 +25,7 @@ mkdirSync(artifacts, { recursive: true });
 const bundleRelative = join("artifacts", "connectd-sea-entry.cjs");
 const bundle = join(root, bundleRelative);
 await build({ entryPoints: [join(root, "apps/daemon/dist/main.js")], outfile: bundle, bundle: true, platform: "node", format: "cjs", target: "node24", minify: true });
-const conductorRuntime = join(artifacts, "conductor-runtime.cjs");
-await build({ entryPoints: [join(root, "packages/connect-sdk/dist/conductor/index.js")], outfile: conductorRuntime, bundle: true, platform: "node", format: "cjs", target: "node24", minify: false });
-const conductorRuntimeSha256 = createHash("sha256").update(readFileSync(conductorRuntime)).digest("hex");
-const conductorManifest = {
-  schema: "ConductorRuntimeManifestV1",
-  fileName: "conductor-runtime.cjs",
-  sha256: conductorRuntimeSha256,
-  source: { package: "@opencode-ai/codemode", version: "1.18.4", commit: "8bcc24514288140e4a0fdad56cacba287c83e247" },
-  dependencies: { effect: "4.0.0-beta.101", typescript: "5.8.2" },
-};
-const conductorManifestPath = join(artifacts, "conductor-runtime-manifest.json");
-writeFileSync(conductorManifestPath, `${JSON.stringify(conductorManifest, null, 2)}\n`);
+const { runtime: conductorRuntime, manifestPath: conductorManifestPath, sha256: conductorRuntimeSha256 } = await buildConductorRuntime(root);
 const pluginPackage = join(root, "node_modules", "@opencode-ai", "plugin");
 const pluginRuntime = join(artifacts, "opencode-plugin-runtime.json");
 const pluginRuntimeManifestPath = join(artifacts, "opencode-plugin-runtime-manifest.json");

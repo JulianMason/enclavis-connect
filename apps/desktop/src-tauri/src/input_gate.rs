@@ -45,11 +45,14 @@ pub(crate) fn take() -> Option<Press> { LAST.lock().unwrap_or_else(|poisoned| po
 /// Lets a yes through only when a person's own press sent it and, where Touch ID is on, they confirmed it.
 pub(crate) fn admit(envelope: &serde_json::Value, press: Option<Press>, at: Option<At>) -> Result<(), String> {
     let reason = crate::presence::reason_for(envelope);
-    // The person can turn off the need for their own press. A setting Connect cannot read keeps it.
-    let press_needed = crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) != Some(false);
-    if let Some(refusal) = refused(press, at, reason.is_some()).filter(|_| press_needed) { return Err(refusal.to_string()); }
+    if let Some(refusal) = refused(press, at, reason.is_some()).filter(|_| press_needed()) { return Err(refusal.to_string()); }
     if reason.is_some_and(|reason| !crate::presence::confirm(&reason)) { return Err("approval_needs_touch_id".to_string()); }
     Ok(())
+}
+
+/// Whether a yes needs the person's own press. They can turn it off in Trust; a setting Connect cannot read keeps it.
+pub(crate) fn press_needed() -> bool {
+    crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) != Some(false)
 }
 
 /// Why this press cannot send the yes, or nothing when a person's own press sent it.

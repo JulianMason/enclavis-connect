@@ -36,6 +36,16 @@ fn sit() -> Result<(), String> {
     Ok(())
 }
 
+/// Waits up to `limit` for the seat. A notice pressed while Connect starts arrives before the seat does.
+pub(crate) fn seated(limit: Duration) -> bool {
+    let until = std::time::Instant::now() + limit;
+    while SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).is_none() {
+        if std::time::Instant::now() >= until { return false; }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
+}
+
 /// Sends one bounded request to the one local daemon and decodes its body.
 pub(crate) fn request_within(request: &[u8], timeout: Duration) -> Result<serde_json::Value, String> {
     let mut stream = UnixStream::connect(socket_path()?).map_err(|error| error.to_string())?;
@@ -55,11 +65,14 @@ pub(crate) fn answer(response: &str) -> Result<serde_json::Value, String> {
     let value: serde_json::Value = serde_json::from_str(body).map_err(|error| error.to_string())?;
     if !(200..300).contains(&status) {
         let code = value.get("error").and_then(serde_json::Value::as_str).unwrap_or("connectd refused that request");
-        if let (Some(message), "room_wake_refused" | "built_tool_changed" | "schedule_changed" | "event_hook_changed" | "connection_changed" | "trial_refused" | "run_refused" | "built_tool_data_refused" | "screen_refused" | "token_refused") = (value.get("message").and_then(serde_json::Value::as_str), code) { return Err(format!("{code}: {message}")); }
+        if let (Some(message), "room_wake_refused" | "built_tool_changed" | "schedule_changed" | "event_hook_changed" | "connection_changed" | "trial_refused" | "run_refused" | "built_tool_data_refused" | "screen_refused" | "token_refused" | "command_link_refused") = (value.get("message").and_then(serde_json::Value::as_str), code) { return Err(format!("{code}: {message}")); }
         return Err(code.to_string());
     }
     Ok(value)
 }
+
+/// The daemon reads at most this much of one command; a shared tool file or a skill's text fits.
+pub(crate) const COMMAND_BYTES: usize = 1024 * 1024;
 
 /// Builds an allowlisted command request without retaining a command body.
 pub(crate) fn post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
@@ -67,7 +80,7 @@ pub(crate) fn post_request(path: &str, body: &str) -> Result<Vec<u8>, String> {
         "/v1/control/action" |
         "/v1/control/workbench/folder" | "/v1/control/workbench/open",
     ) { return Err("unsupported connectd command path".to_string()); }
-    if body.len() > 8 * 1024 { return Err("connectd command exceeded 8 KiB".to_string()); }
+    if body.len() > COMMAND_BYTES { return Err("connectd command exceeded 1 MiB".to_string()); }
     // The service keeps this window's plans apart from those of other callers on the socket.
     let seat = SEAT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().map(|key| format!("x-connect-window: {key}\r\n")).unwrap_or_default();
     Ok(format!("POST {path} HTTP/1.1\r\nHost: connectd\r\nConnection: close\r\nx-connect-surface: desktop-window\r\n{seat}content-type: application/json\r\ncontent-length: {}\r\n\r\n{body}", body.len()).into_bytes())

@@ -84,7 +84,16 @@ const scheduleOf = (db: DatabaseSync, row: ScheduleRow, runs: number): ScheduleV
   runs: (db.prepare("SELECT run_id, slot_at, started_at, finished_at, result, version, reason FROM schedule_runs WHERE schedule_id = ? ORDER BY run_id DESC LIMIT ?").all(row.schedule_id, runs) as RunRow[]).map(runOf),
 });
 
-export const listSchedules = (db: DatabaseSync, runs = 20): readonly ScheduleV1[] => (db.prepare("SELECT * FROM schedules WHERE status <> 'removed' ORDER BY created_at").all() as ScheduleRow[]).map((row) => scheduleOf(db, row, runs));
+/** The schedules of some tools, the newest perTool of each, and how many more each tool has. */
+export const schedulesOfTools = (db: DatabaseSync, tools: readonly string[], perTool: number, runs = 20): { readonly schedules: readonly ScheduleV1[]; readonly left: Readonly<Record<string, number>> } => {
+  if (tools.length === 0) return { schedules: [], left: {} };
+  const marks = tools.map(() => "?").join(", ");
+  const rows = db.prepare(`SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY tool_name ORDER BY created_at DESC, schedule_id) AS place FROM schedules WHERE status <> 'removed' AND tool_name IN (${marks})) WHERE place <= ? ORDER BY created_at`).all(...tools, perTool) as ScheduleRow[];
+  const counts = db.prepare(`SELECT tool_name, COUNT(*) AS count FROM schedules WHERE status <> 'removed' AND tool_name IN (${marks}) GROUP BY tool_name HAVING COUNT(*) > ?`).all(...tools, perTool) as { tool_name: string; count: number }[];
+  return { schedules: rows.map((row) => scheduleOf(db, row, runs)), left: Object.fromEntries(counts.map((row) => [row.tool_name, row.count - perTool])) };
+};
+/** Schedules the person has not answered yet. */
+export const waitingSchedules = (db: DatabaseSync): number => (db.prepare("SELECT COUNT(*) AS count FROM schedules WHERE status = 'proposed'").get() as { count: number }).count;
 /** Past runs of every schedule, newest first, with the harness each ran as. ponytail: the newest 200 only; a cursor when a page needs more. */
 export const pastScheduleRuns = (db: DatabaseSync): readonly (ScheduleRunV1 & { readonly tool: string; readonly agentId: string })[] =>
   (db.prepare("SELECT r.run_id, r.slot_at, r.started_at, r.finished_at, r.result, r.version, r.reason, s.tool_name, s.agent_id FROM schedule_runs r JOIN schedules s ON s.schedule_id = r.schedule_id ORDER BY r.started_at DESC, r.run_id DESC LIMIT 200").all() as Array<RunRow & { tool_name: string; agent_id: string }>).map((row) => ({ ...runOf(row), tool: row.tool_name, agentId: row.agent_id }));

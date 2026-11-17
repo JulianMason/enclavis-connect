@@ -20,7 +20,7 @@ export interface ToolCallLogEntryV1 {
   readonly outcome: ToolCallOutcomeV1;
   readonly failure?: { readonly reason: string; readonly message: string };
   readonly durationMs?: number;
-  readonly approval?: { readonly kind: "approval" | "authorization"; readonly status: "pending" | "approved" | "denied" | "not_answered" };
+  readonly approval?: { readonly kind: "approval" | "authorization"; readonly status: "pending" | "approved" | "denied" | "not_answered"; readonly via?: "notification" };
   readonly parentInvocationId?: string;
   /** A tool a harness built: the version a run used, or what happened to the tool. */
   readonly builtTool?: { readonly event: BuiltToolEventKindV1; readonly version: number };

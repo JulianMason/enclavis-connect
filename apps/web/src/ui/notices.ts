@@ -2,33 +2,43 @@ import { useEffect, useRef } from "react";
 
 import { tauriInvoke } from "../product-control/transport";
 
-type Item = { readonly id: string; readonly controlApproval?: { readonly authorityId?: string; readonly invocationId: string; readonly continuationId: string } };
-type Taken = { readonly id: string; readonly answer?: "allow" | "deny" };
+type Item = { readonly id: string };
+type Taken = { readonly id: string };
 
 /**
- * The window's half of the macOS notices. The Mac app posts and takes them
- * away itself, from what Connect says waits, so a notice comes with the window
- * hidden or closed to the menu bar. A click opens the item here. Allow once or
- * Deny pressed inside an approval's notice answers it through the same gate as
- * the card; one the gate refuses asks the Mac app to post that notice again.
+ * The window's half of the macOS notices. The Mac app posts them, takes them
+ * away and sends the answers pressed inside them itself, so a notice works with
+ * the window hidden or closed to the menu bar. A notice that opens Connect
+ * opens its item here, also when the press started Connect and the item has not
+ * been read yet.
  */
 export function useNotices<T extends Item>(items: readonly T[], onOpen: (item: T | undefined) => void): void {
   const latest = useRef({ items, onOpen });
   latest.current = { items, onOpen };
+  // An item the notice named that the window has not read yet, opened once it arrives.
+  const waiting = useRef<string | undefined>(undefined);
   useEffect(() => {
-    const answer = (item: T, approval: NonNullable<Item["controlApproval"]>, decision: "approve" | "deny") => {
-      const input = { ...(approval.authorityId ? { authorityId: approval.authorityId } : {}), invocationId: approval.invocationId, continuationId: approval.continuationId, decision };
-      void tauriInvoke()?.("connect_control", { envelope: { schema: "connect.control.v1", actionId: "invocations.resume", operation: "resume", input } }).catch(() => tauriInvoke()?.("connect_notice_again", { id: item.id }));
-    };
     const take = () => {
       void tauriInvoke()?.("connect_take_notification").then((value) => {
         const taken = value as Taken | null;
-        const item = latest.current.items.find((each) => each.id === taken?.id);
-        if (item?.controlApproval && taken?.answer) answer(item, item.controlApproval, taken.answer === "allow" ? "approve" : "deny");
-        else latest.current.onOpen(item);
+        if (!taken) return;
+        const item = latest.current.items.find((each) => each.id === taken.id);
+        if (item || latest.current.items.length > 0) latest.current.onOpen(item);
+        else {
+          // Nothing read yet. One that never arrives was answered meanwhile, so the list opens instead.
+          waiting.current = taken.id;
+          window.setTimeout(() => { if (waiting.current === taken.id) { waiting.current = undefined; latest.current.onOpen(undefined); } }, 5000);
+        }
       }, () => undefined);
     };
     window.addEventListener("connect-notification", take);
+    take();
     return () => window.removeEventListener("connect-notification", take);
   }, []);
+  useEffect(() => {
+    if (waiting.current === undefined || items.length === 0) return;
+    const item = items.find((each) => each.id === waiting.current);
+    waiting.current = undefined;
+    onOpen(item);
+  }, [items, onOpen]);
 }

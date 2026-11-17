@@ -12,7 +12,7 @@ export type AttachmentCredentialDeliveryModeV1 ="auth_command" | "key_helper" | 
 /** The signed daemon executable is the only binary allowed to service helpers. */
 export const packagedHelperCommand = (): string | undefined => {
   const candidate = process.env.ENCLAVIS_CONNECT_SIDECAR ?? execPath;
-  if (!isAbsolute(candidate) || (basename(candidate) !== "connectd" && basename(candidate) !== "connectd-macos-arm64")) return undefined;
+  if (!isAbsolute(candidate) || !["connectd", "connectd-macos-arm64", "Enclavis Connect"].includes(basename(candidate))) return undefined;
   // Agents keep this path across upgrades, so an installed sidecar is named by
   // the stable link lifecycle install points at it, never its versioned file.
   // Attestation calls this again at each delivery. A sidecar outside the
