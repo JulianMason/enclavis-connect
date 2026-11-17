@@ -7,7 +7,7 @@ export function WarnNote({ role, children }: { role?: "alert" | "status"; childr
 }
 
 /** An exact name the owner may need in their own tools, offered to copy rather than read. */
-export function CopyName({ name }: { name: string }) {
+export function CopyName({ name, label = "Copy branch name" }: { name: string; label?: string }) {
   const [copied, setCopied] = useState(false);
-  return <button type="button" className="field-act" onClick={() => void navigator.clipboard?.writeText(name).then(() => setCopied(true))}>{copied ? "Copied" : "Copy branch name"}</button>;
+  return <button type="button" className="field-act" onClick={() => void navigator.clipboard?.writeText(name).then(() => setCopied(true))}>{copied ? "Copied" : label}</button>;
 }

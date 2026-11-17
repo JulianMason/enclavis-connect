@@ -11,6 +11,7 @@ interface RecipeObject {
   readonly method?: string | boolean;
   readonly operationKey?: string | boolean;
   readonly readOnly?: string | boolean;
+  readonly destructive?: string | boolean;
   readonly origin?: string | boolean;
   readonly requiredCapability?: string | boolean;
 }
@@ -60,6 +61,12 @@ const isBuiltRead = (recipe: string | undefined): boolean => {
 /** Unknown operations are conservative: only durable, typed read recipes bypass approval. */
 export const policyForToolRecipe = (recipe: string | undefined): ToolPolicy =>
   isGraphqlQuery(recipe) || isDeclaredMcpRead(recipe) || isGovernedWebsiteRead(recipe) || isBuiltRead(recipe) || readMethods.has(methodFromRecipe(recipe) ?? "") ? "allow" : "require_approval";
+
+/** A call that removes something: an HTTP DELETE, or an MCP tool its source declared destructive. Shown on the approval card. */
+export const isDestructiveToolRecipe = (recipe: string | undefined): boolean => {
+  const value = parseRecipeObject(recipe);
+  return methodFromRecipe(recipe) === "DELETE" || value?.schema === "McpDeliveryRecipeV1" && value.destructive === true;
+};
 
 /** A future source declares this in its durable recipe; callers cannot opt in. */
 export const requiredCapabilityForToolRecipe = (recipe: string | undefined): ToolkitCapabilityV1 | undefined =>

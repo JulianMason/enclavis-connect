@@ -70,7 +70,9 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
     const label = code || connectionId === undefined ? undefined : toolLabels.get(`${connectionId}\u0000${operationKey}`);
     const outcome = outcomeOf(row.lifecycle_state);
     if (query.failed === true && outcome !== "failed" && outcome !== "effect_unknown") continue;
-    if (wanted !== undefined && wanted.length > 0 && !operationKey.toLowerCase().includes(wanted) && !words(operationKey).includes(wanted) && !(label?.toLowerCase().includes(wanted)) && !(code && "run code".includes(wanted))) continue;
+    // A reference a harness was given finds its run: the whole id, or its first eight characters or more.
+    const referenced = wanted !== undefined && wanted.length >= 8 && row.invocation_id.startsWith(wanted);
+    if (wanted !== undefined && wanted.length > 0 && !referenced && !operationKey.toLowerCase().includes(wanted) && !words(operationKey).includes(wanted) && !(label?.toLowerCase().includes(wanted)) && !(code && "run code".includes(wanted))) continue;
     const approval = approvalOf(row);
     const durationMs = duration(row);
     entries.push({

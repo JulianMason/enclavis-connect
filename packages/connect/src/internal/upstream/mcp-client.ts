@@ -208,7 +208,8 @@ const readTool = (source: string, value: unknown): McpToolDescriptor | undefined
     label: (text(tool.title) ?? name).slice(0, maximumLabelLength),
     description: (text(tool.description) ?? "").slice(0, maximumDescriptionLength),
     inputSchema,
-    deliveryRecipe: JSON.stringify({ schema: "McpDeliveryRecipeV1", operationKey: name, ...(readOnly ? { readOnly: true } : {}) }),
+    // Only a tool the source says outright may destroy reads as destructive; the spec's unstated default would mark every write.
+    deliveryRecipe: JSON.stringify({ schema: "McpDeliveryRecipeV1", operationKey: name, ...(readOnly ? { readOnly: true } : asRecord(tool.annotations)?.destructiveHint === true ? { destructive: true } : {}) }),
   };
 };
 

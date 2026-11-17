@@ -19,6 +19,7 @@ const Field = ({ label, value }: { label: string; value: string }) => {
 export const ApprovalCard = ({ card }: { card: ApprovalCardV1 }) => <dl className="fields">
   <div><dt>Harness</dt><dd>{card.harness}</dd><span></span></div>
   <div><dt>Tool</dt><dd>{card.tool}</dd><span></span></div>
+  {card.destructive ? <div><dt>Effect</dt><dd className="bad">Deletes</dd><span></span></div> : null}
   {card.connection ? <div><dt>Connection</dt><dd>{card.connection}</dd><span></span></div> : null}
   {card.sendsTo ? <div><dt>Sends to</dt><dd>{card.sendsTo}</dd><span></span></div> : null}
   {card.fields.map((field, index) => <Field key={`${field.label}-${index}`} label={field.label} value={field.value} />)}

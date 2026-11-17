@@ -279,7 +279,7 @@ export const createExecutableIntegrationCredentialBridge = ({ database, credenti
       // invocation is still dispatching on this exact Connection.
       const readCurrent = (name: string) => async (): Promise<string | undefined> => exactConnection(database, context, request) === undefined || !invocationIsCurrent(database, request.invocation_id, request.connection_id, request.connection_generation)
         ? undefined : (await leaseFieldMap(credentials, onePassword, connection, [name]))?.[name];
-      const fields = request.requested_field_names.map((name) => ({ name, value: fieldExposure(name) === "plain" ? values[name] : egress.mint({ runId: request.invocation_id, connectionId: request.connection_id, generation: request.connection_generation, field: name, expiresAtMs: at + leaseTtlMs }, readCurrent(name)) }));
+      const fields = request.requested_field_names.map((name) => ({ name, value: fieldExposure(name, context.manifest.plain_fields) === "plain" ? values[name] : egress.mint({ runId: request.invocation_id, connectionId: request.connection_id, generation: request.connection_generation, field: name, expiresAtMs: at + leaseTtlMs }, readCurrent(name)) }));
       return {
         protocol_version: request.protocol_version,
         host_session_id: request.host_session_id,

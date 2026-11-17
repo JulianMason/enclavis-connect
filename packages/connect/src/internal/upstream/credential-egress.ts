@@ -21,9 +21,12 @@ export type FieldExposure = "plain" | "sealed";
 
 const plainFields = new Set(["region", "account", "account_id", "accountid", "workspace", "workspace_id", "tenant", "tenant_id", "org", "org_id", "organization", "project", "project_id", "site", "domain", "base_url", "endpoint", "username", "user", "email"]);
 const secretWords = /token|key|password|passwd|secret|credential|auth|cookie|session|private|bearer|signature|pin/i;
-/** A field that looks secret is sealed, and so is one this build does not know. */
-export const fieldExposure = (name: string): FieldExposure =>
-  !secretWords.test(name) && plainFields.has(name.toLowerCase()) ? "plain" : "sealed";
+/**
+ * The provider's declaration decides first, as Executor's does: a declared plain field is plain and every
+ * other field is sealed. With no declaration, a field that looks secret is sealed, and so is one this build does not know.
+ */
+export const fieldExposure = (name: string, declaredPlain?: readonly string[]): FieldExposure =>
+  declaredPlain !== undefined ? declaredPlain.includes(name) ? "plain" : "sealed" : !secretWords.test(name) && plainFields.has(name.toLowerCase()) ? "plain" : "sealed";
 
 /** Where a handle may be placed in a request. A header or query value, or a top level JSON body field. */
 export interface CredentialPlacement { readonly in: "header" | "query" | "body"; readonly name: string }

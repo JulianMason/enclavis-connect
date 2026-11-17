@@ -368,7 +368,7 @@ export const connectionSecretField = (row: ToolConnectionRow): string => !isOAut
 export const toolSourceDetail = (row: ToolConnectionRow, catalogue: readonly CatalogueToolRow[], lastChecked?: string): ToolSourceDetailProjectionV1 => ({
   source: row.source,
   credentialMethod: row.source === AGENTCARD_MCP_ENDPOINT ? "agentcard_user_token" : isOAuthAccountLabel(row.accountLabel) ? "oauth" : row.credentialKind,
-  ...(row.credentialKind === "api_key" ? { credentialFields: [{ name: connectionSecretField(row), exposure: fieldExposure(connectionSecretField(row)) }] } : {}),
+  ...(row.credentialKind === "api_key" ? { credentialFields: [{ name: connectionSecretField(row), exposure: fieldExposure(connectionSecretField(row), []) }] } : {}),
   lifecycleState: row.lifecycleState,
   health: health(row),
   revision: row.revision,

@@ -6,6 +6,7 @@ import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1 } from "../.
 import { clock, dayName, secs } from "../data/say";
 import { plain } from "../product-control/plain";
 import { AgentFace } from "./RoomWakeRows";
+import { CopyName } from "./Note";
 import { ICONS } from "./icons";
 
 export type ToolCallReader = (query: ToolCallLogQueryV1) => Promise<ToolCallLogV1>;
@@ -81,6 +82,8 @@ const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (i
       <span className="end">
         <span className={`state${outcome.tone}`}>{outcome.word}</span>
         <span className="s num">{when(entry.occurredAt)}{entry.durationMs === undefined || denied ? "" : ` · ${secs(entry.durationMs)}`}</span>
+        {/* The reference a harness was told finds this run in the search box; it is copied, never shown. */}
+        {(entry.outcome === "failed" || entry.outcome === "effect_unknown") && !denied && !entry.invocationId.startsWith("revoke-") ? <CopyName name={entry.invocationId} label="Copy reference" /> : null}
         {entry.stoppable && onStop ? <button type="button" className="pill" disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping" : "Stop"}</button> : null}
       </span>
     </li>
@@ -123,7 +126,7 @@ export function Activity({ read, onStop }: { read?: ToolCallReader; onStop?: (in
   const none = !read ? "Activity appears here once Connect is running."
     : lost && !log ? "Connect could not read its activity. It tries again in a moment."
       : !log ? "Reading activity."
-        : seek ? `No tool matches “${seek}”.`
+        : seek ? `No tool or reference matches “${seek}”.`
           : failed ? "Nothing failed." : "No tool calls yet. When a harness uses a tool through Connect, it shows up here.";
 
   return (
@@ -135,7 +138,7 @@ export function Activity({ read, onStop }: { read?: ToolCallReader; onStop?: (in
         ))}
       </div>
       <div className="hunt">
-        <input type="search" value={text} placeholder="Search by tool" aria-label="Search by tool" spellCheck={false} autoComplete="off" onChange={(event) => setText(event.target.value)} />
+        <input type="search" value={text} placeholder="Search by tool or reference" aria-label="Search by tool or reference" spellCheck={false} autoComplete="off" onChange={(event) => setText(event.target.value)} />
       </div>
       {lost && log ? <p className="acct-note warn" role="status">{ICONS["warn"]}<span>Connect is not answering. What you see may be out of date.</span></p> : null}
       <div className="scroll" ref={scroll}>

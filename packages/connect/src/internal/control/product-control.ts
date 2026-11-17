@@ -80,7 +80,7 @@ type ProductStateReadV1 = { kind: "product_state_get"; authority?: string };
 type ProductStatePatchV1 = { kind: "product_state_patch"; state: ProductStateV1; authority?: string; expectedGeneration?: number };
 type ProductStateClearV1 = { kind: "product_state_clear"; authority?: string; expectedGeneration?: number };
 type ProductStateWriteV1 = ProductStatePatchV1 | ProductStateClearV1;
-type InvocationResumeV1 = { readonly kind: "invocation_resume"; readonly authorityId?: "local" | "enclavis"; readonly invocationId: string; readonly continuationId: string; readonly decision: "approve" | "deny"; readonly remember?: true };
+type InvocationResumeV1 = { readonly kind: "invocation_resume"; readonly authorityId?: "local" | "enclavis"; readonly invocationId: string; readonly continuationId: string; readonly decision: "approve" | "deny"; readonly remember?: true | "session" };
 type InvocationInspectV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_inspect" };
 type InvocationCancelV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_cancel"; readonly invocationId: string; readonly continuationId: string };
 type InvocationRetryV1 = InvocationInspectRequestV1 & { readonly kind: "invocation_retry"; readonly invocationId: string; readonly continuationId: string };
@@ -327,7 +327,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "packages.recipe") { const parsed = parsePackageRecipeReference(JSON.stringify(value)); if (parsed === undefined) return undefined; return { kind: "package_recipe", packageId: parsed.reference.packageId, revision: parsed.reference.revision, contributionId: parsed.reference.contributionId, credential: parsed.credential }; }
   const item = object(value); if (item === undefined) return undefined;
   if (id === "invocations.inspect" && operation === "inspect") return inspectInvocation(value);
-  if (id === "invocations.resume" && operation === "resume" && exact(item, ["authorityId", "invocationId", "continuationId", "decision", "remember"]) && (item.authorityId === undefined || item.authorityId === "local" || item.authorityId === "enclavis") && invocationDigest(item.invocationId) && invocationDigest(item.continuationId) && (item.decision === "approve" || item.decision === "deny") && (item.remember === undefined || item.remember === true && item.decision === "approve" && item.authorityId !== "enclavis")) return { kind: "invocation_resume", ...(item.authorityId === undefined ? {} : { authorityId: item.authorityId }), invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision, ...(item.remember === true ? { remember: true as const } : {}) };
+  if (id === "invocations.resume" && operation === "resume" && exact(item, ["authorityId", "invocationId", "continuationId", "decision", "remember"]) && (item.authorityId === undefined || item.authorityId === "local" || item.authorityId === "enclavis") && invocationDigest(item.invocationId) && invocationDigest(item.continuationId) && (item.decision === "approve" || item.decision === "deny") && (item.remember === undefined || (item.remember === true || item.remember === "session") && item.decision === "approve" && item.authorityId !== "enclavis")) return { kind: "invocation_resume", ...(item.authorityId === undefined ? {} : { authorityId: item.authorityId }), invocationId: item.invocationId, continuationId: item.continuationId, decision: item.decision, ...(item.remember === true || item.remember === "session" ? { remember: item.remember } : {}) };
   if (id === "invocations.cancel" && operation === "cancel") return targetInvocation(value, "invocation_cancel");
   if (id === "invocations.retry" && operation === "retry") return targetInvocation(value, "invocation_retry");
   if (id === "mcp_apps.open" && operation === "present" && exact(item, ["artifactId", "authorityId", "sha256", "mediaType", "size", "mcpApp", "declaredArtifactIds"]) && boundedId(item.artifactId)) {
@@ -458,7 +458,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (!(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
     if (continuation === undefined) return error(503, "catalogue_unavailable");
     // Remembered before the answer, while the call still waits: the rule keys on that waiting call.
-    if (typed.remember === true) await execute("/approvals/remember", JSON.stringify({ invocationId: typed.invocationId }));
+    if (typed.remember !== undefined) await execute("/approvals/remember", JSON.stringify({ invocationId: typed.invocationId, ...(typed.remember === "session" ? { session: true } : {}) }));
     const result = await continuation.resume({ schema: "ResumeRequestV1", ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId, completion: createApprovalResume({ invocationId: typed.invocationId, continuationId: typed.continuationId, decision: typed.decision }) });
     return { status: 200, body: JSON.stringify(result) };
   }

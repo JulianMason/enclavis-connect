@@ -36,6 +36,7 @@
 .fields dt { font-size: 11.5px; color: var(--ink3); }
 .fields dd { margin: 0; font-size: 13.5px; letter-spacing: -0.005em; }
 .fields dd.said-value { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fields dd.bad { color: var(--bad); }
 .field-act { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
 .field-act:hover { color: var(--accent); }
 .field-act:disabled { opacity: 0.38; cursor: default; }

@@ -27,6 +27,8 @@ export interface ExecutableIntegrationManifestV1 {
   readonly storage: { readonly read_paths: readonly string[]; readonly write_paths: readonly string[] };
   readonly credential_fields: readonly string[];
   readonly raw_secret_fields: readonly string[];
+  /** Credential fields the package declares are not secret, such as a region. Every other field is sealed. Without it, Connect guesses from the name. */
+  readonly plain_fields?: readonly string[];
   readonly oauth_callback?: { readonly path: string; readonly scopes: readonly string[] };
   readonly operations: readonly string[];
 }

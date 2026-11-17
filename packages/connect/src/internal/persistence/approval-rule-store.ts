@@ -7,8 +7,17 @@ export interface ApprovalRuleRow { readonly ruleId: string; readonly agentId: st
 /* A rule whose Forget waits for its Undo already counts as forgotten. */
 const live = "NOT EXISTS (SELECT 1 FROM held_removals h WHERE h.kind = 'approval_rule' AND h.item_id = r.rule_id)";
 
+/* "For this session" lives in memory for one attachment, so it ends when Connect restarts or the harness attaches again. */
+const sessionRules = new Set<string>();
+const sessionKey = (attachmentId: string, connectionId: string, operationKey: string): string => JSON.stringify([attachmentId, connectionId, operationKey]);
+
 /** Remembers the harness, tool and connection of one waiting call. A program has no such key, so it is never remembered. */
-export const rememberApproval = (db: DatabaseSync, invocationId: string, at: string): void => {
+export const rememberApproval = (db: DatabaseSync, invocationId: string, at: string, session = false): void => {
+  if (session) {
+    const call = db.prepare("SELECT attachment_id AS attachmentId, json_extract(resource_address, '$.connectionId') AS connectionId, json_extract(resource_address, '$.operationKey') AS operationKey FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND json_extract(resource_address, '$.schema') = 'ResourceAddressV1'").get(invocationId) as { attachmentId: string; connectionId: string; operationKey: string } | undefined;
+    if (call !== undefined) sessionRules.add(sessionKey(call.attachmentId, call.connectionId, call.operationKey));
+    return;
+  }
   db.prepare(`INSERT INTO approval_rules (rule_id, agent_id, connection_id, operation_key, created_at)
     SELECT ?, a.agent_id, json_extract(i.resource_address, '$.connectionId'), json_extract(i.resource_address, '$.operationKey'), ?
     FROM invocations i JOIN attachments a ON a.attachment_id = i.attachment_id
@@ -18,7 +27,7 @@ export const rememberApproval = (db: DatabaseSync, invocationId: string, at: str
 
 /** Whether the owner always allows this call from the harness behind this attachment. */
 export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string): boolean =>
-  db.prepare(`SELECT 1 AS hit FROM approval_rules r JOIN attachments a ON a.agent_id = r.agent_id WHERE a.attachment_id = ? AND r.connection_id = ? AND r.operation_key = ? AND ${live}`).get(attachmentId, connectionId, operationKey) !== undefined;
+  sessionRules.has(sessionKey(attachmentId, connectionId, operationKey)) || db.prepare(`SELECT 1 AS hit FROM approval_rules r JOIN attachments a ON a.agent_id = r.agent_id WHERE a.attachment_id = ? AND r.connection_id = ? AND r.operation_key = ? AND ${live}`).get(attachmentId, connectionId, operationKey) !== undefined;
 
 export const listApprovalRules = (db: DatabaseSync): readonly ApprovalRuleRow[] =>
   (db.prepare(`SELECT rule_id, agent_id, connection_id, operation_key, created_at FROM approval_rules r WHERE ${live} ORDER BY created_at, rule_id`).all() as Array<{ rule_id: string; agent_id: string; connection_id: string; operation_key: string; created_at: string }>)

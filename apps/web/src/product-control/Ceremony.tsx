@@ -5,6 +5,7 @@ import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/
 
 import { atOwnDomain, hostOfAddress } from "../data/catalogue-address";
 import { Checkbox } from "../ui/Checkbox";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../ui/Menu";
 import { WarnNote } from "../ui/Note";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../ui/Select";
 import { Sheet } from "../ui/Sheet";
@@ -539,7 +540,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     }
     await settle(result, decision === "deny");
   };
-  const direct = async (decision?: Decision, remember?: true) => {
+  const direct = async (decision?: Decision, remember?: true | "session") => {
     if (intent.kind === "resume_approval") {
       const result = await run("invocations.resume", "resume", { authorityId: intent.authorityId, invocationId: intent.invocationId, continuationId: intent.continuationId, decision, ...(remember ? { remember } : {}) });
       await refresh(); await settle(result, decision === "deny"); return;
@@ -684,7 +685,13 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
         <div className="note-acts">
           {blocked ? <button className="cta" type="button" aria-busy={checking} disabled={checking} onClick={checkKeychain}>{checking ? <><span className="spin" aria-hidden="true" />Checking</> : "Try again"}</button> : null}
           {unlisted || blocked || spent || held ? null : <button className="cta" type="submit" data-first={signIn ? "" : undefined} aria-busy={working} disabled={busy || going || working || !valid}>{pressed(replan === "generation_conflict" && intent.kind === "agent_action" ? `${actLabel(intent, undefined)} again` : replan ? "Plan again" : refused ? "Try again" : actLabel(intent, signIn?.profile))}</button>}
-          {intent.kind === "resume_approval" && intent.card?.remember ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("approve", true))}>Always allow</button> : null}
+          {intent.kind === "resume_approval" && intent.card?.remember ? <Menu>
+            <MenuTrigger asChild><button className="pill" type="button" disabled={busy || working}>Always allow</button></MenuTrigger>
+            <MenuContent align="start">
+              <MenuItem onSelect={() => once(() => direct("approve", "session"))}>For this session</MenuItem>
+              <MenuItem onSelect={() => once(() => direct("approve", true))}>Always</MenuItem>
+            </MenuContent>
+          </Menu> : null}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
           {/* An approval has three answers. Closing it is not one, so the way out shows only once Connect says why an answer did not land. */}
           {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
