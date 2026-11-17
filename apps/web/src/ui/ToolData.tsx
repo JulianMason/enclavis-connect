@@ -69,7 +69,7 @@ export function DataTab({ name, control }: { name: string; control: BuiltToolCon
       )}
       {shown ? (
         <section className="acct-diff wraps" aria-label={shown.table}>
-          <h4>{shown.table === KEYS ? "Keys" : shown.table}{shown.rows.length === 50 ? " · first 50 rows" : ""}</h4>
+          <h4>{shown.table === KEYS ? "Keys" : shown.table}{shown.rows.length < (data.tables.find((item) => item.name === shown.table)?.rows ?? 0) ? ` · first ${shown.rows.length} rows` : ""}</h4>
           {shown.rows.length === 0 ? <p className="k-said">No rows yet.</p> : (
             <ul className="rows activity">
               {shown.rows.map((row, index) => { const words = rowWords(shown.columns, row); return <li key={index}><span className="row-face"><span className="named"><h4>{words.lead}</h4>{words.rest ? <span className="s">{words.rest}</span> : null}</span></span></li>; })}

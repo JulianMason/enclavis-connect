@@ -144,9 +144,9 @@ export type ToolEventsSummaryV1 = {
   readonly sent: readonly { readonly name: string; readonly count: number; readonly lastAt: string }[];
   readonly listeners: readonly { readonly event: string; readonly kind: "tool" | "harness"; readonly tool?: string; readonly agentId?: string; readonly status: string }[];
 };
-/** What one tool sends, and who listens: schedules of other tools and harness subscriptions that take its events in. */
+/** What one tool sends, its 100 newest event names, and who listens: schedules of other tools and harness subscriptions that take its events in. */
 export const toolEventsSummary = (database: DatabaseSync, tool: string): ToolEventsSummaryV1 => {
-  const sent = (database.prepare("SELECT name, COUNT(*) AS count, MAX(occurred_at) AS last_at FROM tool_events WHERE tool_name = ? GROUP BY name ORDER BY name").all(tool) as Array<{ name: string; count: number; last_at: string }>).map((row) => ({ name: row.name, count: row.count, lastAt: row.last_at }));
+  const sent = (database.prepare("SELECT name, COUNT(*) AS count, MAX(occurred_at) AS last_at FROM tool_events WHERE tool_name = ? GROUP BY name ORDER BY last_at DESC LIMIT 100").all(tool) as Array<{ name: string; count: number; last_at: string }>).sort((a, b) => a.name.localeCompare(b.name)).map((row) => ({ name: row.name, count: row.count, lastAt: row.last_at }));
   const mine = (event: string): boolean => event.startsWith(`${tool}.`) || selects(event, `${tool}.`);
   const schedules = (database.prepare("SELECT tool_name, status, json_extract(timetable_json, '$.event') AS event FROM schedules WHERE status IN ('live', 'paused', 'proposed') AND json_extract(timetable_json, '$.kind') = 'event'").all() as Array<{ tool_name: string; status: string; event: string }>)
     .filter((row) => mine(row.event)).map((row) => ({ event: row.event, kind: "tool" as const, tool: row.tool_name, status: row.status }));

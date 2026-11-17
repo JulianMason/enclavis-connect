@@ -80,7 +80,7 @@
 .acct-file:hover .acct-mono { color: var(--accent); }
 .acct-file:disabled { cursor: default; }
 .acct-diff { margin-top: 22px; }
-.acct-diff h4 { margin: 0 0 8px; font-weight: 500; color: var(--ink2); }
+.acct-diff h4 { margin: 0 0 8px; font-weight: 500; color: var(--ink2); overflow-wrap: anywhere; }
 .acct-diff pre {
   margin: 0; padding: 6px 0; overflow-x: auto;
   border: 1px solid var(--line); border-radius: 10px;

@@ -25,6 +25,7 @@ import type { CommandResponse } from "./connection-commands.js";
 import { handleToolData } from "./built-tool-data-commands.js";
 import { moveToolData } from "../persistence/built-tool-data.js";
 import { openScreen } from "./built-tool-screen.js";
+import { fitVersions, summaryOf, toolFiles } from "./built-tool-read.js";
 import { harnessTokens, makeHarnessToken, revokeHarnessToken } from "../persistence/harness-token-store.js";
 
 /* A harness's named tokens: the list, a new one shown once, or one revoked. */
@@ -49,7 +50,7 @@ export type WebhookPlace = { readonly credentials: CredentialStore; readonly ori
 export const handleBuiltTools = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess, catalogue?: Pick<Catalogue, "invoke" | "propose">, webhooks?: WebhookPlace): Promise<CommandResponse | undefined> => {
   if (path === "/built-tools/tokens" || path === "/built-tools/tokens-change") return database === undefined ? { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) } : handleTokens(path, raw, database);
   if (path === "/built-tools/data" || path === "/built-tools/data-change") return database === undefined ? { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) } : handleToolData(path, raw, database);
-  if (path !== "/built-tools/query" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import" && path !== "/built-tools/restore" && path !== "/built-tools/skill" && path !== "/built-tools/run" && path !== "/built-tools/screen") return undefined;
+  if (path !== "/built-tools/query" && path !== "/built-tools/files" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import" && path !== "/built-tools/restore" && path !== "/built-tools/skill" && path !== "/built-tools/run" && path !== "/built-tools/screen") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
   if (path === "/built-tools/copy" || path === "/built-tools/import") {
     const request = path === "/built-tools/copy" ? copyOf(database, JSON.parse(raw) as { readonly name: string; readonly version: number; readonly to: string }) : fromFile(database, JSON.parse(raw) as { readonly text: string; readonly agentId: string });
@@ -106,15 +107,18 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     const snapshot = await agents.snapshot({});
     const savedBy = savedByAll(database);
     const connectionLabels = new Map((database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const));
+    // File text and input schemas stay out: the Files query reads one version's folder when the sheet needs it.
+    const { tools, older } = fitVersions(listBuiltTools(database).map((tool) => ({
+      ...summaryOf(tool),
+      proposerLabel: agentLabelFor(snapshot, tool.proposerAgent),
+      savedByLabel: ((actor) => actor === "owner" ? "You" : agentLabelFor(snapshot, actor))(savedBy.get(`${tool.name}:${tool.version}`) ?? tool.proposerAgent),
+      connectionLabels: Object.fromEntries(tool.connections.map((use) => [use.alias, connectionLabels.get(use.connectionId) ?? "Removed connection"])),
+      limits: limitsOf(database, tool.source, tool.proposerAgent),
+    })));
     const read: BuiltToolsReadV1 = {
       schema: "BuiltToolsReadV1",
-      tools: listBuiltTools(database).map((tool) => ({
-        ...tool,
-        proposerLabel: agentLabelFor(snapshot, tool.proposerAgent),
-        savedByLabel: ((actor) => actor === "owner" ? "You" : agentLabelFor(snapshot, actor))(savedBy.get(`${tool.name}:${tool.version}`) ?? tool.proposerAgent),
-        connectionLabels: Object.fromEntries(tool.connections.map((use) => [use.alias, connectionLabels.get(use.connectionId) ?? "Removed connection"])),
-        limits: limitsOf(database, tool.source, tool.proposerAgent),
-      })),
+      tools,
+      older,
       schedules: listSchedules(database).map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
       pastRuns: pastScheduleRuns(database).map(({ agentId, ...run }) => ({ ...run, agentLabel: agentLabelFor(snapshot, agentId) })),
       events: Object.fromEntries([...new Set(listBuiltTools(database).map((tool) => tool.name))].map((name) => { const summary = toolEventsSummary(database, name); return [name, { sent: summary.sent, listeners: summary.listeners.map((item) => ({ event: item.event, status: item.status, label: item.kind === "tool" ? toolWords(item.tool ?? "") : agentLabelFor(snapshot, item.agentId ?? "") })) }] as const; })),
@@ -122,6 +126,13 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       harnesses: [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id))].map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),
     };
     return { status: 200, body: JSON.stringify(read) };
+  }
+  if (path === "/built-tools/files") {
+    const asked = JSON.parse(raw) as { readonly name: string; readonly version: number; readonly texts?: "all" | "skills" | readonly string[]; readonly against?: number };
+    const tool = findBuiltTool(database, asked.name, asked.version);
+    const other = asked.against === undefined ? undefined : findBuiltTool(database, asked.name, asked.against);
+    if (tool === undefined || asked.against !== undefined && other === undefined) return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: "This version changed. Look again." }) };
+    return { status: 200, body: JSON.stringify(toolFiles(tool, asked.texts, other)) };
   }
   if (path === "/built-tools/schedule") {
     const change = JSON.parse(raw) as ScheduleChangeV1;

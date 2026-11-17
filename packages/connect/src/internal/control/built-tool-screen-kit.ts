@@ -48,6 +48,7 @@ export const CONNECT_CSS = `:root { ${LIGHT} --ease: cubic-bezier(0.32, 0.9, 0.3
 :where(.stack) { display: flex; flex-direction: column; gap: 8px; margin: 0 0 10px; padding: 0; list-style: none; }
 :where(.row) { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 :where(.spread) { justify-content: space-between; }
+:where(.row.spread > :first-child:not(:last-child)) { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 :where(.count) { font-size: 11.5px; color: var(--ink3); font-variant-numeric: tabular-nums; }
 `;
 

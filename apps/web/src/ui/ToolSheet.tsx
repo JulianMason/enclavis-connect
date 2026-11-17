@@ -10,10 +10,10 @@ import { Rename } from "./Rename";
 import { ago } from "./RoomWakeRows";
 import { ToolSchedules, useInputForm } from "./Schedules";
 import { Sheet } from "./Sheet";
-import { CLASS, Code, DONE, STATE, Trial, fieldsOf, fileOf, keysOf, limitWords, plain, reachChanges, said, slugOf, type Version } from "./ToolParts";
+import { CLASS, Code, DONE, STATE, Trial, fieldsOf, fileOf, keysOf, limitWords, plain, reachChanges, said, slugOf, useFiles, type Version } from "./ToolParts";
 import { DataTab } from "./ToolData";
 import { ScreenTab } from "./ToolScreen";
-import { FilesTab, HistoryTab, RunsTab, SkillsTab, folderDiff } from "./ToolTabs";
+import { FilesTab, FolderDiff, HistoryTab, RunsTab, SkillsTab } from "./ToolTabs";
 import { openTrust } from "./Trust";
 
 const TABS = ["Overview", "Files", "Data", "Screen", "History", "Skills", "Schedules", "Triggers", "Runs"] as const;
@@ -24,8 +24,8 @@ const asJson = "Write the input as a JSON object, such as {}.";
 const spread = (text: string): string => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; } };
 
 /* One run of the live version by hand, from a form built from its input, or as JSON. It runs as the harness that proposed it and asks as any call does. */
-function RunByHand({ tool, control, onClose }: { tool: Version; control: BuiltToolControl; onClose: () => void }) {
-  const { fields, read, formed } = useInputForm(tool.inputSchema);
+function RunByHand({ tool, schema, control, onClose }: { tool: Version; schema: string; control: BuiltToolControl; onClose: () => void }) {
+  const { fields, read, formed } = useInputForm(schema);
   const [mode, setMode] = useState<"form" | "json">("form");
   const [json, setJson] = useState("{}");
   const [busy, setBusy] = useState(false);
@@ -63,7 +63,7 @@ function RunByHand({ tool, control, onClose }: { tool: Version; control: BuiltTo
               <input id="run-json" value={json} onChange={(event) => setJson(event.target.value)} spellCheck={false} autoComplete="off" />
             </div>
           ) : fields}
-          <p className="k-said">{fieldsOf(tool.inputSchema) === "None" ? "It takes no input. " : ""}It runs version {tool.version} as {tool.proposerLabel} and asks as any call does.</p>
+          <p className="k-said">{fieldsOf(schema) === "None" ? "It takes no input. " : ""}It runs version {tool.version} as {tool.proposerLabel} and asks as any call does.</p>
           <div className="note-acts">
             <button type="button" className="cta" disabled={busy} onClick={() => void run()}>{busy ? "Running" : ran ? "Run again" : "Run"}</button>
             <button type="button" className="pill" disabled={busy} onClick={onClose}>Close</button>
@@ -96,6 +96,19 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   const version = versions.find((item) => item.status === "proposed") ?? live ?? versions[0]!;
   const against = live !== undefined && live.version !== version.version ? live : undefined;
   const changes = against ? reachChanges(against, version) : [];
+  // The input and program of the version shown, and of the live one when another version waits, come from Connect when the sheet opens.
+  const shown = useFiles(control, version.name, version.version, version.status === "proposed" && !against ? ["main.js"] : undefined);
+  const otherLive = useFiles(control, version.name, against?.version);
+  const liveFiles = against ? otherLive : shown;
+  const schemaOf = (got: typeof shown): string | undefined => got !== null && typeof got !== "string" ? got.inputSchema : undefined;
+  const copy = async () => {
+    try {
+      const folder = await control.files(version.name, version.version, "all");
+      if (folder.left > 0 || folder.unlisted > 0) { toast("This tool is too big to copy here. A harness can copy it with the connect command."); return; }
+      await navigator.clipboard.writeText(fileOf(version, folder));
+      toast("Copied. Paste it into Bring in a tool, on this Mac or another.");
+    } catch { toast("Connect could not copy. Try again."); }
+  };
   const title = toolWords(version.name);
   const decide = async (decision: BuiltToolDecisionV1) => {
     setBusy(true);
@@ -106,7 +119,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   };
   const schedules = (only: "timed" | "webhook") => (
     <div className="scroll">
-      <ToolSchedules tool={version.name} schema={(live ?? version).inputSchema} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} only={only} events={read.events[version.name]} eventNames={read.eventNames} onChange={async (change) => { const changed = await control.schedule(change); onDone(); return changed; }} onTrust={async (change) => { await control.trust(change); onDone(); }} />
+      {schemaOf(liveFiles) === undefined ? <p className="a-none">{typeof liveFiles === "string" ? liveFiles : "Reading the tool."}</p> : <ToolSchedules tool={version.name} schema={schemaOf(liveFiles)!} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} only={only} events={read.events[version.name]} eventNames={read.eventNames} onChange={async (change) => { const changed = await control.schedule(change); onDone(); return changed; }} onTrust={async (change) => { await control.trust(change); onDone(); }} />}
     </div>
   );
   const overview = (
@@ -119,7 +132,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
       {form === "copy" ? <Rename name={`${title} copy`} hint={`A copy of version ${version.version}, for ${version.proposerLabel}. It waits for you to make it live. Schedules and Always allow stay with ${title}.`}
         onSave={async (words) => { try { const added = await control.add({ name: version.name, version: version.version, to: slugOf(words) }); toast(`Made ${toolWords(added.name)}. It waits for you to make it live.`); onRenamed(added.name); return undefined; } catch (error) { return said(error); } }}
         onCancel={() => setForm(null)} /> : null}
-      {running && live ? <RunByHand tool={live} control={control} onClose={() => setRunning(false)} /> : null}
+      {running && live && schemaOf(liveFiles) !== undefined ? <RunByHand tool={live} schema={schemaOf(liveFiles)!} control={control} onClose={() => setRunning(false)} /> : null}
       <dl className="fields">
         <div><dt>State</dt><dd>Version {version.version} · {STATE[version.status]}{against ? `. Version ${against.version} is live` : ""}</dd></div>
         <div><dt>Saved by</dt><dd>{version.savedByLabel}, {ago(version.proposedAt)}</dd></div>
@@ -128,14 +141,15 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
         <div><dt>Does</dt><dd>{CLASS[version.class]}</dd></div>
         <div><dt>Can reach</dt><dd className="said-value">{version.hosts.join("\n")}</dd></div>
         {version.connections.length === 0 ? null : <div><dt>Gets keys for</dt><dd className="said-value">{keysOf(version).join("\n")}</dd></div>}
-        <div><dt>Input</dt><dd className="said-value">{fieldsOf(version.inputSchema)}</dd></div>
+        <div><dt>Input</dt><dd className="said-value">{schemaOf(shown) === undefined ? typeof shown === "string" ? shown : "Reading" : fieldsOf(schemaOf(shown)!)}</dd></div>
         <div><dt>Each run</dt><dd>{limitWords(version)}</dd></div>
       </dl>
-      {version.status === "proposed" ? <Trial key={version.version} version={version} control={control} /> : null}
+      {version.status === "proposed" && schemaOf(shown) !== undefined ? <Trial key={version.version} version={version} schema={schemaOf(shown)!} control={control} /> : null}
       {version.status === "proposed" ? (
         <section className="acct-diff wraps" aria-label="What changed">
           <h4>{against ? `What changed from version ${against.version}` : "Program"}</h4>
-          {against ? folderDiff(against, version).map((file) => <div key={file.path}><h4>{file.path} · {file.said}</h4><Code lines={file.lines} /></div>) : <Code lines={plain(version.source)} />}
+          {against ? <FolderDiff control={control} from={against} to={version} />
+            : shown === null || typeof shown === "string" ? <p className="k-said">{shown ?? "Reading the program."}</p> : shown.texts["main.js"] === undefined ? <p className="k-said">The program is too big to show here.</p> : <Code lines={plain(shown.texts["main.js"])} />}
         </section>
       ) : null}
       <section className="acct-diff sched-list" aria-label="More">
@@ -145,7 +159,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           {against && !running ? <button type="button" className="pill" onClick={() => setRunning(true)}>Run version {against.version}</button> : null}
           <button type="button" className="pill" disabled={busy || form !== null} onClick={() => setForm("rename")}>Rename</button>
           <button type="button" className="pill" disabled={busy || form !== null} onClick={() => setForm("copy")}>Make a copy</button>
-          <button type="button" className="pill" onClick={() => void navigator.clipboard?.writeText(fileOf(version)).then(() => toast("Copied. Paste it into Bring in a tool, on this Mac or another."), () => toast("Connect could not copy. Try again."))}>Copy to share</button>
+          <button type="button" className="pill" onClick={() => void copy()}>Copy to share</button>
           {version.status === "live" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("retire")}>Retire</button> : null}
           <button type="button" className="a-more" onClick={() => { onClose(); openTrust(); }}>Trust settings</button>
         </div>
@@ -164,10 +178,10 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           {TABS.map((item) => <button key={item} type="button" role="tab" aria-selected={item === tab} className={`tab${item === tab ? " on" : ""}`} onClick={() => setTab(item)}>{item}</button>)}
         </div>
         {tab === "Overview" ? overview
-          : tab === "Files" ? <FilesTab key={version.version} version={version} />
+          : tab === "Files" ? <FilesTab key={version.version} version={version} control={control} />
             : tab === "Data" ? <DataTab name={version.name} control={control} />
             : tab === "Screen" ? <ScreenTab key={version.name} name={version.name} control={control} />
-            : tab === "History" ? <HistoryTab versions={versions} control={control} onDone={onDone} {...(against ? { compare: [against.version, version.version] as const } : {})} />
+            : tab === "History" ? <HistoryTab versions={versions} older={read.older[version.name] ?? 0} control={control} onDone={onDone} {...(against ? { compare: [against.version, version.version] as const } : {})} />
               : tab === "Skills" ? <SkillsTab key={versions[0]!.version} version={versions[0]!} control={control} onDone={onDone} />
                 : tab === "Schedules" ? schedules("timed")
                   : tab === "Triggers" ? schedules("webhook")

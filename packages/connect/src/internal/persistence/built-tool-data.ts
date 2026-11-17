@@ -153,6 +153,19 @@ export const toolData = (name: string, files: Readonly<Record<string, string>>, 
 const tablesOf = (database: DatabaseSync): string[] => (database.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map((row) => row.name).filter((name) => !OWN.has(name) || name === "connect_kv");
 const quoted = (name: string): string => `"${name.replaceAll("\"", "\"\"")}"`;
 
+/* The first 50 rows of a table, each value cut to 1,000 characters, and no more rows once they pass 512 KiB, so the Data tab stays one answer. Export has every value whole. */
+const rowsOf = (database: DatabaseSync, table: string, columns: readonly string[]): (string | null)[][] => {
+  const rows: (string | null)[][] = [];
+  let used = 0;
+  for (const row of database.prepare(`SELECT * FROM ${quoted(table)} LIMIT 50`).all() as Record<string, unknown>[]) {
+    const cells = columns.map((column) => row[column] === null || row[column] === undefined ? null : typeof row[column] === "object" ? "(bytes)" : ((text) => text.length > 1000 ? `${text.slice(0, 1000)}…` : text)(String(row[column])));
+    used += Buffer.byteLength(JSON.stringify(cells));
+    if (used > 512 * 1024) break;
+    rows.push(cells);
+  }
+  return rows;
+};
+
 /** What one tool keeps, for the Data tab: each table with its rows and columns, and the first 50 rows of the one picked. */
 export const readToolData = (name: string, limitBytes: number, picked?: string) => {
   const path = dataFileOf(name);
@@ -161,10 +174,10 @@ export const readToolData = (name: string, limitBytes: number, picked?: string) 
   if (store === undefined) return { schema: "BuiltToolDataV1", name, bytes, limitBytes, tables: [], migrations: [] } as const;
   store.mode = "connect";
   try {
-    const tables = tablesOf(store.database).map((table) => ({ name: table, rows: Number((store.database.prepare(`SELECT count(*) AS n FROM ${quoted(table)}`).get() as { n: number }).n), columns: (store.database.prepare(`SELECT name FROM pragma_table_info(?)`).all(table) as { name: string }[]).map((row) => row.name) }));
+    const tables = tablesOf(store.database).slice(0, 200).map((table) => ({ name: table, rows: Number((store.database.prepare(`SELECT count(*) AS n FROM ${quoted(table)}`).get() as { n: number }).n), columns: (store.database.prepare(`SELECT name FROM pragma_table_info(?)`).all(table) as { name: string }[]).map((row) => row.name).slice(0, 100) }));
     const migrations = (store.database.prepare("SELECT name, applied_at AS at FROM connect_migrations ORDER BY name").all() as { name: string; at: string }[]).map((row) => ({ name: row.name, at: row.at }));
     const table = tables.find((item) => item.name === picked) ?? tables.find((item) => item.rows > 0 && item.name !== "connect_kv") ?? tables[0];
-    const shown = table === undefined ? undefined : { table: table.name, columns: table.columns, rows: (store.database.prepare(`SELECT * FROM ${quoted(table.name)} LIMIT 50`).all() as Record<string, unknown>[]).map((row) => table.columns.map((column) => row[column] === null || row[column] === undefined ? null : typeof row[column] === "object" ? "(bytes)" : String(row[column]))) };
+    const shown = table === undefined ? undefined : { table: table.name, columns: table.columns, rows: rowsOf(store.database, table.name, table.columns) };
     return { schema: "BuiltToolDataV1", name, bytes, limitBytes, tables, migrations, ...(shown === undefined ? {} : { shown }) } as const;
   } finally { store.database.close(); }
 };

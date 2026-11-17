@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolFilesV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import { durationWords } from "../../../../packages/connect/src/contracts/trust-types";
 import type { BuiltToolControl } from "./BuiltTools";
@@ -36,15 +36,28 @@ export const limitWords = (version: Version): string => {
   return `${steps ? "Runs in steps for up to" : "Stops after"} ${time} or ${sends.toLocaleString("en")} sends.${running === undefined ? "" : ` ${version.proposerLabel} may run ${plural(running, "call")} at once.`}`;
 };
 
-/* A version as a file to share. Connections go by name, so the file holds no id and no key. */
-export const fileOf = (version: Version): string => JSON.stringify({
-  schema: "EnclavisBuiltToolV1", name: version.name, description: version.description, inputSchema: JSON.parse(version.inputSchema) as unknown, source: version.source, hosts: version.hosts, class: version.class,
-  connections: version.connections.map((use) => ({ alias: use.alias, connection: labelOf(version, use.alias), placement: use.placement })),
-  ...(Object.keys(version.files).length === 0 ? {} : { files: version.files }),
-} satisfies BuiltToolFileV1);
+/* A version as a file to share, from its whole folder. Connections go by name, so the file holds no id and no key. */
+export const fileOf = (version: Version, folder: BuiltToolFilesV1): string => {
+  const { "main.js": source = "", ...files } = folder.texts;
+  return JSON.stringify({
+    schema: "EnclavisBuiltToolV1", name: version.name, description: version.description, inputSchema: JSON.parse(folder.inputSchema) as unknown, source, hosts: version.hosts, class: version.class,
+    connections: version.connections.map((use) => ({ alias: use.alias, connection: labelOf(version, use.alias), placement: use.placement })),
+    ...(Object.keys(files).length === 0 ? {} : { files }),
+  } satisfies BuiltToolFileV1);
+};
 
-/** A version's whole folder: main.js, then every other file by path. */
-export const folderOf = (version: Version): Record<string, string> => ({ "main.js": version.source, ...version.files });
+/** One version's folder from Connect, read again when what is asked changes: null while it reads or with no version, words when it cannot. */
+export const useFiles = (control: BuiltToolControl, name: string, version: number | undefined, texts?: "all" | "skills" | readonly string[], against?: number): BuiltToolFilesV1 | string | null => {
+  const [got, setGot] = useState<{ readonly base: string; readonly value: BuiltToolFilesV1 | string } | null>(null);
+  const base = JSON.stringify([name, version, texts ?? null, against ?? null]);
+  useEffect(() => {
+    let on = true;
+    if (version === undefined) return;
+    control.files(name, version, texts, against).then((value) => { if (on) setGot({ base, value }); }, (error: unknown) => { if (on) setGot({ base, value: said(error) }); });
+    return () => { on = false; };
+  }, [control, base]);
+  return got?.base === base ? got.value : null;
+};
 
 /** Code, or a diff of it, one line at a time with its mark. */
 export function Code({ lines }: { lines: readonly Line[] }) {
@@ -88,16 +101,16 @@ export const reachChanges = (live: Version, next: Version): string[] => {
     ...gone(keys(live), keys(next)).map((label) => `No longer gets the key for ${label}`),
     JSON.stringify(keysOf(live)) === JSON.stringify(keysOf(next)) || gone(keys(next), keys(live)).length + gone(keys(live), keys(next)).length > 0 ? "" : "Puts its keys in different places",
     live.description === next.description ? "" : "Has a new description",
-    live.inputSchema === next.inputSchema ? "" : "Takes different input",
+    live.inputSha256 === next.inputSha256 ? "" : "Takes different input",
   ].filter(Boolean);
 };
 
 /* One run of a version that waits for review, with input from its own schema. Approval and Hold apply as for any call, and Activity marks it Trial. */
-export function Trial({ version, control }: { version: Version; control: BuiltToolControl }) {
+export function Trial({ version, schema, control }: { version: Version; schema: string; control: BuiltToolControl }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
-  const { fields, read } = useInputForm(version.inputSchema);
+  const { fields, read } = useInputForm(schema);
   const run = async () => {
     const input = read();
     if (typeof input === "string") { setRefused(input); return; }

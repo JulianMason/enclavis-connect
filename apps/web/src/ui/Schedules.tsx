@@ -235,7 +235,7 @@ function WebhookKey({ changed, onClose }: { changed: ScheduleChangedV1; onClose:
   );
 }
 
-function Row({ schedule, schema, events, onChange, onTrust, onAdd }: { schedule: Schedule; schema?: string; events?: readonly string[]; onChange: Change; onTrust?: Trusts; onAdd?: () => void }) {
+function Row({ schedule, schema, events, onChange, onTrust, onAdd }: { schedule: Schedule; schema?: string; events?: readonly string[]; onChange: Change; onTrust?: Trusts; onAdd?: { readonly words: string; readonly run: () => void } }) {
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
   const [past, setPast] = useState(false);
@@ -275,7 +275,7 @@ function Row({ schedule, schema, events, onChange, onTrust, onAdd }: { schedule:
           {schedule.status !== "declined" ? <button type="button" className="pill" disabled={busy} onClick={() => setEditing(true)}>Edit</button> : null}
           {schedule.when.kind === "webhook" && schedule.status !== "declined" ? pill("New secret", "new_secret") : null}
           {schedule.status !== "proposed" ? pill("Remove", "remove") : null}
-          {onAdd ? <button type="button" className="pill" disabled={busy} onClick={onAdd}>Add another schedule</button> : null}
+          {onAdd ? <button type="button" className="pill" disabled={busy} onClick={onAdd.run}>{onAdd.words}</button> : null}
           {schedule.runs.length > 0 ? <button type="button" className="a-more" aria-expanded={past} onClick={() => setPast(!past)}>{past ? "Hide past runs" : "Past runs"}</button> : null}
         </div>
       )}
@@ -299,7 +299,7 @@ export function ToolSchedules({ tool, schema, live, schedules, harnesses, only, 
       <h4>{title}</h4>
       {shown.length === 0 && !adding ? <p className="k-said">{only === "webhook" ? (live ? "A program on this Mac can start a run with a signed call to the tool's own address." : "Make the tool live to add a trigger.") : live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
       {/* More than one schedule may run a tool: the last row offers another in its own buttons. */}
-      <ul className="sched-rows">{shown.map((schedule, at) => <Row key={schedule.scheduleId} schedule={schedule} schema={schema} events={others} onChange={onChange} {...(onTrust ? { onTrust } : {})} {...(live && !adding && at === shown.length - 1 ? { onAdd: () => setAdding(true) } : {})} />)}</ul>
+      <ul className="sched-rows">{shown.map((schedule, at) => <Row key={schedule.scheduleId} schedule={schedule} schema={schema} events={others} onChange={onChange} {...(onTrust ? { onTrust } : {})} {...(live && !adding && at === shown.length - 1 ? { onAdd: { words: only === "webhook" ? "Add another trigger" : "Add another schedule", run: () => setAdding(true) } } : {})} />)}</ul>
       {adding ? <Timetable schema={schema} harnesses={harnesses} {...(only ? { only } : {})} events={others} onSave={async (when, input, agentId) => { const changed = await onChange({ op: "create", tool, when, input, ...(agentId ? { agentId } : {}) }); if (changed.secret) setKey(changed); toast(trigger(when) ? "The trigger is on" : "The schedule is on"); setAdding(false); }} onCancel={() => setAdding(false)} />
         : live && shown.length === 0 ? <div className="note-acts"><button type="button" className="pill" onClick={() => setAdding(true)}>{only === "webhook" ? "Add a trigger" : "Run on a schedule"}</button></div> : null}
       {key ? <WebhookKey changed={key} onClose={() => setKey(null)} /> : null}

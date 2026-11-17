@@ -31,10 +31,30 @@ export interface BuiltToolV1 {
 export type BuiltToolDecisionV1 = "make_live" | "decline" | "rollback" | "retire";
 export type BuiltToolEventKindV1 = "proposed" | "made_live" | "declined" | "rolled_back" | "retired" | "ran" | "allow_ended";
 
-/** Every version with its source, for the review view. Labels name the proposer and each connection, keyed by its alias. */
+/** One version as the tool list shows it: no file text and no input schema, so the list stays one small answer. BuiltToolFilesV1 holds the rest. */
+export type BuiltToolSummaryV1 = Omit<BuiltToolV1, "source" | "files" | "inputSchema"> & { readonly inputSha256: string; readonly fileCount: number; readonly folderBytes: number };
+
+/** One version's folder for the tool sheet: its input, each file's size, and the text of the files asked for that fit in one answer. */
+export interface BuiltToolFilesV1 {
+  readonly schema: "BuiltToolFilesV1";
+  readonly name: string;
+  readonly version: number;
+  readonly inputSchema: string;
+  /** main.js first, then every other file: its path, its size in bytes and a short digest, so two versions compare without their text. */
+  readonly files: readonly (readonly [path: string, bytes: number, digest: string])[];
+  /** Files left off the list for room. */
+  readonly unlisted: number;
+  readonly texts: Readonly<Record<string, string>>;
+  /** How many files asked for did not fit in the answer, so their text is not in texts. */
+  readonly left: number;
+}
+
+/** Every version for the review view. Labels name the proposer and each connection, keyed by its alias. */
 export interface BuiltToolsReadV1 {
   readonly schema: "BuiltToolsReadV1";
-  readonly tools: readonly (BuiltToolV1 & { readonly proposerLabel: string; /** Who saved this version: You, or the harness. */ readonly savedByLabel: string; readonly connectionLabels: Readonly<Record<string, string>>; readonly limits: BuiltToolLimitsV1 })[];
+  /** Per tool, how many older versions the list leaves out to stay one answer. */
+  readonly older: Readonly<Record<string, number>>;
+  readonly tools: readonly (BuiltToolSummaryV1 & { readonly proposerLabel: string; /** Who saved this version: You, or the harness. */ readonly savedByLabel: string; readonly connectionLabels: Readonly<Record<string, string>>; readonly limits: BuiltToolLimitsV1 })[];
   readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; /** Whether each run that changes something asks first. */ readonly asksEachRun: boolean })[];
   /** Past scheduled runs of every schedule, removed ones too, newest first, with the harness each ran as. */
   readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string; readonly agentLabel: string })[];

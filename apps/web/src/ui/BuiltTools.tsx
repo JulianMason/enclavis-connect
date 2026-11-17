@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
-import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolDecisionV1, BuiltToolScreenV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolFilesV1, BuiltToolDecisionV1, BuiltToolScreenV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHookChangeV1, EventHooksReadV1, ScheduleChangedV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import type { TrustChangeV1 } from "../../../../packages/connect/src/contracts/trust-types";
 import type { ToolCallReader } from "./Activity";
@@ -17,6 +17,8 @@ import { ToolSheet } from "./ToolSheet";
 /** Reads every built tool version, and applies the owner's decision on one. A refusal throws with Connect's reason. */
 export interface BuiltToolControl {
   read(): Promise<BuiltToolsReadV1>;
+  /** One version's input and file list, with the text of the files asked for, or of those that differ from another version, while they fit one answer. */
+  files(name: string, version: number, texts?: "all" | "skills" | readonly string[], against?: number): Promise<BuiltToolFilesV1>;
   decide(name: string, version: number, decision: BuiltToolDecisionV1): Promise<void>;
   /** Adds a copy of one version under a new name, or a tool from a shared file for one harness. It waits for the person's own Make live. */
   add(from: { name: string; version: number; to: string } | { text: string; agentId: string }): Promise<{ name: string; version: number }>;

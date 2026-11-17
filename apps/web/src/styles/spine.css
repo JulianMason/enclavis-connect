@@ -54,7 +54,7 @@
   padding: 11px 0; border-bottom: 1px solid var(--line);
 }
 .rows li:last-child { border-bottom: 0; }
-.rows h4 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; }
+.rows h4 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; overflow-wrap: anywhere; }
 /* A row that leads somewhere says so at rest with a quiet chevron, and again
    under the pointer by moving. The name moves, never the whole row, so the
    word on the right holds its place and is never pushed off the edge. */
