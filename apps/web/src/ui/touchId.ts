@@ -11,7 +11,7 @@ export function useTouchId(): readonly [boolean | undefined, () => void] {
   const flip = () => {
     const invoke = tauriInvoke();
     if (!invoke || on === undefined) return;
-    void invoke("connect_set_touch_id", { on: !on }).then((value) => setOn(value === true), (error: unknown) => toast(refused(error === "touch_id_key_unavailable" ? error : "approval_needs_touch_id")));
+    void invoke("connect_set_touch_id", { on: !on }).then((value) => setOn(value === true), () => toast(refused("approval_needs_touch_id")));
   };
   return [on, flip];
 }

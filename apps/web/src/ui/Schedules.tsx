@@ -92,7 +92,7 @@ export function RunLine({ run, tool, as }: { run: ScheduleRunV1; tool?: string; 
 }
 
 /** A tool's input as a form built from its schema, or as JSON when the form cannot show it. A schedule and a trial run share it. */
-export function useInputForm(schema?: string, initial?: Readonly<Record<string, unknown>>): { fields: ReactNode; read: () => Record<string, unknown> | string } {
+export function useInputForm(schema?: string, initial?: Readonly<Record<string, unknown>>): { fields: ReactNode; read: () => Record<string, unknown> | string; formed: boolean } {
   const form = formOf(schema);
   const [input, setInput] = useState(initial ? JSON.stringify(initial) : "{}");
   const [values, setValues] = useState<Record<string, unknown>>(() => Object.fromEntries(Object.entries(initial ?? {}).map(([key, value]) => [key, typeof value === "number" ? String(value) : value])));
@@ -134,12 +134,12 @@ export function useInputForm(schema?: string, initial?: Readonly<Record<string, 
       )}
     </>
   );
-  return { fields, read };
+  return { fields, read, formed: form !== undefined && form.length > 0 };
 }
 
-function Timetable({ initial, schema, harnesses, onSave, onCancel }: { initial?: Schedule; schema?: string; harnesses?: readonly Harness[]; onSave: (when: ScheduleTimetableV1, input: Record<string, unknown>, agentId?: string) => Promise<void>; onCancel: () => void }) {
+function Timetable({ initial, schema, harnesses, only, onSave, onCancel }: { initial?: Schedule; schema?: string; harnesses?: readonly Harness[]; only?: Only; onSave: (when: ScheduleTimetableV1, input: Record<string, unknown>, agentId?: string) => Promise<void>; onCancel: () => void }) {
   const was = initial?.when;
-  const [kind, setKind] = useState<ScheduleTimetableV1["kind"]>(was?.kind ?? "every");
+  const [kind, setKind] = useState<ScheduleTimetableV1["kind"]>(was?.kind ?? (only === "webhook" ? "webhook" : "every"));
   const [count, setCount] = useState(was?.kind === "every" ? String(was.minutes % 60 === 0 ? was.minutes / 60 : was.minutes) : "1");
   const [unit, setUnit] = useState(was?.kind === "every" && was.minutes % 60 !== 0 ? "minutes" : "hours");
   const [at, setAt] = useState(was?.kind === "daily" || was?.kind === "weekly" ? was.at : "09:00");
@@ -159,11 +159,11 @@ function Timetable({ initial, schema, harnesses, onSave, onCancel }: { initial?:
   return (
     <div className="sched-form">
       {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
-      <div className="seg" role="group" aria-label="How often">
-        {(was?.kind === "cron" ? ["cron", "every", "daily", "weekly", "webhook"] as const : ["every", "daily", "weekly", "webhook"] as const).map((item) => (
+      {only === "webhook" ? null : <div className="seg" role="group" aria-label="How often">
+        {(was?.kind === "cron" ? ["cron", "every", "daily", "weekly", "webhook"] as const : ["every", "daily", "weekly", "webhook"] as const).filter((item) => only === undefined || item !== "webhook").map((item) => (
           <button key={item} type="button" aria-pressed={kind === item} onClick={() => setKind(item)}>{item === "cron" ? "As proposed" : item === "every" ? "Repeat" : item === "daily" ? "Daily" : item === "weekly" ? "Weekly" : "When called"}</button>
         ))}
-      </div>
+      </div>}
       {kind === "cron" ? <p className="k-said">{whenWords(initial!)}</p> : null}
       {kind === "webhook" ? <p className="k-said">A program on this Mac starts a run with a signed call to its own address. The fields it sends join the input below.</p> : null}
       {kind === "every" ? (
@@ -265,18 +265,21 @@ function Row({ schedule, schema, onChange, onTrust, onAdd }: { schedule: Schedul
 }
 
 /** The Schedule row of a built tool: when it runs, as which harness, and what happened each time. */
-export function ToolSchedules({ tool, schema, live, schedules, harnesses, onChange, onTrust }: { tool: string; schema: string; live: boolean; schedules: readonly Schedule[]; harnesses: readonly Harness[]; onChange: Change; onTrust?: Trusts }) {
+/* Schedules that run on time, or triggers a call starts. Without a choice the row shows both. */
+type Only = "timed" | "webhook";
+export function ToolSchedules({ tool, schema, live, schedules, harnesses, only, onChange, onTrust }: { tool: string; schema: string; live: boolean; schedules: readonly Schedule[]; harnesses: readonly Harness[]; only?: Only; onChange: Change; onTrust?: Trusts }) {
   const [adding, setAdding] = useState(false);
   const [key, setKey] = useState<ScheduleChangedV1 | null>(null);
-  const shown = schedules.filter((item) => item.tool === tool && item.status !== "removed" && item.status !== "declined");
+  const shown = schedules.filter((item) => item.tool === tool && item.status !== "removed" && item.status !== "declined" && (only === undefined || (item.when.kind === "webhook") === (only === "webhook")));
+  const title = only === "webhook" ? "Triggers" : "Schedule";
   return (
-    <section className="acct-diff sched-list" aria-label="Schedule">
-      <h4>Schedule</h4>
-      {shown.length === 0 && !adding ? <p className="k-said">{live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
+    <section className="acct-diff sched-list" aria-label={title}>
+      <h4>{title}</h4>
+      {shown.length === 0 && !adding ? <p className="k-said">{only === "webhook" ? (live ? "A program on this Mac can start a run with a signed call to the tool's own address." : "Make the tool live to add a trigger.") : live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
       {/* More than one schedule may run a tool: the last row offers another in its own buttons. */}
       <ul className="sched-rows">{shown.map((schedule, at) => <Row key={schedule.scheduleId} schedule={schedule} schema={schema} onChange={onChange} {...(onTrust ? { onTrust } : {})} {...(live && !adding && at === shown.length - 1 ? { onAdd: () => setAdding(true) } : {})} />)}</ul>
-      {adding ? <Timetable schema={schema} harnesses={harnesses} onSave={async (when, input, agentId) => { const changed = await onChange({ op: "create", tool, when, input, ...(agentId ? { agentId } : {}) }); if (changed.secret) setKey(changed); toast(when.kind === "webhook" ? "The trigger is on" : "The schedule is on"); setAdding(false); }} onCancel={() => setAdding(false)} />
-        : live && shown.length === 0 ? <div className="note-acts"><button type="button" className="pill" onClick={() => setAdding(true)}>Run on a schedule</button></div> : null}
+      {adding ? <Timetable schema={schema} harnesses={harnesses} {...(only ? { only } : {})} onSave={async (when, input, agentId) => { const changed = await onChange({ op: "create", tool, when, input, ...(agentId ? { agentId } : {}) }); if (changed.secret) setKey(changed); toast(when.kind === "webhook" ? "The trigger is on" : "The schedule is on"); setAdding(false); }} onCancel={() => setAdding(false)} />
+        : live && shown.length === 0 ? <div className="note-acts"><button type="button" className="pill" onClick={() => setAdding(true)}>{only === "webhook" ? "Add a trigger" : "Run on a schedule"}</button></div> : null}
       {key ? <WebhookKey changed={key} onClose={() => setKey(null)} /> : null}
     </section>
   );

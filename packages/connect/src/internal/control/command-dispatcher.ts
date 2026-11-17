@@ -28,6 +28,7 @@ import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../contracts/tool-cal
 import { dispatchProductControl } from "./product-control.js";
 import { rememberApproval } from "../persistence/approval-rule-store.js";
 import { connectPaused } from "../persistence/connect-hold-store.js";
+import { readNotices } from "./notice-commands.js";
 import { setToolScope } from "../persistence/tool-scope-store.js";
 import { renameToolConnection } from "../persistence/tool-connection-store.js";
 import { outboundProxyStatus, setOutboundProxySetting, type OutboundProxySettingV1 } from "../upstream/outbound-proxy.js";
@@ -167,6 +168,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/workbench/folder") return herdr === undefined ? unavailable("workbench_unavailable") : handleWorkbenchFolder(herdr, raw);
     if (path === "/packages/inspect-copies") return packages?.inspectCopies === undefined ? unavailable("packages_unavailable") : { status: 200, body: JSON.stringify(await packages.inspectCopies()) };
     if (path === "/changes") return database === undefined ? unavailable("projection_unavailable") : { status: 200, body: JSON.stringify(await awaitProjectionChange(database, JSON.parse(raw) as ProductChangeAfterV1 | null ?? undefined)) };
+    if (path === "/notices") return database === undefined ? unavailable("projection_unavailable") : { status: 200, body: JSON.stringify(readNotices(database, (await connections.snapshot({})).pendingAuthorizations ?? [])) };
     if (path === "/status") return status === undefined ? unavailable("projection_unavailable") : status().then((value) => ({ status: 200, body: JSON.stringify(value) }));
     if (path === "/usage/query") {
       if (usage === undefined) return unavailable("usage_unavailable");

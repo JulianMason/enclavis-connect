@@ -24,11 +24,14 @@ export const runMcpCommand = async (args: readonly string[]): Promise<number> =>
     return grant;
   };
   let protocolVersion: string | undefined;
+  // The session id from initialize goes back on every later message, so Connect tells this session's calls from another's.
+  let session: string | undefined;
   const forward = async (message: unknown): Promise<void> => {
     const id = idOf(message);
     try {
       const { model_origin: origin, token } = await pass();
-      const response = await fetch(`${origin}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(protocolVersion === undefined ? {} : { "mcp-protocol-version": protocolVersion }) }, body: JSON.stringify(message) });
+      const response = await fetch(`${origin}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(protocolVersion === undefined ? {} : { "mcp-protocol-version": protocolVersion }), ...(session === undefined ? {} : { "mcp-session-id": session }) }, body: JSON.stringify(message) });
+      if (methodOf(message) === "initialize") session = response.headers.get("mcp-session-id") ?? undefined;
       if (response.status === 202) return;
       if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) {
         const answer = await response.json() as { result?: { protocolVersion?: unknown } };

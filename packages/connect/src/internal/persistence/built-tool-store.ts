@@ -25,14 +25,15 @@ export const builtToolRecipe = (text: string | undefined): BuiltToolRecipeV1 | u
 
 type Raw = {
   name: string; version: number; description: string; input_schema: string; source: string; source_sha256: string; hosts_json: string;
-  connections_json: string; class: "read" | "write"; proposer_agent: string; status: BuiltToolV1["status"]; proposed_at: string; decided_at: string | null;
+  connections_json: string; class: "read" | "write"; proposer_agent: string; status: BuiltToolV1["status"]; proposed_at: string; decided_at: string | null; files_json: string; message: string | null;
 };
 const shown = (raw: Raw): BuiltToolV1 => ({
   name: raw.name, version: Number(raw.version), description: raw.description, inputSchema: raw.input_schema, source: raw.source, sourceSha256: raw.source_sha256,
   hosts: JSON.parse(raw.hosts_json) as string[], connections: JSON.parse(raw.connections_json) as BuiltToolV1["connections"], class: raw.class,
   proposerAgent: raw.proposer_agent, status: raw.status, proposedAt: raw.proposed_at, ...(raw.decided_at === null ? {} : { decidedAt: raw.decided_at }),
+  files: JSON.parse(raw.files_json) as Record<string, string>, ...(raw.message === null ? {} : { message: raw.message }),
 });
-const columns = "name, version, description, input_schema, source, source_sha256, hosts_json, connections_json, class, proposer_agent, status, proposed_at, decided_at";
+const columns = "name, version, description, input_schema, source, source_sha256, hosts_json, connections_json, class, proposer_agent, status, proposed_at, decided_at, files_json, message";
 
 export const listBuiltTools = (db: DatabaseSync): readonly BuiltToolV1[] =>
   (db.prepare(`SELECT ${columns} FROM built_tool_versions ORDER BY name, version DESC`).all() as Raw[]).map(shown);
@@ -49,7 +50,7 @@ export const recordBuiltToolEvent = (db: DatabaseSync, kind: BuiltToolEventKindV
   db.prepare("INSERT INTO built_tool_events (kind, name, version, actor, invocation_id, at) VALUES (?, ?, ?, ?, ?, ?)").run(kind, name, version, actor, invocationId ?? null, at);
 };
 
-export type BuiltToolDraft = Pick<BuiltToolV1, "name" | "description" | "inputSchema" | "source" | "hosts" | "connections" | "class" | "proposerAgent">;
+export type BuiltToolDraft = Pick<BuiltToolV1, "name" | "description" | "inputSchema" | "source" | "hosts" | "connections" | "class" | "proposerAgent" | "files" | "message">;
 
 /**
  * Saves a proposal as the next version of its name. The live version, if any,
@@ -60,13 +61,14 @@ export const saveBuiltToolProposal = (db: DatabaseSync, draft: BuiltToolDraft, a
   const sourceSha256 = createHash("sha256").update(draft.source).digest("hex");
   const same = listBuiltTools(db).find((tool) => tool.name === draft.name && tool.status === "proposed" && tool.sourceSha256 === sourceSha256
     && tool.description === draft.description && tool.inputSchema === draft.inputSchema && tool.class === draft.class && tool.proposerAgent === draft.proposerAgent
-    && JSON.stringify(tool.hosts) === JSON.stringify(draft.hosts) && JSON.stringify(tool.connections) === JSON.stringify(draft.connections));
+    && JSON.stringify(tool.hosts) === JSON.stringify(draft.hosts) && JSON.stringify(tool.connections) === JSON.stringify(draft.connections)
+    && JSON.stringify(tool.files) === JSON.stringify(draft.files) && tool.message === draft.message);
   if (same !== undefined) return { version: same.version, again: true };
   db.exec("BEGIN IMMEDIATE");
   try {
     const version = Number((db.prepare("SELECT COALESCE(MAX(version), 0) AS top FROM built_tool_versions WHERE name = ?").get(draft.name) as { top: number }).top) + 1;
-    db.prepare(`INSERT INTO built_tool_versions (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, NULL)`)
-      .run(draft.name, version, draft.description, draft.inputSchema, draft.source, sourceSha256, JSON.stringify(draft.hosts), JSON.stringify(draft.connections), draft.class, draft.proposerAgent, at);
+    db.prepare(`INSERT INTO built_tool_versions (${columns}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'proposed', ?, NULL, ?, ?)`)
+      .run(draft.name, version, draft.description, draft.inputSchema, draft.source, sourceSha256, JSON.stringify(draft.hosts), JSON.stringify(draft.connections), draft.class, draft.proposerAgent, at, JSON.stringify(draft.files), draft.message ?? null);
     recordBuiltToolEvent(db, "proposed", draft.name, version, actor, at);
     db.exec("COMMIT");
     return { version, again: false };
@@ -163,5 +165,9 @@ export const publishBuiltTools = (db: DatabaseSync, at: string): void => {
 };
 
 type EventRaw = { seq: number; kind: BuiltToolEventKindV1; name: string; version: number; actor: string; invocation_id: string | null; at: string };
+/** Who saved each version: a harness id, or owner when the person copied, brought in or restored it. Keyed by name and version. */
+export const savedByAll = (db: DatabaseSync): ReadonlyMap<string, string> =>
+  new Map((db.prepare("SELECT name, version, actor FROM built_tool_events WHERE kind = 'proposed'").all() as { name: string; version: number; actor: string }[]).map((row) => [`${row.name}:${row.version}`, row.actor]));
+
 export const listBuiltToolEvents = (db: DatabaseSync): readonly EventRaw[] =>
   db.prepare("SELECT seq, kind, name, version, actor, invocation_id, at FROM built_tool_events ORDER BY at DESC, seq DESC").all() as EventRaw[];

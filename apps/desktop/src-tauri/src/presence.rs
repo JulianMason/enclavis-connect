@@ -5,35 +5,19 @@
 //! ID, or the login password when Touch ID cannot answer. The call's harness,
 //! tool and kind are read from connectd, not from the web view, and the
 //! answer goes on with the seat key only after the check passes. Reads stay
-//! one click and Deny never asks.
+//! one click and Deny never asks. It is off until the person turns it on, as
+//! every Trust setting that holds a harness back is, and turning it off again
+//! needs Touch ID itself.
 
 use std::path::PathBuf;
 
 #[cfg(all(feature = "presence-stub", any(feature = "shipping", not(debug_assertions))))]
 const PRESENCE_STUB_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the presence stub must never be enabled in a shipping or non-debug build";
 
-#[cfg(target_os = "macos")]
-#[path = "touch_id_key.rs"]
-mod key;
-#[cfg(not(target_os = "macos"))]
-mod key {
-    pub(crate) fn ensure() {}
-    pub(crate) fn seal() -> Option<String> { None }
-    pub(crate) fn matches(_marker: &str) -> bool { false }
-    pub(crate) fn rotate() {}
-}
+/// Present while the owner has turned Touch ID for approvals on.
+fn on_marker() -> Result<PathBuf, String> { Ok(crate::data_dir()?.join("touch-id-on")) }
 
-/// Holds the sealed tag while the owner has turned Touch ID for approvals off.
-fn off_marker() -> Result<PathBuf, String> { Ok(crate::data_dir()?.join("touch-id-off")) }
-
-/// On unless the marker holds the tag that only this build's keychain key can make. A marker
-/// an earlier build sealed does not match after an update, so Touch ID is on and this build
-/// makes its own key, ready for one Touch ID confirm to turn it off.
-fn on() -> bool {
-    let off = off_marker().and_then(|path| std::fs::read_to_string(path).map_err(|error| error.to_string())).is_ok_and(|marker| key::matches(&marker));
-    if !off { key::ensure(); }
-    !off
-}
+fn on() -> bool { on_marker().is_ok_and(|path| path.is_file()) }
 
 /// What macOS shows after "Enclavis Connect is trying to", when this yes needs Touch ID.
 pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
@@ -46,6 +30,14 @@ pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.trial") {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
         return Some(format!("try {name} once"));
+    }
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.run") {
+        let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
+        return Some(format!("run {name}"));
+    }
+    if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.restore") {
+        let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
+        return Some(format!("put an older version of {name} back live"));
     }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("schedules.change") {
         let name = input.get("tool").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
@@ -119,19 +111,17 @@ pub(crate) fn confirm(reason: &str) -> bool {
 #[tauri::command]
 pub(crate) fn connect_touch_id() -> bool { on() }
 
-/// Turning it off needs Touch ID itself; turning it on never does, and it seals with a new key.
+/// Turning it off needs Touch ID itself; turning it on never does.
 #[tauri::command]
 pub(crate) async fn connect_set_touch_id(on: bool) -> Result<bool, String> {
-    let marker = off_marker()?;
+    let marker = on_marker()?;
     if on {
-        std::fs::remove_file(&marker).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error.to_string()) })?;
-        key::rotate();
+        std::fs::write(&marker, "on").map_err(|error| error.to_string())?;
         return Ok(true);
     }
     if !self::on() { return Ok(false); }
     let confirmed = tauri::async_runtime::spawn_blocking(|| confirm("turn off Touch ID for approvals")).await.unwrap_or(false);
     if !confirmed { return Err("approval_needs_touch_id".to_string()); }
-    let sealed = key::seal().ok_or_else(|| "touch_id_key_unavailable".to_string())?;
-    std::fs::write(&marker, sealed).map_err(|error| error.to_string())?;
+    std::fs::remove_file(&marker).or_else(|error| if error.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(error.to_string()) })?;
     Ok(false)
 }

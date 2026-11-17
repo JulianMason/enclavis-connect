@@ -26,6 +26,10 @@ export interface Catalogue {
   execute(request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   /** Saves a tool the caller built for itself; it waits for the owner and is not callable until made live. */
   propose?(request: BuiltToolProposalRequestV1): Promise<BuiltToolProposalV1>;
+  /** One version of a built tool as its folder: main.js, modules, data and skills. */
+  toolFiles?(attachmentId: string, input: unknown): Promise<Readonly<Record<string, unknown>>>;
+  /** Saves a change to a built tool's folder as its next version; Review decides if it is live at once. */
+  saveTool?(attachmentId: string, input: unknown): Promise<BuiltToolProposalV1>;
   /** Saves a schedule for a built tool; it waits for the owner and does not run until they turn it on. */
   proposeSchedule?(attachmentId: string, request: unknown): Promise<{ readonly status: "saved" | "refused"; readonly message: string }>;
   /** Finds a tool by its path from search, or an address without a revision, at the current catalogue revision. */

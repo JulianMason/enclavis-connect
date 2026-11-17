@@ -11,6 +11,7 @@ import { createLocalCatalogue } from "../../catalogue/local-owner.js";
 import { createModelDelivery } from "../../catalogue/model-delivery.js";
 import { startScheduleRunner } from "../../catalogue/schedules.js";
 import { startFollowingHarnessSettings } from "../trust/trust-inherit.js";
+import { TRUST, trustAmount } from "../trust/trust-settings.js";
 import { startEventSender } from "../../catalogue/event-hooks.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
 import type { Connections } from "../../connections/index.js";
@@ -228,7 +229,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const modelDelivery = createModelDelivery({ database: database.database, artifacts, eligibility: localConnections.modelTargetEligibility });
     // Grants live in this process only, so every one of them dies with it. That
     // is the restart rule the plan asks for, and it costs nothing to keep.
-    const grants = createGrantRegister();
+    const grants = createGrantRegister(undefined, undefined, () => trustAmount(database.database, "pass_lifetime") ?? TRUST.pass_lifetime.value);
     // The endpoint reports what arrived; the attachment transition reads that
     // report. Neither of them takes an agent's word for a canary.
     const witness = createCanaryWitness();

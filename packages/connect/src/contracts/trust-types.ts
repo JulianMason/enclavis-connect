@@ -10,6 +10,11 @@ export interface TrustSettingV1 {
   readonly looser: "off" | "on" | "longer" | "shorter" | "none";
   /** Kept by the Connect window itself, such as Touch ID. */
   readonly window?: true;
+  /** The shortest and longest value allowed, when the key has its own bounds. */
+  readonly min?: number;
+  readonly max?: number;
+  /** Never or no limit is not a choice for this key. */
+  readonly required?: true;
 }
 /** A stored choice: the person's own, or what a harness's own setting says, at one level. */
 export interface TrustRowV1 { readonly scope: string; readonly key: string; readonly origin: "person" | "harness"; readonly value: TrustValueV1; readonly note?: string; readonly updatedAt: string }
@@ -22,6 +27,8 @@ export interface TrustReadV1 {
   readonly rows: readonly TrustRowV1[];
   readonly harnesses: readonly { readonly agentId: string; readonly label: string }[];
   readonly connections: readonly { readonly connectionId: string; readonly label: string }[];
+  /** What a harness's own setting suggests and Connect has not applied: read only means only the tools that read, on every connection. */
+  readonly suggestions?: readonly { readonly agentId: string; readonly kind: "read_only"; readonly text: string }[];
 }
 /** One change on the Trust page: a value at one level, "inherit" to clear the person's own choice there, or a preset. */
 export type TrustChangeV1 = { readonly scope: string; readonly key: string; readonly value: TrustValueV1 | "inherit" } | { readonly preset: string };

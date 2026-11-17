@@ -10,6 +10,8 @@ import { useTouchId } from "./touchId";
 export interface TrustControl {
   read(): Promise<TrustReadV1>;
   change(change: TrustChangeV1): Promise<void>;
+  /** Gives one harness only the tools that read, on each of these connections. */
+  readOnly(agentId: string, connectionIds: readonly string[]): Promise<void>;
 }
 /** Opens the Trust page from anywhere: an approval card, a review or schedule sheet, a harness's page. */
 export const openTrust = (agentId?: string): void => { window.dispatchEvent(new CustomEvent("connect-trust", { detail: agentId ?? null })); };
@@ -23,19 +25,34 @@ const QUICK: Record<TrustSettingV1["kind"], readonly number[]> = {
   duration: [2 * MINUTE, 15 * MINUTE, 60 * MINUTE, 9 * 60 * MINUTE, 24 * 60 * MINUTE, 7 * 24 * 60 * MINUTE, 30 * 24 * 60 * MINUTE],
   count: [1, 2, 4, 8, 16],
 };
-const UNITS = { minutes: MINUTE, hours: 60 * MINUTE, days: 24 * 60 * MINUTE } as const;
+/* Picks for a count that has its own range, and what each count counts. */
+const PICKS: Partial<Record<string, readonly number[]>> = { tool_files: [128, 512, 1000, 4096], tool_size: [256, 1024, 4096, 8192] };
+const COUNTS: Partial<Record<string, readonly [string, string]>> = { running_call_limit: ["call", "calls"], tool_files: ["file", "files"], tool_size: ["KiB", "KiB"] };
+const counted = (key: string, value: number): string => { const [one, many] = COUNTS[key] ?? ["", ""]; return `${value} ${value === 1 ? one : many}`.trim(); };
+const UNITS = { seconds: 1000, minutes: MINUTE, hours: 60 * MINUTE, days: 24 * 60 * MINUTE } as const;
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
+/* Never or no limit, said so it reads after the label: "Always allow lasts: Until you end it", "Tool access ends: Never". */
+const ENDLESS: Partial<Record<string, string>> = { always_allow_lifetime: "Until you end it", approval_expiry: "Until you answer", webhook_secret_lifetime: "Until you make a new one" };
 const words = (setting: TrustSettingV1, value: TrustValueV1): string =>
-  setting.kind === "switch" ? (value ? "On" : "Off") : setting.kind === "duration" ? durationWords(value) : value === null ? "No limit" : String(value);
-/* What a time means in plain words, like "Access ends after 9 hours without use." */
-const SENTENCE: Partial<Record<string, (time: string, never: boolean) => string>> = {
-  idle_access_end: (time, never) => never ? "Access never ends for lack of use." : `Access ends after ${time} without use.`,
-  always_allow_lifetime: (time, never) => never ? "Always allow lasts until you end it." : `Always allow ends ${time} after you give it.`,
-  approval_expiry: (time, never) => never ? "A waiting approval waits until you answer." : `A waiting approval ends after ${time}.`,
-  hold_time: (time) => `A held send waits ${time} before it goes.`,
-  webhook_secret_lifetime: (time, never) => never ? "A secret lasts until you make a new one." : `A secret ends ${time} after it is made.`,
+  setting.kind === "switch" ? (value ? "On" : "Off") : value === null ? (ENDLESS[setting.key] ?? (setting.kind === "duration" ? "Never" : "No limit")) : setting.kind === "duration" ? durationWords(value) : counted(setting.key, value as number);
+/* What a value means in plain words, like "Access ends after 9 hours without use.", or, while it waits for Save, "Access will end after 9 hours without use." */
+const SENTENCE: Partial<Record<string, (time: string, never: boolean, will: boolean) => string>> = {
+  idle_access_end: (time, never, will) => never ? (will ? "Access will never end for lack of use." : "Access never ends for lack of use.") : `Access ${will ? "will end" : "ends"} after ${time} without use.`,
+  always_allow_lifetime: (time, never, will) => never ? `Always allow ${will ? "will last" : "lasts"} until you end it.` : `Always allow ${will ? "will end" : "ends"} ${time} after you give it.`,
+  approval_expiry: (time, never, will) => never ? `A waiting approval ${will ? "will wait" : "waits"} until you answer.` : `A waiting approval ${will ? "will end" : "ends"} after ${time}.`,
+  hold_time: (time, _never, will) => `A held send ${will ? "will wait" : "waits"} ${time} before it goes.`,
+  webhook_secret_lifetime: (time, never, will) => never ? `A secret ${will ? "will last" : "lasts"} until you make a new one.` : `A secret ${will ? "will end" : "ends"} ${time} after it is made.`,
+  pass_lifetime: (time, _never, will) => `A harness's pass ${will ? "will end" : "ends"} ${time} after Connect gives it, and the harness asks for another.`,
+  run_time: (time, _never, will) => `A built tool run, a trial or a run by hand included, ${will ? "will stop" : "stops"} after ${time}.`,
+  tool_files: (count, _never, will) => `A built tool ${will ? "will be able to" : "may"} hold ${count}, main.js and its skills included.`,
+  tool_size: (count, _never, will) => `A built tool's files ${will ? "will be able to" : "may"} add up to ${count}.`,
+  running_call_limit: (count, never, will) => never ? `A harness ${will ? "will be able to" : "may"} run any number of calls at once.` : `A harness ${will ? "will be able to" : "may"} run ${count} at once.`,
 };
-const sentence = (setting: TrustSettingV1, value: TrustValueV1): string => SENTENCE[setting.key]?.(durationWords(value), value === null) ?? `${words(setting, value)}.`;
+const sentence = (setting: TrustSettingV1, value: TrustValueV1, will = false): string =>
+  SENTENCE[setting.key]?.(setting.kind === "count" ? (typeof value === "number" ? counted(setting.key, value) : "") : durationWords(value), value === null, will) ?? `${words(setting, value)}.`;
+/* The bounds a custom value must keep, from the setting itself. */
+const boundsOf = (setting: TrustSettingV1): readonly [number, number] => setting.kind === "duration" ? [setting.min ?? 1000, setting.max ?? 366 * 24 * 60 * MINUTE] : [setting.min ?? 1, setting.max ?? 1000];
+const fits = (setting: TrustSettingV1, value: number): boolean => { const [low, high] = boundsOf(setting); return value >= low && value <= high; };
 const codeOf = (value: TrustValueV1): string => value === null ? "never" : String(value);
 
 /* The value in force at one level, read in the order Connect reads it: your choice there, then the harness's own setting, then every harness. */
@@ -49,16 +66,21 @@ const choiceAt = (read: TrustReadV1, setting: TrustSettingV1, scope: string, lab
   return { value: home, said: scope === "home" ? (read.rows.some((item) => item.scope === "home" && item.key === setting.key) ? "Your choice." : "Connect's default.") : "Same as every harness.", mine: false };
 };
 
-/* A time or a count: quick picks and a custom amount. A pick waits for Save, so a change is always your own press. */
-function Amount({ setting, value, label, onSave }: { setting: TrustSettingV1; value: TrustValueV1; label: string; onSave: (value: TrustValueV1) => void }) {
+/* A time or a count: quick picks and a custom amount. A pick waits for Save, so a change is always your own press, and the line under it says what the unsaved value will do. */
+function Amount({ setting, value, label, said, onSave }: { setting: TrustSettingV1; value: TrustValueV1; label: string; said: string; onSave: (value: TrustValueV1) => void }) {
   const [pick, setPick] = useState(codeOf(value));
   const [count, setCount] = useState("9");
   const [unit, setUnit] = useState<keyof typeof UNITS>("hours");
   useEffect(() => setPick(codeOf(value)), [value]);
-  const quick = [...(setting.value === null ? [null] : []), ...QUICK[setting.kind], ...(typeof value === "number" && !QUICK[setting.kind].includes(value) ? [value] : [])];
+  const picks = (PICKS[setting.key] ?? QUICK[setting.kind]).filter((item) => fits(setting, item));
+  const quick = [...(setting.required ? [] : [null]), ...(typeof setting.value === "number" && !picks.includes(setting.value) ? [setting.value] : []), ...picks, ...(typeof value === "number" && value !== setting.value && !picks.includes(value) ? [value] : [])].sort((a, b) => (a ?? -1) - (b ?? -1));
+  const typed = Math.round(Number(count) * (setting.kind === "duration" ? UNITS[unit] : 1));
   const wanted: TrustValueV1 | undefined = pick === "custom"
-    ? (Number(count) > 0 ? Math.round(Number(count) * (setting.kind === "duration" ? UNITS[unit] : 1)) : undefined)
+    ? (Number(count) > 0 && fits(setting, typed) ? typed : undefined)
     : pick === "never" ? null : Number(pick);
+  const [low, high] = boundsOf(setting);
+  const unsaved = wanted !== undefined && wanted !== value;
+  const line = pick === "custom" && wanted === undefined ? `Choose from ${words(setting, low)} to ${words(setting, high)}.` : unsaved ? `${sentence(setting, wanted, true)} Save to apply.` : `${sentence(setting, value)} ${said}`;
   return (
     <div className="sched-form">
       <div className="sched-line">
@@ -76,8 +98,9 @@ function Amount({ setting, value, label, onSave }: { setting: TrustSettingV1; va
             <SelectContent>{Object.keys(UNITS).map((name) => <SelectItem key={name} value={name}>{name[0]!.toUpperCase() + name.slice(1)}</SelectItem>)}</SelectContent>
           </Select>
         ) : null}
-        {wanted !== undefined && wanted !== value ? <button type="button" className="pill" onClick={() => onSave(wanted)}>Save</button> : null}
+        {unsaved ? <button type="button" className="pill" onClick={() => onSave(wanted)}>Save</button> : null}
       </div>
+      <span className="k-said">{line}</span>
     </div>
   );
 }
@@ -120,8 +143,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
           <span className="k-name">{setting.label}</span>
           {setting.kind === "switch" ? <Switch checked={choice.value === true} aria-label={`${setting.label} for ${label}`} onCheckedChange={set} /> : null}
         </div>
-        {setting.kind === "switch" ? null : <Amount setting={setting} value={choice.value} label={`${setting.label} for ${label}`} onSave={set} />}
-        <span className="k-said">{setting.kind === "switch" ? "" : `${sentence(setting, choice.value)} `}{choice.said}</span>
+        {setting.kind === "switch" ? <span className="k-said">{choice.said}</span> : <Amount setting={setting} value={choice.value} label={`${setting.label} for ${label}`} said={choice.said} onSave={set} />}
         {choice.mine ? <div className="note-acts"><button type="button" className="a-more" onClick={() => set("inherit")}>{choice.follows ? "Use the harness's setting again" : "Use the setting for every harness again"}</button></div> : null}
       </li>
     );
@@ -152,7 +174,15 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
             )}
           </div>
         ) : null}
-        {scope === undefined ? null : <div className="sched-list"><ul>{shown.map(row)}</ul></div>}
+        {scope === undefined ? null : <div className="sched-list"><ul>
+          {tab === "harness" && agent !== undefined ? (read.suggestions ?? []).filter((item) => item.agentId === agent.agentId).map((item) => (
+            <li key={item.kind} className="sched">
+              <div className="k"><span className="k-name">Read only tools</span><button type="button" className="pill" onClick={() => { void control.readOnly(agent.agentId, read.connections.map((link) => link.connectionId)).then(() => { toast(`${agent.label} now has only the tools that read.`); reread(); }, (error: unknown) => toast(said(error))); }}>Use read only tools</button></div>
+              <span className="k-said">{item.text}</span>
+            </li>
+          )) : null}
+          {shown.map(row)}
+        </ul></div>}
         <p className="a-note">Turning a protection off needs a press in this window, and Touch ID when that is on. Turning one on never does. A harness cannot change these. Each change shows in Activity.</p>
       </div>
     </div>

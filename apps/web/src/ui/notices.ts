@@ -1,46 +1,33 @@
 import { useEffect, useRef } from "react";
 
 import { tauriInvoke } from "../product-control/transport";
-import type { TrustControl } from "./Trust";
 
-type Item = { readonly id: string; readonly title: string; readonly body: string };
-
-/* Which switch on the Trust page covers an item: an approval, or something else that waits for the person. */
-const kindOf = (id: string): "notify_approvals" | "notify_needs" | undefined =>
-  id.startsWith("approval-") ? "notify_approvals" : /^(built-tools-waiting|schedule-|authorization-)/.test(id) ? "notify_needs" : undefined;
-
-/* The Mac app posts the notice. A page in the browser has no notices, so it only logs what it would post. */
-const send = (command: "connect_notify" | "connect_unnotify", args: { id: string; title?: string; body?: string }): void => {
-  const invoke = tauriInvoke();
-  if (invoke) void invoke(command, args).catch(() => undefined);
-  else console.info(`connect notice ${command === "connect_notify" ? `post ${args.id}: ${args.title}` : `remove ${args.id}`}`);
-};
+type Item = { readonly id: string; readonly controlApproval?: { readonly authorityId?: string; readonly invocationId: string; readonly continuationId: string } };
+type Taken = { readonly id: string; readonly answer?: "allow" | "deny" };
 
 /**
- * One macOS notice for each approval or item that waits for the person, and
- * only while it waits: an answered item takes its notice away. The title and
- * line are the item's own, which never carry input, secrets or ids. A click
- * opens the item. Each kind has its own switch on the Trust page, read again
- * whenever the product changes, so a switch turned back on posts at once.
+ * The window's half of the macOS notices. The Mac app posts and takes them
+ * away itself, from what Connect says waits, so a notice comes with the window
+ * hidden or closed to the menu bar. A click opens the item here. Allow once or
+ * Deny pressed inside an approval's notice answers it through the same gate as
+ * the card; one the gate refuses asks the Mac app to post that notice again.
  */
-export function useNotices<T extends Item>(items: readonly T[], trust: TrustControl | undefined, onOpen: (item: T | undefined) => void, changed?: unknown): void {
-  const posted = useRef(new Map<string, string>());
+export function useNotices<T extends Item>(items: readonly T[], onOpen: (item: T | undefined) => void): void {
   const latest = useRef({ items, onOpen });
   latest.current = { items, onOpen };
-  const key = items.map((item) => `${item.id}\n${item.title}`).join("\n");
   useEffect(() => {
-    if (trust === undefined) return;
-    let live = true;
-    void trust.read().then((read) => {
-      if (!live) return;
-      const now = new Map(latest.current.items.flatMap((item) => { const kind = kindOf(item.id); return kind !== undefined && read.home[kind] !== false ? [[item.id, item] as const] : []; }));
-      for (const id of [...posted.current.keys()]) if (!now.has(id)) { send("connect_unnotify", { id }); posted.current.delete(id); }
-      for (const [id, item] of now) if (posted.current.get(id) !== item.title) { send("connect_notify", { id, title: item.title.replace(" asks to use ", " wants to use "), body: item.body }); posted.current.set(id, item.title); }
-    }, () => undefined);
-    return () => { live = false; };
-  }, [key, trust, changed]);
-  useEffect(() => {
-    const take = () => { void tauriInvoke()?.("connect_take_notification").then((id) => latest.current.onOpen(latest.current.items.find((item) => item.id === id)), () => undefined); };
+    const answer = (item: T, approval: NonNullable<Item["controlApproval"]>, decision: "approve" | "deny") => {
+      const input = { ...(approval.authorityId ? { authorityId: approval.authorityId } : {}), invocationId: approval.invocationId, continuationId: approval.continuationId, decision };
+      void tauriInvoke()?.("connect_control", { envelope: { schema: "connect.control.v1", actionId: "invocations.resume", operation: "resume", input } }).catch(() => tauriInvoke()?.("connect_notice_again", { id: item.id }));
+    };
+    const take = () => {
+      void tauriInvoke()?.("connect_take_notification").then((value) => {
+        const taken = value as Taken | null;
+        const item = latest.current.items.find((each) => each.id === taken?.id);
+        if (item?.controlApproval && taken?.answer) answer(item, item.controlApproval, taken.answer === "allow" ? "approve" : "deny");
+        else latest.current.onOpen(item);
+      }, () => undefined);
+    };
     window.addEventListener("connect-notification", take);
     return () => window.removeEventListener("connect-notification", take);
   }, []);

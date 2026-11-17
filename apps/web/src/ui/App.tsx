@@ -11,7 +11,7 @@ import type { ControlStatusV1, EnclavisAccountSnapshotV1 } from "../../../../pac
 import type { UsageQueryV1, UsageReportV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import type { PackageSourceSearchResultV1 } from "../../../../packages/connect/src/packages/index";
 import type { ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
-import type { BuiltToolsReadV1, EventHookChangedV1, EventHooksReadV1, ScheduleChangedV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolRunV1, BuiltToolsReadV1, EventHookChangedV1, EventHooksReadV1, ScheduleChangedV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { BuiltToolControl } from "./BuiltTools";
 import type { TrustControl } from "./Trust";
 import type { TrustReadV1 } from "../../../../packages/connect/src/contracts/trust-types";
@@ -183,6 +183,8 @@ export function App() {
     decide: async (name, version, decision) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.decide", operation: "commit", input: { name, version, decision } }); await refresh(); },
     schedule: async (change) => { const changed = await transport.action<ScheduleChangedV1>({ schema: "connect.control.v1", actionId: "schedules.change", operation: "commit", input: { ...change } }); await refresh(); return changed; },
     trial: async (name, version, input) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.trial", operation: "commit", input: { name, version, input } }); await refresh(); },
+    run: async (name, input) => { const ran = await transport.action<BuiltToolRunV1>({ schema: "connect.control.v1", actionId: "built_tools.run", operation: "commit", input: { name, input } }); await refresh(); return ran; },
+    restore: async (name, version) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.restore", operation: "commit", input: { name, version } }); await refresh(); },
     events: async () => transport.action<EventHooksReadV1>({ schema: "connect.control.v1", actionId: "events.read", operation: "query", input: {} }),
     changeEvents: async (change) => transport.action<EventHookChangedV1>({ schema: "connect.control.v1", actionId: "events.change", operation: "commit", input: { ...change } }),
     trust: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "trust.change", operation: "commit", input: { ...change } }); },
@@ -190,6 +192,7 @@ export function App() {
   const trust = useMemo<TrustControl>(() => ({
     read: async () => transport.action<TrustReadV1>({ schema: "connect.control.v1", actionId: "trust.read", operation: "query", input: {} }),
     change: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "trust.change", operation: "commit", input: { ...change } }); },
+    readOnly: async (agentId, connectionIds) => { for (const connectionId of connectionIds) await transport.action({ schema: "connect.control.v1", actionId: "connections.tool_scope", operation: "commit", input: { agentId, connectionId, scope: "read", names: [] } }); },
   }), [transport]);
   const exportDiagnostics = useCallback(() => {
     if (status === null) return;

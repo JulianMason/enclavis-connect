@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import type { DatabaseSync } from "node:sqlite";
-import { trustOn } from "../trust/trust-settings.js";
+import { durationWords, trustAmount, trustOn } from "../trust/trust-settings.js";
+import { agentDisplayName } from "../agents/agent-adapter.js";
 import { cronWords, macZone, nextCron, parseCron, zoneValid } from "./cron.js";
 import type { RunFixV1 } from "../../contracts/operation-label.js";
 import type { ScheduleDayV1, ScheduleRunResultV1, ScheduleRunV1, ScheduleTimetableV1, ScheduleV1 } from "../../contracts/built-tool-types.js";
@@ -58,7 +59,7 @@ export const nextAfterDue = (when: ScheduleTimetableV1, slot: number, now: numbe
   return slot + step * (Math.floor(Math.max(0, now - slot) / step) + 1);
 };
 
-type ScheduleRow = { schedule_id: string; tool_name: string; input_json: string; timetable_json: string; agent_id: string; proposer_agent: string | null; status: ScheduleV1["status"]; pause_reason: string | null; version: number | null; next_at: string | null; failures: number; created_at: string };
+type ScheduleRow = { schedule_id: string; tool_name: string; input_json: string; timetable_json: string; agent_id: string; proposer_agent: string | null; status: ScheduleV1["status"]; pause_reason: string | null; pause_fix: RunFixV1 | null; version: number | null; next_at: string | null; failures: number; created_at: string };
 type RunRow = { run_id: number; slot_at: string; started_at: string; finished_at: string | null; result: ScheduleRunResultV1; version: number | null; reason: string | null };
 const runOf = (row: RunRow): ScheduleRunV1 => ({ slotAt: row.slot_at, startedAt: row.started_at, ...(row.finished_at === null ? {} : { finishedAt: row.finished_at }), result: row.result, ...(row.version === null ? {} : { version: row.version }), ...(row.reason === null ? {} : { reason: row.reason }) });
 const cronText = (text: string): { readonly whenText?: string } => {
@@ -66,9 +67,18 @@ const cronText = (text: string): { readonly whenText?: string } => {
   const cron = when.kind === "cron" ? parseCron(when.cron) : undefined;
   return when.kind === "cron" && cron !== undefined ? { whenText: cronWords(cron, when.zone) } : {};
 };
+/* A pause for access that ended is said with the Trust page's time now, not the time stored when it paused. */
+const pauseText = (db: DatabaseSync, agentId: string, reason: string, fix: RunFixV1 | null): string => {
+  if (fix !== "access_ended") return reason;
+  const agent = agentDisplayName(agentId) ?? "The harness";
+  const connection = db.prepare("SELECT connection_id FROM tool_connections WHERE protocol = 'custom' AND source = 'connect://built-tools' LIMIT 1").get() as { connection_id: string } | undefined;
+  const idle = trustAmount(db, "idle_access_end", { agentId, ...(connection === undefined ? {} : { connectionId: connection.connection_id }) });
+  const now = idle === undefined ? `Its access to Built tools ended after a time without use. Access no longer ends that way.` : `Its access to Built tools ends after ${durationWords(idle)} without use, and that time passed.`;
+  return `This schedule cannot run, so it is paused. ${now} Choose Give access back for ${agent}, then turn it on.`;
+};
 const scheduleOf = (db: DatabaseSync, row: ScheduleRow, runs: number): ScheduleV1 => ({
   scheduleId: row.schedule_id, tool: row.tool_name, input: JSON.parse(row.input_json) as Record<string, unknown>, when: JSON.parse(row.timetable_json) as ScheduleTimetableV1, ...cronText(row.timetable_json), agentId: row.agent_id,
-  ...(row.proposer_agent === null ? {} : { proposerAgent: row.proposer_agent }), status: row.status, ...(row.pause_reason === null ? {} : { pauseReason: row.pause_reason }),
+  ...(row.proposer_agent === null ? {} : { proposerAgent: row.proposer_agent }), status: row.status, ...(row.pause_reason === null ? {} : { pauseReason: pauseText(db, row.agent_id, row.pause_reason, row.pause_fix) }),
   ...(row.version === null ? {} : { version: row.version }), ...(row.next_at === null ? {} : { nextAt: row.next_at }), failures: row.failures, createdAt: row.created_at,
   runs: (db.prepare("SELECT run_id, slot_at, started_at, finished_at, result, version, reason FROM schedule_runs WHERE schedule_id = ? ORDER BY run_id DESC LIMIT ?").all(row.schedule_id, runs) as RunRow[]).map(runOf),
 });
@@ -80,7 +90,7 @@ export const pastScheduleRuns = (db: DatabaseSync): readonly (ScheduleRunV1 & { 
 /** Schedules that wait for the person: proposed ones, and ones Connect paused with a reason and where to fix it. Home shows each under Needs attention. */
 export const schedulesNeedingYou = (db: DatabaseSync): readonly { readonly tool: string; readonly agentId: string; readonly reason?: string; readonly fix?: RunFixV1 }[] =>
   (db.prepare("SELECT tool_name, agent_id, pause_reason, pause_fix FROM schedules WHERE status = 'proposed' OR (status = 'paused' AND pause_reason IS NOT NULL) ORDER BY updated_at DESC LIMIT 20").all() as Array<{ tool_name: string; agent_id: string; pause_reason: string | null; pause_fix: RunFixV1 | null }>)
-    .map((row) => ({ tool: row.tool_name, agentId: row.agent_id, ...(row.pause_reason === null ? {} : { reason: row.pause_reason }), ...(row.pause_fix === null ? {} : { fix: row.pause_fix }) }));
+    .map((row) => ({ tool: row.tool_name, agentId: row.agent_id, ...(row.pause_reason === null ? {} : { reason: pauseText(db, row.agent_id, row.pause_reason, row.pause_fix) }), ...(row.pause_fix === null ? {} : { fix: row.pause_fix }) }));
 export const findSchedule = (db: DatabaseSync, scheduleId: string): ScheduleV1 | undefined => { const row = db.prepare("SELECT * FROM schedules WHERE schedule_id = ?").get(scheduleId) as ScheduleRow | undefined; return row === undefined ? undefined : scheduleOf(db, row, 1); };
 
 export const insertSchedule = (db: DatabaseSync, schedule: { readonly tool: string; readonly input: string; readonly when: ScheduleTimetableV1; readonly agentId: string; readonly proposerAgent?: string; readonly status: "proposed" | "live"; readonly version?: number; readonly nextAt?: string }, at: string): string => {

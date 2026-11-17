@@ -37,8 +37,9 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { codeModeEgress } from "./code-mode-egress.js";
 import { locateTool, missingText, toolPath } from "./tool-path.js";
-import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, invocationName, ordered, removedUnder, storedInlineOutput } from "./local-owner-parts.js";
-import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
+import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, nextAttempt, ordered, removedUnder, storedInlineOutput } from "./local-owner-parts.js";
+import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
+import { toolFiles } from "./built-tool-folder.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
 import { proposeSchedule } from "./schedules.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
@@ -282,11 +283,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
      * The credential belongs to the owner and reaches the source only. It is
      * never in the request the agent sent, and never in what is returned.
      */
-    invoke: async (request: InvocationRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
-      const input = request.input ?? {};
+    invoke: async (given: InvocationRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1> => {
+      const input = given.input ?? {};
       const canonicalInput = canonicalJson(input);
       const inputDigest = canonicalInput === undefined ? "" : digest(canonicalInput);
-      const invocationId = invocationName(request, inputDigest);
+      // A call that ended before it ran with no answer from the person answers nothing later: the same call asks again.
+      const { request, invocationId } = nextAttempt(database, given, inputDigest);
       if (request.schema !== "InvocationRequestV1" || typeof request.clientRequestId !== "string" || request.clientRequestId.length === 0 || request.clientRequestId.length > maximumRequestIdLength || typeof request.attachmentId !== "string" || request.attachmentId.length === 0) {
         return failed(invocationId, "invalid_request", "the call did not name who is asking");
       }
@@ -302,13 +304,13 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const resourceAddress = canonicalJson(address);
       if (resourceAddress === undefined) return failed(invocationId, "invalid_request", "the call carried an address this product cannot write");
       // A trial the person started from the review sheet runs the version under review in place of the live one, under the same rules.
-      const trial = trialFor(database, request.clientRequestId, request.attachmentId);
+      const trial = trialFor(database, given.clientRequestId, request.attachmentId);
       const availableTools = withTrial(database, listCatalogueTools(database), address, trial);
       const policies = policiesFor(availableTools);
       const capabilities = capabilitiesFor(availableTools);
       // A call Connect's own schedule runner started reads that schedule's trust choices too.
-      const scheduleId = scheduledCalls.get(request.clientRequestId);
-      scheduledCalls.delete(request.clientRequestId);
+      const scheduleId = scheduledCalls.get(given.clientRequestId);
+      scheduledCalls.delete(given.clientRequestId);
       const place = trustPlaceFor(database, request.attachmentId, scheduleId === undefined ? {} : { scheduleId });
       const recipe = availableTools.find((row) => row.connectionId === address.connectionId && row.connectionGeneration === address.connectionGeneration && row.operationKey === address.operationKey)?.deliveryRecipe;
       const policy = policyForAttachment(request.attachmentId, address, trustedSourcePolicy(database, sourcePolicyFor(address, policies), recipe, place), requiredCapabilityFor(address, capabilities));
@@ -317,7 +319,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       conductorInvocationLineage.delete(lineageKey(request));
       if (started.status === "conflict") return failed(invocationId, "invalid_request", "this client request id was already used for different work");
       if (started.status === "replay") return started.outcome;
-      if (trial !== undefined) markTrial(database, request.clientRequestId, invocationId);
+      if (trial !== undefined) markTrial(database, given.clientRequestId, invocationId);
       const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => {
         if (outcome.status === "continuation") return outcome;
         return settleInvocation(database, outcome, new Date().toISOString());
@@ -641,6 +643,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       return finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } });
     },
     propose: async (request) => proposeBuiltTool(database, request, httpGate),
+    toolFiles: async (_attachmentId, input) => toolFiles(database, input),
+    saveTool: async (attachmentId, input) => saveBuiltTool(database, attachmentId, input, httpGate),
     proposeSchedule: async (attachmentId, request) => proposeSchedule(database, attachmentId, request),
     resume: async (request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
       if (request.schema !== "ResumeRequestV1" || !/^[0-9a-f]{64}$/.test(request.invocationId) || !/^[0-9a-f]{64}$/.test(request.continuationId) || !validateApprovalResume(request.completion, request.invocationId, request.continuationId)) {

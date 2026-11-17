@@ -12,7 +12,7 @@ import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js"
 import { mayCarryCredential, OutboundTransportError, sendOutbound, type OutboundDispatchState, type OutboundRequest } from "../upstream/http-request.js";
 import { deliverArtifact, issueArtifactTicket, redeemArtifactTicket } from "./artifact-delivery.js";
 import { allowedContentType, carriesSecret, createStreamGuard } from "./egress-guard.js";
-import { answerMcpMessage, mcpProtocolVersion, type McpAnswer } from "./mcp-resource.js";
+import { answerMcpMessage, mcpProtocolVersion, mcpSessionOf, newMcpSession, type McpAnswer } from "./mcp-resource.js";
 import { anthropicToChatCompletion, chatToAnthropic, speaksMessagesOnly, translatedToMessages } from "./anthropic-native.js";
 import { createElicitationBroker } from "./mcp-elicitation.js";
 import { HARNESS_STOPPED_TEXT, waitForOwner } from "./approval-wait.js";
@@ -24,7 +24,6 @@ import { isWireArray, isWireObject, parseWireObject, type WireObject } from "./w
 import { createOllamaAdditionalToolsStreamRewriter } from "./ollama-additional-tools.js";
 import { chatCompletionToSse, GeminiDialectRefusal, geminiLostSignature, geminiNativeCall, geminiNativeUpstream, chatToGemini, createGeminiToChatStreamRewriter, geminiToChatCompletion, geminiTokenCount } from "./gemini-native.js";
 import { normalizeModelRequest } from "./model-contract.js";
-import { grantLifetimeMs } from "./grants.js";
 import { claudeOAuthIdentity, codexUserAgent } from "../upstream/model-probe.js";
 import { canonicalJson } from "../canonical-json.js";
 import { ModelDispatchabilityError, ModelInvocationConflictError, type ModelDeliveryOwnerV1, type ModelPhysicalResultV1 } from "../../catalogue/model-delivery.js";
@@ -139,7 +138,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         timeoutMs: relay === undefined ? upstreamTimeoutMs : streamIdleMs,
         // Authority bounds duration. No call outlives the pass that began it,
         // however much the upstream keeps sending.
-        overallTimeoutMs: Math.max(1, Math.min(relay === undefined ? upstreamTimeoutMs : grantLifetimeMs, left)),
+        overallTimeoutMs: Math.max(1, Math.min(relay === undefined ? upstreamTimeoutMs : grants.lifetimeMs(), left)),
         maximumBytes: relay === undefined ? maximumAnswerBytes : maximumStreamBytes,
         stop: stop.signal,
         incremental: relay === undefined ? undefined : {
@@ -374,7 +373,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           // old literal was only a pre-Toolkit compatibility fallback.
           open.attachmentId = currentAttachment?.attachmentId ?? "local-agent";
           if (requestKey !== undefined) openRequests.set(requestKey, open);
-          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); }, stream.elicit, async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped));
+          answer = await answerMcpMessage(catalogue, sourceNames(), currentAttachment?.attachmentId ?? "local-agent", message, principal.budgetMs, (artifactId) => { const ticket = issueArtifactTicket(artifacts, artifactId, principal.isCurrent, principal.budgetMs); return ticket === undefined ? `${origin}/artifacts/${artifactId}` : `${origin}/artifacts/${artifactId}/${ticket}`; }, artifacts, () => { completedInvocation = true; }, (outcome) => { invocationOutcome = invocationOutcomeClass(outcome); }, stream.elicit, async (outcome) => await waitForOwner(database, outcome, principal.budgetMs, () => gone, () => open.stopped), mcpSessionOf(request.headers["mcp-session-id"]));
         } catch {
           // A malformed source result or a local implementation fault must not
           // tear down the HTTP request.  Agents receive one valid JSON-RPC
@@ -409,7 +408,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         if (stream.finish(answer.value)) return;
         if (answer.value === undefined) { response.writeHead(202, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": 0 }); response.end(); return; }
         const body = JSON.stringify(answer.value);
-        response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, "content-length": Buffer.byteLength(body) });
+        response.writeHead(answer.status, { ...headers, "mcp-protocol-version": mcpProtocolVersion, ...(asks(message, "initialize") ? { "mcp-session-id": newMcpSession() } : {}), "content-length": Buffer.byteLength(body) });
         response.end(body);
         return;
       }

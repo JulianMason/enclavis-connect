@@ -5,7 +5,6 @@ import { titleOf, underOf } from "../data/links";
 import { ConnectedShelf, ThingRow } from "./LinkList";
 import { BrowserSetup } from "./BrowserSetup";
 import { ModelsBody, type ModelTab } from "./ModelsBody";
-import type { ModelSwitch } from "./ModelList";
 import { commas } from "../data/say";
 import { askAttends, askById } from "../data/asks";
 import { orderWants, worldFor, worriesOf } from "../data/stages";
@@ -25,26 +24,24 @@ import { lifecycleFlow, limitTo, menuFor, type Action } from "../flows/lifecycle
 import { doctorFlow, recoverFlow } from "../flows/recover";
 import { deedsForGroup, deedsForOption } from "./connect-deeds";
 import { updateFlow } from "../flows/update";
-import { selfOf, troubleOf, type Self } from "../data/connect";
+import { selfOf, troubleOf } from "../data/connect";
 import { leaveFlow } from "../flows/field";
 import type { Flow, Option, PickStep, Running, Values } from "../flows/types";
 import { SECTION_KEYS } from "../data/types";
-import type { Attend, Health, Rule, SectionKey, Spot, Stage, Thing, Turn, World } from "../data/types";
+import type { Attend, Rule, SectionKey, Spot, Thing, Turn, World } from "../data/types";
 import { AccountDoor } from "./AccountDoor";
-import type { AccountNote } from "./Account";
-import { useDesktopLink, type RoomWakeCommit } from "./account-live";
-import { accountWorry, moodOf, signedOf, type AccountMood, type Who } from "../data/enclavis";
+import { useDesktopLink } from "./account-live";
+import { accountWorry, moodOf, signedOf, type AccountMood } from "../data/enclavis";
 import { AgentList } from "./AgentList";
 import { SkillList } from "./SkillList";
 import { PackageList } from "./PackageList";
-import type { PackageCatalogueItem } from "./PackageList";
 import { Attention } from "./Attention";
 import { Bell } from "./Bell";
 import { Browse } from "./Browse";
 import type { Deed } from "./Deeds";
 import { Diagnostics } from "./Diagnostics";
 import { FlowPanel } from "./FlowPanel";
-import { type Box, coreY, cx, type Layout, NAV, PAGE_MAX, PAGE_WIDE, RAIL, sectionOf } from "./geometry";
+import { coreY, cx, NAV, PAGE_MAX, PAGE_WIDE, RAIL, sectionOf } from "./geometry";
 import { Home } from "./Home";
 import { ICONS } from "./icons";
 import { Mark } from "./Mark";
@@ -54,63 +51,22 @@ import { Spine } from "./Spine";
 import { Search } from "./Search";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
-import { ProductionUsage, type UsageQuery } from "./ProductionUsage";
+import { ProductionUsage } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
 import { recencyOf } from "./faces";
-import { Activity, type ToolCallReader } from "./Activity";
-import { BuiltTools, type BuiltToolControl } from "./BuiltTools";
-import { Trust, type TrustControl } from "./Trust";
+import { Activity } from "./Activity";
+import { BuiltTools } from "./BuiltTools";
+import { Trust } from "./Trust";
 import { useNotices } from "./notices";
-import type { ProductIntent } from "../product-control";
-import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
-import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
 import { packageCommand, packageMend } from "../product-control/package-truth";
+import type { ConnectProps } from "./connect-props";
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, builtTools, trust, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0, onWatch }: {
-  shadow: string;
-  run: number;
-  ready: boolean;
-  stage: Stage;
-  layout: Layout;
-  box: Box;
-  still: boolean;
-  onHealth: (health: Health) => void;
-  onStart: () => void;
-  projectionWorld?: World;
-  readOnly?: boolean;
-  accountWho?: Who | null;
-  accountSnapshot?: EnclavisAccountSnapshotV1;
-  usageSnapshot?: UsageSnapshotV1;
-  onUsageQuery?: UsageQuery;
-  onUsageExport?: (name: string, body: string, mediaType: "text/csv" | "application/json") => Promise<"saved" | "cancelled">;
-  onToolCalls?: ToolCallReader;
-  builtTools?: BuiltToolControl;
-  trust?: TrustControl;
-  packageSources?: readonly PackageCatalogueItem[];
-  packageSourceFailure?: string | null;
-  accountNote?: AccountNote | null;
-  onSignInAction?: () => void;
-  onCancelAction?: () => void;
-  onSignOutAction?: () => void;
-  onRoomWakeAction?: RoomWakeCommit;
-  /** Turns models on or off for agents, at once, then reads Connect again. */
-  onModelSwitch?: (changes: ModelSwitch[]) => Promise<void>;
-  /** Reads everything from the daemon again. */
-  onRefresh?: () => Promise<void>;
-  onProductIntent?: (intent: ProductIntent) => void;
-  desktop?: boolean;
-  productionSelf?: Self;
-  onDiagnosticsExport?: () => void;
-  /** Changes each time the bar's Needs attention is pressed. */
-  seek?: number;
-  /** Told whether a page that shows Skill copies, Skills or Packages, is open. */
-  onWatch?: (page: "skills" | "packages" | null) => void;
-}) {
+export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, builtTools, trust, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0, onWatch }: ConnectProps) {
   /* A toast sits in the bottom corner, where the hint line runs, so the hint steps aside while one shows. */
   const toasting = useSonner().toasts.length > 0;
   const [open, setOpen] = useState<string | null>(null);
@@ -310,7 +266,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (item.to?.open === "update") { start(updateFlow(stage)); return; }
     if (item.to) go({ open: item.to.open, detail: item.to.detail ?? null, spot: null });
   };
-  useNotices(wants, readOnly ? trust : undefined, (item) => { if (item) onAttend(item); else openList("attention"); }, projectionWorld);
+  useNotices(wants, (item) => { if (item) onAttend(item); else openList("attention"); });
   useEffect(() => {
     if (!seek) return;
     const item = wants.find((want) => want.id === "daemon") ?? (wants.length === 1 ? wants[0] : undefined);
@@ -573,7 +529,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
         ) : activity ? (
           <Activity read={onToolCalls} events={builtTools} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
         ) : built ? (
-          <BuiltTools control={builtTools} opens={detail ?? undefined} />
+          <BuiltTools control={builtTools} calls={onToolCalls} opens={detail ?? undefined} />
         ) : trusting ? (
           <Trust control={trust} opens={detail ?? undefined} />
         ) : usage ? (

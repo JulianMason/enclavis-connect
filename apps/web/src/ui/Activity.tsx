@@ -29,7 +29,7 @@ const APPROVAL: Record<NonNullable<Entry["approval"]>["status"], string> = {
 const BUILT: Record<Exclude<NonNullable<Entry["builtTool"]>["event"], "ran">, string> = {
   proposed: "Proposed", made_live: "Made live", declined: "Declined", rolled_back: "Rolled back", retired: "Retired", allow_ended: "Asks again",
 };
-const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial" };
+const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial", hand: "By hand" };
 const PAGE = 100;
 
 const when = (iso: string): string => {
@@ -60,7 +60,7 @@ const thrown = (entry: Entry): string | undefined => {
 };
 const failed = (entry: Entry): string => entry.failure!.message === HARNESS_STOPPED_TEXT ? HARNESS_STOPPED_TEXT : entry.failure!.message.startsWith(STOPPED_TEXT) ? entry.failure!.message.replace(STOPPED_TEXT, "You stopped this run.") : refusalForPerson(entry.failure!.message, { agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) })?.text ?? thrown(entry) ?? plain(entry.failure!.reason);
 
-const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (invocationId: string) => Promise<void> }) => {
+export const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (invocationId: string) => Promise<void> }) => {
   const [stopping, setStopping] = useState(false);
   const stop = async () => {
     setStopping(true);

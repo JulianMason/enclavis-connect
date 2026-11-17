@@ -16,7 +16,7 @@ import type {
 } from "../contracts/types.js";
 import type { CanaryStopV1 } from "../contracts/types.js";
 import { AgentApplyError, agentGrantTokenEnvironment, launchLeafIsSound, type AgentAdapter, type CanaryKindV1, type CanaryRequestV1 } from "../internal/agents/agent-adapter.js";
-import { grantLifetimeMs } from "../internal/agents/grants.js";
+import { TRUST } from "../internal/trust/trust-settings.js";
 import {
   findLiveAttachment,
   insertStagedAttachment,
@@ -89,7 +89,7 @@ export const createLocalAgentAccess = ({
   // pass does. This is a mistake in the numbers, not a condition of the machine,
   // so it is refused where it is written rather than reported to an owner as an
   // agent that would not answer.
-  if (canaryBudgetMs >= grantLifetimeMs) throw new Error("connectd cannot give a check longer than the pass it runs under");
+  if (canaryBudgetMs >= TRUST.pass_lifetime.min) throw new Error("connectd cannot give a check longer than the pass it runs under");
   const acquisition = createAgentAcquisitionManager({ database, root: acquisitionRoot, now, newId });
   // The records a change leaves answer first, so a lost response is answered with the accepted outcome across a restart.
   const plans = createPlanLifecycle<HeldAgentPlan, AgentResultV1, OwnerConfirmationV1>({ failed: (planId) => rejectedResult(planId, "apply_failed"), durable: (planId, planDigest) => settledResult(planId, planDigest) ?? acquisition.settled(planId, planDigest) });

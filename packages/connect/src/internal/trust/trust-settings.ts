@@ -21,15 +21,20 @@ type Definition = {
   readonly looser: "off" | "on" | "longer" | "shorter" | "none";
   /** Owned by the Connect window, which alone can ask macOS: shown here, kept there. */
   readonly window?: true;
+  /** The shortest and longest value a duration or count may take, when it differs from 1 second to 366 days, or 1 to 1000. */
+  readonly min?: number;
+  readonly max?: number;
+  /** A duration or count that always has a value: Never or no limit is not offered. */
+  readonly required?: true;
 };
 
 const minutes = 60_000;
 export const TRUST = {
   ask_changes: { label: "Ask before a tool changes something", kind: "switch", value: true, levels: ["home", "harness"], looser: "off" },
   ask_deletes: { label: "Ask before a tool deletes something", kind: "switch", value: true, levels: ["home", "harness"], looser: "off" },
-  touch_id: { label: "Touch ID for approvals", kind: "switch", value: true, levels: ["home"], looser: "off", window: true },
+  touch_id: { label: "Touch ID for approvals", kind: "switch", value: false, levels: ["home"], looser: "off", window: true },
   press_for_yes: { label: "A yes needs your own click or key", kind: "switch", value: true, levels: ["home"], looser: "off" },
-  window_for_power: { label: "Turning on schedules, webhooks and events needs this window", kind: "switch", value: true, levels: ["home"], looser: "off" },
+  window_for_power: { label: "Turning on schedules, webhooks and events needs this window", kind: "switch", value: false, levels: ["home"], looser: "off" },
   hold_sends: { label: "Hold before sending", kind: "switch", value: false, levels: ["home", "harness", "connection"], looser: "off" },
   hold_time: { label: "A held send waits for", kind: "duration", value: 8_000, levels: ["home"], looser: "shorter" },
   review_built_tools: { label: "Review before a built tool goes live", kind: "switch", value: false, levels: ["home", "harness"], looser: "off" },
@@ -39,7 +44,11 @@ export const TRUST = {
   code_mode_changes: { label: "Code mode may change things directly", kind: "switch", value: true, levels: ["home", "harness"], looser: "on" },
   idle_access_end: { label: "Tool access ends after a time without use", kind: "duration", value: null, levels: ["home", "harness", "connection"], looser: "longer" },
   always_allow_lifetime: { label: "Always allow lasts", kind: "duration", value: null, levels: ["home", "harness"], looser: "longer" },
-  approval_expiry: { label: "A waiting approval ends after", kind: "duration", value: 15 * minutes, levels: ["home"], looser: "longer" },
+  approval_expiry: { label: "A waiting approval lasts", kind: "duration", value: 15 * minutes, levels: ["home"], looser: "longer" },
+  pass_lifetime: { label: "A harness's pass to Connect lasts", kind: "duration", value: 5 * minutes, levels: ["home"], looser: "longer", min: 3 * minutes, max: 24 * 60 * minutes, required: true },
+  run_time: { label: "A built tool run may take", kind: "duration", value: 5 * minutes, levels: ["home", "harness"], looser: "longer", min: 10_000, max: 60 * minutes, required: true },
+  tool_files: { label: "Files a built tool may hold", kind: "count", value: 4096, levels: ["home", "harness"], looser: "longer", min: 1, max: 4096, required: true },
+  tool_size: { label: "Size a built tool may reach", kind: "count", value: 1024, levels: ["home", "harness"], looser: "longer", min: 32, max: 8192, required: true },
   webhook_secret_lifetime: { label: "A webhook or event secret lasts", kind: "duration", value: null, levels: ["home"], looser: "longer" },
   running_call_limit:{ label: "Limit on running calls per harness", kind: "count", value: null, levels: ["home", "harness"], looser: "longer" },
   notify_approvals: { label: "Notify me when a harness asks", kind: "switch", value: true, levels: ["home"], looser: "none" },
@@ -93,12 +102,14 @@ export const trustPlaceFor = (db: DatabaseSync, attachmentId: string | undefined
   return { ...more, ...(row === undefined ? {} : { agentId: row.agent_id }) };
 };
 
-/** Whether a value fits its key. A duration is a whole number of milliseconds up to a year; a count is 1 to 1000. */
+/** Whether a value fits its key. A duration is a whole number of milliseconds up to a year; a count is 1 to 1000; a key may set its own bounds. */
 export const validTrustValue = (key: TrustKey, value: unknown): value is TrustValue => {
   const kind = TRUST[key].kind;
   if (kind === "switch") return typeof value === "boolean";
-  if (value === null) return true;
-  return Number.isSafeInteger(value) && (kind === "duration" ? Number(value) >= 1_000 && Number(value) <= 366 * 24 * 60 * minutes : Number(value) >= 1 && Number(value) <= 1000);
+  const definition: Definition = TRUST[key];
+  if (value === null) return definition.required !== true;
+  const [min, max] = kind === "duration" ? [definition.min ?? 1_000, definition.max ?? 366 * 24 * 60 * minutes] : [definition.min ?? 1, definition.max ?? 1000];
+  return Number.isSafeInteger(value) && Number(value) >= min && Number(value) <= max;
 };
 
 /** Whether changing from one value to another gives less protection. Null is Never or no limit, the longest of all. */

@@ -83,6 +83,7 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
     execute: (request, budgetMs) => local.execute(request, budgetMs),
     ...(local.propose === undefined ? {} : { propose: local.propose }),
     ...(local.proposeSchedule === undefined ? {} : { proposeSchedule: local.proposeSchedule }),
+    ...(local.toolFiles === undefined || local.saveTool === undefined ? {} : { toolFiles: local.toolFiles, saveTool: local.saveTool }),
     // Found at the local revision now, then named by the composite revision invoke and describe read.
     ...(local.locate === undefined ? {} : { locate: async (target, attachmentId) => { const found = await local.locate!(target, attachmentId); return found.status === "found" ? { ...found, catalogueRevision: remember(found.catalogueRevision, known.enclavis) } : found; } }),
     ...(local.requests === undefined ? {} : { requests: local.requests }),

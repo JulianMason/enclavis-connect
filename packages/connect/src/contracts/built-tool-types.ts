@@ -22,6 +22,10 @@ export interface BuiltToolV1 {
   readonly status: "proposed" | "live" | "declined" | "retired";
   readonly proposedAt: string;
   readonly decidedAt?: string;
+  /** Every file of the tool's folder beside main.js, which is the source, keyed by its path in the folder. Skills are skills/*.md. */
+  readonly files: Readonly<Record<string, string>>;
+  /** What changed, in the words of whoever saved this version. */
+  readonly message?: string;
 }
 
 export type BuiltToolDecisionV1 = "make_live" | "decline" | "rollback" | "retire";
@@ -30,7 +34,7 @@ export type BuiltToolEventKindV1 = "proposed" | "made_live" | "declined" | "roll
 /** Every version with its source, for the review view. Labels name the proposer and each connection, keyed by its alias. */
 export interface BuiltToolsReadV1 {
   readonly schema: "BuiltToolsReadV1";
-  readonly tools: readonly (BuiltToolV1 & { readonly proposerLabel: string; readonly connectionLabels: Readonly<Record<string, string>>; readonly limits: BuiltToolLimitsV1 })[];
+  readonly tools: readonly (BuiltToolV1 & { readonly proposerLabel: string; /** Who saved this version: You, or the harness. */ readonly savedByLabel: string; readonly connectionLabels: Readonly<Record<string, string>>; readonly limits: BuiltToolLimitsV1 })[];
   readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string; /** Whether each run that changes something asks first. */ readonly asksEachRun: boolean })[];
   /** Past scheduled runs of every schedule, removed ones too, newest first, with the harness each ran as. */
   readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string; readonly agentLabel: string })[];
@@ -87,7 +91,7 @@ export type BuiltToolProposalV1 =
   | { readonly schema: "BuiltToolProposalV1"; readonly status: "refused"; readonly message: string };
 
 /** How long one run of a version may take, how many sends it may make, and how many calls its harness may run at once. */
-export interface BuiltToolLimitsV1 { readonly minutes: number; readonly sends: number; readonly steps: boolean; readonly running?: number }
+export interface BuiltToolLimitsV1 { readonly minutes: number; readonly sends: number; readonly steps: boolean; readonly running?: number; /** How many files and KiB the tool's folder may hold, as Trust sets for its harness. */ readonly files: number; readonly kib: number }
 
 /** A built tool as a file the person can keep or share. Connections are named by their label, never by an id or a key. */
 export interface BuiltToolFileV1 {
@@ -99,6 +103,18 @@ export interface BuiltToolFileV1 {
   readonly hosts: readonly string[];
   readonly class: "read" | "write";
   readonly connections: readonly { readonly alias: string; readonly connection: string; readonly placement: BuiltToolPlacementV1 }[];
+  /** The rest of the folder beside main.js, by path. */
+  readonly files?: Readonly<Record<string, string>>;
+}
+
+/** One run the person started by hand. The reference finds it in Activity. */
+export interface BuiltToolRunV1 {
+  readonly schema: "BuiltToolRunV1";
+  readonly reference?: string;
+  readonly status: "completed" | "failed" | "waiting" | "running" | "unknown";
+  /** The result as JSON text, when it came back inline. */
+  readonly result?: string;
+  readonly message?: string;
 }
 
 /** What a harness sends to propose a tool. `attachmentId` is set by Connect from the caller, never by the harness. */
@@ -113,6 +129,9 @@ export interface BuiltToolProposalRequestV1 {
   readonly hosts: unknown;
   readonly connections: unknown;
   readonly class: unknown;
+  /** Other files of the folder, by path; main.js is source. */
+  readonly files?: unknown;
+  readonly message?: unknown;
 }
 
 /** A schedule change done. A webhook trigger's address and secret come back once, when it is made or given a new secret. */

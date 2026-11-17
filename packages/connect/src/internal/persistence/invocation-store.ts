@@ -127,6 +127,21 @@ const replay = (value: InvocationRow): InvocationOutcomeV1 => {
   return { schema: "InvocationResultV1", status: "effect_unknown", invocationId: value.invocation_id, reconciliationId: value.reconciliation_id ?? value.invocation_id, reason: value.effect_reason ?? "process_crash" };
 };
 
+/** What a harness hears when the owner pressed Undo on its call. */
+export const UNDONE_TEXT = "The owner cancelled this call in Connect, so it did not run.";
+const OWNER_DENIED_TEXT = "the owner denied this invocation";
+/**
+ * A call that ended before it ran without the person's own No holds no answer:
+ * nobody answered, the harness stopped waiting, it expired or was cancelled,
+ * Connect restarted or paused, or the rules changed. A later identical call
+ * asks again. Only a call that ran, or one the person denied or undid, answers again.
+ */
+export const endedWithoutAnswer = (db: DatabaseSync, invocationId: string): boolean => {
+  const value = row(db, invocationId);
+  return value?.lifecycle_state === "failed" && value.parent_invocation_id === null && (value.failure_reason === "permission_denied" || value.failure_reason === "cancelled" || value.failure_reason === "policy_changed")
+    && value.failure_message !== OWNER_DENIED_TEXT && value.failure_message !== UNDONE_TEXT;
+};
+
 /** Inserts the recoverable accepted state or returns its one durable successor. */
 export const beginInvocation = (db: DatabaseSync, identity: InvocationIdentity, at: string): BeginInvocation => {
   const sameRequest = db.prepare("SELECT invocation_id FROM invocations WHERE attachment_id = ? AND client_request_id = ?").get(identity.request.attachmentId, identity.request.clientRequestId) as { invocation_id?: string } | undefined;
@@ -379,8 +394,6 @@ export const replayInvocation = (db: DatabaseSync, invocationId: string): Invoca
 /** A harness reads its own call back; a request id from an approval needs no continuation id. */
 export const replayInvocationForAttachment = (db: DatabaseSync, invocationId: string, continuationId: string | undefined, attachmentId: string): InvocationOutcomeV1 | undefined => { const existing = row(db, invocationId); return existing === undefined || existing.attachment_id !== attachmentId || (continuationId !== undefined && existing.continuation_id !== continuationId) ? undefined : replay(existing); };
 
-/** How long an approval request lives when nobody changed it on the Trust page, as Executor's and a schedule run's. */
-export const APPROVAL_REQUEST_MS = 15 * 60_000;
 /** How long an approval request lives now, or undefined when the person chose Never. */
 export const approvalLifetimeMs = (db: DatabaseSync): number | undefined => trustAmount(db, "approval_expiry");
 export const expiredApprovalText = (db: DatabaseSync): string => `Nobody answered this approval within ${durationWords(trustValue(db, "approval_expiry"))}, so the call did not run. Ask again if it is still needed.`;
@@ -428,7 +441,7 @@ export const resolveInvocationApproval = (db: DatabaseSync, input: { readonly in
   if (existing?.lifecycle_state === "accepted" && existing.approval_decision === "approve" && input.decision === "approve" && existing.continuation_id === input.continuationId && existing.continuation_kind === "approval") return { status: "approved" };
   if (existing === undefined || existing.lifecycle_state !== "approval_pending" || existing.continuation_id !== input.continuationId || existing.continuation_kind !== "approval") return { status: "invalid" };
   if (input.decision === "approve") return db.prepare("UPDATE invocations SET lifecycle_state = 'accepted', approval_decision = 'approve', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes === 1 ? { status: "approved" } : { status: "invalid" };
-  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = 'the owner denied this invocation', updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(at, input.invocationId, input.continuationId).changes;
+  const changed = db.prepare("UPDATE invocations SET lifecycle_state = 'failed', approval_decision = 'deny', failure_reason = 'permission_denied', failure_message = ?, updated_at = ? WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' AND continuation_id = ?").run(OWNER_DENIED_TEXT, at, input.invocationId, input.continuationId).changes;
   const settled = row(db, input.invocationId); return changed === 1 && settled !== undefined ? { status: "settled", outcome: replay(settled) } : { status: "invalid" };
 };
 

@@ -4,9 +4,12 @@ import { randomBytes } from "node:crypto";
  * The short lived credential an agent uses to reach this daemon.
  *
  * An attached agent never holds an upstream key. It holds one of these instead.
- * A grant lives five minutes, exists only in this process, and every one of them
- * ends when connectd stops. An agent that keeps working asks for another.
+ * A grant lives as long as the Trust page's "A harness's pass to Connect lasts"
+ * (five minutes unless the person changed it), exists only in this process, and
+ * every one of them ends when connectd stops. An agent that keeps working asks
+ * for another.
  */
+/** How long a pass lasts until the person sets another length on the Trust page. */
 export const grantLifetimeMs = 5 * 60_000;
 const maximumLiveGrants = 256;
 /**
@@ -35,7 +38,7 @@ export interface HeldGrant {
 
 export interface GrantRegister {
   /**
-   * A pass that ends in five minutes, for one named agent.
+   * A pass that ends after the pass lifetime, for one named agent.
    *
    * The name is required. A pass that names nobody cannot be taken back when
    * that agent is detached, so there is no caller allowed to ask for one.
@@ -81,6 +84,8 @@ export interface GrantRegister {
    */
   timesRevoked(agentId: string): bigint;
   live(): number;
+  /** How long a pass issued now lasts, as the Trust page says. */
+  lifetimeMs(): number;
 }
 
 /**
@@ -89,12 +94,12 @@ export interface GrantRegister {
  * The wall clock can be moved, by the owner or by time synchronisation, and a
  * grant whose end is a wall clock reading would live longer the moment the
  * clock stepped back. The steady clock cannot be set, so five minutes stays
- * five minutes. The wall clock is used for one thing only: printing the time a
+ * five minutes. The lifetime is read at each issue, so a change on the Trust
+ * page applies to the next pass. The wall clock is used for one thing only: printing the time a
  * person reads.
  */
-export const createGrantRegister = (elapsed: () => number = () => performance.now(), stamp: () => number = Date.now): GrantRegister => {
-  // Insertion order is expiry order, because every grant lives the same length
-  // of time. That is what makes the oldest one the first one here.
+export const createGrantRegister = (elapsed: () => number = () => performance.now(), stamp: () => number = Date.now, lifetime: () => number = () => grantLifetimeMs): GrantRegister => {
+  // Insertion order is issue order, so the oldest one is the first one here.
   const grants = new Map<string, number>();
   // Kept apart from the timed ones because no clock applies to these.
   const held = new Set<string>();
@@ -116,7 +121,7 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
     if (token === undefined) return 0;
     // A held pass has no end, so what it reports is not a lifetime: it is how
     // long a single call made on it may take. The pass itself outlives it.
-    if (held.has(token)) return grantLifetimeMs;
+    if (held.has(token)) return lifetime();
     const endsAt = grants.get(token);
     if (endsAt === undefined) return 0;
     const remaining = endsAt - elapsed();
@@ -138,9 +143,10 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
         owners.delete(oldest.value);
       }
       const token = randomBytes(32).toString("base64url");
-      grants.set(token, elapsed() + grantLifetimeMs);
+      const lasts = lifetime();
+      grants.set(token, elapsed() + lasts);
       owners.set(token, agentId);
-      return { token, expires_at: new Date(stamp() + grantLifetimeMs).toISOString() };
+      return { token, expires_at: new Date(stamp() + lasts).toISOString() };
     },
     issueHeld: (agentId) => {
       if (held.size >= maximumHeldGrants) throw new Error("connectd is holding as many launcher passes as it can");
@@ -164,5 +170,6 @@ export const createGrantRegister = (elapsed: () => number = () => performance.no
     timesRevoked: (agentId) => sweeps + (revocations.get(agentId) ?? 0n),
     remainingMs: left,
     live: () => { sweep(); return grants.size + held.size; },
+    lifetimeMs: lifetime,
   };
 };

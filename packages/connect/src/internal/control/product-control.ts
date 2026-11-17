@@ -89,7 +89,7 @@ type McpAppOpenV1 = { readonly kind: "mcp_app_open"; readonly artifactId: string
 type McpAppReadV1 = { readonly kind: "mcp_app_read"; readonly bridgeToken: string; readonly artifactId: string };
 type LifecycleV1 = { readonly kind: "lifecycle"; readonly action: "stop" | "uninstall-preserve" | "uninstall-remove" };
 type HoldActionV1 = { readonly kind: "connect_pause"; readonly paused: boolean } | { readonly kind: "connect_paused" } | { readonly kind: "removal_hold"; readonly hold: HeldRemovalRequestV1 } | { readonly kind: "removal_undo"; readonly holdId: string } | { readonly kind: "call_undo"; readonly invocationId: string } | { readonly kind: "tool_scope"; readonly agentId: string; readonly connectionId: string; readonly scope: "all" | "read" | "selected"; readonly names: readonly string[] };
-type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
+type ProductStatusV1 = { readonly kind: "product_status" } | { readonly kind: "notices_read" } | { readonly kind: "product_changes"; readonly after?: ProductChangeAfterV1 };
 type OutboundProxyActionV1 = { readonly kind: "network_proxy_status" } | { readonly kind: "network_proxy_set"; readonly setting: OutboundProxySettingV1 | null } | { readonly kind: "models_switch"; readonly switch: ModelSwitchV1 };
 type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: string; readonly folderHandle: string };
 type AgentTerminalStartRequestV1 = { readonly kind: "agent_terminal_start"; readonly agentId: string };
@@ -105,7 +105,7 @@ type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonl
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
 type TrustActionV1 = { readonly kind: "trust_read" } | { readonly kind: "trust_preview" | "trust_change"; readonly change: TrustChangeV1 };
-type BuiltToolActionV1 = TrustActionV1 | { readonly kind: "schedules_change"; readonly change: ScheduleChangeV1 } | { readonly kind: "built_tools_read" } | { readonly kind: "built_tools_rename"; readonly name: string; readonly to: string } | { readonly kind: "built_tools_add"; readonly copy?: { readonly name: string; readonly version: number; readonly to: string }; readonly file?: { readonly text: string; readonly agentId: string } } | { readonly kind: "connection_rename"; readonly connectionId: string; readonly label: string; readonly description: string } | { readonly kind: "events_read" } | { readonly kind: "events_change"; readonly change: EventHookChangeV1 } | { readonly kind: "built_tools_trial"; readonly name: string; readonly version: number; readonly input: Readonly<Record<string, unknown>> } | { readonly kind: "built_tools_decide"; readonly name: string; readonly version: number; readonly decision: "make_live" | "decline" | "rollback" | "retire" };
+type BuiltToolActionV1 = TrustActionV1 | { readonly kind: "schedules_change"; readonly change: ScheduleChangeV1 } | { readonly kind: "built_tools_read" } | { readonly kind: "built_tools_rename"; readonly name: string; readonly to: string } | { readonly kind: "built_tools_add"; readonly copy?: { readonly name: string; readonly version: number; readonly to: string }; readonly file?: { readonly text: string; readonly agentId: string } } | { readonly kind: "connection_rename"; readonly connectionId: string; readonly label: string; readonly description: string } | { readonly kind: "events_read" } | { readonly kind: "events_change"; readonly change: EventHookChangeV1 } | { readonly kind: "built_tools_trial"; readonly name: string; readonly version: number; readonly input: Readonly<Record<string, unknown>> } | { readonly kind: "built_tools_run"; readonly name: string; readonly input: Readonly<Record<string, unknown>> } | { readonly kind: "built_tools_restore"; readonly name: string; readonly version: number } | { readonly kind: "built_tools_decide"; readonly name: string; readonly version: number; readonly decision: "make_live" | "decline" | "rollback" | "retire" };
 type ProductControlActionV1 = BuiltToolActionV1 | ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | AgentTerminalStartRequestV1 | ConnectionRecheckRequestV1 | WorkspaceActionV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | HoldActionV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageQueryActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | BrowserActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
@@ -119,6 +119,8 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "built_tools.add", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolAddV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "connections.rename", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ConnectionRenameV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/connections/rename" },
   { actionId: "built_tools.trial", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolTrialV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
+  { actionId: "built_tools.run", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolRunRequestV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
+  { actionId: "built_tools.restore", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolRestoreV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "trust.read", version: 1, effect: "owner.query", owner: "Trust", legalOperations: ["query"], inputContract: "TrustQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
   { actionId: "trust.preview", version: 1, effect: "owner.query", owner: "Trust", legalOperations: ["query"], inputContract: "TrustChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
   { actionId: "trust.change", version: 1, effect: "owner.command", owner: "Trust", legalOperations: ["commit"], inputContract: "TrustChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/trust" },
@@ -182,6 +184,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "product.network", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "OutboundProxySettingV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/network" },
   { actionId: "product.update", version: 1, effect: "owner.command", owner: "Updater", legalOperations: ["prepare", "commit"], inputContract: "ProductUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/update" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/status" },
+  { actionId: "notices.read", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "NoticesQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/notices" },
   { actionId: "product.changes", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductChangesQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/changes" },
   { actionId: "workbench.open", version: 1, effect: "owner.command", owner: "Herdr", legalOperations: ["commit"], inputContract: "WorkbenchOpenV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/workbench/open" },
   { actionId: "connections.recheck", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ConnectionRecheckRequestV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/connections/recheck" },
@@ -326,6 +329,12 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     const input = item === undefined ? undefined : object(item.input);
     return item !== undefined && exact(item, ["name", "version", "input"]) && typeof item.name === "string" && /^[a-z][a-z0-9_]{0,62}$/.test(item.name) && Number.isSafeInteger(item.version) && Number(item.version) >= 1 && input !== undefined ? { kind: "built_tools_trial", name: item.name, version: Number(item.version), input } : undefined;
   }
+  if (id === "built_tools.run" && operation === "commit") {
+    const item = object(value);
+    const input = item === undefined ? undefined : object(item.input);
+    return item !== undefined && exact(item, ["name", "input"]) && typeof item.name === "string" && /^[a-z][a-z0-9_]{0,62}$/.test(item.name) && input !== undefined ? { kind: "built_tools_run", name: item.name, input } : undefined;
+  }
+  if (id === "built_tools.restore" && operation === "commit") { const item = object(value); return item !== undefined && exact(item, ["name", "version"]) && typeof item.name === "string" && /^[a-z][a-z0-9_]{0,62}$/.test(item.name) && Number.isSafeInteger(item.version) && Number(item.version) >= 1 ? { kind: "built_tools_restore", name: item.name, version: Number(item.version) } : undefined; }
   if (id === "trust.read" && operation === "query") { const item = object(value); return item !== undefined && exact(item, []) ? { kind: "trust_read" } : undefined; }
   if ((id === "trust.preview" && operation === "query") || (id === "trust.change" && operation === "commit")) {
     const item = object(value);
@@ -389,6 +398,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "connections.tool_scope" && operation === "commit" && exact(item, ["agentId", "connectionId", "scope", "names"]) && boundedId(item.agentId) && boundedId(item.connectionId) && (item.scope === "all" || item.scope === "read" || item.scope === "selected") && Array.isArray(item.names) && item.names.length <= 500 && item.names.every((name) => typeof name === "string" && name.length > 0 && name.length <= 256)) return { kind: "tool_scope", agentId: item.agentId, connectionId: item.connectionId, scope: item.scope, names: item.names as string[] };
   if (id === "product.lifecycle" && operation === "commit" && exact(item, ["action"]) && (item.action === "stop" || item.action === "uninstall-preserve" || item.action === "uninstall-remove")) return { kind: "lifecycle", action: item.action };
   if (id === "product.status" && operation === "query" && exact(item, [])) return { kind: "product_status" };
+  if (id === "notices.read" && operation === "query" && exact(item, [])) return { kind: "notices_read" };
   if (id === "packages.inspect_copies" && operation === "query" && exact(item, [])) return { kind: "skill_copies_inspect" };
   if (id === "product.changes" && operation === "query" && exact(item, ["after"])) {
     if (item.after === undefined) return { kind: "product_changes" };
@@ -518,6 +528,11 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (!(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
     return (await execute("/built-tools/trial", JSON.stringify({ name: typed.name, version: typed.version, input: typed.input }))) ?? error(404, "not_found");
   }
+  if (typed.kind === "built_tools_run" || typed.kind === "built_tools_restore") {
+    // Running a tool by hand and putting an old version back live both give power, so only the person does them, from the Connect window.
+    if (!(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
+    return (await execute(typed.kind === "built_tools_run" ? "/built-tools/run" : "/built-tools/restore", JSON.stringify(typed.kind === "built_tools_run" ? { name: typed.name, input: typed.input } : { name: typed.name, version: typed.version }))) ?? error(404, "not_found");
+  }
   if (typed.kind === "built_tools_add") {
     // A copy or a tool from a file waits for the person's own Make live, so adding one gives no power by itself.
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
@@ -565,6 +580,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   // Just the pause, read from the owner database, so the menu bar row never waits on a full status.
   if (typed.kind === "connect_paused") return (await execute("/paused", "{}")) ?? error(404, "not_found");
   if (typed.kind === "product_status") return (await execute("/status", "{}")) ?? error(404, "not_found");
+  if (typed.kind === "notices_read") return (await execute("/notices", "{}")) ?? error(404, "not_found");
   if (typed.kind === "product_changes") return (await execute("/changes", JSON.stringify(typed.after ?? null))) ?? error(404, "not_found");
   if (typed.kind === "workspaces") return (await execute(typed.path, JSON.stringify(typed.input))) ?? error(404, "not_found");
   if (typed.kind === "workbench_open") return (await execute("/workbench/open", JSON.stringify({ folderHandle: typed.folderHandle, agentKind: typed.agentKind }))) ?? error(404, "not_found");

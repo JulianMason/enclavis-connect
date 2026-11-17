@@ -2,11 +2,10 @@ import type { DatabaseSync } from "node:sqlite";
 import { HARNESS_STOPPED_TEXT } from "../../contracts/operation-label.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { connectPaused, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
-import { answeredApproval, refusePendingApprovals } from "../persistence/invocation-store.js";
+import { answeredApproval, approvalLifetimeMs, refusePendingApprovals } from "../persistence/invocation-store.js";
 
 export { HARNESS_STOPPED_TEXT };
 
-const maximumWaitMs = 10 * 60_000;
 export const UNANSWERED_TEXT = "Nobody answered this approval in Connect in time, so the call did not run.";
 const ABANDONED_TEXT = "The harness stopped waiting for this approval, so the call did not run.";
 
@@ -19,7 +18,9 @@ const ABANDONED_TEXT = "The harness stopped waiting for this approval, so the ca
 export const waitForOwner = async (database: DatabaseSync, first: InvocationOutcomeV1, budgetMs: number | undefined, gone: () => boolean, stoppedByHarness: () => boolean = () => false): Promise<InvocationOutcomeV1> => {
   // An Enclavis approval is answered in Enclavis, and the harness asks for it there.
   if (first.status !== "continuation" || first.continuationKind !== "approval" || first.authorityId === "enclavis") return first;
-  const deadline = Date.now() + Math.min(budgetMs ?? maximumWaitMs, maximumWaitMs);
+  // The Trust page's "A waiting approval lasts" is the longest a call waits; Never waits for the answer or the caller's time.
+  const lifetime = approvalLifetimeMs(database) ?? Number.POSITIVE_INFINITY;
+  const deadline = Date.now() + Math.min(budgetMs ?? lifetime, lifetime);
   for (;;) {
     const answered = answeredApproval(database, first.invocationId);
     if (answered !== undefined) return answered;

@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
 import type { InvocationOutcomeV1, ResourceAddressV1 } from "../../contracts/types.js";
 import type { ArtifactStore } from "../artifacts/local-owner.js";
@@ -14,13 +14,17 @@ import { missingText, type LocatedToolV1 } from "../../catalogue/tool-path.js";
  * this address and nothing else: adding or removing a source behind it changes
  * what the agent can do without rewriting a line of that configuration.
  *
- * This speaks streamable HTTP without a session. There is one address, one
+ * This speaks streamable HTTP with no session state. There is one address, one
  * message per POST, and no state to carry between calls, so there is no session
- * to expire, leak or confuse after a restart. A client that declared
+ * to expire, leak or confuse after a restart. The session id handed out at
+ * initialize only scopes a call's identity to the harness session that sent it. A client that declared
  * elicitation may be asked for a missing input on the stream of the call that
  * needs it. An approval is never asked here: the owner answers it in Connect.
  */
 export const mcpProtocolVersion = "2025-06-18";
+/** A fresh session id for an initialize answer, and the one a later message carries back when it is well formed. */
+export const newMcpSession = (): string => randomBytes(16).toString("hex");
+export const mcpSessionOf = (value: unknown): string | undefined => typeof value === "string" && /^[\x21-\x7e]{1,128}$/.test(value) ? value : undefined;
 const serverName = "Enclavis Connect";
 const serverVersion = "0.1.0";
 const maximumToolNameLength = 128;
@@ -164,7 +168,9 @@ const catalogueTools = [
   { name: "result", description: "Read the durable result of a paused call without waiting for a decision. Pass its requestId. Use resume to wait for the answer. This never approves, denies or runs work again.", inputSchema: { type: "object", properties: { requestId: { type: "string", minLength: 64, maxLength: 64 }, invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
   { name: "skills", description: "Read named guidance for Connect's catalogue, artifacts, and bounded composition tools. This is read-only guidance; it cannot grant access or change Toolkit policy.", inputSchema: { type: "object", properties: { name: { enum: ["catalogue", "artifacts", "composition"] } }, additionalProperties: false } },
   { name: "execute", description: "Run one bounded JavaScript program. Its only API is catalogue.search(input), catalogue.describe({ path }), and catalogue.invoke({ path, input }); use those exact names. catalogue.search(...) returns { items, ... }, and each tool item has a path such as scratch_notes.create_note. A tool that is gone throws a plain refusal with the closest paths. The address form, { address, catalogueRevision }, still works. To read a connection's HTTP API directly, catalogue.credentials({ connectionId }) returns stand ins for its sealed sign in fields and catalogue.fetch({ connectionId, url, method, headers, body }) sends GET or HEAD to that connection's own hosts, where Connect swaps the stand in for the real key. catalogue.propose(input) saves a new tool exactly as propose_tool does, and catalogue.proposeSchedule(input) saves a schedule exactly as propose_schedule does. Its search, describe and invoke calls are durably replayable; credentials and fetch run again on a resume. When a step needs the person's approval this waits; pass wait: false to get a requestId at once for resume.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 }, wait: { type: "boolean" } }, additionalProperties: false } },
-  { name: "propose_tool", description: "Propose a new tool for yourself. It is saved and waits for the person, who reviews it in Enclavis Connect; nobody can call it until they make it live. connections gives each connection the tool needs a short alias: { alias: \"notes\", connection: <connectionId from search>, placement: { in: \"header\", name: \"authorization\" } }, where placement is where the key goes (header, query or body field; authorization header if left out). source is a program for the execute runtime that reads its arguments as input, may call only catalogue.credentials({ connection: \"notes\" }) and catalogue.fetch({ connection: \"notes\", url, method, headers, body }), and returns an object. It names a connection only by its alias; any other value is refused. Put the stand in from credentials where placement says, for example headers: { authorization: \"Bearer \" + fields[0].value }. hosts lists the addresses it calls, each one a host its connections already use. class read may send only GET or HEAD; class write asks the person before each call. Proposing an existing name makes a new version that waits while the live one keeps running. For work in several steps, wrap each in await catalogue.step(\"name\", async () => ...): a finished step is saved, so a run Connect stopped goes on after it and never sends a change twice.", inputSchema: { type: "object", required: ["name", "description", "inputSchema", "source", "hosts", "connections", "class"], properties: { name: { type: "string", pattern: "^[a-z][a-z0-9_]{0,62}$" }, description: { type: "string", maxLength: 200 }, inputSchema: { type: "object" }, source: { type: "string", maxLength: 32768 }, hosts: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 16 }, connections: { type: "array", minItems: 1, maxItems: 8, items: { type: "object", required: ["alias", "connection"], properties: { alias: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" }, connection: { type: "string", description: "The connectionId from search." }, placement: { type: "object", required: ["in", "name"], properties: { in: { enum: ["header", "query", "body"] }, name: { type: "string" } } } }, additionalProperties: false } }, class: { enum: ["read", "write"] } }, additionalProperties: false } },
+  { name: "propose_tool", description: "Propose a new tool for yourself. It is saved and waits for the person, who reviews it in Enclavis Connect; nobody can call it until they make it live. connections gives each connection the tool needs a short alias: { alias: \"notes\", connection: <connectionId from search>, placement: { in: \"header\", name: \"authorization\" } }, where placement is where the key goes (header, query or body field; authorization header if left out). source is a program for the execute runtime that reads its arguments as input, may call only catalogue.credentials({ connection: \"notes\" }) and catalogue.fetch({ connection: \"notes\", url, method, headers, body }), and returns an object. It names a connection only by its alias; any other value is refused. Put the stand in from credentials where placement says, for example headers: { authorization: \"Bearer \" + fields[0].value }. hosts lists the addresses it calls, each one a host its connections already use. class read may send only GET or HEAD; class write asks the person before each call. Proposing an existing name makes a new version that waits while the live one keeps running. A tool is a folder: source is main.js, and files holds the rest, such as lib/format.js that main.js loads with use('lib/format.js') (it sets module.exports), data such as data/rates.json that use returns parsed, and skills/<name>.md that tell a harness how to use the tool. The Trust page limits how many files and how much text. For work in several steps, wrap each in await catalogue.step(\"name\", async () => ...): a finished step is saved, so a run Connect stopped goes on after it and never sends a change twice.", inputSchema: { type: "object", required: ["name", "description", "inputSchema", "source", "hosts", "connections", "class"], properties: { name: { type: "string", pattern: "^[a-z][a-z0-9_]{0,62}$" }, description: { type: "string", maxLength: 200 }, inputSchema: { type: "object" }, source: { type: "string", description: "main.js of the tool's folder." }, files: { type: "object", description: "Other files of the folder by path: modules main.js loads with use(\"lib/x.js\"), data such as data/rates.json, and skills/<name>.md guidance.", additionalProperties: { type: "string" } }, message: { type: "string", maxLength: 500 }, hosts: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 16 }, connections: { type: "array", minItems: 1, maxItems: 8, items: { type: "object", required: ["alias", "connection"], properties: { alias: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" }, connection: { type: "string", description: "The connectionId from search." }, placement: { type: "object", required: ["in", "name"], properties: { in: { enum: ["header", "query", "body"] }, name: { type: "string" } } } }, additionalProperties: false } }, class: { enum: ["read", "write"] } }, additionalProperties: false } },
+  { name: "tool_files", description: "Read a built tool's folder: main.js, its modules, data and skills, with its description, input, class, hosts and connections. Pass name, and version for an older one; without version you get the live one, or the newest. It reads only.", inputSchema: { type: "object", required: ["name"], properties: { name: { type: "string" }, version: { type: "integer", minimum: 1 } }, additionalProperties: false } },
+  { name: "save_tool", description: "Save a change to a built tool as its next version. Pass name, baseVersion (the newest version, as tool_files says), message (what changed) and files: { path: text } to write, or path: null to remove. Change description, inputSchema, hosts, connections or class only by sending them. Every check of propose_tool applies. When the person reviews built tools it waits for them; otherwise it is live at once. History keeps every version, and the person can compare and restore any of them.", inputSchema: { type: "object", required: ["name", "baseVersion", "message"], properties: { name: { type: "string" }, baseVersion: { type: "integer", minimum: 1 }, message: { type: "string", maxLength: 500 }, files: { type: "object", additionalProperties: { type: ["string", "null"] } }, description: { type: "string", maxLength: 200 }, inputSchema: { type: "object" }, hosts: { type: "array", items: { type: "string" } }, connections: { type: "array" }, class: { enum: ["read", "write"] } }, additionalProperties: false } },
   { name: "propose_schedule", description: "Propose that one of your built tools runs on its own on a timetable, in this Mac's time zone, with a fixed input. It waits for the person, who turns it on in Enclavis Connect; it never runs before that. Each run uses your scope and the tool's live version. A write tool still asks the person before each run unless they chose Always allow. when is { kind: \"every\", minutes: 5 to 10080 }, { kind: \"daily\", at: \"HH:MM\" } or { kind: \"weekly\", days: [\"mon\", \"thu\"], at: \"HH:MM\" }, or { kind: \"cron\", cron: \"30 9 * * 1-5\", zone: \"Europe/London\" } with five fields and an IANA time zone (default: this Mac).", inputSchema: { type: "object", required: ["tool", "when"], properties: { tool: { type: "string", pattern: "^[a-z][a-z0-9_]{0,62}$" }, input: { type: "object" }, when: { type: "object" } }, additionalProperties: false } },
   { name: "whoami", description: "Say which harness you are in Enclavis Connect, whether you can call tools now or Connect is paused, and what each connection lets you use. It reads only; it changes nothing.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
@@ -216,10 +222,11 @@ const parsedOutput = (value: string): unknown | undefined => {
 };
 // Agent tool-call labels are often operation names, not globally unique ids.
 // An explicit caller id is the durable logical identity across transport
-// retries. Without one, the MCP envelope id and work scope this one call.
-const requestId = (id: unknown, clientRequestId: string | undefined, work: unknown): string =>
+// retries. Without one, the MCP envelope id and work scope this one call, inside
+// the harness session that sent it: envelope ids start again in each session.
+const requestId = (session: string | undefined, id: unknown, clientRequestId: string | undefined, work: unknown): string =>
   createHash("sha256").update(JSON.stringify(clientRequestId === undefined
-    ? ["mcp-envelope", id, work]
+    ? session === undefined ? ["mcp-envelope", id, work] : ["mcp-envelope", session, id, work]
     : ["explicit-client-request", clientRequestId])).digest("hex");
 
 /* A harness that fills in every field it is shown sends "" for each one it meant to leave out. So an empty
@@ -257,7 +264,7 @@ const notFound = (missing: Extract<LocatedToolV1, { status: "missing" }>): { rea
  * message starts finishes inside it, because authority to act ends when the
  * pass does, and a call still running upstream is still acting.
  */
-export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome): Promise<McpAnswer> => {
+export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: ReadonlyMap<string, string>, attachmentId: string, message: unknown, budgetMs?: number, artifactUri?: (artifactId: string) => string, artifacts?: ArtifactStore, onCompletedInvocation?: () => void, onInvocationOutcome?: (outcome: InvocationOutcomeV1) => void, elicit?: Elicit, waitForOwner: (outcome: InvocationOutcomeV1) => Promise<InvocationOutcomeV1> = async (outcome) => outcome, session?: string): Promise<McpAnswer> => {
   const envelope = asRecord(message);
   if (envelope === undefined || envelope.jsonrpc !== "2.0" || typeof envelope.method !== "string") return error(asRecord(message)?.id, -32600, "Connect could not read that message.");
   const id = envelope.id;
@@ -336,7 +343,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     const { address, catalogueRevision } = found;
     const input = elicit === undefined || slot !== undefined ? toolInput : await completeInputByElicitation(elicit, await catalogue.describe(address, catalogueRevision, attachmentId), toolInput);
     if (input === undefined) return "The missing input was not given, so nothing ran.";
-    const first = await counted(attachmentId, () => catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input, ...(slot === undefined ? {} : { slot }) }), attachmentId, address, catalogueRevision, input }, budgetMs));
+    const first = await counted(attachmentId, () => catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(session, id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input, ...(slot === undefined ? {} : { slot }) }), attachmentId, address, catalogueRevision, input }, budgetMs));
     if (first === undefined) return tooMany;
     return wait ? await waitForOwner(first) : first;
   };
@@ -393,6 +400,12 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const proposal = await catalogue.propose(proposalFrom(attachmentId, arguments_));
       return content(id, proposal, proposal.status !== "saved");
     }
+    if (asked === "tool_files" || asked === "save_tool") {
+      if (catalogue.toolFiles === undefined || catalogue.saveTool === undefined) return toolTrouble(id, "This Connect cannot keep built tools.");
+      if (asked === "tool_files") { const read = await catalogue.toolFiles(attachmentId, arguments_); return content(id, read, read.status !== "found"); }
+      const saved = await catalogue.saveTool(attachmentId, arguments_);
+      return content(id, saved, saved.status !== "saved");
+    }
     if (asked === "propose_schedule") {
       if (catalogue.proposeSchedule === undefined) return toolTrouble(id, "This Connect cannot save schedules.");
       const proposal = await catalogue.proposeSchedule(attachmentId, arguments_);
@@ -402,7 +415,7 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const clientRequestId = arguments_.clientRequestId;
       const code = arguments_.code;
       if (typeof code !== "string" || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "execute arguments are invalid.");
-      const first = await counted(attachmentId, () => catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs));
+      const first = await counted(attachmentId, () => catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: requestId(session, id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs));
       if (first === undefined) return content(id, tooMany, true);
       return answered(arguments_.wait === false ? first : await waitForOwner(first), "Program");
     }

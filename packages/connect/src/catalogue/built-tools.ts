@@ -2,7 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequestV1, BuiltToolProposalV1 } from "../contracts/built-tool-types.js";
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
-import { trustOn } from "../internal/trust/trust-settings.js";
+import { TRUST, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
 import { builtToolRecipe, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, type BuiltToolRecipeV1, isBuiltToolsConnection, listBuiltTools, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { clearSteps, markStepSending } from "../internal/persistence/built-tool-step-store.js";
@@ -15,11 +15,11 @@ import type { ToolCallResult } from "../internal/upstream/mcp-client.js";
 import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 import { builtToolSteps, changeFingerprint, STEP_RUN_MS, STOPPED_TEXT, usesSteps } from "./built-tool-steps.js";
 import { codeModeEgress, declaredHosts } from "./code-mode-egress.js";
+import { bundled, checkedFolder, checkedMessage, saveRequest } from "./built-tool-folder.js";
 
 /** The caller's harness, Toolkit and removal check for sending through one connection; `reads` is false for a tool that changes something. */
 export type HttpGate = (attachmentId: string, reads: boolean) => (connection: ToolConnectionRow) => string | undefined;
 
-const maximumSourceBytes = 32 * 1024;
 const namePattern = /^[a-z][a-z0-9_]{0,62}$/;
 const placementName = /^[a-z0-9_-]{1,64}$/;
 const loopback = new Set(["127.0.0.1", "[::1]", "localhost"]);
@@ -38,7 +38,7 @@ const placementOf = (value: unknown): BuiltToolPlacementV1 | undefined => {
 /** A proposal as a harness sent it, bound to the caller Connect knows, never to an id in the input. */
 export const proposalFrom = (attachmentId: string, input: unknown): BuiltToolProposalRequestV1 => {
   const record = isObject(input) ? input : {};
-  return { attachmentId, name: record.name, description: record.description, inputSchema: record.inputSchema, source: record.source, hosts: record.hosts, connections: record.connections, class: record.class };
+  return { attachmentId, name: record.name, description: record.description, inputSchema: record.inputSchema, source: record.source, hosts: record.hosts, connections: record.connections, class: record.class, files: record.files, message: record.message };
 };
 
 /**
@@ -52,7 +52,11 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
   const { name, description, source } = request;
   if (typeof name !== "string" || !namePattern.test(name)) return refused("name must start with a letter and hold only lower case letters, digits and underscores, at most 63 characters.");
   if (typeof description !== "string" || description.trim().length === 0 || description.length > 200 || /[\r\n]/.test(description)) return refused("description must be one line of at most 200 characters.");
-  if (typeof source !== "string" || source.trim().length === 0 || Buffer.byteLength(source, "utf8") > maximumSourceBytes) return refused("source must be a program of at most 32 KiB.");
+  if (typeof source !== "string" || source.trim().length === 0) return refused("source must be the program, main.js of the tool's folder.");
+  const files = checkedFolder(database, attachment.agentId, source, request.files);
+  if (typeof files === "string") return refused(files);
+  const message = checkedMessage(request.message);
+  if (typeof message === "object") return refused(message.refused);
   const schema = typeof request.inputSchema === "string" ? parsed(request.inputSchema) : request.inputSchema;
   const inputSchema = isObject(schema) && (schema.type === undefined || schema.type === "object") ? JSON.stringify(schema) : undefined;
   if (inputSchema === undefined || inputSchema.length > 65_536) return refused("inputSchema must be a JSON schema for an object.");
@@ -85,12 +89,18 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
     if (!reachable.has(url.host)) return refused(`${url.host} is not an address any named connection declares, so its key cannot go there.`);
     hosts.add(url.origin);
   }
-  const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString(), request.byPerson ? "owner" : attachment.agentId);
+  const saved = saveBuiltToolProposal(database, { name, description, inputSchema, source, files, ...(message === undefined ? {} : { message }), hosts: [...hosts], connections, class: request.class, proposerAgent: attachment.agentId }, new Date().toISOString(), request.byPerson ? "owner" : attachment.agentId);
   // With Review off, a harness's new version goes live at once, and Activity says it went live without review. A copy the person makes waits for their own Make live.
   const live = !saved.again && request.byPerson !== true && !trustOn(database, "review_built_tools", { agentId: attachment.agentId }) && decideBuiltTool(database, name, saved.version, "make_live", new Date().toISOString(), NO_REVIEW_ACTOR) === undefined;
   if (!saved.again) projectionChanged(database);
   if (live) return { schema: "BuiltToolProposalV1", status: "saved", name, version: saved.version, message: `Saved ${name} version ${saved.version}. It is live now, since the person does not review built tools first. Search for it to call it.` };
   return { schema: "BuiltToolProposalV1", status: "saved", name, version: saved.version, message: `Saved ${name} version ${saved.version}. It waits for the person to review it in Enclavis Connect. Nobody can call it until they make it live.` };
+};
+
+/** A harness's change to a tool's folder, saved on top of the newest version as a new one. */
+export const saveBuiltTool = (database: DatabaseSync, attachmentId: string, input: unknown, gate: HttpGate): BuiltToolProposalV1 => {
+  const request = saveRequest(database, attachmentId, input);
+  return typeof request === "string" ? refused(request) : proposeBuiltTool(database, request, gate);
 };
 
 const notLive: Record<string, string> = {
@@ -158,9 +168,11 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, attach
     return { ...Object.fromEntries(Object.entries(record).filter(([key]) => key !== "connection")), connectionId: use.connectionId };
   };
   const allowed = new Set(tool.hosts.map((origin) => new URL(origin).host));
-  // A tool with steps runs as long as its steps allow; each try of a step has its own time limit.
-  const stepped = usesSteps(tool.source);
-  const timeoutMs = stepped ? STEP_RUN_MS : Math.max(100, Math.min(budgetMs ?? 300_000, 300_000));
+  // A tool with steps runs as long as its steps allow; each try of a step has its own time limit. Any other run takes as long as the Trust page allows.
+  const code = bundled(tool);
+  const stepped = usesSteps(code);
+  const runTime = trustAmount(database, "run_time", trustPlaceFor(database, attachmentId)) ?? TRUST.run_time.value;
+  const timeoutMs = stepped ? STEP_RUN_MS : Math.max(100, Math.min(budgetMs ?? runTime, runTime));
   const http = codeModeEgress({
     database, credentials, egress, runId: invocationId, deadlineAtMs: Date.now() + timeoutMs,
     gate: (connection) => uses.has(connection.connectionId) ? gate(attachmentId, reads)(connection) : "this tool did not declare this connection, so it cannot use it",
@@ -190,7 +202,7 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, attach
   recordBuiltToolEvent(database, "ran", tool.name, tool.version, findAttachedById(database, attachmentId)?.agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
     const { runConductor } = await loadConductorRuntime();
-    const result = await runConductor({ code: tool.source, input, timeoutMs, maxToolCalls: stepped ? 2_000 : 200, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep });
+    const result = await runConductor({ code, input, timeoutMs, maxToolCalls: stepped ? 2_000 : 200, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep });
     if (result.status === "completed") return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } };
     const message = result.status === "failed" ? result.message : "The tool stopped.";
     if (message.includes(STOPPED_TEXT)) return { outcome: "refused", message: steps.sent === 0 ? STOPPED_TEXT : `${STOPPED_TEXT} It sent ${steps.sent === 1 ? "one change" : `${steps.sent} changes`} before that.` };

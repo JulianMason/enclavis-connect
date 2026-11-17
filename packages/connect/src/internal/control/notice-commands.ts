@@ -1,0 +1,38 @@
+import type { DatabaseSync } from "node:sqlite";
+import { toolWords } from "../../contracts/operation-label.js";
+import type { PendingConnectionAuthorizationV1 } from "../../contracts/types.js";
+import { waitingBuiltTools } from "../persistence/built-tool-store.js";
+import { listPendingInvocationApprovals } from "../persistence/invocation-store.js";
+import { schedulesNeedingYou } from "../persistence/schedule-store.js";
+import { trustOn } from "../trust/trust-settings.js";
+import { withApprovalCards } from "./approval-cards.js";
+
+/** One macOS notice: a short title and line, never the input, a secret or an id the person sees. The id names the item the window opens on a click. */
+export interface NoticeV1 { readonly id: string; readonly title: string; readonly body: string }
+export interface NoticesReadV1 { readonly schema: "NoticesReadV1"; readonly notices: readonly NoticeV1[] }
+
+/**
+ * What waits for the person now, as the Mac app posts it. The Mac app reads
+ * this itself, so a notice comes with the window hidden, closed to the menu
+ * bar or slowed down by macOS. Each kind has its own Trust switch. It reads
+ * this Mac's records only: an approval held by Enclavis is notified there.
+ */
+export const readNotices = (db: DatabaseSync, authorizations: readonly PendingConnectionAuthorizationV1[]): NoticesReadV1 => {
+  const notices: NoticeV1[] = [];
+  if (trustOn(db, "notify_approvals")) for (const approval of withApprovalCards(db, listPendingInvocationApprovals(db))) {
+    const card = approval.card;
+    const reaches = card?.connection ?? card?.sendsTo;
+    notices.push({ id: `approval-${approval.invocationId}`, title: card ? `${card.harness} wants to use ${card.tool}` : "A harness is waiting for your approval", body: `The call waits until you answer. Allow it, or deny it${reaches ? ` before it reaches ${reaches}` : ""}.` });
+  }
+  if (!trustOn(db, "notify_needs")) return { schema: "NoticesReadV1", notices };
+  for (const { connectionId, label, state } of authorizations) notices.push(state === "authorized"
+    ? { id: `authorization-${connectionId}`, title: `${label} is ready to finish`, body: "You signed in. Finish the setup to use its models." }
+    : { id: `authorization-${connectionId}`, title: `${label} is waiting for you to sign in`, body: "Sign in on the page in your browser. You can open it again or cancel." });
+  const built = waitingBuiltTools(db);
+  if (built > 0) notices.push({ id: "built-tools-waiting", title: built === 1 ? "A built tool waits for you" : `${built} built tools wait for you`, body: "A harness proposed a tool for itself. It runs only after you make it live." });
+  for (const [at, schedule] of schedulesNeedingYou(db).entries()) {
+    const tool = toolWords(schedule.tool);
+    notices.push({ id: `schedule-${at}-${schedule.tool}`, title: schedule.reason ? `A schedule for ${tool} is paused` : `A schedule for ${tool} waits for you`, body: schedule.reason ?? "A harness proposed to run this tool on a schedule. It runs only after you turn it on." });
+  }
+  return { schema: "NoticesReadV1", notices };
+};

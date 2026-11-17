@@ -77,7 +77,6 @@ const SAID: Record<string, string> = {
   unsupported_host: "Only the Connect app can do that, not a browser. Open the Connect app on this Mac and do it there.",
   approval_needs_your_press: "Click Allow yourself. Connect takes a yes only from your own press on this Mac.",
   approval_key_needs_click: "Click Allow with your mouse or trackpad. A key cannot say yes to this call.",
-  touch_id_key_unavailable: "Connect could not read its Touch ID key, so Touch ID stays on.",
   approval_needs_touch_id: "Touch ID did not confirm it. Nothing changed.",
   connect_window_required: "Answer this in the Connect app on this Mac. Only you can answer it there.",
   local_user_required: "Connect only lets the person using this Mac do this. Open Connect on this Mac, then try again.",

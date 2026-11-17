@@ -4,6 +4,8 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
 import { listTrustRows, loosens, setTrust, TRUST, TRUST_PRESETS, trustValue, validTrustValue, type TrustKey, type TrustPlace, type TrustPreset} from "../trust/trust-settings.js";
 import type { CommandResponse } from "./connection-commands.js";
+import { harnessSuggestion, postureFile } from "../trust/trust-inherit.js";
+import { listToolScopes } from "../persistence/tool-scope-store.js";
 import type { TrustChangeV1, TrustReadV1 } from "../../contracts/trust-types.js";
 
 export type { TrustChangeV1 };
@@ -59,7 +61,16 @@ export const handleTrust = async (path: string, raw: string, database: DatabaseS
       harnesses: attached.map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),
       connections: database.prepare("SELECT connection_id AS connectionId, label FROM tool_connections WHERE lifecycle_state = 'connected' ORDER BY label").all() as { connectionId: string; label: string }[],
     };
-    return { status: 200, body: JSON.stringify(read) };
+    const connectionIds = read.connections.map((item) => item.connectionId);
+    const scopes = listToolScopes(database);
+    const suggestions = (database.prepare("SELECT agent_id, config_path FROM attachments WHERE lifecycle_state = 'attached' GROUP BY agent_id").all() as { agent_id: string; config_path: string }[]).flatMap(({ agent_id: agentId, config_path: configPath }) => {
+      const path = postureFile(agentId, configPath);
+      const already = connectionIds.every((connectionId) => scopes.some((scope) => scope.agentId === agentId && scope.connectionId === connectionId && scope.kind === "read"));
+      if (path === undefined || already || harnessSuggestion(agentId, path) !== "read_only") return [];
+      const label = agentLabelFor(snapshot, agentId);
+      return [{ agentId, kind: "read_only" as const, text: `${label}'s own setting is read only. Suggestion: give it only the tools that read, on every connection.` }];
+    });
+    return { status: 200, body: JSON.stringify({ ...read, suggestions }) };
   }
   const change = JSON.parse(raw) as TrustChangeV1;
   const refused = refusal(change);

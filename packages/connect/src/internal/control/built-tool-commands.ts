@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
-import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
+import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
+import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { changeSchedule } from "../../catalogue/schedules.js";
-import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, renameBuiltTool } from "../persistence/built-tool-store.js";
+import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, renameBuiltTool, savedByAll } from "../persistence/built-tool-store.js";
 import { randomUUID } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
 import { scheduleInput } from "../../catalogue/schedules.js";
@@ -15,7 +16,7 @@ import { addTrial } from "../persistence/trial-store.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { listSchedules, pastScheduleRuns } from "../persistence/schedule-store.js";
 import { agentLabelFor } from "../projection/agent-label.js";
-import { trustAmount, trustOn } from "../trust/trust-settings.js";
+import { TRUST, trustAmount, trustOn } from "../trust/trust-settings.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { STEP_RUN_MS, usesSteps } from "../../catalogue/built-tool-steps.js";
 import type { CommandResponse } from "./connection-commands.js";
@@ -25,7 +26,7 @@ export type WebhookPlace = { readonly credentials: CredentialStore; readonly ori
 
 /** Every built tool version and schedule for the review view, and the owner's decision on one of them. */
 export const handleBuiltTools = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess, catalogue?: Pick<Catalogue, "invoke" | "propose">, webhooks?: WebhookPlace): Promise<CommandResponse | undefined> => {
-  if (path !== "/built-tools/query" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import") return undefined;
+  if (path !== "/built-tools/query" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import" && path !== "/built-tools/restore" && path !== "/built-tools/run") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
   if (path === "/built-tools/copy" || path === "/built-tools/import") {
     const request = path === "/built-tools/copy" ? copyOf(database, JSON.parse(raw) as { readonly name: string; readonly version: number; readonly to: string }) : fromFile(database, JSON.parse(raw) as { readonly text: string; readonly agentId: string });
@@ -34,6 +35,25 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     const saved = await catalogue.propose(request);
     if (saved.status === "refused") return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: saved.message }) };
     return { status: 200, body: JSON.stringify({ schema: "BuiltToolAddedV1", name: saved.name, version: saved.version }) };
+  }
+  if (path === "/built-tools/restore") {
+    const asked = JSON.parse(raw) as { readonly name: string; readonly version: number };
+    const request = restoreOf(database, asked);
+    if (typeof request === "string") return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: request }) };
+    if (catalogue?.propose === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
+    const saved = await catalogue.propose(request);
+    if (saved.status === "refused") return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: saved.message }) };
+    // The person asked for this folder back with their own click, so the copy goes live as theirs.
+    const live = findBuiltTool(database, saved.name, saved.version)?.status === "live" ? undefined : decideBuiltTool(database, saved.name, saved.version, "make_live", new Date().toISOString());
+    if (live !== undefined) return { status: 409, body: JSON.stringify({ error: "built_tool_changed", message: live }) };
+    projectionChanged(database);
+    return { status: 200, body: JSON.stringify({ schema: "BuiltToolRestoredV1", name: saved.name, version: saved.version }) };
+  }
+  if (path === "/built-tools/run") {
+    const ran = await runByHand(database, catalogue, JSON.parse(raw) as { readonly name: string; readonly input?: unknown });
+    if (typeof ran === "string") return { status: 409, body: JSON.stringify({ error: "run_refused", message: ran }) };
+    projectionChanged(database);
+    return { status: 200, body: JSON.stringify(ran) };
   }
   if (path === "/built-tools/events") return { status: 200, body: JSON.stringify(readEventHooks(database)) };
   if (path === "/built-tools/events-change") {
@@ -53,12 +73,14 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
   }
   if (path === "/built-tools/query") {
     const snapshot = await agents.snapshot({});
+    const savedBy = savedByAll(database);
     const connectionLabels = new Map((database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const));
     const read: BuiltToolsReadV1 = {
       schema: "BuiltToolsReadV1",
       tools: listBuiltTools(database).map((tool) => ({
         ...tool,
         proposerLabel: agentLabelFor(snapshot, tool.proposerAgent),
+        savedByLabel: ((actor) => actor === "owner" ? "You" : agentLabelFor(snapshot, actor))(savedBy.get(`${tool.name}:${tool.version}`) ?? tool.proposerAgent),
         connectionLabels: Object.fromEntries(tool.connections.map((use) => [use.alias, connectionLabels.get(use.connectionId) ?? "Removed connection"])),
         limits: limitsOf(database, tool.source, tool.proposerAgent),
       })),
@@ -94,11 +116,14 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
   return { status: 200, body: JSON.stringify({ schema: "BuiltToolDecidedV1", name: asked.name, version: asked.version, decision: asked.decision }) };
 };
 
-/* The limits runBuiltTool keeps: five minutes and 200 sends a run, or for a tool with steps eight days and 2,000 sends; and the person's own limit on running calls. */
+/* The limits runBuiltTool keeps: the Trust page's run time and 200 sends a run, or for a tool with steps eight days and 2,000 sends; the person's own limit on running calls; and the folder's files and size. */
 const limitsOf = (database: DatabaseSync, source: string, agentId: string): BuiltToolsReadV1["tools"][number]["limits"] => {
   const steps = usesSteps(source);
   const running = trustAmount(database, "running_call_limit", { agentId });
-  return { minutes: steps ? STEP_RUN_MS / 60_000 : 5, sends: steps ? 2_000 : 200, steps, ...(running === undefined ? {} : { running }) };
+  const runTime = trustAmount(database, "run_time", { agentId }) ?? TRUST.run_time.value;
+  const files = trustAmount(database, "tool_files", { agentId }) ?? TRUST.tool_files.value;
+  const kib = trustAmount(database, "tool_size", { agentId }) ?? TRUST.tool_size.value;
+  return { minutes: steps ? STEP_RUN_MS / 60_000 : runTime / 60_000, sends: steps ? 2_000 : 200, steps, ...(running === undefined ? {} : { running }), files, kib };
 };
 
 const attachedAs = (database: DatabaseSync, agentId: string): string | undefined =>
@@ -112,7 +137,16 @@ const copyOf = (database: DatabaseSync, asked: { readonly name: string; readonly
   if (listBuiltTools(database).some((other) => other.name === asked.to)) return "Another built tool has that name. Choose a different one.";
   const attachmentId = attachedAs(database, tool.proposerAgent);
   if (attachmentId === undefined) return "The harness that proposed this tool is not attached. Attach it again to copy the tool.";
-  return { attachmentId, byPerson: true, name: asked.to, description: tool.description, inputSchema: tool.inputSchema, source: tool.source, hosts: tool.hosts, class: tool.class, connections: tool.connections.map((use) => ({ alias: use.alias, connection: use.connectionId, placement: use.placement })) };
+  return { attachmentId, byPerson: true, name: asked.to, description: tool.description, inputSchema: tool.inputSchema, source: tool.source, files: tool.files, message: `Copied from ${tool.name} version ${tool.version}`, hosts: tool.hosts, class: tool.class, connections: tool.connections.map((use) => ({ alias: use.alias, connection: use.connectionId, placement: use.placement })) };
+};
+
+/** An older version's whole folder saved again as the newest, through every check a proposal does. The person's own click makes it live. */
+const restoreOf = (database: DatabaseSync, asked: { readonly name: string; readonly version: number }): BuiltToolProposalRequestV1 | string => {
+  const tool = typeof asked.name === "string" && Number.isSafeInteger(asked.version) ? findBuiltTool(database, asked.name, asked.version) : undefined;
+  if (tool === undefined) return "This version changed. Look again.";
+  const attachmentId = attachedAs(database, tool.proposerAgent);
+  if (attachmentId === undefined) return "The harness that proposed this tool is not attached. Attach it again to restore a version.";
+  return { attachmentId, byPerson: true, name: tool.name, description: tool.description, inputSchema: tool.inputSchema, source: tool.source, files: tool.files, message: `Restored version ${tool.version}`, hosts: tool.hosts, class: tool.class, connections: tool.connections.map((use) => ({ alias: use.alias, connection: use.connectionId, placement: use.placement })) };
 };
 
 /**
@@ -135,7 +169,7 @@ const fromFile = (database: DatabaseSync, asked: { readonly text: string; readon
     if (found === undefined) return `No connection here is named ${label || "as the file says"}. Add it, or rename yours to match, then bring the tool in again.`;
     connections.push({ alias: use.alias, connection: found.connectionId, placement: use.placement });
   }
-  return { attachmentId, byPerson: true, name: file.name, description: file.description, inputSchema: file.inputSchema, source: file.source, hosts: file.hosts, class: file.class, connections };
+  return { attachmentId, byPerson: true, name: file.name, description: file.description, inputSchema: file.inputSchema, source: file.source, ...(file.files === undefined ? {} : { files: file.files }), message: "Brought in from a file", hosts: file.hosts, class: file.class, connections };
 };
 
 /**
@@ -160,4 +194,43 @@ const startTrial = (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" 
     address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: tool.name },
   }).then((outcome) => { projectionChanged(database); if (outcome.status === "failed") console.error(JSON.stringify({ event: "trial_run_failed", reason: outcome.reason })); }, (error: unknown) => console.error(JSON.stringify({ event: "trial_run_failed", message: error instanceof Error ? error.message : String(error) })));
   return undefined;
+};
+
+/** What a hand run gives back: the result inline, or where to find it. */
+const runOf = (outcome: InvocationOutcomeV1): BuiltToolRunV1 => {
+  const base = { schema: "BuiltToolRunV1", reference: outcome.invocationId } as const;
+  if (outcome.status === "continuation") return { ...base, status: "waiting", message: "This run waits for your answer. Answer it in Activity." };
+  if (outcome.status === "failed") return { ...base, status: "failed", message: outcome.message };
+  if (outcome.status === "effect_unknown") return { ...base, status: "unknown", message: "Connect lost the run before it finished. Look in Activity for what it did." };
+  return outcome.output.kind === "inline_json" ? { ...base, status: "completed", result: outcome.output.canonicalJson } : { ...base, status: "completed", message: "The result is a file. Open it in Activity." };
+};
+
+/**
+ * The person runs the live version from the tool's page. It runs as the
+ * harness that proposed it, through the same invoke as any call, so scope,
+ * approval and hold apply, and Activity says the person started it by hand.
+ * A long run keeps going after a minute, and Activity shows how it ends.
+ */
+const runByHand = async (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly input?: unknown }): Promise<BuiltToolRunV1 | string> => {
+  const tool = typeof asked.name === "string" ? listBuiltTools(database).find((item) => item.name === asked.name && item.status === "live") : undefined;
+  if (catalogue === undefined || tool === undefined) return "Only a live tool runs by hand. Make a version live first.";
+  const input = scheduleInput(asked.input ?? {});
+  if (typeof input !== "string") return input.refused;
+  const attachmentId = attachedAs(database, tool.proposerAgent);
+  if (attachmentId === undefined) return "The harness that proposed this tool is not attached. Attach it again to run the tool.";
+  const at = new Date().toISOString();
+  const connection = builtToolsConnection(database, at);
+  const clientRequestId = `hand-${randomUUID()}`;
+  addTrial(database, { clientRequestId, attachmentId, tool: tool.name, version: tool.version, kind: "hand" }, at);
+  const outcome = catalogue.invoke({
+    schema: "InvocationRequestV1", clientRequestId, attachmentId, catalogueRevision: currentAuthorityRevision(database), input: JSON.parse(input) as never,
+    address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: tool.name },
+  }).then(runOf, (error: unknown): BuiltToolRunV1 => ({ schema: "BuiltToolRunV1", status: "failed", message: error instanceof Error ? error.message : String(error) }));
+  let timer: number | undefined;
+  const later = new Promise<undefined>((resolve) => { timer = Number(setTimeout(resolve, 60_000)); });
+  const ran = await Promise.race([outcome, later]);
+  clearTimeout(timer);
+  if (ran !== undefined) return ran;
+  const reference = (database.prepare("SELECT invocation_id FROM trial_runs WHERE client_request_id = ?").get(clientRequestId) as { invocation_id: string | null } | undefined)?.invocation_id ?? undefined;
+  return { schema: "BuiltToolRunV1", status: "running", ...(reference === undefined ? {} : { reference }), message: "This run is still going. Activity shows how it ends." };
 };

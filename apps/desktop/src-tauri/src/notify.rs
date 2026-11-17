@@ -1,18 +1,38 @@
-//! A macOS notification for each approval or item that needs the person, posted by the window,
-//! which already knows what to say. A notice carries a short title and line only: never the
-//! input, a secret or an id the person would see. A click brings the window forward and opens
-//! the item; answering it takes the notice away. macOS asks for permission the first time
-//! Connect posts one, never at start. A presence-stub build logs instead and never asks.
+//! A macOS notification for each approval or item that needs the person. The app posts them
+//! itself from what connectd says waits, read every two seconds, so a notice comes with the
+//! window hidden, closed to the menu bar or slowed down by macOS. A notice carries a short title
+//! and line only: never the input, a secret or an id the person would see. A click brings the
+//! window forward and opens the item; once the item stops waiting its notice goes. An approval
+//! whose Allow once needs neither the person's own click nor Touch ID also carries Allow once and
+//! Deny, which answer it through the same gate as the window, without bringing the window
+//! forward. macOS asks for permission the first time Connect posts one, never at start; what
+//! waits is posted again once the person allows notices. Each post's result goes to notify.log.
+//! A presence-stub build logs each notice to notify-stub.log instead and never asks.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 use tauri::{AppHandle, Manager, Runtime};
 
 const ID_LIMIT: usize = 200;
 const TEXT_LIMIT: usize = 200;
+const LOG_LIMIT: u64 = 256 * 1024;
+/// Set when macOS starts allowing notices, so everything that waits is posted again.
+static AGAIN: AtomicBool = AtomicBool::new(false);
+/// Items whose notice went without an answer, such as one the gate refused, to post again while they wait.
+static LOST: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// The item the last clicked notice points at, until the window takes it.
+/// The item the last clicked notice points at, and the answer pressed inside it, until the window takes it.
 #[derive(Default)]
-pub struct PendingNotice(Mutex<Option<String>>);
+pub struct PendingNotice(Mutex<Option<Taken>>);
+
+#[derive(serde::Serialize)]
+pub struct Taken {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    answer: Option<&'static str>,
+}
 
 /// An item id in the shape the window makes them: letters, digits and a few marks.
 fn fits(id: &str) -> bool {
@@ -22,34 +42,74 @@ fn fits(id: &str) -> bool {
 /// One plain line: no control characters, cut to fit.
 fn plain(text: &str) -> String { text.chars().filter(|c| !c.is_control()).take(TEXT_LIMIT).collect() }
 
-fn clicked<R: Runtime>(app: &AppHandle<R>, id: String) {
+fn clicked<R: Runtime>(app: &AppHandle<R>, id: String, answer: Option<&'static str>) {
     if !fits(&id) { return; }
-    if let Ok(mut pending) = app.state::<PendingNotice>().0.lock() { *pending = Some(id); }
-    crate::deep_link::show(app);
+    if let Ok(mut pending) = app.state::<PendingNotice>().0.lock() { *pending = Some(Taken { id, answer }); }
+    if answer.is_none() { crate::deep_link::show(app); }
     // The window asks for the item itself; no part of the notice goes into the script.
     if let Some(view) = app.get_webview_window("main") { let _ = view.eval("window.dispatchEvent(new Event('connect-notification'))"); }
 }
 
-/// Keeps the click handler for the life of the app.
+/// One line in notify.log, so a notice that never showed can be traced. The log starts again past its limit.
+fn log(line: &str) {
+    use std::io::Write;
+    let Ok(path) = crate::data_dir().map(|dir| dir.join("notify.log")) else { return };
+    let fresh = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT);
+    let file = std::fs::OpenOptions::new().create(true).write(true).append(!fresh).truncate(fresh).open(&path);
+    if let Ok(mut file) = file { let _ = writeln!(file, "{} {line}", unix_seconds()); }
+}
+
+fn unix_seconds() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs()) }
+
+/// Keeps the click handler for the life of the app, and posts what waits.
 pub fn listen<R: Runtime>(app: &AppHandle<R>) {
     app.manage(PendingNotice::default());
     let handle = app.clone();
-    mac::listen(Box::new(move |id| clicked(&handle, id)));
+    mac::listen(Box::new(move |id, answer| clicked(&handle, id, answer)));
+    let _ = std::thread::Builder::new().name("connect-notices".into()).spawn(watch);
 }
 
-/// Posts one notice for one item. Posting the same id again replaces it.
-#[tauri::command]
-pub fn connect_notify(id: String, title: String, body: String) -> bool {
-    fits(&id) && mac::post(&id, &plain(&title), &plain(&body))
+/// What waits now, each as id, title and line. None when connectd does not answer.
+fn waiting() -> Option<Vec<(String, String, String)>> {
+    let read = crate::presence::ask_connect("notices.read", serde_json::json!({}))?;
+    let text = |item: &serde_json::Value, key: &str| item.get(key).and_then(serde_json::Value::as_str).map(plain);
+    Some(read.get("notices")?.as_array()?.iter().filter_map(|item| Some((text(item, "id")?, text(item, "title")?, text(item, "body")?))).filter(|(id, ..)| fits(id)).collect())
 }
 
-/// Takes the notice for one item away, once it is answered or gone.
-#[tauri::command]
-pub fn connect_unnotify(id: String) { if fits(&id) { mac::remove(&id); } }
+/// Posts each item once while it waits and takes its notice away once it stops. A connectd
+/// that does not answer leaves the notices as they are.
+fn watch() {
+    let mut posted: HashMap<String, String> = HashMap::new();
+    loop {
+        mac::check_allowed();
+        if AGAIN.swap(false, Ordering::SeqCst) { posted.clear(); }
+        if let Ok(mut lost) = LOST.lock() { for id in lost.drain(..) { posted.remove(&id); } }
+        if let Some(now) = waiting() {
+            posted.retain(|id, _| { let keep = now.iter().any(|(each, ..)| each == id); if !keep { mac::remove(id); } keep });
+            for (id, title, body) in now {
+                let said = format!("{title}\n{body}");
+                if posted.get(&id) != Some(&said) && mac::post(&id, &title, &body, answerable(&id)) { posted.insert(id, said); }
+            }
+        }
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
 
-/// The item the last clicked notice points at, once. Null when there is none.
+/// Whether Allow once on this approval needs neither the person's own press nor Touch ID. The
+/// window's gate checks again when the answer comes, so this only decides what the notice shows.
+fn answerable(id: &str) -> bool {
+    let Some(invocation) = id.strip_prefix("approval-") else { return false };
+    let press_off = crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) == Some(false);
+    press_off && crate::presence::reason_for(&serde_json::json!({ "actionId": "invocations.resume", "input": { "invocationId": invocation, "decision": "approve" } })).is_none()
+}
+
+/// The window could not answer from a notice: post it again while its item waits.
 #[tauri::command]
-pub fn connect_take_notification(pending: tauri::State<'_, PendingNotice>) -> Option<String> {
+pub fn connect_notice_again(id: String) { if fits(&id) { if let Ok(mut lost) = LOST.lock() { lost.push(id); } } }
+
+/// The item the last clicked notice points at, with Allow or Deny when one was pressed in it, once. Null when there is none.
+#[tauri::command]
+pub fn connect_take_notification(pending: tauri::State<'_, PendingNotice>) -> Option<Taken> {
     pending.0.lock().ok().and_then(|mut id| id.take())
 }
 
@@ -60,15 +120,21 @@ mod mac {
         use std::io::Write;
         if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(crate::data_dir().unwrap_or_default().join("notify-stub.log")) { let _ = writeln!(file, "{line}"); }
     }
-    pub fn listen(_on_click: Box<dyn Fn(String) + Send + Sync>) {}
-    pub fn post(id: &str, title: &str, body: &str) -> bool { log(&format!("notify {id}: {title} | {body}")); true }
+    pub fn listen(_on_click: Box<dyn Fn(String, Option<&'static str>) + Send + Sync>) {}
+    pub fn check_allowed() {}
+    pub fn post(id: &str, title: &str, body: &str, answers: bool) -> bool {
+        log(&format!("notify {id}: {title} | {body}{}", if answers { " [Allow once] [Deny]" } else { "" }));
+        super::log(&format!("posted {id} (stub, never shown)"));
+        true
+    }
     pub fn remove(id: &str) { log(&format!("unnotify {id}")); }
 }
 
 #[cfg(all(not(target_os = "macos"), not(feature = "presence-stub")))]
 mod mac {
-    pub fn listen(_on_click: Box<dyn Fn(String) + Send + Sync>) {}
-    pub fn post(_id: &str, _title: &str, _body: &str) -> bool { false }
+    pub fn listen(_on_click: Box<dyn Fn(String, Option<&'static str>) + Send + Sync>) {}
+    pub fn check_allowed() {}
+    pub fn post(_id: &str, _title: &str, _body: &str, _answers: bool) -> bool { false }
     pub fn remove(_id: &str) {}
 }
 
@@ -79,13 +145,24 @@ mod mac {
     use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol};
     use objc2::{define_class, msg_send, AllocAnyThread};
     use objc2_foundation::{NSError, NSString};
+    use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::{Once, OnceLock};
 
     #[link(name = "UserNotifications", kind = "framework")]
     extern "C" {}
 
     const ALERT: usize = 1 << 2;
-    static ON_CLICK: OnceLock<Box<dyn Fn(String) + Send + Sync>> = OnceLock::new();
+    const DESTRUCTIVE: usize = 1 << 1;
+    // UNNotificationPresentationOptionList and UNNotificationPresentationOptionBanner.
+    const SHOWN_IN_FRONT: usize = (1 << 3) | (1 << 4);
+    // UNNotificationInterruptionLevelTimeSensitive. macOS honours it only for an app signed with the
+    // Time Sensitive entitlement, which needs a provisioning profile this build has not; without it
+    // macOS treats the notice as active, so a Focus hides it unless the person allows Connect there.
+    const TIME_SENSITIVE: usize = 2;
+    /// The last authorisation macOS reported: -1 before the first answer, then UNAuthorizationStatus.
+    static ALLOWED: AtomicIsize = AtomicIsize::new(-1);
+    const CATEGORY: &str = "connect-approval";
+    static ON_CLICK: OnceLock<Box<dyn Fn(String, Option<&'static str>) + Send + Sync>> = OnceLock::new();
     static ASKED: Once = Once::new();
 
     define_class!(
@@ -104,8 +181,16 @@ mod mac {
                     let request: Option<Retained<AnyObject>> = notification.and_then(|notification| msg_send![&*notification, request]);
                     request.and_then(|request| msg_send![&*request, identifier])
                 };
-                if let (Some(id), Some(on_click)) = (id, ON_CLICK.get()) { on_click(id.to_string()); }
+                let action: Option<Retained<NSString>> = unsafe { msg_send![response, actionIdentifier] };
+                let answer = match action.map(|action| action.to_string()).as_deref() { Some("allow") => Some("allow"), Some("deny") => Some("deny"), _ => None };
+                if let (Some(id), Some(on_click)) = (id, ON_CLICK.get()) { on_click(id.to_string(), answer); }
                 done.call(());
+            }
+
+            // SAFETY: the signature matches UNUserNotificationCenterDelegate. Without it macOS hides a notice while Connect is in front.
+            #[unsafe(method(userNotificationCenter:willPresentNotification:withCompletionHandler:))]
+            fn will_present(&self, _center: &AnyObject, _notification: &AnyObject, done: &Block<dyn Fn(usize)>) {
+                done.call((SHOWN_IN_FRONT,));
             }
         }
     );
@@ -120,9 +205,29 @@ mod mac {
         unsafe { msg_send![class, currentNotificationCenter] }
     }
 
-    pub fn listen(on_click: Box<dyn Fn(String) + Send + Sync>) {
+    fn action(id: &str, title: &str, options: usize) -> Option<Retained<AnyObject>> {
+        let class = AnyClass::get(c"UNNotificationAction")?;
+        unsafe { msg_send![class, actionWithIdentifier: &*NSString::from_str(id), title: &*NSString::from_str(title), options: options] }
+    }
+
+    /// The one kind of notice that carries Allow once and Deny. Neither brings the window forward.
+    fn answer_kind(center: &AnyObject) -> Option<()> {
+        let (array, set, category) = (AnyClass::get(c"NSArray")?, AnyClass::get(c"NSSet")?, AnyClass::get(c"UNNotificationCategory")?);
+        let (allow, deny) = (action("allow", "Allow once", 0)?, action("deny", "Deny", DESTRUCTIVE)?);
+        let first: Retained<AnyObject> = unsafe { msg_send![array, arrayWithObject: &*allow] };
+        let both: Retained<AnyObject> = unsafe { msg_send![&*first, arrayByAddingObject: &*deny] };
+        let none: Retained<AnyObject> = unsafe { msg_send![array, array] };
+        let kind: Option<Retained<AnyObject>> = unsafe { msg_send![category, categoryWithIdentifier: &*NSString::from_str(CATEGORY), actions: &*both, intentIdentifiers: &*none, options: 0usize] };
+        let kind = kind?;
+        let kinds: Retained<AnyObject> = unsafe { msg_send![set, setWithObject: &*kind] };
+        let () = unsafe { msg_send![center, setNotificationCategories: &*kinds] };
+        Some(())
+    }
+
+    pub fn listen(on_click: Box<dyn Fn(String, Option<&'static str>) + Send + Sync>) {
         let _ = ON_CLICK.set(on_click);
         let Some(center) = center() else { return };
+        answer_kind(&center);
         let clicks: Retained<NoticeClicks> = unsafe { msg_send![NoticeClicks::alloc(), init] };
         let () = unsafe { msg_send![&*center, setDelegate: &*clicks] };
         // The center keeps its delegate weakly; this one lives as long as the app.
@@ -135,19 +240,54 @@ mod mac {
         unsafe { msg_send![class, arrayWithObject: &*id] }
     }
 
-    pub fn post(id: &str, title: &str, body: &str) -> bool {
-        let Some(center) = center() else { return false };
+    fn allows(status: isize) -> bool { matches!(status, 2..=4) }
+
+    /// Reads whether macOS allows notices now. Once it starts to, everything that waits is posted again.
+    pub fn check_allowed() {
+        let Some(center) = center() else { return };
+        let reply = RcBlock::new(|settings: *mut AnyObject| {
+            let Some(settings) = (unsafe { settings.as_ref() }) else { return };
+            let status: isize = unsafe { msg_send![settings, authorizationStatus] };
+            let before = ALLOWED.swap(status, Ordering::SeqCst);
+            if before != status { super::log(&format!("authorisation {before} -> {status}")); }
+            if matches!(before, 0 | 1) && allows(status) { super::AGAIN.store(true, Ordering::SeqCst); }
+        });
+        let () = unsafe { msg_send![&*center, getNotificationSettingsWithCompletionHandler: &*reply] };
+    }
+
+    fn error_text(error: *mut NSError) -> Option<String> {
+        let error = unsafe { error.as_ref() }?;
+        let code: isize = unsafe { msg_send![error, code] };
+        let text: Retained<NSString> = unsafe { msg_send![error, localizedDescription] };
+        Some(format!("{text} (code {code})"))
+    }
+
+    pub fn post(id: &str, title: &str, body: &str, answers: bool) -> bool {
+        let Some(center) = center() else { super::log(&format!("not posted {id}: no notification center")); return false };
         ASKED.call_once(|| {
-            let reply = RcBlock::new(|_granted: Bool, _error: *mut NSError| {});
+            let reply = RcBlock::new(|granted: Bool, error: *mut NSError| {
+                super::log(&format!("permission {}{}", if granted.as_bool() { "granted" } else { "not granted" }, error_text(error).map(|text| format!(": {text}")).unwrap_or_default()));
+                if granted.as_bool() { super::AGAIN.store(true, Ordering::SeqCst); }
+            });
             let () = unsafe { msg_send![&*center, requestAuthorizationWithOptions: ALERT, completionHandler: &*reply] };
         });
         let (Some(content_class), Some(request_class)) = (AnyClass::get(c"UNMutableNotificationContent"), AnyClass::get(c"UNNotificationRequest")) else { return false };
         let content: Retained<AnyObject> = unsafe { msg_send![content_class, new] };
         let () = unsafe { msg_send![&*content, setTitle: &*NSString::from_str(title)] };
         let () = unsafe { msg_send![&*content, setBody: &*NSString::from_str(body)] };
+        if id.starts_with("approval-") { let () = unsafe { msg_send![&*content, setInterruptionLevel: TIME_SENSITIVE] }; }
+        if answers { let () = unsafe { msg_send![&*content, setCategoryIdentifier: &*NSString::from_str(CATEGORY)] }; }
         let request: Option<Retained<AnyObject>> = unsafe { msg_send![request_class, requestWithIdentifier: &*NSString::from_str(id), content: &*content, trigger: Option::<&AnyObject>::None] };
         let Some(request) = request else { return false };
-        let () = unsafe { msg_send![&*center, addNotificationRequest: &*request, withCompletionHandler: Option::<&Block<dyn Fn(*mut NSError)>>::None] };
+        let named = id.to_string();
+        let done = RcBlock::new(move |error: *mut NSError| {
+            let allowed = ALLOWED.load(Ordering::SeqCst);
+            match error_text(error) {
+                None => super::log(&format!("posted {named} (authorisation {allowed})")),
+                Some(text) => super::log(&format!("not posted {named}: {text} (authorisation {allowed})")),
+            }
+        });
+        let () = unsafe { msg_send![&*center, addNotificationRequest: &*request, withCompletionHandler: &*done] };
         true
     }
 

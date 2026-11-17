@@ -16,14 +16,14 @@ const asks: Record<Posture, { readonly ask_changes: boolean; readonly ask_delete
   auto: { ask_changes: false, ask_deletes: true },
   ask: { ask_changes: true, ask_deletes: true },
 };
-const names: Record<string, string> = { codex: "Codex", "claude-code": "Claude Code", opencode: "OpenCode", cursor: "Cursor" };
+const names: Record<string, string> = { codex: "Codex", "claude-code": "Claude Code", opencode: "OpenCode", "cursor-cli": "Cursor" };
 const server = "enclavis-connect";
 
 const text = (path: string): string | undefined => { try { return readFileSync(path, "utf8"); } catch { return undefined; } };
 const json = (path: string): Record<string, unknown> | undefined => { try { const value = JSON.parse(text(path) ?? "") as unknown; return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined; } catch { return undefined; } };
 
 /* Top-level keys, then the chosen profile's, in Codex's config.toml. A profile's own line wins, as it does in Codex. */
-const codex = (source: string): Posture | undefined => {
+const codexKeys = (source: string): ((key: string) => string | undefined) => {
   const tables = new Map<string, Map<string, string>>([["", new Map()]]);
   let table = "";
   for (const line of source.split("\n")) {
@@ -33,7 +33,10 @@ const codex = (source: string): Posture | undefined => {
     if (pair !== null) tables.get(table)!.set(pair[1]!, pair[2]!);
   }
   const profile = tables.get("")!.get("profile");
-  const read = (key: string): string | undefined => (profile === undefined ? undefined : tables.get(`profiles.${profile}`)?.get(key)) ?? tables.get("")!.get(key);
+  return (key: string): string | undefined => (profile === undefined ? undefined : tables.get(`profiles.${profile}`)?.get(key)) ?? tables.get("")!.get(key);
+};
+const codex = (source: string): Posture | undefined => {
+  const read = codexKeys(source);
   const approval = read("approval_policy"); const sandbox = read("sandbox_mode");
   if (approval === undefined && sandbox === undefined) return undefined;
   if (approval === "untrusted" || sandbox === "read-only") return "ask";
@@ -73,14 +76,25 @@ const cursor = (config: Record<string, unknown>): Posture | undefined => {
 
 /** The file holding a harness's own setting, next to the file Connect attached it through. */
 export const postureFile = (agentId: string, configPath: string): string | undefined =>
-  agentId === "codex" || agentId === "claude-code" || agentId === "opencode" ? configPath : agentId === "cursor" ? join(dirname(configPath), "cli-config.json") : undefined;
+  agentId === "codex" || agentId === "claude-code" || agentId === "opencode" ? configPath : agentId === "cursor-cli" ? join(dirname(configPath), "cli-config.json") : undefined;
 
 /** What one harness's own file says, or undefined when it says nothing Connect can follow. */
 export const harnessPosture = (agentId: string, path: string): Posture | undefined => {
   if (agentId === "codex") { const source = text(path); return source === undefined ? undefined : codex(source); }
   const config = json(path);
   if (config === undefined) return undefined;
-  return agentId === "claude-code" ? claude(config) : agentId === "opencode" ? opencode(config) : agentId === "cursor" ? cursor(config) : undefined;
+  return agentId === "claude-code" ? claude(config) : agentId === "opencode" ? opencode(config) : agentId === "cursor-cli" ? cursor(config) : undefined;
+};
+
+/**
+ * A narrower tool access a harness's own file points to, shown to the person
+ * as a suggestion and never applied by itself: Codex's read only sandbox, and
+ * Claude Code's plan mode, both mean the harness itself does not change things.
+ */
+export const harnessSuggestion = (agentId: string, path: string): "read_only" | undefined => {
+  if (agentId === "codex") { const source = text(path); return source !== undefined && codexKeys(source)("sandbox_mode") === "read-only" ? "read_only" : undefined; }
+  if (agentId === "claude-code") return (json(path)?.permissions as { defaultMode?: unknown } | undefined)?.defaultMode === "plan" ? "read_only" : undefined;
+  return undefined;
 };
 
 const seen = new Map<string, string>();

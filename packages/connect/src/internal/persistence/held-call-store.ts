@@ -3,8 +3,7 @@ import type { HeldCallV1, InvocationFailureReasonV1 } from "../../contracts/type
 import { settleInvocation } from "./invocation-store.js";
 import { trustOn } from "../trust/trust-settings.js";
 
-/** What a harness hears when the owner pressed Undo on its call. */
-export const UNDONE_TEXT = "The owner cancelled this call in Connect, so it did not run.";
+export { UNDONE_TEXT } from "./invocation-store.js";
 
 /** Hold before sending is a trust setting: the connection's own choice, else the one for every connection. */
 export const holdsSends = (db: DatabaseSync, connectionId: string): boolean => trustOn(db, "hold_sends", { connectionId });

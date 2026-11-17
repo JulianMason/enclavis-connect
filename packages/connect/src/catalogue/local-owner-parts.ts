@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConductorRunRequestV1, InvocationFailedV1, InvocationOutcomeV1, InvocationRequestV1, ResourceAddressV1, ResourceSummaryV1 } from "../contracts/types.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { heldLabel } from "../internal/persistence/connect-hold-store.js";
+import { endedWithoutAnswer } from "../internal/persistence/invocation-store.js";
 import { toolPath } from "./tool-path.js";
 
 /* Naming, failure and search ordering helpers of the local catalogue owner, kept apart so the owner stays under the file line cap. */
@@ -23,6 +24,21 @@ export const addressText = (address: ResourceAddressV1): string =>
  */
 export const invocationName = (request: InvocationRequestV1, inputDigest: string): string =>
   digest([request.attachmentId, request.clientRequestId, addressText(request.address), String(request.catalogueRevision), inputDigest].join(" "));
+/**
+ * The same request again, unless its earlier call ended before it ran with no
+ * answer from the person. Then it is the next attempt of that request, under
+ * a request id of its own, so it asks again and Activity keeps both.
+ */
+export const nextAttempt = (db: DatabaseSync, request: InvocationRequestV1, inputDigest: string): { readonly request: InvocationRequestV1; readonly invocationId: string } => {
+  let next = request;
+  let invocationId = invocationName(next, inputDigest);
+  for (let attempt = 2; typeof request.clientRequestId === "string" && endedWithoutAnswer(db, invocationId); attempt += 1) {
+    const base = request.clientRequestId.length > 100 ? digest(request.clientRequestId) : request.clientRequestId;
+    next = { ...request, clientRequestId: `${base}~attempt-${attempt}` };
+    invocationId = invocationName(next, inputDigest);
+  }
+  return { request: next, invocationId };
+};
 
 export const conductorAddress = canonicalJson({ schema: "ConductorAddressV1", authorityId: "local", operationKey: "run" });
 export const conductorInvocationName = (request: ConductorRunRequestV1, codeDigest: string): string =>

@@ -15,6 +15,7 @@ import { toolScopesBackfill, toolScopesTable } from "./migration-v82-tool-scopes
 import { builtToolEventsTable, builtToolLiveIndex, builtToolVersionsTable } from "./migration-v83-built-tools.js";
 import { builtToolStepsTable, builtToolStopsTable, scheduleRunsTable, schedulesTable } from "./migration-v84-schedules.js";
 import { connectionNotesTable, eventDeliveriesTable, eventHooksTable, trialRunsTable, trustChangesTable, trustSettingsTable, webhookCallsTable, holdSendsIntoTrust, dropConnectionsHoldingSends } from "./migration-v85-events-and-trials.js";
+import { builtToolVersionsTableV86, copyBuiltToolVersions, dropBuiltToolVersions, renameBuiltToolVersions, trialKindColumn } from "./migration-v86-tool-folders.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -602,6 +603,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 84, statements: [schedulesTable, scheduleRunsTable, builtToolStepsTable, builtToolStopsTable] },
   // Trial runs from the review sheet, webhook calls that start a schedule, and addresses that receive signed events.
   { version: 85, statements: [trialRunsTable, webhookCallsTable, eventHooksTable, eventDeliveriesTable, connectionNotesTable, trustSettingsTable, trustChangesTable, holdSendsIntoTrust, dropConnectionsHoldingSends] },
+  // A built tool becomes a folder with a message on each saved version, and a run by hand is marked as one.
+  { version: 86, statements: [builtToolVersionsTableV86, copyBuiltToolVersions, dropBuiltToolVersions, renameBuiltToolVersions, builtToolLiveIndex, trialKindColumn] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 
