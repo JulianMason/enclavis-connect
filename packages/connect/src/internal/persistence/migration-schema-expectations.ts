@@ -8,6 +8,7 @@ import { toolScopesColumns } from "./migration-v82-tool-scopes.js";
 import { builtToolEventsColumns, builtToolLiveIndexExpectation, builtToolVersionsColumns } from "./migration-v83-built-tools.js";
 import { builtToolStepsColumns, builtToolStopsColumns, scheduleRunsColumns, schedulesColumns } from "./migration-v84-schedules.js";
 import { builtToolVersionsColumnsV86, trialRunsColumnsV86 } from "./migration-v86-tool-folders.js";
+import { eventHooksColumnsV88, harnessTokensColumns, toolEventsColumns, toolEventsIndexExpectation } from "./migration-v88-events-and-tokens.js";
 import { connectionNotesColumns, eventDeliveriesColumns, eventHooksColumns, trialRunsColumns, trustChangesColumns, trustSettingsColumns, webhookCallsColumns } from "./migration-v85-events-and-trials.js";
 
 interface TableExpectation {
@@ -247,6 +248,7 @@ const v84Expectation: SchemaExpectation = { ...v83Expectation, version: 84, tabl
 const v85Expectation: SchemaExpectation = { ...v84Expectation, version: 85, tables: [...v84Expectation.tables.filter((table) => table.name !== "connections_holding_sends"), { name: "trial_runs", columns: [...trialRunsColumns] }, { name: "webhook_calls", columns: [...webhookCallsColumns] }, { name: "event_hooks", columns: [...eventHooksColumns] }, { name: "event_deliveries", columns: [...eventDeliveriesColumns] }, { name: "connection_notes", columns: [...connectionNotesColumns] }, { name: "trust_settings", columns: [...trustSettingsColumns] }, { name: "trust_changes", columns: [...trustChangesColumns] }] };
 const v86Expectation: SchemaExpectation = { ...v85Expectation, version: 86, tables: v85Expectation.tables.map((table) => table.name === "built_tool_versions" ? { name: table.name, columns: [...builtToolVersionsColumnsV86] } : table.name === "trial_runs" ? { name: table.name, columns: [...trialRunsColumnsV86] } : table) };
 const v87Expectation: SchemaExpectation = { ...v86Expectation, version: 87 };
+const v88Expectation: SchemaExpectation = { ...v87Expectation, version: 88, tables: [...v87Expectation.tables.map((table) => table.name === "event_hooks" ? { name: table.name, columns: [...eventHooksColumnsV88] } : table), { name: "tool_events", columns: [...toolEventsColumns] }, { name: "harness_tokens", columns: [...harnessTokensColumns] }], indexes: [...v87Expectation.indexes, { ...toolEventsIndexExpectation, columns: [...toolEventsIndexExpectation.columns] }] };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -530,6 +532,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v85Expectation,
   v86Expectation,
   v87Expectation,
+  v88Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

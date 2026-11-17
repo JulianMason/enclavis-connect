@@ -6,6 +6,7 @@ import { listCatalogueModels, listModelConnections } from "../persistence/model-
 import { readDefaultModelRoute } from "../persistence/model-route-store.js"; import { modelRouteFor, modelSwitchedOffText } from "../persistence/model-switch-store.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
+import { resolveHarnessToken, touchHarnessToken } from "../persistence/harness-token-store.js";
 import { attachmentRepairRequired } from "../persistence/attachment-repair-store.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
@@ -288,8 +289,12 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         send(response, 403, failure("This Toolkit-scoped MCP address requires its external client attachment.", "invalid_scope"));
         return;
       }
+      // A named token the person made acts as its harness, for tools only, while it is live.
+      const named = attachment === undefined ? resolveHarnessToken(database, token) : undefined;
+      if (named !== undefined) touchHarnessToken(database, named.tokenId);
       const principal: AuthenticatedPrincipal | undefined = attachment === undefined
-          ? (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
+          ? named !== undefined ? { kind: "token", agentId: named.agentId, tokenId: named.tokenId, budgetMs: Math.max(0, Math.min(300_000, named.expiresAt === null ? 300_000 : Date.parse(named.expiresAt) - Date.now())), isCurrent: () => resolveHarnessToken(database, token)?.tokenId === named.tokenId }
+          : (grants.holds(token) ? { kind: "grant", agentId: grants.ownerOf(token), budgetMs: grants.remainingMs(token), isCurrent: () => grants.holds(token) } : undefined)
         : { kind: "attachment", agentId: attachment.agentId, attachmentId: attachment.attachmentId, generation: attachment.generation, budgetMs: 300_000, isCurrent: () => liveAttachments(database).some((row) => row.attachmentId === attachment.attachmentId && row.generation === attachment.generation && (row.lifecycleState === "attached" || row.lifecycleState === "staging")) && !attachmentRepairRequired(database, attachment.attachmentId, attachment.generation) };
       if (principal === undefined) {
         if (token !== undefined && witness !== undefined && typeof (witness as { isWatched?: unknown }).isWatched === "function" && (witness as import("./canary-witness.js").CanaryWitness).isWatched(token)) console.error(JSON.stringify({ event: "agent_canary_mcp_stage", agentId: "unknown", canaryStage: "authentication", authenticated: false, answered: false, failureClass: "invalid_grant" }));
@@ -299,6 +304,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
+      if (principal.kind === "token" && !isMcpRequest) { send(response, 403, failure("A harness token reaches Connect's tools only. Models stay with the harness's own attachment.", "invalid_scope")); return; }
       // While the owner has Connect paused, or has just detached this harness, it gets the reason and nothing else.
       const stopped = connectPaused(database) ? { text: PAUSED_TEXT, code: "connect_paused" } : principal.agentId !== undefined && isHeld(database, "harness", principal.agentId) ? { text: "This harness was detached from Connect.", code: "harness_detached" } : undefined;
       // Listing models runs nothing, and Codex drops the body of a refused model list, so a paused harness still lists them and hears the pause on its first real call.
@@ -325,7 +331,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
           send(response, 200, { jsonrpc: "2.0", id: (message as { id?: unknown }).id ?? null, result: { content: [{ type: "text", text: JSON.stringify(whoami) }], structuredContent: whoami, isError: false } });
           return;
         }
-        const principalKey = principal.kind === "attachment" ? `attachment:${principal.attachmentId}:${principal.generation}` : `grant:${createHash("sha256").update(token ?? "").digest("hex")}`;
+        const principalKey = principal.kind === "attachment" ? `attachment:${principal.attachmentId}:${principal.generation}` : principal.kind === "token" ? `token:${principal.tokenId}` : `grant:${createHash("sha256").update(token ?? "").digest("hex")}`;
         // The harness took back a request: its waiting approval or held send ends; a call already sent upstream runs on.
         if (asks(message, "notifications/cancelled")) {
           const open = openRequests.get(`${principalKey}\n${JSON.stringify((message as { params?: { requestId?: unknown } }).params?.requestId ?? null)}`);

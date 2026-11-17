@@ -90,7 +90,7 @@ export const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onSt
         <span className={`state${outcome.tone}`}>{outcome.word}</span>
         <span className="s num">{when(entry.occurredAt)}{entry.durationMs === undefined || denied ? "" : ` · ${secs(entry.durationMs)}`}</span>
         {/* The reference a harness was told finds this run in the search box; it is copied, never shown. */}
-        {(entry.outcome === "failed" || entry.outcome === "effect_unknown") && !denied && !entry.invocationId.startsWith("revoke-") ? <CopyName name={entry.invocationId} label="Copy reference" /> : null}
+        {(entry.outcome === "failed" || entry.outcome === "effect_unknown") && !denied && !entry.invocationId.startsWith("revoke-") ? <CopyName name={entry.invocationId} label="Copy reference" className="pill" /> : null}
         {entry.stoppable && onStop ? <button type="button" className="pill" disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping" : "Stop"}</button> : null}
       </span>
     </li>

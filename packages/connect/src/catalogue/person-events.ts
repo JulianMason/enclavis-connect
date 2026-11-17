@@ -14,7 +14,7 @@ export type PersonEvent = { readonly key: string; readonly name: PersonEventName
 
 const harness = (agentId: string | null): string => agentId === null ? "A harness" : agentDisplayName(agentId) ?? "A harness";
 const keyOf = (...parts: string[]): string => createHash("sha256").update(parts.join("\u0000")).digest("hex").slice(0, 40);
-const started = (kind: string): string => kind === "webhook" ? "A webhook" : "A schedule";
+const started = (kind: string): string => kind === "webhook" ? "A webhook" : kind === "event" ? "An event" : "A schedule";
 
 /**
  * Every happening since `since`, read back from the ledger and the schedule

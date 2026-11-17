@@ -4,6 +4,7 @@ import { createDaemonStopController } from "./stop-controller.js";
 import { runDaemon } from "./daemon-runner.js";
 import { requestAttachmentCredential } from "../../../packages/connect/src/internal/control/control-client.js";
 import { runAgentCommand } from "../../../packages/connect/src/internal/cli/run-command.js";
+import { runConnectCommand } from "../../../packages/connect/src/internal/cli/connect-command.js";
 
 /** Started by bootstrap.ts once its bounded fatal handler is installed; `markServing` tells it the daemon has served. */
 export const startDaemon = (markServing: () => void): void => {
@@ -16,6 +17,8 @@ if (process.argv[2] === "credential-helper") {
   const socket = socketAt < 0 ? undefined : process.argv[socketAt + 1];
   if (!agent || !Number.isSafeInteger(generation) || !["raw", "http-headers"].includes(format) || (socket !== undefined && !socket.startsWith("/"))) process.exitCode = 2;
   else requestAttachmentCredential(agent, generation, socket).then((value) => process.stdout.write(format === "http-headers" ? JSON.stringify({ Authorization: `Bearer ${value}` }) : value)).catch(() => { process.exitCode = 1; });
+} else if (process.argv[2] === "cli") {
+  void runConnectCommand(process.argv.slice(3)).then((code) => { process.exitCode = code; });
 } else if (process.argv[2] === "run") {
   void runAgentCommand(process.argv.slice(3));
 } else {

@@ -23,7 +23,8 @@ import type { EnclavisAuthorityAdapter } from "../adapters/enclavis/enclavis-aut
 
 type AuthenticatedPrincipal =
   | { readonly kind: "attachment"; readonly agentId: string; readonly attachmentId: string; readonly generation: number; readonly budgetMs: number; readonly isCurrent: () => boolean }
-  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number; readonly isCurrent: () => boolean };
+  | { readonly kind: "grant"; readonly agentId: string | undefined; readonly budgetMs: number; readonly isCurrent: () => boolean }
+  | { readonly kind: "token"; readonly agentId: string; readonly tokenId: string; readonly budgetMs: number; readonly isCurrent: () => boolean };
 /**
  * The endpoint an attached agent talks to.
  *
@@ -297,11 +298,12 @@ const passShape = /^[A-Za-z0-9_-]{43}$/;
  * `x-goog-api-key`, an OpenAI client as
  * `Authorization: Bearer`, and Claude Code sends both. Two different values is
  * not a client Connect can read: it would have to guess which one the caller
- * meant, so it reads neither.
+ * meant, so it reads neither. A named harness token (ect_) comes only as
+ * `Authorization: Bearer`.
  */
 const bearer = (request: IncomingMessage): string | undefined => {
   const header = request.headers.authorization;
-  const authorization = typeof header === "string" && /^Bearer [A-Za-z0-9_-]{43}$/.test(header) ? header.slice(7) : undefined;
+  const authorization = typeof header === "string" && /^Bearer (?:ect_)?[A-Za-z0-9_-]{43}$/.test(header) ? header.slice(7) : undefined;
   const keys = [request.headers["x-api-key"], request.headers["x-goog-api-key"]].filter((key): key is string => typeof key === "string" && passShape.test(key));
   const presented = authorization === undefined ? keys : [authorization, ...keys];
   return presented.every((key) => key === presented[0]) ? presented[0] : undefined;

@@ -4,7 +4,9 @@ import type { EventDeliveryV1, EventHookChangeV1, EventHookNameV1, EventHooksRea
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { durationWords, trustAmount } from "../internal/trust/trust-settings.js";
+import { endExpiredSubscriptions, queueForHarnesses } from "./event-subscriptions.js";
 import { PERSON_EVENT_NAMES, personEventsSince } from "./person-events.js";
+import { eventRouter } from "./tool-events.js";
 import { forgetWebhookSecret, issueWebhookSecret, webhookSecret, webhookSignature } from "./webhook-trigger.js";
 
 /* Retries follow Executor's outbound webhooks: 5 seconds, doubling to an hour, 14 tries, 10 seconds a try. */
@@ -29,7 +31,7 @@ type DeliveryRow = { name: EventHookNameV1; body: string; status: EventDeliveryV
 /** Every address and its newest deliveries, for the delivery log. */
 export const readEventHooks = (database: DatabaseSync): EventHooksReadV1 => ({
   schema: "EventHooksReadV1",
-  hooks: (database.prepare("SELECT hook_id, address, events_json, status, created_at FROM event_hooks WHERE status <> 'removed' ORDER BY created_at").all() as HookRow[]).map((row) => ({
+  hooks: (database.prepare("SELECT hook_id, address, events_json, status, created_at FROM event_hooks WHERE status <> 'removed' AND agent_id IS NULL ORDER BY created_at").all() as HookRow[]).map((row) => ({
     hookId: row.hook_id, address: row.address, events: JSON.parse(row.events_json) as EventHookNameV1[], status: row.status, createdAt: row.created_at,
     deliveries: (database.prepare("SELECT name, body, status, attempts, response_status, error, next_try_at, created_at FROM event_deliveries WHERE hook_id = ? ORDER BY delivery_id DESC LIMIT 25").all(row.hook_id) as DeliveryRow[]).map((item) => ({
       name: item.name, title: String((JSON.parse(item.body) as { data?: { title?: unknown } }).data?.title ?? item.name), status: item.status, attempts: item.attempts, createdAt: item.created_at,
@@ -46,13 +48,13 @@ export const changeEventHook = async (database: DatabaseSync, credentials: Crede
     if (typeof address !== "string") return address.refused;
     const events = PERSON_EVENT_NAMES.filter((name) => change.events === undefined || change.events.includes(name));
     if (events.length === 0) return "Choose at least one event to send.";
-    if ((database.prepare("SELECT COUNT(*) AS count FROM event_hooks WHERE status <> 'removed'").get() as { count: number }).count >= 20) return "Twenty addresses already receive events. Remove one first.";
+    if ((database.prepare("SELECT COUNT(*) AS count FROM event_hooks WHERE status <> 'removed' AND agent_id IS NULL").get() as { count: number }).count >= 20) return "Twenty addresses already receive events. Remove one first.";
     const hookId = randomUUID();
     const secret = await issueWebhookSecret(credentials, hookId);
     database.prepare("INSERT INTO event_hooks (hook_id, address, events_json, status, created_at, updated_at) VALUES (?, ?, ?, 'on', ?, ?)").run(hookId, address, JSON.stringify(events), at, at);
     return { hookId, secret };
   }
-  const hook = database.prepare("SELECT hook_id, status FROM event_hooks WHERE hook_id = ? AND status <> 'removed'").get(change.hookId ?? "") as { hook_id: string; status: string } | undefined;
+  const hook = database.prepare("SELECT hook_id, status FROM event_hooks WHERE hook_id = ? AND status <> 'removed' AND agent_id IS NULL").get(change.hookId ?? "") as { hook_id: string; status: string } | undefined;
   if (hook === undefined) return "This address changed. Look again.";
   if (change.op === "new_secret") return { hookId: hook.hook_id, secret: await issueWebhookSecret(credentials, hook.hook_id) };
   const status = change.op === "pause" ? "paused" : change.op === "resume" ? "on" : "removed";
@@ -66,13 +68,17 @@ export const changeEventHook = async (database: DatabaseSync, credentials: Crede
  * Queues each new happening for every address that is on and wants it, then
  * sends what is due, signed with that address's own secret. A paused address
  * keeps what waits and gets nothing new until it is on again. Redirects are
- * not followed: a 3xx counts as a failed try.
+ * not followed: a 3xx counts as a failed try. Built tool events and
+ * Connect's own go to harness subscriptions the same way, with the
+ * subscription's id in x-mcp-subscription-id as Executor sends it.
  */
 export const startEventSender = (database: DatabaseSync, credentials: CredentialStore): (() => void) => {
   let since = new Date(Date.now() - 300_000).toISOString();
   const sending = new Set<number>();
+  const router = eventRouter(database, (row) => { if (queueForHarnesses(database, row, new Date().toISOString())) projectionChanged(database); });
+  let ending = false;
   const queue = (now: number): void => {
-    const hooks = database.prepare("SELECT hook_id, events_json, created_at FROM event_hooks WHERE status = 'on'").all() as Array<{ hook_id: string; events_json: string; created_at: string }>;
+    const hooks = database.prepare("SELECT hook_id, events_json, created_at FROM event_hooks WHERE status = 'on' AND agent_id IS NULL").all() as Array<{ hook_id: string; events_json: string; created_at: string }>;
     // Read back a little before the last look, since a row may land with a time just before it; the unique key tells each one once.
     const events = hooks.length === 0 ? [] : personEventsSince(database, new Date(Date.parse(since) - 120_000).toISOString());
     since = new Date(now).toISOString();
@@ -87,17 +93,19 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
     }
     if (added) projectionChanged(database);
   };
-  const send = async (row: { delivery_id: number; hook_id: string; event_id: string; body: string; attempts: number; address: string }): Promise<void> => {
+  type Due = { delivery_id: number; hook_id: string; event_id: string; body: string; attempts: number; address: string; agent_id: string | null };
+  const send = async (row: Due): Promise<void> => {
     const at = (): string => new Date().toISOString();
     let status: number | undefined;
     let error: string | undefined;
     try {
-      const held = await webhookSecret(credentials, row.hook_id, trustAmount(database, "webhook_secret_lifetime"));
+      // A harness's subscription ends on its own, so its secret ends with it.
+      const held = await webhookSecret(credentials, row.hook_id, row.agent_id === null ? trustAmount(database, "webhook_secret_lifetime") : undefined);
       if (held === undefined) throw new Error("This address has no secret. Choose New secret.");
       if (held.ended) throw new Error(`This address's secret ended after ${durationWords(trustAmount(database, "webhook_secret_lifetime") ?? null)}. Choose New secret.`);
       const secret = held.secret;
       const timestamp = String(Math.floor(Date.now() / 1000));
-      const response = await fetch(row.address, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(TRY_MS), headers: { "content-type": "application/json", "webhook-id": row.event_id, "webhook-timestamp": timestamp, "webhook-signature": webhookSignature(secret, row.event_id, timestamp, row.body) }, body: row.body });
+      const response = await fetch(row.address, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(TRY_MS), headers: { "content-type": "application/json", "webhook-id": row.event_id, "webhook-timestamp": timestamp, "webhook-signature": webhookSignature(secret, row.event_id, timestamp, row.body), ...(row.agent_id === null ? {} : { "x-mcp-subscription-id": row.hook_id }) }, body: row.body });
       status = response.status;
       await response.body?.cancel();
       if (status < 200 || status > 299) error = status >= 300 && status < 400 ? "The address answered with a redirect, which Connect does not follow." : `The address answered ${status}.`;
@@ -114,7 +122,10 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
     try {
       const now = Date.now();
       queue(now);
-      const due = database.prepare("SELECT d.delivery_id, d.hook_id, d.event_id, d.body, d.attempts, h.address FROM event_deliveries d JOIN event_hooks h ON h.hook_id = d.hook_id WHERE d.status = 'waiting' AND h.status = 'on' AND d.next_try_at <= ? ORDER BY d.delivery_id LIMIT 20").all(new Date(now).toISOString()) as Array<{ delivery_id: number; hook_id: string; event_id: string; body: string; attempts: number; address: string }>;
+      router.tick(now);
+      if (!ending) { ending = true; void endExpiredSubscriptions(database, credentials, now).catch((cause: unknown) => console.error(JSON.stringify({ event: "subscription_end_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => { ending = false; }); }
+      const iso = new Date(now).toISOString();
+      const due = database.prepare("SELECT d.delivery_id, d.hook_id, d.event_id, d.body, d.attempts, h.address, h.agent_id FROM event_deliveries d JOIN event_hooks h ON h.hook_id = d.hook_id WHERE d.status = 'waiting' AND h.status = 'on' AND (h.expires_at IS NULL OR h.expires_at > ?) AND d.next_try_at <= ? ORDER BY d.delivery_id LIMIT 20").all(iso, iso) as Due[];
       for (const row of due.filter((item) => !sending.has(item.delivery_id))) {
         sending.add(row.delivery_id);
         void send(row).catch((cause: unknown) => console.error(JSON.stringify({ event: "event_delivery_failed", message: cause instanceof Error ? cause.message : String(cause) }))).finally(() => sending.delete(row.delivery_id));
@@ -123,5 +134,5 @@ export const startEventSender = (database: DatabaseSync, credentials: Credential
   };
   const timer = setInterval(tick, 1_000);
   timer.unref();
-  return () => clearInterval(timer);
+  return () => { clearInterval(timer); router.stop(); };
 };

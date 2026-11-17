@@ -26,13 +26,13 @@ const QUICK: Record<TrustSettingV1["kind"], readonly number[]> = {
   count: [1, 2, 4, 8, 16],
 };
 /* Picks for a count that has its own range, and what each count counts. */
-const PICKS: Partial<Record<string, readonly number[]>> = { tool_files: [128, 512, 1000, 4096], tool_size: [256, 1024, 4096, 16384], data_size: [64, 256, 1024, 8192] };
-const COUNTS: Partial<Record<string, readonly [string, string]>> = { running_call_limit: ["call", "calls"], tool_files: ["file", "files"], tool_size: ["KiB", "KiB"], data_size: ["MiB", "MiB"] };
+const PICKS: Partial<Record<string, readonly number[]>> = { tool_files: [128, 512, 1000, 4096], tool_size: [256, 1024, 4096, 16384], data_size: [64, 256, 1024, 8192], event_size: [16, 64, 128, 256], events_per_run: [10, 100, 500, 1000], event_trigger_runs: [10, 60, 600, 3600] };
+const COUNTS: Partial<Record<string, readonly [string, string]>> = { running_call_limit: ["call", "calls"], tool_files: ["file", "files"], tool_size: ["KiB", "KiB"], data_size: ["MiB", "MiB"], event_size: ["KiB", "KiB"], events_per_run: ["event", "events"], event_trigger_runs: ["run", "runs"] };
 const counted = (key: string, value: number): string => { const [one, many] = COUNTS[key] ?? ["", ""]; return `${value} ${value === 1 ? one : many}`.trim(); };
 const UNITS = { seconds: 1000, minutes: MINUTE, hours: 60 * MINUTE, days: 24 * 60 * MINUTE } as const;
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 /* Never or no limit, said so it reads after the label: "Always allow lasts: Until you end it", "Tool access ends: Never". */
-const ENDLESS: Partial<Record<string, string>> = { always_allow_lifetime: "Until you end it", approval_expiry: "Until you answer", webhook_secret_lifetime: "Until you make a new one" };
+const ENDLESS: Partial<Record<string, string>> = { always_allow_lifetime: "Until you end it", approval_expiry: "Until you answer", webhook_secret_lifetime: "Until you make a new one", token_lifetime: "Until you revoke it" };
 const words = (setting: TrustSettingV1, value: TrustValueV1): string =>
   setting.kind === "switch" ? (value ? "On" : "Off") : value === null ? (ENDLESS[setting.key] ?? (setting.kind === "duration" ? "Never" : "No limit")) : setting.kind === "duration" ? durationWords(value) : counted(setting.key, value as number);
 /* What a value means in plain words, like "Access ends after 9 hours without use.", or, while it waits for Save, "Access will end after 9 hours without use." */
@@ -47,6 +47,11 @@ const SENTENCE: Partial<Record<string, (time: string, never: boolean, will: bool
   tool_files: (count, _never, will) => `A built tool ${will ? "will be able to" : "may"} hold ${count}, main.js and its skills included.`,
   tool_size: (count, _never, will) => `A built tool's files ${will ? "will be able to" : "may"} add up to ${count}.`,
   data_size: (count, _never, will) => `A built tool ${will ? "will be able to" : "may"} keep ${count} of its own data. Its data stays when its code changes.`,
+  event_size: (count, _never, will) => `One event a built tool sends ${will ? "will be able to" : "may"} carry ${count} of data.`,
+  events_per_run: (count, _never, will) => `One run of a built tool ${will ? "will be able to" : "may"} send ${count}. Connect keeps them only when the run finishes.`,
+  event_trigger_runs: (count, never, will) => never ? `Events ${will ? "will be able to" : "may"} start any number of runs.` : `Events ${will ? "will be able to" : "may"} start ${count} of one tool in an hour. More wait for the next hour.`,
+  subscription_lifetime: (time, _never, will) => `A harness's event subscription ${will ? "will end" : "ends"} ${time} after it asks, unless it asks again.`,
+  token_lifetime: (time, never, will) => never ? `A token ${will ? "will last" : "lasts"} until you revoke it.` : `A token ${will ? "will last" : "lasts"} at most ${time}.`,
   running_call_limit: (count, never, will) => never ? `A harness ${will ? "will be able to" : "may"} run any number of calls at once.` : `A harness ${will ? "will be able to" : "may"} run ${count} at once.`,
 };
 const sentence = (setting: TrustSettingV1, value: TrustValueV1, will = false): string =>
@@ -67,8 +72,8 @@ const choiceAt = (read: TrustReadV1, setting: TrustSettingV1, scope: string, lab
   return { value: home, said: scope === "home" ? (read.rows.some((item) => item.scope === "home" && item.key === setting.key) ? "Your choice." : "Connect's default.") : "Same as every harness.", mine: false };
 };
 
-/* A time or a count: quick picks and a custom amount. A pick waits for Save, so a change is always your own press, and the line under it says what the unsaved value will do. */
-function Amount({ setting, value, label, said, onSave }: { setting: TrustSettingV1; value: TrustValueV1; label: string; said: string; onSave: (value: TrustValueV1) => void }) {
+/* A time or a count: quick picks and a custom amount. A pick waits for Save, so a change is always your own press, and the line under it says what the unsaved value will do. With act, the button is that action on the pick, such as making a token, and shows for any pick. */
+export function Amount({ setting, value, label, said, onSave, act }: { setting: TrustSettingV1; value: TrustValueV1; label: string; said: string; onSave: (value: TrustValueV1) => void; act?: string }) {
   const [pick, setPick] = useState(codeOf(value));
   const [count, setCount] = useState("9");
   const [unit, setUnit] = useState<keyof typeof UNITS>("hours");
@@ -81,7 +86,7 @@ function Amount({ setting, value, label, said, onSave }: { setting: TrustSetting
     : pick === "never" ? null : Number(pick);
   const [low, high] = boundsOf(setting);
   const unsaved = wanted !== undefined && wanted !== value;
-  const line = pick === "custom" && wanted === undefined ? `Choose from ${words(setting, low)} to ${words(setting, high)}.` : unsaved ? `${sentence(setting, wanted, true)} Save to apply.` : `${sentence(setting, value)} ${said}`;
+  const line = pick === "custom" && wanted === undefined ? `Choose from ${words(setting, low)} to ${words(setting, high)}.` : act !== undefined ? said : unsaved ? `${sentence(setting, wanted, true)} Save to apply.` : `${sentence(setting, value)} ${said}`;
   return (
     <div className="sched-form">
       <div className="sched-line">
@@ -99,7 +104,7 @@ function Amount({ setting, value, label, said, onSave }: { setting: TrustSetting
             <SelectContent>{Object.keys(UNITS).map((name) => <SelectItem key={name} value={name}>{name[0]!.toUpperCase() + name.slice(1)}</SelectItem>)}</SelectContent>
           </Select>
         ) : null}
-        {unsaved ? <button type="button" className="pill" onClick={() => onSave(wanted)}>Save</button> : null}
+        {unsaved || (act !== undefined && wanted !== undefined) ? <button type="button" className="pill" onClick={() => onSave(wanted!)}>{act ?? "Save"}</button> : null}
       </div>
       <span className="k-said">{line}</span>
     </div>

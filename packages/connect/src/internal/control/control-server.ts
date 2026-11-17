@@ -76,12 +76,12 @@ export const removeStaleControlSocket = (socketPath: string): void => {
 const maxCommandBytes = 8 * 1024;
 
 /** Reads a bounded body. A caller that overruns the limit is disconnected, not buffered. */
-const readCommandBody = (request: IncomingMessage): Promise<string> => new Promise((resolve, reject) => {
+const readCommandBody = (request: IncomingMessage, most = maxCommandBytes): Promise<string> => new Promise((resolve, reject) => {
   let value = "";
   request.setEncoding("utf8");
   request.on("data", (chunk: string) => {
     value += chunk;
-    if (Buffer.byteLength(value) > maxCommandBytes) { request.destroy(); reject(new Error("request body exceeded 8 KiB")); }
+    if (Buffer.byteLength(value) > most) { request.destroy(); reject(new Error("request body too large")); }
   });
   request.on("end", () => resolve(value));
   request.on("error", reject);
@@ -327,6 +327,18 @@ export const startControlServer = async ({
         res.writeHead(200, { "cache-control": "no-store", "x-connect-window": key });
         res.flushHeaders();
       });
+      return;
+    }
+    // One MCP message from the connect command, passed to this daemon's own
+    // tool endpoint with the caller's bearer: a harness token or a pass. The
+    // endpoint checks that bearer exactly as it checks a harness's own call.
+    if (req.method === "POST" && req.url === "/v1/control/mcp") {
+      const authorization = req.headers.authorization;
+      void readCommandBody(req, 1_048_576).then(async (raw) => {
+        const answer = await fetch(`${agent.origin}/mcp`, { method: "POST", headers: { "content-type": "application/json", accept: "application/json", "mcp-protocol-version": "2025-06-18", ...(authorization === undefined ? {} : { authorization }) }, body: raw });
+        const body = await answer.text();
+        res.writeHead(answer.status, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(body) }); res.end(body);
+      }).catch(() => { if (!res.headersSent) { res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "mcp_unreachable" })); } });
       return;
     }
     // The socket is mode 0600, so its only reachable caller is this user. It

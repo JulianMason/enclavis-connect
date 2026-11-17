@@ -9,6 +9,8 @@ import type { Catalogue } from "../../catalogue/index.js";
 import { scheduleInput } from "../../catalogue/schedules.js";
 import { forgetWebhookSecret, issueWebhookSecret } from "../../catalogue/webhook-trigger.js";
 import { changeEventHook, readEventHooks } from "../../catalogue/event-hooks.js";
+import { CONNECT_EVENTS, toolEventsSummary } from "../../catalogue/tool-events.js";
+import { toolWords } from "../../contracts/operation-label.js";
 import type { CredentialStore } from "../credentials/os-credential-store.js";
 import { findSchedule } from "../persistence/schedule-store.js";
 import { currentAuthorityRevision } from "../persistence/authority-revision.js";
@@ -23,12 +25,29 @@ import type { CommandResponse } from "./connection-commands.js";
 import { handleToolData } from "./built-tool-data-commands.js";
 import { moveToolData } from "../persistence/built-tool-data.js";
 import { openScreen } from "./built-tool-screen.js";
+import { harnessTokens, makeHarnessToken, revokeHarnessToken } from "../persistence/harness-token-store.js";
+
+/* A harness's named tokens: the list, a new one shown once, or one revoked. */
+const handleTokens = (path: string, raw: string, database: DatabaseSync): CommandResponse => {
+  const asked = JSON.parse(raw) as { readonly op?: "make" | "revoke"; readonly agentId: string; readonly name?: string; readonly lifetimeMs?: number | null; readonly tokenId?: string };
+  if (path === "/built-tools/tokens") return { status: 200, body: JSON.stringify({ schema: "HarnessTokensV1", agentId: asked.agentId, tokens: harnessTokens(database, asked.agentId), cap: trustAmount(database, "token_lifetime", { agentId: asked.agentId }) ?? null }) };
+  if (asked.op === "revoke") {
+    const revoked = asked.tokenId !== undefined && revokeHarnessToken(database, asked.agentId, asked.tokenId);
+    if (revoked) projectionChanged(database);
+    return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "revoke", revoked }) };
+  }
+  const made = makeHarnessToken(database, asked.agentId, asked.name ?? "", asked.lifetimeMs ?? null);
+  if ("refused" in made) return { status: 409, body: JSON.stringify({ error: "token_refused", message: made.refused }) };
+  projectionChanged(database);
+  return { status: 200, body: JSON.stringify({ schema: "HarnessTokenChangedV1", op: "make", token: made.token, made: made.made }) };
+};
 
 /** Where webhook triggers listen, and where their secrets are kept. */
 export type WebhookPlace = { readonly credentials: CredentialStore; readonly origin: () => string };
 
 /** Every built tool version and schedule for the review view, and the owner's decision on one of them. */
 export const handleBuiltTools = async (path: string, raw: string, database: DatabaseSync | undefined, agents: AgentAccess, catalogue?: Pick<Catalogue, "invoke" | "propose">, webhooks?: WebhookPlace): Promise<CommandResponse | undefined> => {
+  if (path === "/built-tools/tokens" || path === "/built-tools/tokens-change") return database === undefined ? { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) } : handleTokens(path, raw, database);
   if (path === "/built-tools/data" || path === "/built-tools/data-change") return database === undefined ? { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) } : handleToolData(path, raw, database);
   if (path !== "/built-tools/query" && path !== "/built-tools/decide" && path !== "/built-tools/schedule" && path !== "/built-tools/trial" && path !== "/built-tools/events" && path !== "/built-tools/events-change" && path !== "/built-tools/rename" && path !== "/built-tools/copy" && path !== "/built-tools/import" && path !== "/built-tools/restore" && path !== "/built-tools/skill" && path !== "/built-tools/run" && path !== "/built-tools/screen") return undefined;
   if (database === undefined) return { status: 503, body: JSON.stringify({ error: "built_tools_unavailable" }) };
@@ -98,6 +117,8 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       })),
       schedules: listSchedules(database).map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), asksEachRun: trustOn(database, "ask_scheduled_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
       pastRuns: pastScheduleRuns(database).map(({ agentId, ...run }) => ({ ...run, agentLabel: agentLabelFor(snapshot, agentId) })),
+      events: Object.fromEntries([...new Set(listBuiltTools(database).map((tool) => tool.name))].map((name) => { const summary = toolEventsSummary(database, name); return [name, { sent: summary.sent, listeners: summary.listeners.map((item) => ({ event: item.event, status: item.status, label: item.kind === "tool" ? toolWords(item.tool ?? "") : agentLabelFor(snapshot, item.agentId ?? "") })) }] as const; })),
+      eventNames: [...CONNECT_EVENTS, ...(database.prepare("SELECT DISTINCT name FROM tool_events WHERE tool_name <> 'connect' ORDER BY name LIMIT 500").all() as { name: string }[]).map((row) => row.name)],
       harnesses: [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id))].map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),
     };
     return { status: 200, body: JSON.stringify(read) };

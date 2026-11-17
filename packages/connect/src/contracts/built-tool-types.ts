@@ -40,6 +40,10 @@ export interface BuiltToolsReadV1 {
   readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string; readonly agentLabel: string })[];
   /** Attached harnesses a person can pick to own a schedule. */
   readonly harnesses: readonly { readonly agentId: string; readonly label: string }[];
+  /** Per tool, the events it sent and who listens: schedules of other tools and harness subscriptions. */
+  readonly events: Readonly<Record<string, ToolEventsV1>>;
+  /** Every event a trigger may name: Connect's own and those live tools sent. */
+  readonly eventNames: readonly string[];
 }
 
 export type ScheduleDayV1 = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
@@ -51,7 +55,17 @@ export type ScheduleTimetableV1 =
   /** Five field cron in an IANA time zone. A harness may propose it; the person sees it in words. */
   | { readonly kind: "cron"; readonly cron: string; readonly zone: string }
   /** Runs when a signed call reaches its webhook address on this Mac. */
-  | { readonly kind: "webhook" };
+  | { readonly kind: "webhook" }
+  /** Runs when another built tool or Connect sends this event, such as board.card.added or connect.run.finished. */
+  | { readonly kind: "event"; readonly event: string };
+export interface ToolEventsV1 {
+  readonly sent: readonly { readonly name: string; readonly count: number; readonly lastAt: string }[];
+  readonly listeners: readonly { readonly event: string; readonly label: string; readonly status: string }[];
+}
+/** A named token the person made for one harness, as the harness page lists it. The token itself is never read back. */
+export interface HarnessTokenV1 { readonly tokenId: string; readonly name: string; readonly createdAt: string; readonly expiresAt: string | null; readonly lastUsedAt: string | null }
+export interface HarnessTokensV1 { readonly schema: "HarnessTokensV1"; readonly agentId: string; readonly tokens: readonly HarnessTokenV1[]; readonly cap: number | null }
+export type HarnessTokenChangeV1 = { readonly op: "make"; readonly agentId: string; readonly name: string; readonly lifetimeMs: number | null } | { readonly op: "revoke"; readonly agentId: string; readonly tokenId: string };
 export type ScheduleRunResultV1 = "running" | "waiting" | "succeeded" | "failed" | "denied" | "expired" | "skipped" | "stopped";
 export interface ScheduleRunV1 { readonly slotAt: string; readonly startedAt: string; readonly finishedAt?: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string }
 /** One live built tool with a fixed input on a timetable. It runs the live version under the scope of the harness it belongs to. */

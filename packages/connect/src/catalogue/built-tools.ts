@@ -16,6 +16,7 @@ import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-lo
 import { builtToolSteps, changeFingerprint, STEP_RUN_MS, STOPPED_TEXT, usesSteps } from "./built-tool-steps.js";
 import { codeModeEgress, declaredHosts } from "./code-mode-egress.js";
 import { bundled, checkedFolder, checkedMessage, saveRequest } from "./built-tool-folder.js";
+import { eventRecorder } from "./tool-events.js";
 import { toolData } from "../internal/persistence/built-tool-data.js";
 
 /** The caller's harness, Toolkit and removal check for sending through one connection; `reads` is false for a tool that changes something. */
@@ -52,6 +53,7 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
   if (attachment === undefined) return refused("Only an attached harness can propose a tool.");
   const { name, description, source } = request;
   if (typeof name !== "string" || !namePattern.test(name)) return refused("name must start with a letter and hold only lower case letters, digits and underscores, at most 63 characters.");
+  if (name === "connect") return refused("connect is Connect's own name for its events. Choose another name.");
   if (typeof description !== "string" || description.trim().length === 0 || description.length > 200 || /[\r\n]/.test(description)) return refused("description must be one line of at most 200 characters.");
   if (typeof source !== "string" || source.trim().length === 0) return refused("source must be the program, main.js of the tool's folder.");
   const files = checkedFolder(database, attachment.agentId, source, request.files);
@@ -203,11 +205,14 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, attach
     changed = true;
     return http.fetch(target);
   };
-  recordBuiltToolEvent(database, "ran", tool.name, tool.version, findAttachedById(database, attachmentId)?.agentId ?? attachmentId, new Date().toISOString(), invocationId);
+  const agentId = findAttachedById(database, attachmentId)?.agentId;
+  // Events wait for the run to finish; a failed run or a trial sends none.
+  const events = eventRecorder(database, tool, invocationId, agentId);
+  recordBuiltToolEvent(database, "ran", tool.name, tool.version, agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
     const { runConductor } = await loadConductorRuntime();
-    const result = await runConductor({ code, input, timeoutMs, maxToolCalls: stepped ? 2_000 : 200, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call });
-    if (result.status === "completed") return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } };
+    const result = await runConductor({ code, input, timeoutMs, maxToolCalls: stepped ? 2_000 : 200, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep, data: data.call, emit: events.emit });
+    if (result.status === "completed") { events.keep(); return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } }; }
     const message = result.status === "failed" ? result.message : "The tool stopped.";
     if (message.includes(STOPPED_TEXT)) return { outcome: "refused", message: steps.sent === 0 ? STOPPED_TEXT : `${STOPPED_TEXT} It sent ${steps.sent === 1 ? "one change" : `${steps.sent} changes`} before that.` };
     return changed ? { outcome: "uncertain", message: `The tool sent a change and then stopped: ${message}` } : { outcome: "refused", message };

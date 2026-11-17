@@ -9,7 +9,7 @@ import { BUILT_TOOLS_LABEL, isBuiltToolsConnection, listBuiltTools } from "../in
 import { connectPaused } from "../internal/persistence/connect-hold-store.js";
 import { UNDONE_TEXT } from "../internal/persistence/held-call-store.js";
 import { approvalLifetimeMs, cancelInvocationApproval, expireApprovals } from "../internal/persistence/invocation-store.js";
-import { durationWords, scheduledCalls } from "../internal/trust/trust-settings.js";
+import { durationWords, scheduledCalls, trustAmount } from "../internal/trust/trust-settings.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { cronWords, parseCron } from "../internal/persistence/cron.js";
 import { runStopped, stopRun } from "../internal/persistence/built-tool-step-store.js";
@@ -21,7 +21,7 @@ import { claimWebhookCall, nextWebhookCall, type WebhookCall } from "./webhook-t
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
 const dayWords: Readonly<Record<string, string>> = { mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday", sun: "Sunday" };
 /** A timetable in words for a harness. The Connect window shows it in the person's own locale. */
-export const timetableWords = (when: ScheduleTimetableV1): string => when.kind === "webhook" ? "when a signed call reaches its webhook address" : when.kind === "cron"
+export const timetableWords = (when: ScheduleTimetableV1): string => when.kind === "webhook" ? "when a signed call reaches its webhook address" : when.kind === "event" ? `when ${when.event} happens` : when.kind === "cron"
   ? (() => { const cron = parseCron(when.cron); return cron === undefined ? when.cron : cronWords(cron, when.zone).replace(/^./, (first) => first.toLowerCase()); })()
   : when.kind === "every"
   ? when.minutes % 60 === 0 ? `every ${when.minutes / 60 === 1 ? "hour" : `${when.minutes / 60} hours`}` : `every ${when.minutes} minutes`
@@ -49,6 +49,7 @@ export const proposeSchedule = (database: DatabaseSync, attachmentId: string, re
   if (typeof input !== "string") return refused(input.refused);
   const when = parseTimetable(record.when);
   if (typeof when === "string") return refused(when);
+  if (when.kind === "event" && when.event.startsWith(`${record.tool}.`)) return refused("A tool never runs on its own events. Name an event of another built tool or of Connect.");
   const waiting = database.prepare("SELECT schedule_id, tool_name, input_json, timetable_json FROM schedules WHERE agent_id = ? AND status = 'proposed'").all(attachment.agentId) as Array<{ tool_name: string; input_json: string; timetable_json: string }>;
   const again = waiting.some((row) => row.tool_name === record.tool && row.input_json === input && row.timetable_json === JSON.stringify(when));
   if (!again && waiting.length >= 20) return refused("Twenty schedules from this harness already wait for review. Ask the person to review them first.");
@@ -160,9 +161,13 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
       let started = false;
       for (const schedule of dueSchedules(database, at)) {
         const slot = schedule.nextAt!;
-        if (schedule.when.kind === "webhook") {
+        if (schedule.when.kind === "webhook" || schedule.when.kind === "event") {
           // One call at a time, oldest first; the rest wait for the run before them to finish.
           if (openScheduleRuns(database).some((run) => run.scheduleId === schedule.scheduleId)) continue;
+          // Events start at most the Trust setting's runs an hour; the rest wait for the hour to move on.
+          const most = schedule.when.kind === "event" ? trustAmount(database, "event_trigger_runs", { agentId: schedule.agentId, scheduleId: schedule.scheduleId }) : undefined;
+          const hour = most === undefined ? [] : database.prepare("SELECT started_at FROM schedule_runs WHERE schedule_id = ? AND started_at > ? AND result <> 'skipped' ORDER BY started_at").all(schedule.scheduleId, new Date(now - 3_600_000).toISOString()) as Array<{ started_at: string }>;
+          if (most !== undefined && hour.length >= most) { claimSlot(database, schedule.scheduleId, slot, new Date(Date.parse(hour[0]!.started_at) + 3_600_000).toISOString(), at); continue; }
           const { call, more } = nextWebhookCall(database, schedule.scheduleId);
           if (!claimSlot(database, schedule.scheduleId, slot, more ? at : null, at)) continue;
           start(schedule, call?.receivedAt ?? slot, at, call);
@@ -199,9 +204,10 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
     if (typeof input !== "string") return input.refused;
     const when = parseTimetable(change.when);
     if (typeof when === "string") return "Choose when it runs.";
+    if (when.kind === "event" && when.event.startsWith(`${change.tool}.`)) return "A tool never runs on its own events.";
     if (database.prepare("SELECT 1 AS found FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get(change.agentId ?? "") === undefined) return "Choose an attached harness to run it as.";
     const first = next(when);
-    if (first === null && when.kind !== "webhook") return "That timetable names no time to run.";
+    if (first === null && when.kind !== "webhook" && when.kind !== "event") return "That timetable names no time to run.";
     return { scheduleId: insertSchedule(database, { tool: change.tool, input, when, agentId: change.agentId!, status: "live", version, ...(first === null ? {} : { nextAt: first }) }, at) };
   }
   if (change.op === "stop" && change.invocationId !== undefined) {

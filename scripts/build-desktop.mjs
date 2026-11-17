@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, rmSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -43,6 +43,10 @@ mkdirSync(join(root, "apps/desktop/src-tauri/binaries"), { recursive: true });
 cpSync(join(root, "artifacts/connectd-macos-arm64"), join(root, "apps/desktop/src-tauri/binaries/connectd-aarch64-apple-darwin"));
 cpSync(join(root, "artifacts/conductor-runtime.cjs"), join(root, "apps/desktop/src-tauri/resources/conductor-runtime.cjs"));
 cpSync(join(root, "artifacts/conductor-runtime-manifest.json"), join(root, "apps/desktop/src-tauri/resources/conductor-runtime-manifest.json"));
+// The connect command ships in the app and runs the app's own connectd.
+mkdirSync(join(root, "apps/desktop/src-tauri/resources/bin"), { recursive: true });
+cpSync(join(root, "scripts/connect-command.sh"), join(root, "apps/desktop/src-tauri/resources/bin/connect"));
+chmodSync(join(root, "apps/desktop/src-tauri/resources/bin/connect"), 0o755);
 // Tauri can reuse an existing release bundle after Cargo reports success,
 // leaving the app's external sidecar older than the freshly staged binary.
 // This directory is generated output; clearing it forces Tauri to restage and

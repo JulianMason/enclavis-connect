@@ -17,6 +17,7 @@ import { builtToolStepsTable, builtToolStopsTable, scheduleRunsTable, schedulesT
 import { connectionNotesTable, eventDeliveriesTable, eventHooksTable, trialRunsTable, trustChangesTable, trustSettingsTable, webhookCallsTable, holdSendsIntoTrust, dropConnectionsHoldingSends } from "./migration-v85-events-and-trials.js";
 import { builtToolVersionsTableV86, copyBuiltToolVersions, dropBuiltToolVersions, renameBuiltToolVersions, trialKindColumn } from "./migration-v86-tool-folders.js";
 import { copyTrialRuns, dropTrialRuns, renameTrialRuns, trialRunsTableV87 } from "./migration-v87-tool-screens.js";
+import { copyEventDeliveries, dropEventDeliveries, eventDeliveriesTableV88, eventHooksAgentColumn, eventHooksExpiresColumn, harnessTokensTable, renameEventDeliveries, toolEventsByTool, toolEventsTable } from "./migration-v88-events-and-tokens.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -608,6 +609,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 86, statements: [builtToolVersionsTableV86, copyBuiltToolVersions, dropBuiltToolVersions, renameBuiltToolVersions, builtToolLiveIndex, trialKindColumn] },
   // A run a tool's own screen started is marked as one.
   { version: 87, statements: [trialRunsTableV87, copyTrialRuns, dropTrialRuns, renameTrialRuns] },
+  // Events a built tool sends, harness subscriptions to signed events, and named tokens for one harness.
+  { version: 88, statements: [toolEventsTable, toolEventsByTool, eventHooksAgentColumn, eventHooksExpiresColumn, eventDeliveriesTableV88, copyEventDeliveries, dropEventDeliveries, renameEventDeliveries, harnessTokensTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

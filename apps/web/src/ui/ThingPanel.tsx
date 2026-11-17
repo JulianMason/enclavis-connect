@@ -31,6 +31,7 @@ import { ModelList, ModelSwitchRow, type ModelSwitch } from "./ModelList";
 import { ProductionEntityUsage } from "./ProductionEntityUsage";
 import { SkillFolders } from "./SkillFolders";
 import { AlwaysAllowed } from "./AlwaysAllowed";
+import { HarnessTokens } from "./HarnessTokens";
 import { openTrust } from "./Trust";
 import { KeptCopies } from "./KeptCopies";
 import type { ProductIntent } from "../product-control/Ceremony";
@@ -435,6 +436,7 @@ export function ThingPanel({
           {(section.key === "connections" || section.key === "models") && thing.control?.authorityId === "local"
             ? <ConnectionCheck key={thing.control.connectionId} connectionId={thing.control.connectionId} label={thing.name} lastChecked={thing.control.lastChecked} failed={thing.control.lastCheckFailed} />
             : null}
+          {section.key === "agents" && thing.agentControl?.attached ? <HarnessTokens agentId={thing.agentControl.agentId} name={thing.name} /> : null}
           {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one, keeps) => onConnectionIntent("disconnect", one, keeps) : undefined} /> : null}
         </dl>
         {/* The failure in the service's own words, folded away. It is the only

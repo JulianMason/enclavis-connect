@@ -1,0 +1,55 @@
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type { DatabaseSync } from "node:sqlite";
+import type { HarnessTokenV1 } from "../../contracts/built-tool-types.js";
+import { trustAmount } from "../trust/trust-settings.js";
+import { findLiveAttachment } from "./attachment-store.js";
+
+/*
+ * Named tokens a person makes for one harness. The token is shown once and
+ * only its SHA-256 is kept. It acts as that harness and nothing more: same
+ * Toolkit, same Trust settings, tools only. It ends when revoked, when its
+ * time runs out, or when the harness is detached.
+ */
+export const TOKEN_PREFIX = "ect_";
+type TokenRow = { token_id: string; agent_id: string; name: string; created_at: string; expires_at: string | null; last_used_at: string | null };
+
+const digest = (token: string): string => createHash("sha256").update(token).digest("hex");
+const live = "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?)";
+
+export const harnessTokens = (database: DatabaseSync, agentId: string): HarnessTokenV1[] =>
+  (database.prepare(`SELECT token_id, agent_id, name, created_at, expires_at, last_used_at FROM harness_tokens WHERE agent_id = ? AND ${live} ORDER BY created_at DESC`).all(agentId, new Date().toISOString()) as TokenRow[])
+    .map((row) => ({ tokenId: row.token_id, name: row.name, createdAt: row.created_at, expiresAt: row.expires_at, lastUsedAt: row.last_used_at }));
+
+/** Makes a token for an attached harness, its lifetime capped by that harness's Trust setting. No lifetime means until revoked, and only when Trust sets no cap. */
+export const makeHarnessToken = (database: DatabaseSync, agentId: string, name: string, lifetimeMs: number | null): { readonly token: string; readonly made: HarnessTokenV1 } | { readonly refused: string } => {
+  const named = name.trim();
+  if (named.length < 1 || named.length > 80) return { refused: "Give the token a name of 1 to 80 characters." };
+  if (findLiveAttachment(database, agentId) === undefined) return { refused: "Attach this harness before you make a token for it." };
+  const cap = trustAmount(database, "token_lifetime", { agentId });
+  if (lifetimeMs !== null && (!Number.isSafeInteger(lifetimeMs) || lifetimeMs < 60_000)) return { refused: "A token lasts at least one minute." };
+  if (lifetimeMs === null && cap !== undefined) return { refused: "Trust caps how long this harness's tokens last. Pick a lifetime." };
+  if (lifetimeMs !== null && cap !== undefined && lifetimeMs > cap) return { refused: "Trust caps how long this harness's tokens last. Pick a shorter lifetime." };
+  if ((database.prepare(`SELECT COUNT(*) AS count FROM harness_tokens WHERE agent_id = ? AND ${live}`).get(agentId, new Date().toISOString()) as { count: number }).count >= 20) return { refused: "This harness has 20 tokens. Revoke one first." };
+  const token = `${TOKEN_PREFIX}${randomBytes(32).toString("base64url")}`;
+  const now = Date.now();
+  const made: HarnessTokenV1 = { tokenId: randomUUID(), name: named, createdAt: new Date(now).toISOString(), expiresAt: lifetimeMs === null ? null : new Date(now + lifetimeMs).toISOString(), lastUsedAt: null };
+  database.prepare("INSERT INTO harness_tokens (token_id, agent_id, name, token_sha256, created_at, expires_at, last_used_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL, NULL)").run(made.tokenId, agentId, made.name, digest(token), made.createdAt, made.expiresAt);
+  return { token, made };
+};
+
+export const revokeHarnessToken = (database: DatabaseSync, agentId: string, tokenId: string): boolean =>
+  database.prepare("UPDATE harness_tokens SET revoked_at = ? WHERE token_id = ? AND agent_id = ? AND revoked_at IS NULL").run(new Date().toISOString(), tokenId, agentId).changes === 1;
+
+/** The harness a presented token stands for while it is live, and its id. */
+export const resolveHarnessToken = (database: DatabaseSync, token: string | undefined): { readonly tokenId: string; readonly agentId: string; readonly expiresAt: string | null } | undefined => {
+  if (token === undefined || !token.startsWith(TOKEN_PREFIX)) return undefined;
+  const row = database.prepare(`SELECT token_id, agent_id, expires_at FROM harness_tokens WHERE token_sha256 = ? AND ${live}`).get(digest(token), new Date().toISOString()) as { token_id: string; agent_id: string; expires_at: string | null } | undefined;
+  if (row === undefined || findLiveAttachment(database, row.agent_id) === undefined) return undefined;
+  return { tokenId: row.token_id, agentId: row.agent_id, expiresAt: row.expires_at };
+};
+
+/** Notes a use, at most once a minute. */
+export const touchHarnessToken = (database: DatabaseSync, tokenId: string): void => {
+  const now = Date.now();
+  database.prepare("UPDATE harness_tokens SET last_used_at = ? WHERE token_id = ? AND (last_used_at IS NULL OR last_used_at < ?)").run(new Date(now).toISOString(), tokenId, new Date(now - 60_000).toISOString());
+};

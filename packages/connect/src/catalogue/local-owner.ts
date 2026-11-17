@@ -42,6 +42,7 @@ import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, sav
 import { toolFiles } from "./built-tool-folder.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
 import { proposeSchedule } from "./schedules.js";
+import { harnessEvents } from "./event-subscriptions.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
@@ -646,6 +647,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     toolFiles: async (_attachmentId, input) => toolFiles(database, input),
     saveTool: async (attachmentId, input) => saveBuiltTool(database, attachmentId, input, httpGate),
     proposeSchedule: async (attachmentId, request) => proposeSchedule(database, attachmentId, request),
+    events: async (attachmentId, ask) => harnessEvents(database, credentials, attachmentId, ask),
     resume: async (request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
       if (request.schema !== "ResumeRequestV1" || !/^[0-9a-f]{64}$/.test(request.invocationId) || !/^[0-9a-f]{64}$/.test(request.continuationId) || !validateApprovalResume(request.completion, request.invocationId, request.continuationId)) {
         return failed(request.invocationId, "invalid_request", "the approval decision did not match this invocation");

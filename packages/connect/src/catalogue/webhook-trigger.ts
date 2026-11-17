@@ -23,6 +23,12 @@ export const issueWebhookSecret = async (credentials: CredentialStore, id: strin
   known.set(id, { secret, madeAt });
   return secret;
 };
+/** A secret the subscriber chose, kept the same way, for a harness's event subscription. */
+export const keepWebhookSecret = async (credentials: CredentialStore, id: string, secret: string): Promise<void> => {
+  const madeAt = Date.now();
+  await credentials.put(locator(id), `${secret}@${madeAt}`);
+  known.set(id, { secret, madeAt });
+};
 export const forgetWebhookSecret = async (credentials: CredentialStore, id: string): Promise<void> => { known.delete(id); await credentials.remove(locator(id)); };
 /** The secret, and whether it is older than the lifetime. A secret made before lifetimes existed never ends. */
 export const webhookSecret = async (credentials: CredentialStore, id: string, lifetimeMs: number | undefined, now = Date.now()): Promise<{ readonly secret: string; readonly ended: boolean } | undefined> => {

@@ -74,8 +74,8 @@ function RunByHand({ tool, control, onClose }: { tool: Version; control: BuiltTo
         <section className="acct-diff wraps" aria-label="Result">
           <h4>Result · {RAN[ran.status]}</h4>
           <div className="note-acts">
-            {ran.result === undefined ? null : <CopyName name={ran.result} label="Copy result" />}
-            {ran.reference === undefined ? null : <CopyName name={ran.reference} label="Copy reference" />}
+            {ran.result === undefined ? null : <CopyName name={ran.result} label="Copy result" className="pill" />}
+            {ran.reference === undefined ? null : <CopyName name={ran.reference} label="Copy reference" className="pill" />}
           </div>
           {ran.result === undefined ? null : <Code lines={plain(spread(ran.result))} />}
           <p className="k-said">{ran.message ? `${ran.message} ` : ""}Activity shows this run as By hand, as {tool.proposerLabel}.</p>
@@ -106,7 +106,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   };
   const schedules = (only: "timed" | "webhook") => (
     <div className="scroll">
-      <ToolSchedules tool={version.name} schema={(live ?? version).inputSchema} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} only={only} onChange={async (change) => { const changed = await control.schedule(change); onDone(); return changed; }} onTrust={async (change) => { await control.trust(change); onDone(); }} />
+      <ToolSchedules tool={version.name} schema={(live ?? version).inputSchema} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} only={only} events={read.events[version.name]} eventNames={read.eventNames} onChange={async (change) => { const changed = await control.schedule(change); onDone(); return changed; }} onTrust={async (change) => { await control.trust(change); onDone(); }} />
     </div>
   );
   const overview = (

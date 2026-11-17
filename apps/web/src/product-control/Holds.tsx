@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 
 import type { ControlStatusV1, ToolScopeV1 } from "../../../../packages/connect/src/contracts/types";
+import type { HarnessTokenChangeV1, HarnessTokensV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { HoldRequest } from "./hold";
 import type { ControlTransport } from "./types";
 
@@ -23,6 +24,9 @@ export interface Holds {
   note(connectionId: string): string;
   /** Renames a connection and sets its line for agents; answers Connect's reason when it did not. */
   rename(connectionId: string, label: string, description: string): Promise<string | undefined>;
+  /** A harness's named tokens. Making one answers the token, shown once; a refusal throws with Connect's reason. */
+  tokens(agentId: string): Promise<HarnessTokensV1>;
+  changeTokens(change: HarnessTokenChangeV1): Promise<{ readonly token?: string }>;
 }
 
 const HoldContext = createContext<Holds | null>(null);
@@ -114,5 +118,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       catch (error) { return said(error); }
       finally { await refresh(); }
     },
+    tokens: async (agentId) => transport.action<HarnessTokensV1>({ schema: "connect.control.v1", actionId: "tokens.read", operation: "query", input: { agentId } }),
+    changeTokens: async (change) => transport.action<{ token?: string }>({ schema: "connect.control.v1", actionId: "tokens.change", operation: "commit", input: { ...change } }),
   }), [status?.paused, held, holding, scopes, notes, refresh, transport]);
 }

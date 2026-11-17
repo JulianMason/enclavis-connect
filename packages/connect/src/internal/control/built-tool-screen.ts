@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolRunV1 } from "../../contracts/built-tool-types.js";
 import { dataChanges, queryToolData } from "../persistence/built-tool-data.js";
 import { listBuiltTools } from "../persistence/built-tool-store.js";
+import { CONNECT_CSS, CONNECT_JS, withKit } from "./built-tool-screen-kit.js";
 
 /*
  * A built tool's own screen: the ui/ files of its live version, served on a
@@ -13,7 +14,9 @@ import { listBuiltTools } from "../persistence/built-tool-store.js";
  * page may call its own tool, read its own data and hear when that data
  * changes, and nothing else: connect-src 'self' keeps it off the internet,
  * Connect's own origin and every other port, and the control socket is a Unix
- * socket no page can reach.
+ * socket no page can reach. Each HTML file gets connect.css and connect.js
+ * first in its head, so a screen with no CSS of its own already looks like
+ * Connect, light or dark as the window is.
  */
 export const screenParents = new Set(["tauri://localhost", "http://tauri.localhost"]);
 const IDLE_MS = 10 * 60_000;
@@ -39,29 +42,6 @@ const read = (request: IncomingMessage): Promise<unknown> => new Promise((resolv
 const filesOf = (database: DatabaseSync, name: string): Readonly<Record<string, string>> | undefined =>
   listBuiltTools(database).find((tool) => tool.name === name && tool.status === "live")?.files;
 
-/* What the page loads as /_connect/screen.js: its own tool and data, by paths relative to its session. */
-const SCREEN_JS = `(() => {
-  const root = "/" + location.pathname.split("/")[1] + "/_connect/";
-  const post = async (path, body) => {
-    const response = await fetch(root + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-    const answer = await response.json();
-    if (!response.ok) throw new Error(answer.message || "Connect refused this.");
-    return answer;
-  };
-  window.connect = {
-    call: async (input = {}) => {
-      const ran = await post("call", { input });
-      if (ran.status !== "completed") throw new Error(ran.message || "The run did not finish.");
-      if (ran.result === undefined) return undefined;
-      try { return JSON.parse(ran.result); } catch { return ran.result; }
-    },
-    query: async (sql, ...params) => (await post("query", { sql, params })).rows,
-    kv: async (key) => (await post("kv", { key })).value,
-    live: (onChange) => { const source = new EventSource(root + "live"); source.addEventListener("changed", () => onChange()); return () => source.close(); },
-  };
-})();
-`;
-
 const serve = async (screen: Screen, database: DatabaseSync, name: string, request: IncomingMessage, response: ServerResponse): Promise<void> => {
   if (request.headers.host !== new URL(screen.origin).host) { refuse(response, 400, "This screen answers only on its own address."); return; }
   const url = new URL(request.url ?? "/", screen.origin);
@@ -71,7 +51,9 @@ const serve = async (screen: Screen, database: DatabaseSync, name: string, reque
   screen.sessions.set(session, Date.now() + IDLE_MS);
   const path = rest.join("/");
   if (path.split("/").some((part) => part === ".." || part === ".") || path.includes("\\") || path.includes("\0")) { refuse(response, 400, "This is not a file of the screen."); return; }
-  if (request.method === "GET" && path === "_connect/screen.js") { send(response, 200, SCREEN_JS, "text/javascript"); return; }
+  /* screen.js is the name screens saved before connect.js; both give the same script. */
+  if (request.method === "GET" && (path === "_connect/connect.js" || path === "_connect/screen.js")) { send(response, 200, CONNECT_JS, "text/javascript"); return; }
+  if (request.method === "GET" && path === "_connect/connect.css") { send(response, 200, CONNECT_CSS, "text/css"); return; }
   if (request.method === "GET" && path === "_connect/live") {
     response.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-store", "x-content-type-options": "nosniff" });
     response.write(": open\n\n");
@@ -84,7 +66,8 @@ const serve = async (screen: Screen, database: DatabaseSync, name: string, reque
     const file = `ui/${path === "" || path.endsWith("/") ? `${path}index.html` : path}`;
     const text = files?.[file];
     if (text === undefined) { refuse(response, 404, files?.["ui/index.html"] === undefined ? "This tool has no screen in its live version." : "This screen has no such file."); return; }
-    send(response, 200, text, TYPES[file.split(".").pop() ?? ""] ?? "text/plain");
+    const type = TYPES[file.split(".").pop() ?? ""] ?? "text/plain";
+    send(response, 200, type === "text/html" ? withKit(text, session) : text, type);
     return;
   }
   if (request.method !== "POST" || request.headers.origin !== screen.origin) { refuse(response, 403, "Only this screen may call its tool."); return; }

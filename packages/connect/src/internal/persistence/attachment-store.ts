@@ -345,6 +345,8 @@ export const releaseLiveAttachment = (db: DatabaseSync, attachmentId: string, ca
   db.exec("BEGIN IMMEDIATE");
   try {
     rejectPendingForAttachmentRelease(db, attachmentId, at);
+    // A detached harness's tokens end with it and do not come back when it is attached again.
+    db.prepare("UPDATE harness_tokens SET revoked_at = ? WHERE revoked_at IS NULL AND agent_id = (SELECT agent_id FROM attachments WHERE attachment_id = ?)").run(at, attachmentId);
     releaseAttachment(db, attachmentId, canaries, at);
     db.exec("COMMIT");
   } catch (error) { try { db.exec("ROLLBACK"); } catch { /* the failed statement already ended it */ } throw error; }

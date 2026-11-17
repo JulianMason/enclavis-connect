@@ -23,6 +23,8 @@ export type ConductorHost = {
   readonly sleep?: (input: unknown) => Promise<unknown>
   /** The tool's own store: { op: "sql", query, params } or { op: "get" | "set" | "delete" | "list", key, value, prefix }. The program sees catalogue.sql and catalogue.kv. */
   readonly data?: (input: unknown) => Promise<unknown>
+  /** An event the tool sends: { name, data, id? }. The program sees catalogue.emit(name, data, { id }); Connect keeps it only if the run finishes. */
+  readonly emit?: (input: unknown) => Promise<unknown>
 }
 
 export type ConductorRequest = {
@@ -49,8 +51,9 @@ export type ConductorContinuationV1 = {
   readonly prompt: string
 }
 
-const operations = ["search", "describe", "invoke", "propose", "proposeSchedule", "credentials", "fetch", "step", "attempt", "wait", "sleep", "data"] as const
-const stepOperations = new Set<string>(["step", "attempt", "wait", "sleep", "data"])
+const operations = ["search", "describe", "invoke", "propose", "proposeSchedule", "credentials", "fetch", "step", "attempt", "wait", "sleep", "data", "emit"] as const
+const stepOperations = new Set<string>(["step", "attempt", "wait", "sleep", "data", "emit"])
+const emitTool = `emit: async (name, data, options) => { await tools.catalogue.emit({ ...(options ?? {}), name, data: data === undefined ? null : data }); }, `
 /* catalogue.sql(query, values) gives { rows, changes, lastId }; catalogue.kv keeps JSON values by key. */
 const dataTools = `sql: async (query, values) => tools.catalogue.data({ op: "sql", query, params: values }),
   kv: {
@@ -133,8 +136,8 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
       limits: { timeoutMs: request.timeoutMs, maxToolCalls: request.maxToolCalls, maxOutputBytes: request.maxOutputBytes },
     })
     const plain = operations.filter((operation) => !stepOperations.has(operation) && host[operation] !== undefined).map((operation) => `${operation}: tools.catalogue.${operation}, `).join("")
-    const catalogue = host.step === undefined && host.data === undefined ? "const catalogue = tools.catalogue;\n"
-      : `${host.step === undefined ? "" : stepPrefix}const catalogue = { ${plain}${host.data === undefined ? "" : dataTools}${host.step === undefined ? "" : "...stepTools"} };\n`
+    const catalogue = host.step === undefined && host.data === undefined && host.emit === undefined ? "const catalogue = tools.catalogue;\n"
+      : `${host.step === undefined ? "" : stepPrefix}const catalogue = { ${plain}${host.data === undefined ? "" : dataTools}${host.emit === undefined ? "" : emitTool}${host.step === undefined ? "" : "...stepTools"} };\n`
     const result = await Effect.runPromise(runtime.execute(`${catalogue}${request.input === undefined ? "" : `const input = ${JSON.stringify(request.input)};\n`}${request.code}`))
     if (continuation !== undefined) return { status: "continuation", continuation }
     return result.ok ? { status: "completed", value: result.value } : { status: "failed", message: result.error.message }

@@ -87,6 +87,7 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
     // Found at the local revision now, then named by the composite revision invoke and describe read.
     ...(local.locate === undefined ? {} : { locate: async (target, attachmentId) => { const found = await local.locate!(target, attachmentId); return found.status === "found" ? { ...found, catalogueRevision: remember(found.catalogueRevision, known.enclavis) } : found; } }),
     ...(local.requests === undefined ? {} : { requests: local.requests }),
+    ...(local.events === undefined ? {} : { events: local.events }),
     resume: async (request: ResumeRequestV1) => useRemote(request) ? track(await enclavis.resume(request)) : local.resume(request),
     inspect: (request: InvocationInspectRequestV1) => useRemote(request) ? enclavis.inspect(request) : local.inspect(request),
     cancel: async (request) => { const outcome = useRemote(request) ? await enclavis.cancel(request) : await local.cancel(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },

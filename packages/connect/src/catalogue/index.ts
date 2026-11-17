@@ -14,6 +14,7 @@ import type {
 import type { BuiltToolProposalRequestV1, BuiltToolProposalV1, BuiltToolStagedV1 } from "../contracts/built-tool-types.js";
 import type { PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 import type { LocatedToolV1 } from "./tool-path.js";
+import type { EventsAnswer, EventsAsk } from "./event-subscriptions.js";
 
 export interface Catalogue {
   search(query: SearchQueryV1): Promise<SearchPageV1>;
@@ -40,6 +41,8 @@ export interface Catalogue {
   cancel(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
   retry(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
   result(invocationId: string, continuationId: string | undefined, attachmentId: string): Promise<InvocationOutcomeV1>;
+  /** A harness's event subscriptions: list, subscribe or unsubscribe, as the MCP events extension has them. */
+  events?(attachmentId: string, ask: EventsAsk): Promise<EventsAnswer>;
   /** This harness's approval requests nobody has answered yet; each lives as long as the Trust page says, 15 minutes unless changed. */
   requests?(attachmentId: string): Promise<readonly { readonly requestId: string; readonly prompt: string; readonly expiresAt?: string }[]>;
 }

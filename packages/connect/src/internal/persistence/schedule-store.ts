@@ -21,9 +21,10 @@ export const scheduleMinuteMs = (): number => !isSea() && process.env.ENCLAVIS_C
 
 /** A timetable as a harness or the person sent it, or a sentence that says how to fix it. */
 export const parseTimetable = (value: unknown): ScheduleTimetableV1 | string => {
-  const help = "when must be { kind: \"every\", minutes } from 5 to 10080, { kind: \"daily\", at: \"HH:MM\" } or { kind: \"weekly\", days: [\"mon\", ...], at: \"HH:MM\" }, in this Mac's time zone, or { kind: \"cron\", cron: \"30 9 * * 1-5\", zone?: \"Europe/London\" } with five fields and an IANA time zone, or { kind: \"webhook\" } to run when a signed call reaches its address.";
+  const help = "when must be { kind: \"every\", minutes } from 5 to 10080, { kind: \"daily\", at: \"HH:MM\" } or { kind: \"weekly\", days: [\"mon\", ...], at: \"HH:MM\" }, in this Mac's time zone, or { kind: \"cron\", cron: \"30 9 * * 1-5\", zone?: \"Europe/London\" } with five fields and an IANA time zone, { kind: \"webhook\" } to run when a signed call reaches its address, or { kind: \"event\", event: \"board.card.added\" } to run when another built tool or Connect sends that event.";
   if (!isObject(value)) return help;
   if (value.kind === "webhook") return { kind: "webhook" };
+  if (value.kind === "event") return typeof value.event === "string" && value.event.length <= 160 && /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(value.event) ? { kind: "event", event: value.event } : `event is the full name of an event, such as board.card.added or connect.run.finished. ${help}`;
   if (value.kind === "cron") {
     const zone = value.zone === undefined ? macZone() : value.zone;
     if (typeof value.cron !== "string" || parseCron(value.cron) === undefined) return `That cron is not valid. ${help}`;
@@ -39,7 +40,7 @@ export const parseTimetable = (value: unknown): ScheduleTimetableV1 | string => 
 
 /** The first time after `from` that the timetable names. */
 export const nextAfter = (when: ScheduleTimetableV1, from: number): number => {
-  if (when.kind === "webhook") return Number.NaN;
+  if (when.kind === "webhook" || when.kind === "event") return Number.NaN;
   if (when.kind === "every") return from + when.minutes * scheduleMinuteMs();
   if (when.kind === "cron") { const cron = parseCron(when.cron); const next = cron === undefined ? undefined : nextCron(cron, when.zone, from); return next ?? Number.NaN; }
   const [hours, minutes] = when.at.split(":").map(Number) as [number, number];

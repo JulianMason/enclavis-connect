@@ -7,6 +7,8 @@ static OPENED: AtomicU32 = AtomicU32::new(0);
 fn screen_link(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("http://127.0.0.1:") else { return false };
     let Some((port, path)) = rest.split_once('/') else { return false };
+    // The only query a screen link carries is the window's appearance.
+    let path = ["?theme=auto", "?theme=light", "?theme=dark"].iter().find_map(|theme| path.strip_suffix(theme)).unwrap_or(path);
     let session = path.strip_suffix('/').unwrap_or("");
     !port.is_empty() && port.len() <= 5 && port.bytes().all(|byte| byte.is_ascii_digit())
         && session.len() == 32 && session.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
