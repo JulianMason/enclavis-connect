@@ -77,7 +77,8 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
       return { ...approval, card };
     }
     const tool = names.tool(address.connectionId, address.operationKey);
-    const fields = fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {});
+    const scheduled = database.prepare("SELECT 1 FROM schedule_runs WHERE invocation_id = ?").get(approval.invocationId) !== undefined;
+    const fields = [...(scheduled ? [{ label: "Started by", value: "A schedule" }] : []), ...fieldsOf(record(parsed(tool?.inputSchema)), record(parsed(frozen.request_inline)) ?? {})];
     const built = names.built(address.connectionId, tool?.deliveryRecipe);
     const connection = built === undefined ? names.connection(address.connectionId) : undefined;
     const label = tool?.label ?? humanised(address.operationKey);

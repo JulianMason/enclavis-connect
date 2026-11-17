@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { pauseSchedulesForTool } from "./schedule-store.js";
 import type { BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
 import { endApprovalRules } from "./approval-rule-store.js";
@@ -85,6 +86,9 @@ export const decideBuiltTool = (db: DatabaseSync, name: string, version: number,
     if (goesLive) db.prepare("UPDATE built_tool_versions SET status = 'retired', decided_at = ? WHERE name = ? AND status = 'live'").run(at, name);
     db.prepare("UPDATE built_tool_versions SET status = ?, decided_at = ? WHERE name = ? AND version = ?").run(goesLive ? "live" : decision === "decline" ? "declined" : "retired", at, name, version);
     recordBuiltToolEvent(db, eventFor[decision], name, version, "owner", at);
+    /* A new live version can reach other hosts or change class, so its schedules wait for the person to confirm it. */
+    if (goesLive) pauseSchedulesForTool(db, name, `Version ${version} is now live. Confirm it to run this schedule again.`, at, version);
+    if (decision === "retire") pauseSchedulesForTool(db, name, "The tool is retired, so this schedule cannot run.", at);
     /* A new version is a new program, so an Always allow given to the old one does not carry over. */
     const built = goesLive ? listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected") : undefined;
     for (const agent of built === undefined ? [] : endApprovalRules(db, built.connectionId, name)) recordBuiltToolEvent(db, "allow_ended", name, version, agent, at);

@@ -7,10 +7,20 @@ export type ConductorHost = {
   readonly invoke?: (input: unknown) => Promise<unknown>
   /** Saves a tool the program built; it waits for the person and is not callable until they make it live. */
   readonly propose?: (input: unknown) => Promise<unknown>
+  /** Saves a schedule for a built tool; it waits for the person and does not run until they turn it on. */
+  readonly proposeSchedule?: (input: unknown) => Promise<unknown>
   /** Stand ins for a connection's sealed sign in fields; the program never holds a secret. */
   readonly credentials?: (input: unknown) => Promise<unknown>
   /** Outbound HTTP through the connection's egress owner, which swaps a stand in for its secret. */
   readonly fetch?: (input: unknown) => Promise<unknown>
+  /** Saved step results: { name, options } reads one and plans its tries, { name, token, value } saves one. The program sees catalogue.step(name, options?, run). */
+  readonly step?: (input: unknown) => Promise<unknown>
+  /** Starts a try of a step ({ name }) or ends one ({ name, token }). */
+  readonly attempt?: (input: unknown) => Promise<unknown>
+  /** Waits ms, or with a token until that try ends or the ms run out. */
+  readonly wait?: (input: unknown) => Promise<unknown>
+  /** A saved wake time: the program sees catalogue.sleep(name, ms) and catalogue.sleepUntil(name, time). */
+  readonly sleep?: (input: unknown) => Promise<unknown>
 }
 
 export type ConductorRequest = {
@@ -37,7 +47,39 @@ export type ConductorContinuationV1 = {
   readonly prompt: string
 }
 
-const operations = ["search", "describe", "invoke", "propose", "credentials", "fetch"] as const
+const operations = ["search", "describe", "invoke", "propose", "proposeSchedule", "credentials", "fetch", "step", "attempt", "wait", "sleep"] as const
+const stepOperations = new Set<string>(["step", "attempt", "wait", "sleep"])
+/*
+ * catalogue.step(name, options?, run): a saved result returns in place of
+ * running it again, and a name used again in the same run is a new step.
+ * Each try gets its own fetch; a try that runs out of time loses it, so it
+ * cannot send late. A thrown catalogue.nonRetryable(message) ends the tries.
+ */
+const stepPrefix = `const stepsSeen = {};
+const stepName = (named) => { const seen = (stepsSeen[named] ?? 0) + 1; stepsSeen[named] = seen; return seen === 1 ? named : \`\${named} \${seen}\`; };
+const stepTools = {
+  nonRetryable: (message) => Object.assign(new Error(message), { nonRetryable: true }),
+  sleep: (named, ms) => tools.catalogue.sleep({ name: stepName(named), ms }),
+  sleepUntil: (named, at) => tools.catalogue.sleep({ name: stepName(named), until: typeof at === "number" ? at : new Date(at).getTime() }),
+  step: async (named, second, third) => {
+    const run = third === undefined ? second : third;
+    const name = stepName(named);
+    const plan = await tools.catalogue.step({ name, options: third === undefined ? {} : second });
+    if (plan.done) return plan.value;
+    for (;;) {
+      const begun = await tools.catalogue.attempt({ name });
+      const step = { fetch: (request) => tools.catalogue.fetch({ ...request, attempt: begun.token }) };
+      let outcome;
+      try { outcome = await Promise.race([run(step).then((value) => ({ value: value === undefined ? null : value })), tools.catalogue.wait({ ms: plan.timeout, token: begun.token }).then(() => ({ late: true }))]); } catch (error) { outcome = { error }; }
+      if (outcome.late !== true && outcome.error === undefined) { await tools.catalogue.step({ name, token: begun.token, value: outcome.value }); return outcome.value; }
+      const ended = await tools.catalogue.attempt({ name, token: begun.token });
+      const failure = outcome.late === true ? new Error(\`The step \${name} ran longer than \${plan.timeout} ms.\`) : outcome.error;
+      if (ended.retry !== true || failure?.nonRetryable === true || begun.attempt > plan.limit) throw failure;
+      await tools.catalogue.wait({ ms: plan.backoff === "constant" ? plan.delay : plan.backoff === "linear" ? plan.delay * begun.attempt : plan.delay * Math.pow(2, begun.attempt - 1) });
+    }
+  },
+};
+`
 const jsonObject = { type: "object", additionalProperties: true } as const
 const errorMessage = (error: unknown): string => error instanceof Error ? error.message.slice(0, 1_024) : String(error).slice(0, 1_024)
 const isContinuation = (value: unknown): value is ConductorContinuationV1 => {
@@ -80,7 +122,9 @@ export const runConductor = async (request: ConductorRequest, host: ConductorHos
       })) },
       limits: { timeoutMs: request.timeoutMs, maxToolCalls: request.maxToolCalls, maxOutputBytes: request.maxOutputBytes },
     })
-    const result = await Effect.runPromise(runtime.execute(`const catalogue = tools.catalogue;\n${request.input === undefined ? "" : `const input = ${JSON.stringify(request.input)};\n`}${request.code}`))
+    const plain = operations.filter((operation) => !stepOperations.has(operation) && host[operation] !== undefined).map((operation) => `${operation}: tools.catalogue.${operation}, `).join("")
+    const catalogue = host.step === undefined ? "const catalogue = tools.catalogue;\n" : `${stepPrefix}const catalogue = { ${plain}...stepTools };\n`
+    const result = await Effect.runPromise(runtime.execute(`${catalogue}${request.input === undefined ? "" : `const input = ${JSON.stringify(request.input)};\n`}${request.code}`))
     if (continuation !== undefined) return { status: "continuation", continuation }
     return result.ok ? { status: "completed", value: result.value } : { status: "failed", message: result.error.message }
   } catch (error) {

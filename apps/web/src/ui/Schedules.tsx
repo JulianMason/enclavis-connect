@@ -1,0 +1,187 @@
+import { useState } from "react";
+import { toast } from "sonner";
+
+import type { BuiltToolsReadV1, ScheduleChangeV1, ScheduleDayV1, ScheduleRunV1, ScheduleTimetableV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
+import { WarnNote } from "./Note";
+import { plural } from "./RoomWakeRows";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
+import { Sheet } from "./Sheet";
+
+type Schedule = BuiltToolsReadV1["schedules"][number];
+type Harness = BuiltToolsReadV1["harnesses"][number];
+type Change = (change: ScheduleChangeV1) => Promise<void>;
+
+const DAYS: readonly ScheduleDayV1[] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const STATUS: Record<Schedule["status"], string> = { proposed: "Waits for you", live: "On", paused: "Paused", declined: "Declined", removed: "Removed" };
+const RESULT: Record<ScheduleRunV1["result"], string> = { running: "Running", waiting: "Waits for your answer", succeeded: "Done", failed: "Failed", denied: "Did not run", expired: "Did not run", skipped: "Skipped", stopped: "Stopped" };
+const DONE: Record<ScheduleChangeV1["op"], string> = { create: "is on", make_live: "is on", resume: "is on", edit: "is saved", pause: "is paused", decline: "is declined", remove: "is removed", run_now: "runs now", stop: "is stopping" };
+const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
+
+/* Times read the way this Mac shows them, in its own locale. */
+/* Hours as the Mac shows them for the locale: 08:05 in Britain, 8:05 AM in the United States. */
+const hour = new Intl.DateTimeFormat(undefined, { timeStyle: "short" }).formatToParts(new Date(2024, 0, 1, 8)).find((part) => part.type === "hour")?.value.length === 2 ? "2-digit" : "numeric";
+const moment = (iso: string): string => new Intl.DateTimeFormat(undefined, { weekday: "short", day: "numeric", month: "short", hour, minute: "2-digit" }).format(new Date(iso));
+const clock = (at: string): string => { const [hours, minutes] = at.split(":").map(Number); return new Intl.DateTimeFormat(undefined, { hour, minute: "2-digit" }).format(new Date(2024, 0, 1, hours, minutes)); };
+const dayName = (day: ScheduleDayV1): string => new Intl.DateTimeFormat(undefined, { weekday: "long" }).format(new Date(2024, 0, 1 + DAYS.indexOf(day)));
+const listed = (items: readonly string[]): string => new Intl.ListFormat(undefined, { type: "conjunction" }).format(items);
+const span = (ms: number): string => ms < 60_000 ? plural(Math.max(1, Math.round(ms / 1000)), "second") : ms < 7_200_000 ? plural(Math.round(ms / 60_000), "minute") : plural(Math.round(ms / 3_600_000), "hour");
+
+export const whenWords = (schedule: Pick<Schedule, "when" | "whenText">): string => {
+  const when = schedule.when;
+  if (when.kind === "cron") return schedule.whenText ?? "On its own timetable";
+  if (when.kind === "every") return when.minutes % 60 === 0 ? when.minutes === 60 ? "Every hour" : `Every ${when.minutes / 60} hours` : `Every ${when.minutes} minutes`;
+  return when.kind === "daily" ? `Every day at ${clock(when.at)}` : `Every ${listed(when.days.map(dayName))} at ${clock(when.at)}`;
+};
+export const nextRun = (schedules: readonly Schedule[]): string | undefined => {
+  const next = schedules.filter((item) => item.status === "live" && item.nextAt).map((item) => item.nextAt!).sort()[0];
+  return next === undefined ? undefined : `Next run ${moment(next)}`;
+};
+
+/** One past run: when, how it ended, which version, how long, and why. */
+export function RunLine({ run, tool }: { run: ScheduleRunV1; tool?: string }) {
+  const late = Date.parse(run.startedAt) - Date.parse(run.slotAt);
+  const took = run.finishedAt && run.result !== "skipped" ? Date.parse(run.finishedAt) - Date.parse(run.startedAt) : undefined;
+  const facts = [moment(run.startedAt), RESULT[run.result], run.version ? `version ${run.version}` : "", took === undefined ? "" : `took ${span(took)}`, late >= 2_000 ? `ran ${span(late)} late` : ""].filter(Boolean);
+  return (
+    <li className="sched-run">
+      <span className={`sched-said${run.result === "failed" ? " bad" : ""}`}>{tool ? `${toolWords(tool)} · ` : ""}{facts.join(" · ")}</span>
+      {run.reason ? <span className="k-said">{run.reason}</span> : null}
+    </li>
+  );
+}
+
+function Timetable({ initial, harnesses, onSave, onCancel }: { initial?: Schedule; harnesses?: readonly Harness[]; onSave: (when: ScheduleTimetableV1, input: Record<string, unknown>, agentId?: string) => Promise<void>; onCancel: () => void }) {
+  const was = initial?.when;
+  const [kind, setKind] = useState<ScheduleTimetableV1["kind"]>(was?.kind ?? "every");
+  const [count, setCount] = useState(was?.kind === "every" ? String(was.minutes % 60 === 0 ? was.minutes / 60 : was.minutes) : "1");
+  const [unit, setUnit] = useState(was?.kind === "every" && was.minutes % 60 !== 0 ? "minutes" : "hours");
+  const [at, setAt] = useState(was?.kind === "daily" || was?.kind === "weekly" ? was.at : "09:00");
+  const [days, setDays] = useState<readonly ScheduleDayV1[]>(was?.kind === "weekly" ? was.days : ["mon"]);
+  const [input, setInput] = useState(initial ? JSON.stringify(initial.input) : "{}");
+  const [agentId, setAgentId] = useState(harnesses?.[0]?.agentId ?? "");
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const save = async () => {
+    let parsed: unknown;
+    try { parsed = JSON.parse(input); } catch { parsed = undefined; }
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) { setRefused("Write the input as a JSON object, such as {}."); return; }
+    const when: ScheduleTimetableV1 = kind === "cron" && was?.kind === "cron" ? was : kind === "every" ? { kind, minutes: Number(count) * (unit === "hours" ? 60 : 1) } : kind === "daily" ? { kind, at } : { kind: "weekly", days: DAYS.filter((day) => days.includes(day)), at };
+    setBusy(true);
+    setRefused(null);
+    try { await onSave(when, parsed as Record<string, unknown>, harnesses ? agentId : undefined); } catch (error) { setRefused(said(error)); } finally { setBusy(false); }
+  };
+  return (
+    <div className="sched-form">
+      {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
+      <div className="seg" role="group" aria-label="How often">
+        {(was?.kind === "cron" ? ["cron", "every", "daily", "weekly"] as const : ["every", "daily", "weekly"] as const).map((item) => (
+          <button key={item} type="button" aria-pressed={kind === item} onClick={() => setKind(item)}>{item === "cron" ? "As proposed" : item === "every" ? "Repeat" : item === "daily" ? "Daily" : "Weekly"}</button>
+        ))}
+      </div>
+      {kind === "cron" ? <p className="k-said">{whenWords(initial!)}</p> : null}
+      {kind === "every" ? (
+        <div className="sched-line">
+          <span className="k-said">Every</span>
+          <input className="sched-num" type="number" min={1} max={unit === "hours" ? 168 : 10080} aria-label="How many" value={count} onChange={(event) => setCount(event.target.value)} />
+          <Select value={unit} onValueChange={setUnit}>
+            <SelectTrigger aria-label="Minutes or hours"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="minutes">minutes</SelectItem><SelectItem value="hours">hours</SelectItem></SelectContent>
+          </Select>
+        </div>
+      ) : null}
+      {kind === "weekly" ? (
+        <div className="seg" role="group" aria-label="Days">
+          {DAYS.map((day) => <button key={day} type="button" aria-pressed={days.includes(day)} onClick={() => setDays(days.includes(day) ? days.filter((item) => item !== day) : [...days, day])}>{new Intl.DateTimeFormat(undefined, { weekday: "short" }).format(new Date(2024, 0, 1 + DAYS.indexOf(day)))}</button>)}
+        </div>
+      ) : null}
+      {kind === "daily" || kind === "weekly" ? <div className="sched-line"><span className="k-said">At</span><input className="sched-time" type="time" aria-label="Time" value={at} onChange={(event) => setAt(event.target.value)} /></div> : null}
+      {harnesses ? (
+        <div className="sched-line">
+          <span className="k-said">Runs as</span>
+          {harnesses.length === 0 ? <span className="k-said">Attach a harness first.</span> : (
+            <Select value={agentId} onValueChange={setAgentId}>
+              <SelectTrigger aria-label="Runs as"><SelectValue /></SelectTrigger>
+              <SelectContent>{harnesses.map((harness) => <SelectItem key={harness.agentId} value={harness.agentId}>{harness.label}</SelectItem>)}</SelectContent>
+            </Select>
+          )}
+        </div>
+      ) : null}
+      <div className="field"><label htmlFor="sched-input">Input, as JSON</label><input id="sched-input" value={input} onChange={(event) => setInput(event.target.value)} spellCheck={false} autoComplete="off" /></div>
+      <div className="note-acts">
+        <button type="button" className="cta" disabled={busy || (harnesses !== undefined && agentId === "") || (kind === "weekly" && days.length === 0)} onClick={() => void save()}>{busy ? "Working" : initial ? "Save" : "Turn on"}</button>
+        <button type="button" className="pill" disabled={busy} onClick={onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
+function Row({ schedule, onChange }: { schedule: Schedule; onChange: Change }) {
+  const [busy, setBusy] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
+  const [past, setPast] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const going = schedule.runs[0]?.result === "running" || schedule.runs[0]?.result === "waiting";
+  const act = async (op: ScheduleChangeV1["op"]) => {
+    setBusy(true);
+    setRefused(null);
+    try { await onChange({ op, scheduleId: schedule.scheduleId, tool: schedule.tool }); toast(`The schedule ${DONE[op]}`); }
+    catch (error) { setRefused(said(error)); }
+    finally { setBusy(false); }
+  };
+  const pill = (label: string, op: ScheduleChangeV1["op"]) => <button type="button" className="pill" disabled={busy} onClick={() => void act(op)}>{label}</button>;
+  const confirm = schedule.pauseReason?.startsWith("Version") === true;
+  return (
+    <li className="sched">
+      <div className="k"><span className="k-name">{whenWords(schedule)}</span><span className={`state${schedule.status === "proposed" || schedule.pauseReason ? " warn" : schedule.status === "live" ? "" : " idle"}`}>{going ? RESULT[schedule.runs[0]!.result] : STATUS[schedule.status]}</span></div>
+      <p className="k-said">Runs as {schedule.agentLabel}{schedule.proposerLabel ? `, proposed by ${schedule.proposerLabel}` : ""}.{schedule.status === "live" && schedule.nextAt ? ` Next run ${moment(schedule.nextAt)}.` : ""}{Object.keys(schedule.input).length > 0 ? ` Input ${JSON.stringify(schedule.input)}.` : ""}</p>
+      {schedule.pauseReason ? <WarnNote role="status">{schedule.pauseReason}</WarnNote> : null}
+      {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
+      {editing ? <Timetable initial={schedule} onSave={async (when, input) => { await onChange({ op: "edit", scheduleId: schedule.scheduleId, tool: schedule.tool, when, input }); toast(`The schedule ${DONE.edit}`); setEditing(false); }} onCancel={() => setEditing(false)} /> : (
+        <div className="note-acts">
+          {schedule.status === "proposed" ? <button type="button" className="cta" disabled={busy} onClick={() => void act("make_live")}>{busy ? "Working" : "Turn on"}</button> : null}
+          {schedule.status === "paused" ? <button type="button" className="cta" disabled={busy} onClick={() => void act("resume")}>{busy ? "Working" : confirm ? "Confirm and turn on" : "Turn on"}</button> : null}
+          {schedule.status === "live" && !going ? pill("Run now", "run_now") : null}
+          {going ? pill("Stop", "stop") : null}
+          {schedule.status === "live" ? pill("Pause", "pause") : null}
+          {schedule.status === "proposed" ? pill("Decline", "decline") : null}
+          {schedule.status !== "declined" ? <button type="button" className="pill" disabled={busy} onClick={() => setEditing(true)}>Edit</button> : null}
+          {schedule.status !== "proposed" ? pill("Remove", "remove") : null}
+          {schedule.runs.length > 0 ? <button type="button" className="a-more" aria-expanded={past} onClick={() => setPast(!past)}>{past ? "Hide past runs" : "Past runs"}</button> : null}
+        </div>
+      )}
+      {past ? <ul className="sched-runs">{schedule.runs.map((run, at) => <RunLine key={at} run={run} />)}</ul> : null}
+    </li>
+  );
+}
+
+/** The Schedule row of a built tool: when it runs, as which harness, and what happened each time. */
+export function ToolSchedules({ tool, live, schedules, harnesses, onChange }: { tool: string; live: boolean; schedules: readonly Schedule[]; harnesses: readonly Harness[]; onChange: Change }) {
+  const [adding, setAdding] = useState(false);
+  const shown = schedules.filter((item) => item.tool === tool && item.status !== "removed" && item.status !== "declined");
+  return (
+    <section className="acct-diff sched-list" aria-label="Schedule">
+      <h4>Schedule</h4>
+      {shown.length === 0 && !adding ? <p className="k-said">{live ? "It runs only when a harness calls it." : "Make the tool live to run it on a schedule."}</p> : null}
+      <ul className="sched-rows">{shown.map((schedule) => <Row key={schedule.scheduleId} schedule={schedule} onChange={onChange} />)}</ul>
+      {adding ? <Timetable harnesses={harnesses} onSave={async (when, input, agentId) => { await onChange({ op: "create", tool, when, input, ...(agentId ? { agentId } : {}) }); toast("The schedule is on"); setAdding(false); }} onCancel={() => setAdding(false)} />
+        : live ? <div className="note-acts"><button type="button" className="pill" onClick={() => setAdding(true)}>Run on a schedule</button></div> : null}
+    </section>
+  );
+}
+
+/** Every scheduled run, newest first, a page at a time. */
+export function PastRuns({ runs, onClose }: { runs: BuiltToolsReadV1["pastRuns"]; onClose: () => void }) {
+  const [count, setCount] = useState(25);
+  return (
+    <Sheet label="Past scheduled runs" onClose={onClose}>
+      <div className="panel acct-sheet">
+        <div className="body-top"><h3>Past scheduled runs</h3></div>
+        <div className="scroll">
+          {runs.length === 0 ? <p className="a-none">No scheduled run yet.</p> : <ul className="sched-runs">{runs.slice(0, count).map((run, at) => <RunLine key={at} run={run} tool={run.tool} />)}</ul>}
+          {runs.length > count ? <button type="button" className="a-more" onClick={() => setCount(count + 25)}>Show more</button> : null}
+        </div>
+      </div>
+    </Sheet>
+  );
+}

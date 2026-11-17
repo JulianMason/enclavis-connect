@@ -82,6 +82,7 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
     invoke: async (request: InvocationRequestV1, budgetMs?: number) => { const set = setFor(request.catalogueRevision); if (set === undefined) return { schema: "InvocationResultV1", status: "failed", invocationId: digest(JSON.stringify(request)), reason: "stale_address", message: "The federated catalogue changed" }; const outcome = await ownerForAddress(request.address).invoke({ ...request, catalogueRevision: request.address.authorityId === "enclavis" ? set.enclavis : set.local }, budgetMs); return request.address.authorityId === "enclavis" ? track(outcome) : outcome; },
     execute: (request, budgetMs) => local.execute(request, budgetMs),
     ...(local.propose === undefined ? {} : { propose: local.propose }),
+    ...(local.proposeSchedule === undefined ? {} : { proposeSchedule: local.proposeSchedule }),
     resume: async (request: ResumeRequestV1) => useRemote(request) ? track(await enclavis.resume(request)) : local.resume(request),
     inspect: (request: InvocationInspectRequestV1) => useRemote(request) ? enclavis.inspect(request) : local.inspect(request),
     cancel: async (request) => { const outcome = useRemote(request) ? await enclavis.cancel(request) : await local.cancel(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },

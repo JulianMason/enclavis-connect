@@ -35,6 +35,7 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { codeModeEgress } from "./code-mode-egress.js";
 import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, sendsHeld, type HttpGate } from "./built-tools.js";
+import { proposeSchedule } from "./schedules.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import type { ArtifactStore } from "../internal/artifacts/local-owner.js";
@@ -392,7 +393,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         if (approval.status === "invalid") return finish(failed(invocationId, "dispatch_failed", "Connect could not record this approval"));
       }
       // A send to a connection that holds sends waits for its Undo. Reads never wait, and a tool that does not say it only reads is a send.
-      if (!afterHold.delete(invocationId) && sendsHeld(database, connection, offered.deliveryRecipe) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, `${offered.label} on ${connection.label}`)) return heldCallOutcome(database, invocationId);
+      if (!afterHold.delete(invocationId) && sendsHeld(database, connection, offered.deliveryRecipe) && policyForToolRecipe(offered.deliveryRecipe) !== "allow" && !await holdThenRun(database, invocationId, isBuiltToolsConnection(connection) ? offered.label : `${offered.label} on ${connection.label}`)) return heldCallOutcome(database, invocationId);
       if (!claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
       const wantsKey = needsConnectionSecret(connection);
       if (isOAuthAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined) {
@@ -470,7 +471,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (parentReplayReceipt !== undefined && (parentReplayReceipt.scope !== "program" || parentReplayReceipt.operation !== "run" || parentReplayReceipt.queryDigest !== codeDigest)) return failed(invocationId, "dispatch_failed", "the stored hosted projection receipt does not match this program");
       if (started.status !== "replay" && !claimInvocation(database, invocationId, new Date().toISOString())) return replayInvocation(database, invocationId) ?? { schema: "InvocationResultV1", status: "effect_unknown", invocationId, reconciliationId: invocationId, reason: "process_crash" };
       const finish = (outcome: InvocationOutcomeV1): InvocationOutcomeV1 => outcome.status === "continuation" ? outcome : settleInvocation(database, outcome, new Date().toISOString());
-      const allowedBudgetMs = Math.max(100, Math.min(budgetMs ?? 10_000, 30_000));
+      const allowedBudgetMs = Math.max(100, Math.min(budgetMs ?? 300_000, 300_000));
       const deadline = Date.now() + allowedBudgetMs;
       const persistHostedProjectionReceipt = (receiptInvocationId: string, scope: ConductorHostedProjectionReceiptV1["scope"], operation: ConductorHostedProjectionReceiptV1["operation"], queryDigest: string, projection: HostedProjectionV1): InvocationOutcomeV1 => {
         const receipt = hostedProjectionReceipt(scope, operation, queryDigest, projection);
@@ -570,6 +571,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
         ...http,
         propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),
+        proposeSchedule: async (input) => proposeSchedule(database, request.attachmentId, input),
         search: async (input) => {
           const record = asRecord(input);
           const query = decodeConductorSearchQuery(record);
@@ -663,6 +665,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       return finish({ schema: "InvocationResultV1", status: "completed", invocationId, output: { kind: "inline_json", canonicalJson: canonical, sha256: digest(canonical), mediaType: "application/json", size } });
     },
     propose: async (request) => proposeBuiltTool(database, request, httpGate),
+    proposeSchedule: async (attachmentId, request) => proposeSchedule(database, attachmentId, request),
     resume: async (request: ResumeRequestV1): Promise<InvocationOutcomeV1> => {
       if (request.schema !== "ResumeRequestV1" || !/^[0-9a-f]{64}$/.test(request.invocationId) || !/^[0-9a-f]{64}$/.test(request.continuationId) || !validateApprovalResume(request.completion, request.invocationId, request.continuationId)) {
         return failed(request.invocationId, "invalid_request", "the approval decision did not match this invocation");

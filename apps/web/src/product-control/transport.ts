@@ -9,6 +9,8 @@ const SESSION_KEY = "enclavis-connect-session";
 const SURFACE_KEY = "enclavis-connect-surface";
 /** The shape of a refusal code connectd answers with, which the desktop bridge passes on as is. Bridge faults are sentences. */
 const DAEMON_CODE = /^[a-z][a-z0-9_]*$/;
+/* Refusals whose message Connect wrote for the person, passed through as they are. */
+const SAYS_WHY = /^(room_wake_refused|built_tool_changed|schedule_changed): /;
 /* The desktop bridge could not open the socket (no such file, connection refused), so the request never left this window. */
 const NOT_SENT = /\(os error (2|61)\)$|^invalid Product Control envelope$|^unsupported connectd command path$|^connectd command exceeded 8 KiB$|^Connect could not reach its window\.$/;
 const CHANGES: readonly ProductControlOperation[] = ["commit", "resume"];
@@ -89,7 +91,7 @@ const readJson = async <T>(response: Response): Promise<T> => {
     const message = (value as { readonly message?: unknown }).message;
     throw new ControlTransportFailure(code, code === "invalid_or_expired_session" || code === "invalid_or_expired_ticket"
       ? "Your Connect session has expired. Reload Connect from its signed link."
-      : code === "room_wake_refused" && typeof message === "string" ? message : refused(code), response.status);
+      : SAYS_WHY.test(`${code}: `) && typeof message === "string" ? message : refused(code), response.status);
   }
   return value as T;
 };
@@ -208,10 +210,10 @@ const tauriTransport = (): ControlTransport => {
   if (!invoke) throw new ControlTransportFailure("unsupported_host", "The desktop control bridge is unavailable.");
   const answer = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
-    try { return await Promise.race([invoke("connect_control", { envelope, ...((envelope.actionId === "invocations.resume" || envelope.actionId === "built_tools.decide") && pressed ? { at: pressed } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
+    try { return await Promise.race([invoke("connect_control", { envelope, ...((envelope.actionId === "invocations.resume" || envelope.actionId === "built_tools.decide" || envelope.actionId === "schedules.change") && pressed ? { at: pressed } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
     catch (error) {
       if (error instanceof ControlTransportFailure) throw error;
-      if (typeof error === "string" && error.startsWith("room_wake_refused: ")) throw new ControlTransportFailure("room_wake_refused", error.slice("room_wake_refused: ".length));
+      if (typeof error === "string" && SAYS_WHY.test(error)) { const [code, ...said] = error.split(": "); throw new ControlTransportFailure(code!, said.join(": ")); }
       /* Connect answered with a refusal code, such as an action this build does not know; only a call that got no answer is "not answering". */
       if (typeof error === "string" && DAEMON_CODE.test(error)) throw new ControlTransportFailure(error, refused(error));
       if (error === "connectd refused that request") throw new ControlTransportFailure("refused", refused(error));

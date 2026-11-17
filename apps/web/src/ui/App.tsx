@@ -172,6 +172,7 @@ export function App() {
   const builtTools = useMemo<BuiltToolControl>(() => ({
     read: async () => transport.action<BuiltToolsReadV1>({ schema: "connect.control.v1", actionId: "built_tools.read", operation: "query", input: {} }),
     decide: async (name, version, decision) => { await transport.action({ schema: "connect.control.v1", actionId: "built_tools.decide", operation: "commit", input: { name, version, decision } }); await refresh(); },
+    schedule: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "schedules.change", operation: "commit", input: { ...change } }); await refresh(); },
   }), [refresh, transport]);
   const exportDiagnostics = useCallback(() => {
     if (status === null) return;

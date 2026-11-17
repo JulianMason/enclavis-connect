@@ -25,6 +25,8 @@ export interface Catalogue {
   execute(request: ConductorRunRequestV1, budgetMs?: number): Promise<InvocationOutcomeV1>;
   /** Saves a tool the caller built for itself; it waits for the owner and is not callable until made live. */
   propose?(request: BuiltToolProposalRequestV1): Promise<BuiltToolProposalV1>;
+  /** Saves a schedule for a built tool; it waits for the owner and does not run until they turn it on. */
+  proposeSchedule?(attachmentId: string, request: unknown): Promise<{ readonly status: "saved" | "refused"; readonly message: string }>;
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
   inspect(request: InvocationInspectRequestV1): Promise<InvocationInspectionV1>;
   /** Cancels only work that is still pending approval; dispatched work remains settled or reconcilable. */

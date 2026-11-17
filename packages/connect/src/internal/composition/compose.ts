@@ -8,6 +8,7 @@ import { createLocalAgentAccess } from "../../agent-access/local-owner.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { createLocalCatalogue } from "../../catalogue/local-owner.js";
 import { createModelDelivery } from "../../catalogue/model-delivery.js";
+import { startScheduleRunner } from "../../catalogue/schedules.js";
 import { createLocalConnections } from "../../connections/local-owner.js";
 import type { Connections } from "../../connections/index.js";
 import { removeStaleControlSocket, startControlServer, type ControlServer } from "../control/control-server.js";
@@ -322,6 +323,8 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     rejectPendingForReleasedAttachments(database.database, new Date().toISOString());
     // A waiting approval belongs to the call that waited for it, and no call outlives the daemon.
     refusePendingApprovals(database.database, "Connect restarted before anyone answered this approval, so the call did not run.", new Date().toISOString());
+    // Schedules start after the restart settled, so a run never meets a call the restart is still closing.
+    startScheduleRunner(database.database, localCatalogue);
     await packages.reconcile?.();
     // An attach approved before the stop still owes its harness the Skills it named.
     await recoverAttachSkills(ownerAgentAccess, packages, database.database).catch((error: unknown) => console.error(JSON.stringify({ event: "attach_skill_recovery_failed", message: error instanceof Error ? error.message : String(error) })));

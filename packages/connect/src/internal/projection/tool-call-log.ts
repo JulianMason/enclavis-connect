@@ -25,7 +25,8 @@ const outcomeOf = (state: string): ToolCallOutcomeV1 =>
   state === "succeeded" || state === "failed" || state === "effect_unknown" ? state : state === "approval_pending" ? "waiting_for_approval" : "running";
 const approvalOf = (row: Row): ToolCallLogEntryV1["approval"] => {
   if (row.continuation_kind === null) return undefined;
-  const status = row.approval_decision === "approve" ? "approved" : row.approval_decision === "deny" ? "denied" : terminal.has(row.lifecycle_state) ? "not_answered" : "pending";
+  // An approval that expired, or that Connect closed on a restart or a stop, is stored as deny; only the owner's own Deny reads as denied.
+  const status = row.approval_decision === "approve" ? "approved" : row.approval_decision === "deny" && row.failure_message === "the owner denied this invocation" ? "denied" : terminal.has(row.lifecycle_state) ? "not_answered" : "pending";
   return { kind: row.continuation_kind, status };
 };
 const duration = (row: Row): number | undefined => {

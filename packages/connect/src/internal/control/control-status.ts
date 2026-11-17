@@ -7,6 +7,7 @@ import { connectPaused, listHeldRemovals } from "../persistence/connect-hold-sto
 import { connectionsHoldingSends, listHeldCalls } from "../persistence/held-call-store.js";
 import { listToolScopes } from "../persistence/tool-scope-store.js";
 import { waitingBuiltTools } from "../persistence/built-tool-store.js";
+import { schedulesNeedingYou } from "../persistence/schedule-store.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { approvalRulesShown, withApprovalCards } from "./approval-cards.js";
@@ -47,5 +48,6 @@ export const createControlStatus = async (
     holdingSends: connectionsHoldingSends(database.database),
     toolScopes: listToolScopes(database.database),
     builtToolsWaiting: waitingBuiltTools(database.database),
+    schedulesNeedingYou: schedulesNeedingYou(database.database),
   };
 };

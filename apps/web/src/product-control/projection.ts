@@ -6,6 +6,7 @@ import { keychainSaid } from "./keychain";
 import { packageBusy, packageOn, packageTrouble } from "./package-truth";
 import { plain, refusalSays } from "./plain";
 import { operationName, plainToolNames, policyFor } from "./tool-words";
+import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import { PLACES } from "../data/places";
 import { dayName } from "../data/say";
 import { homeForm } from "../ui/FolderPath";
@@ -509,6 +510,10 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const built = status.builtToolsWaiting ?? 0;
   if (built > 0) items.push({ id: "built-tools-waiting", title: built === 1 ? "A built tool waits for you" : `${built} built tools wait for you`, body: "A harness proposed a tool for itself. It runs only after you make it live.", level: "Waiting", act: "Review", to: { open: "built" } });
   for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${approval.card.tool}` : "A harness is waiting for your approval", body: approval.card ? `The call waits until you answer. Allow it, or deny it${approval.card.connection ?? approval.card.sendsTo ? ` before it reaches ${approval.card.connection ?? approval.card.sendsTo}` : ""}.` : plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
+  for (const [at, schedule] of (status.schedulesNeedingYou ?? []).entries()) {
+    const tool = toolWords(schedule.tool);
+    items.push({ id: `schedule-${at}-${schedule.tool}`, title: schedule.reason ? `A schedule for ${tool} is paused` : `A schedule for ${tool} waits for you`, body: schedule.reason ?? "A harness proposed to run this tool on a schedule. It runs only after you turn it on.", level: "Waiting", act: schedule.reason ? "Fix" : "Review", to: { open: "built" } });
+  }
   return items;
 };
 

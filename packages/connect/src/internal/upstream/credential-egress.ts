@@ -175,7 +175,7 @@ export const createCredentialEgress = (now: () => number = Date.now, send: (requ
       const pairs = [...values].map(([handle, value]) => ({ value, replacement: handle }));
       const scrub = (text: string): string => redactValues(text, pairs);
       try {
-        const budget = Math.max(1_000, Math.min(scope.budgetMs ?? 30_000, 30_000));
+        const budget = Math.max(1_000, Math.min(scope.budgetMs ?? 300_000, 300_000));
         const answer = await send({ url: url.href, method: method as OutboundRequest["method"], headers: sentHeaders, ...(body === undefined ? {} : { body }), timeoutMs: budget, overallTimeoutMs: budget, maximumBytes: credentialBodyLimit });
         return { ok: true, status: answer.status, headers: Object.fromEntries(Object.entries(answer.headers).map(([name, value]) => [name, scrub(value)])), body: scrub(answer.body) };
       } catch (error) {

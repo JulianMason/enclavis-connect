@@ -2,16 +2,18 @@ import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
-import type { BuiltToolDecisionV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolDecisionV1, BuiltToolsReadV1, ScheduleChangeV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import { WarnNote } from "./Note";
 import { ago, plural } from "./RoomWakeRows";
+import { PastRuns, ToolSchedules, nextRun } from "./Schedules";
 import { Sheet } from "./Sheet";
 
 /** Reads every built tool version, and applies the owner's decision on one. A refusal throws with Connect's reason. */
 export interface BuiltToolControl {
   read(): Promise<BuiltToolsReadV1>;
   decide(name: string, version: number, decision: BuiltToolDecisionV1): Promise<void>;
+  schedule(change: ScheduleChangeV1): Promise<void>;
 }
 type Version = BuiltToolsReadV1["tools"][number];
 type Line = { kind: "add" | "del" | "same"; text: string };
@@ -73,7 +75,7 @@ const reachChanges = (live: Version, next: Version): string[] => {
   ].filter(Boolean);
 };
 
-function Review({ versions, control, onDone, onClose }: { versions: readonly Version[]; control: BuiltToolControl; onDone: () => void; onClose: () => void }) {
+function Review({ versions, read, control, onDone, onClose }: { versions: readonly Version[]; read: BuiltToolsReadV1; control: BuiltToolControl; onDone: () => void; onClose: () => void }) {
   const first = versions.find((version) => version.status === "proposed") ?? versions.find((version) => version.status === "live") ?? versions[0]!;
   const [shown, setShown] = useState(first.version);
   const [busy, setBusy] = useState(false);
@@ -116,6 +118,7 @@ function Review({ versions, control, onDone, onClose }: { versions: readonly Ver
             <div><dt>Gets keys for</dt><dd className="said-value">{keysOf(version).join("\n")}</dd></div>
             <div><dt>Input</dt><dd className="said-value">{fieldsOf(version.inputSchema)}</dd></div>
           </dl>
+          <ToolSchedules tool={version.name} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} onChange={async (change) => { await control.schedule(change); onDone(); }} />
           <section className="acct-diff wraps" aria-label="Program">
             <h4>{against ? `Program, against version ${against.version}` : "Program"}</h4>
             <pre>{(lines ?? version.source.split("\n").map((text): Line => ({ kind: "same", text }))).map((line, at) => (
@@ -141,6 +144,7 @@ export function BuiltTools({ control }: { control?: BuiltToolControl }) {
   const [read, setRead] = useState<BuiltToolsReadV1 | null>(null);
   const [lost, setLost] = useState(false);
   const [open, setOpen] = useState<string | null>(null);
+  const [past, setPast] = useState(false);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -154,7 +158,8 @@ export function BuiltTools({ control }: { control?: BuiltToolControl }) {
 
   const names = [...new Set((read?.tools ?? []).map((tool) => tool.name))];
   const versionsOf = (name: string) => (read?.tools ?? []).filter((tool) => tool.name === name);
-  const waiting = (read?.tools ?? []).filter((tool) => tool.status === "proposed").length;
+  const waiting = (read?.tools ?? []).filter((tool) => tool.status === "proposed").length + (read?.schedules ?? []).filter((item) => item.status === "proposed").length;
+  const schedulesOf = (name: string) => (read?.schedules ?? []).filter((item) => item.tool === name);
   const none = !control ? "Built tools appear here once Connect is running."
     : lost && !read ? "Connect could not read its built tools. It tries again in a moment."
       : !read ? "Reading built tools." : "No built tools yet. When a harness proposes one, it waits here for you.";
@@ -163,14 +168,15 @@ export function BuiltTools({ control }: { control?: BuiltToolControl }) {
   return (
     <div className="panel" key="built">
       <div className="body-top"><h3>Built tools</h3></div>
-      {read && names.length > 0 ? <p className="a-note" role="status">{waiting === 0 ? "Nothing waits for you." : `${plural(waiting, "version")} ${waiting === 1 ? "waits" : "wait"} for you.`}</p> : null}
+      {read && names.length > 0 ? <p className="a-note" role="status">{waiting === 0 ? "Nothing waits for you." : `${plural(waiting, "thing")} ${waiting === 1 ? "waits" : "wait"} for you.`}</p> : null}
       {lost && read ? <WarnNote role="status">Connect is not answering. What you see may be out of date.</WarnNote> : null}
       <div className="scroll">
         {names.length === 0 ? <p className="a-none" role="status">{none}</p> : (
           <ul className="rows activity">
             {names.map((name) => {
               const versions = versionsOf(name);
-              const wait = versions.find((tool) => tool.status === "proposed");
+              const wait = versions.find((tool) => tool.status === "proposed") ?? (schedulesOf(name).some((item) => item.status === "proposed") ? versions[0] : undefined);
+              const next = nextRun(schedulesOf(name));
               const live = versions.find((tool) => tool.status === "live");
               const top = wait ?? live ?? versions[0]!;
               const state = wait ? STATE.proposed : live ? `Live, version ${live.version}` : STATE[top.status];
@@ -185,7 +191,7 @@ export function BuiltTools({ control }: { control?: BuiltToolControl }) {
                     </span>
                     <span className="end">
                       <span className={`state${wait ? " warn" : top.status === "live" || live ? "" : " idle"}`}>{state}</span>
-                      <span className="s">{top.class === "read" ? "Reads only" : "Changes things"} · {top.proposerLabel}</span>
+                      <span className="s">{top.class === "read" ? "Reads only" : "Changes things"} · {next ?? top.proposerLabel}</span>
                     </span>
                   </button>
                 </li>
@@ -194,9 +200,11 @@ export function BuiltTools({ control }: { control?: BuiltToolControl }) {
           </ul>
         )}
         <p className="a-note after">A harness can propose a tool for itself. It runs only after you make it live, only on the addresses it names, and it never sees a key.</p>
+        {read && read.pastRuns.length > 0 ? <button type="button" className="a-more" onClick={() => setPast(true)}>Past scheduled runs</button> : null}
       </div>
       {/* The dialog sits over the whole window, as the Approval dialog does. Inside the panel its scrim and blur stop at the panel edge. */}
-      {control && opened.length > 0 ? createPortal(<Review key={open} versions={opened} control={control} onDone={() => setTick((value) => value + 1)} onClose={() => setOpen(null)} />, document.body) : null}
+      {control && read && opened.length > 0 ? createPortal(<Review key={open} versions={opened} read={read} control={control} onDone={() => setTick((value) => value + 1)} onClose={() => setOpen(null)} />, document.body) : null}
+      {past && read ? createPortal(<PastRuns runs={read.pastRuns} onClose={() => setPast(false)} />, document.body) : null}
     </div>
   );
 }

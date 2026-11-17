@@ -48,8 +48,8 @@ const nest = (entries: readonly Entry[]): { entry: Entry; kids: Entry[] }[] => {
 };
 
 const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
-  // A call you denied did not fail; it never ran, and the row already says who stopped it.
-  const denied = entry.approval?.status === "denied";
+  // A call you denied, or nobody answered in time, did not fail; it never ran, and the row already says why.
+  const denied = entry.approval?.status === "denied" || entry.approval?.status === "not_answered";
   const change = entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
   const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : OUTCOME[entry.outcome];
   return (
@@ -60,6 +60,7 @@ const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
           <h4>{toolCallName(entry.tool)}</h4>
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
           {entry.failure && !denied ? <span className="s">{plain(entry.failure.reason)}</span> : null}
+          {entry.approval?.status === "not_answered" ? <span className="s">It was not answered, so it did not run.</span> : null}
           {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended because version {entry.builtTool.version} is live. {entry.agent.label} asks you again before each call.</span> : null}
         </span>
       </span>

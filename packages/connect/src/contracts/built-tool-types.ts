@@ -31,6 +31,51 @@ export type BuiltToolEventKindV1 = "proposed" | "made_live" | "declined" | "roll
 export interface BuiltToolsReadV1 {
   readonly schema: "BuiltToolsReadV1";
   readonly tools: readonly (BuiltToolV1 & { readonly proposerLabel: string; readonly connectionLabels: Readonly<Record<string, string>> })[];
+  readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string })[];
+  /** Past scheduled runs of every schedule, removed ones too, newest first. */
+  readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string })[];
+  /** Attached harnesses a person can pick to own a schedule. */
+  readonly harnesses: readonly { readonly agentId: string; readonly label: string }[];
+}
+
+export type ScheduleDayV1 = "mon" | "tue" | "wed" | "thu" | "fri" | "sat" | "sun";
+/** When a schedule runs, in the Mac's time zone. `at` is 24 hour HH:MM. */
+export type ScheduleTimetableV1 =
+  | { readonly kind: "every"; readonly minutes: number }
+  | { readonly kind: "daily"; readonly at: string }
+  | { readonly kind: "weekly"; readonly days: readonly ScheduleDayV1[]; readonly at: string }
+  /** Five field cron in an IANA time zone. A harness may propose it; the person sees it in words. */
+  | { readonly kind: "cron"; readonly cron: string; readonly zone: string };
+export type ScheduleRunResultV1 = "running" | "waiting" | "succeeded" | "failed" | "denied" | "expired" | "skipped" | "stopped";
+export interface ScheduleRunV1 { readonly slotAt: string; readonly startedAt: string; readonly finishedAt?: string; readonly result: ScheduleRunResultV1; readonly version?: number; readonly reason?: string }
+/** One live built tool with a fixed input on a timetable. It runs the live version under the scope of the harness it belongs to. */
+export interface ScheduleV1 {
+  readonly scheduleId: string;
+  readonly tool: string;
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly when: ScheduleTimetableV1;
+  /** A cron timetable in plain words. */
+  readonly whenText?: string;
+  readonly agentId: string;
+  readonly proposerAgent?: string;
+  readonly status: "proposed" | "live" | "paused" | "declined" | "removed";
+  readonly pauseReason?: string;
+  /** The tool version the person confirmed. A different live version pauses the schedule. */
+  readonly version?: number;
+  readonly nextAt?: string;
+  readonly failures: number;
+  readonly createdAt: string;
+  /** The latest runs, newest first. */
+  readonly runs: readonly ScheduleRunV1[];
+}
+/** A person's change to a schedule. create, make_live, edit, resume and run_now give power and take the Connect window; pause, decline, remove and stop only take it away. */
+export interface ScheduleChangeV1 {
+  readonly op: "create" | "make_live" | "decline" | "edit" | "resume" | "pause" | "remove" | "run_now" | "stop";
+  readonly scheduleId?: string;
+  readonly tool?: string;
+  readonly input?: Readonly<Record<string, unknown>>;
+  readonly when?: ScheduleTimetableV1;
+  readonly agentId?: string;
 }
 
 /** What a harness gets back when it proposes a tool. */

@@ -123,3 +123,26 @@
 .rows .acct-fell-mark { display: flex; flex: none; }
 .rows .acct-fell .icon { flex: none; width: 12px; height: 12px; margin-top: 2px; }
 .acct-note .unavailable-code { display: block; }
+/* A built tool's schedules sit under its facts, one row each, with the runs folded under. */
+.sched-list ul { margin: 0; padding: 0; list-style: none; }
+.sched + .sched { border-top: 1px solid var(--line); }
+.sched { padding: 10px 0; }
+.sched .k { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.sched .k-name { font-size: 13.5px; }
+.sched .k-said, .sched-list > .k-said, .sched-run .k-said { display: block; margin: 4px 0 8px; font-size: 12px; color: var(--ink2); }
+.sched .note-acts, .sched-form .note-acts { flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.sched-runs { margin-top: 8px; }
+.sched .note-acts > .a-more, .sched-list .note-acts > .a-more { margin: 0; }
+.sched-run { display: block; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.sched-said { color: var(--ink); }
+.sched-said.bad { color: var(--bad); }
+.sched-run .k-said { margin: 2px 0 0; }
+.sched-form { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
+.sched-form .seg { width: fit-content; }
+.sched-form .field { margin-bottom: 0; }
+.sched-line { display: flex; align-items: center; gap: 10px; }
+.sched-line .k-said { margin: 0; font-size: 13px; color: var(--ink2); }
+.sched-line .sel { width: 160px; }
+.sched-num, .sched-time { height: 34px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); font: inherit; font-size: 13px; }
+.sched-num { width: 72px; }
+.sched-num:focus, .sched-time:focus { border-color: var(--accent); outline: none; }

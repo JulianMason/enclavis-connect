@@ -13,6 +13,7 @@ import { approvalRulesTable, heldRemovalsWithRulesStatements } from "./migration
 import { connectionsHoldingSendsTable, heldCallsTable } from "./migration-v81-held-calls.js";
 import { toolScopesBackfill, toolScopesTable } from "./migration-v82-tool-scopes.js";
 import { builtToolEventsTable, builtToolLiveIndex, builtToolVersionsTable } from "./migration-v83-built-tools.js";
+import { builtToolStepsTable, builtToolStopsTable, scheduleRunsTable, schedulesTable } from "./migration-v84-schedules.js";
 import { rebuildCanaryCandidateProjection } from "./tool-connection-store.js";
 
 const attachmentsCredentialDetachingTable = `
@@ -596,6 +597,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   { version: 82, statements: [toolScopesTable, toolScopesBackfill] },
   // Tools a harness built for itself, each version kept, and what happened to them; none runs until the owner makes it live.
   { version: 83, statements: [builtToolVersionsTable, builtToolLiveIndex, builtToolEventsTable] },
+  // Built tools that run on a timetable, their runs, and the saved steps that let a stopped run go on without sending twice.
+  { version: 84, statements: [schedulesTable, scheduleRunsTable, builtToolStepsTable, builtToolStopsTable] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

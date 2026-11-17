@@ -4,12 +4,14 @@ import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection, listBuiltTools, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
+import { clearSteps, markStepSending } from "../internal/persistence/built-tool-step-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import type { ToolCallResult } from "../internal/upstream/mcp-client.js";
 import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
+import { builtToolSteps, changeFingerprint, STEP_RUN_MS, STOPPED_TEXT, usesSteps } from "./built-tool-steps.js";
 import { codeModeEgress, declaredHosts } from "./code-mode-egress.js";
 
 /** The caller's harness, Toolkit and removal check for sending through one connection; `reads` is false for a tool that changes something. */
@@ -112,7 +114,9 @@ export const sendsHeld = (database: DatabaseSync, connection: ToolConnectionRow,
  * stand ins and fetch: no search, describe, invoke or propose, so it cannot
  * call itself or build tools. Each send goes through the egress owner, to
  * the declared hosts its connections own, with the key in a declared place.
- * A read tool sends GET or HEAD only, whatever its recipe says.
+ * A read tool sends GET or HEAD only, whatever its recipe says. A finished
+ * step is saved, so a run Connect stopped goes on after it, and a change
+ * that may have gone out is never sent again.
  */
 export const runBuiltTool = async ({ database, credentials, egress, gate, attachmentId, invocationId, recipe, input, budgetMs }: {
   readonly database: DatabaseSync;
@@ -139,33 +143,46 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, attach
     return { ...Object.fromEntries(Object.entries(record).filter(([key]) => key !== "connection")), connectionId: use.connectionId };
   };
   const allowed = new Set(tool.hosts.map((origin) => new URL(origin).host));
-  const timeoutMs = Math.max(100, Math.min(budgetMs ?? 10_000, 30_000));
+  // A tool with steps runs as long as its steps allow; each try of a step has its own time limit.
+  const stepped = usesSteps(tool.source);
+  const timeoutMs = stepped ? STEP_RUN_MS : Math.max(100, Math.min(budgetMs ?? 300_000, 300_000));
   const http = codeModeEgress({
     database, credentials, egress, runId: invocationId, deadlineAtMs: Date.now() + timeoutMs,
     gate: (connection) => uses.has(connection.connectionId) ? gate(attachmentId, reads)(connection) : "this tool did not declare this connection, so it cannot use it",
     limit: (connection, hosts) => ({ hosts: hosts.filter((host) => allowed.has(host)), placements: [uses.get(connection.connectionId)!.placement], readOnly: reads, readOnlyReason: "This is a read tool, so Connect sends only GET or HEAD for it. A tool that changes something must be proposed as write." }),
   });
+  const steps = builtToolSteps(database, invocationId);
   let changed = false;
   const standIns = async (request: unknown): Promise<unknown> => {
     const named = isObject(request) ? request.connection : undefined;
+    steps.notStopped();
     const answer = await http.credentials(declared(request));
     return { connection: named, fields: isObject(answer) ? answer.fields : [] };
   };
   const fetch = async (request: unknown): Promise<unknown> => {
     const method = isObject(request) && typeof request.method === "string" ? request.method.toUpperCase() : "GET";
     if (!isObject(request) || typeof request.url !== "string") throw refusal("fetch needs { connection: alias, url, method?, headers?: { name: text }, body?: text }.");
-    const answer = await http.fetch(declared(request));
-    if (method !== "GET" && method !== "HEAD") changed = true;
-    return answer;
+    const { attempt, ...rest } = request;
+    const target = declared(rest);
+    if (attempt === undefined) steps.notStopped(); else steps.checkTry(attempt);
+    if (method === "GET" || method === "HEAD") return http.fetch(target);
+    if (attempt !== undefined) { changed = true; return steps.send(attempt, changeFingerprint(method, request.url, request.body), () => http.fetch(target)); }
+    if (steps.open) throw refusal("While a step runs, send a change from inside it with the step's own fetch: catalogue.step(name, async (step) => step.fetch(...)).");
+    markStepSending(database, invocationId);
+    changed = true;
+    return http.fetch(target);
   };
   recordBuiltToolEvent(database, "ran", tool.name, tool.version, findAttachedById(database, attachmentId)?.agentId ?? attachmentId, new Date().toISOString(), invocationId);
   try {
     const { runConductor } = await loadConductorRuntime();
-    const result = await runConductor({ code: tool.source, input, timeoutMs, maxToolCalls: 100, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch });
+    const result = await runConductor({ code: tool.source, input, timeoutMs, maxToolCalls: stepped ? 2_000 : 200, maxOutputBytes: 256 * 1024 }, { credentials: standIns, fetch, step: steps.step, attempt: steps.attempt, wait: steps.wait, sleep: steps.sleep });
     if (result.status === "completed") return { outcome: "answered", result: isObject(result.value) ? result.value : { value: result.value ?? null } };
     const message = result.status === "failed" ? result.message : "The tool stopped.";
+    if (message.includes(STOPPED_TEXT)) return { outcome: "refused", message: steps.sent === 0 ? STOPPED_TEXT : `${STOPPED_TEXT} It sent ${steps.sent === 1 ? "one change" : `${steps.sent} changes`} before that.` };
     return changed ? { outcome: "uncertain", message: `The tool sent a change and then stopped: ${message}` } : { outcome: "refused", message };
   } finally {
+    steps.close();
+    clearSteps(database, invocationId);
     egress.end(invocationId);
   }
 };

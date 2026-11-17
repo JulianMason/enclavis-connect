@@ -5,6 +5,7 @@ import { canonicalJson } from "../canonical-json.js";
 import type { AgentCommandV1, AgentSnapshotV1, ChannelDeliverySnapshotV1, ConnectionCommandV1, ConnectionCredentialInputV1, ConnectionQueryV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, InvocationInspectRequestV1, OwnerDecisionV1, PackageCommandV1, PackageSnapshotV1, ToolkitCommandV1, ToolkitSnapshotV1, WorkbenchSnapshotV1 } from "../../contracts/types.js";
 import type { UsageQueryV1, UsageSnapshotV1 } from "../../contracts/usage-types.js";
 import type { ToolCallLogQueryV1 } from "../../contracts/tool-call-types.js";
+import type { ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import type { ChannelBindingCommandV1 } from "../../channels/index.js";
 import type { AgentAccess } from "../../agent-access/index.js";
@@ -101,7 +102,7 @@ type UsageQueryActionV1 = { readonly kind: "usage_query"; readonly query: UsageQ
 type AgentImportActionV1 = { readonly kind: "agent_import_preview" } | { readonly kind: "agent_import"; readonly itemIds: readonly string[] };
 type EnclavisAccountActionV1 = { readonly kind: "enclavis_account_snapshot" | "enclavis_sign_in" | "enclavis_cancel_sign_in" | "enclavis_sign_out" | "enclavis_retry" | "enclavis_allow" } | { readonly kind: "enclavis_room_wake"; readonly change: RoomWakeChangeV1 };
 type OwnerConfirmationV1 = { readonly kind: "confirmation"; readonly planId: string; readonly planDigest: string; readonly decision: OwnerDecisionV1; recoveryChoice?: "complete_original_generation" | "rollback_original_generation" };
-type BuiltToolActionV1 = { readonly kind: "built_tools_read" } | { readonly kind: "built_tools_decide"; readonly name: string; readonly version: number; readonly decision: "make_live" | "decline" | "rollback" | "retire" };
+type BuiltToolActionV1 = { readonly kind: "schedules_change"; readonly change: ScheduleChangeV1 } | { readonly kind: "built_tools_read" } | { readonly kind: "built_tools_decide"; readonly name: string; readonly version: number; readonly decision: "make_live" | "decline" | "rollback" | "retire" };
 type ProductControlActionV1 = BuiltToolActionV1 | ConnectionCommandV1 | ChannelBindingCommandV1 | AgentCommandV1 | ToolkitCommandV1 | PackageCommandV1 | WorkbenchOpenV1 | AgentTerminalStartRequestV1 | ConnectionRecheckRequestV1 | WorkspaceActionV1 | WorkbenchUpdateV1 | ProductUpdateV1 | { readonly kind: "package_recipe"; readonly packageId: string; readonly revision: number; readonly contributionId: string; readonly credential: ConnectionCredentialInputV1 } | ProductStateReadV1 | ProductStateWriteV1 | OwnerConfirmationV1 | InvocationResumeV1 | InvocationInspectV1 | InvocationCancelV1 | InvocationRetryV1 | McpAppOpenV1 | McpAppReadV1 | LifecycleV1 | HoldActionV1 | ProductStatusV1 | OutboundProxyActionV1 | PolicyExplanationActionV1 | CatalogueSearchActionV1 | PackageSourceSearchActionV1 | UsageQueryActionV1 | EnclavisAccountActionV1 | AgentImportActionV1 | SurfacePresentationActionV1;
 
 const noDraft = { classification: "forbidden", fields: [] } as const;
@@ -111,6 +112,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: PRODUCT_CONTROL_QUERY_ACTIONS.usage, version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "UsageQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/usage" },
   { actionId: "built_tools.read", version: 1, effect: "owner.query", owner: "BuiltTools", legalOperations: ["query"], inputContract: "BuiltToolsQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "built_tools.decide", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "BuiltToolDecisionV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
+  { actionId: "schedules.change", version: 1, effect: "owner.command", owner: "BuiltTools", legalOperations: ["commit"], inputContract: "ScheduleChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/built-tools" },
   { actionId: "invocations.tool_calls", version: 1, effect: "owner.query", owner: "InvocationLedger", legalOperations: ["query"], inputContract: "ToolCallLogQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/tool-calls" },
   { actionId: "enclavis.sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/sign-in" },
   { actionId: "enclavis.cancel_sign_in", version: 1, effect: "owner.command", owner: "EnclavisAuthorityAdapter", legalOperations: ["commit"], inputContract: "EnclavisCancelSignInV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/enclavis/cancel-sign-in" },
@@ -294,6 +296,12 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
     if (item === undefined || !exact(item, ["name", "version", "decision"]) || typeof item.name !== "string" || !/^[a-z][a-z0-9_]{0,62}$/.test(item.name) || !Number.isSafeInteger(item.version) || Number(item.version) < 1 || !(item.decision === "make_live" || item.decision === "decline" || item.decision === "rollback" || item.decision === "retire")) return undefined;
     return { kind: "built_tools_decide", name: item.name, version: Number(item.version), decision: item.decision };
   }
+  if (id === "schedules.change" && operation === "commit") {
+    const item = object(value);
+    const ops = ["create", "make_live", "decline", "edit", "resume", "pause", "remove", "run_now", "stop"];
+    if (item === undefined || !exact(item, ["op", "scheduleId", "tool", "input", "when", "agentId"]) || typeof item.op !== "string" || !ops.includes(item.op) || item.scheduleId !== undefined && !(isWireText(item.scheduleId) && item.scheduleId.length <= 64) || item.tool !== undefined && !(isWireText(item.tool) && /^[a-z][a-z0-9_]{0,62}$/.test(item.tool)) || item.input !== undefined && object(item.input) === undefined || item.when !== undefined && object(item.when) === undefined || item.agentId !== undefined && !(isWireText(item.agentId) && item.agentId.length <= 64)) return undefined;
+    return { kind: "schedules_change", change: item as unknown as ScheduleChangeV1 };
+  }
   if (id === "invocations.tool_calls" && operation === "query") {
     const item = object(value);
     if (item === undefined || !exact(item, ["limit", "offset", "tool", "failed"]) || item.limit !== undefined && !(Number.isSafeInteger(item.limit) && Number(item.limit) >= 1 && Number(item.limit) <= 500) || item.offset !== undefined && !(Number.isSafeInteger(item.offset) && Number(item.offset) >= 0) || item.tool !== undefined && !(isWireText(item.tool) && item.tool.length <= 256) || item.failed !== undefined && typeof item.failed !== "boolean") return undefined;
@@ -432,6 +440,12 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
     if (continuation === undefined) return error(503, "catalogue_unavailable");
     const result = await continuation.inspect({ schema: typed.schema, ...(typed.authorityId === undefined ? {} : { authorityId: typed.authorityId }), invocationId: typed.invocationId, continuationId: typed.continuationId });
     return { status: 200, body: JSON.stringify(result) };
+  }
+  if (typed.kind === "schedules_change") {
+    if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");
+    // Turning a schedule on, running it now or changing what it does gives power, so it takes the Connect window. Pause, decline, remove and stop only take power away.
+    if (!["pause", "decline", "remove", "stop"].includes(typed.change.op) && !(caller.kind === "local-control" && caller.window === true)) return error(403, "connect_window_required");
+    return (await execute("/built-tools/schedule", JSON.stringify(typed.change))) ?? error(404, "not_found");
   }
   if (typed.kind === "built_tools_read" || typed.kind === "built_tools_decide") {
     if (!(caller.kind === "browser-local-user" || caller.kind === "local-control" && caller.identity === undefined)) return error(403, "local_user_required");

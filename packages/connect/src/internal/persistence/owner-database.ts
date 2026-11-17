@@ -72,6 +72,10 @@ export const plannedTableNames = [
   "tool_scopes",
   "built_tool_versions",
   "built_tool_events",
+  "schedules",
+  "schedule_runs",
+  "built_tool_steps",
+  "built_tool_stops",
 ] as const;
 
 const defaultDataDirectory = (): string =>
