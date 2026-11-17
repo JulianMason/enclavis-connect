@@ -118,7 +118,7 @@ function Review({ versions, read, control, onDone, onClose }: { versions: readon
             <div><dt>Gets keys for</dt><dd className="said-value">{keysOf(version).join("\n")}</dd></div>
             <div><dt>Input</dt><dd className="said-value">{fieldsOf(version.inputSchema)}</dd></div>
           </dl>
-          <ToolSchedules tool={version.name} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} onChange={async (change) => { await control.schedule(change); onDone(); }} />
+          <ToolSchedules tool={version.name} schema={(live ?? version).inputSchema} live={live !== undefined} schedules={read.schedules} harnesses={read.harnesses} onChange={async (change) => { await control.schedule(change); onDone(); }} />
           <section className="acct-diff wraps" aria-label="Program">
             <h4>{against ? `Program, against version ${against.version}` : "Program"}</h4>
             <pre>{(lines ?? version.source.split("\n").map((text): Line => ({ kind: "same", text }))).map((line, at) => (
@@ -140,10 +140,11 @@ function Review({ versions, read, control, onDone, onClose }: { versions: readon
 }
 
 /** Tools your harnesses built for themselves. None runs until you make it live here. */
-export function BuiltTools({ control }: { control?: BuiltToolControl }) {
+export function BuiltTools({ control, opens }: { control?: BuiltToolControl; opens?: string }) {
   const [read, setRead] = useState<BuiltToolsReadV1 | null>(null);
   const [lost, setLost] = useState(false);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(opens ?? null);
+  useEffect(() => { if (opens) setOpen(opens); }, [opens]);
   const [past, setPast] = useState(false);
   const [tick, setTick] = useState(0);
 

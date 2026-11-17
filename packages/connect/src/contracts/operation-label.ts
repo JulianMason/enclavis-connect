@@ -23,3 +23,16 @@ export const toolWords = (key: string): string => {
  *  from an older build, or from a connection since removed, has only its key. */
 export const toolCallName = (tool: { readonly kind: "tool" | "code"; readonly operationKey: string; readonly label?: string }): string =>
   tool.kind === "code" ? "Run code" : tool.label ?? toolWords(tool.operationKey);
+
+/** What a built tool run that the person stopped fails with; a harness reads it as is. */
+export const STOPPED_TEXT = "The person stopped this run in Connect.";
+
+/** Where the person fixes a run that could not happen: the harness's Tool access, Give access back, the schedule's Edit, or Run now. */
+export type RunFixV1 = "scope" | "access_ended" | "edit" | "run";
+
+/** A tool access refusal a harness reads, said for the person, or undefined when the message is not one. */
+export const refusalForPerson = (message: string, who: { readonly agent: string; readonly account: string; readonly tool: string }): { readonly text: string; readonly fix: RunFixV1 } | undefined => {
+  if (message.startsWith("access_ended:")) return { text: `${who.agent} went 30 days without using ${who.account}, so its access ended.`, fix: "access_ended" };
+  if (!message.startsWith("outside_tool_scope:")) return undefined;
+  return { text: message.includes("that read") ? `You gave ${who.agent} only the tools of ${who.account} that read, and ${who.tool} changes things.` : `You gave ${who.agent} only chosen tools of ${who.account}, and ${who.tool} is not one of them.`, fix: "scope" };
+};

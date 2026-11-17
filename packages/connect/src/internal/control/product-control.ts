@@ -299,7 +299,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "schedules.change" && operation === "commit") {
     const item = object(value);
     const ops = ["create", "make_live", "decline", "edit", "resume", "pause", "remove", "run_now", "stop"];
-    if (item === undefined || !exact(item, ["op", "scheduleId", "tool", "input", "when", "agentId"]) || typeof item.op !== "string" || !ops.includes(item.op) || item.scheduleId !== undefined && !(isWireText(item.scheduleId) && item.scheduleId.length <= 64) || item.tool !== undefined && !(isWireText(item.tool) && /^[a-z][a-z0-9_]{0,62}$/.test(item.tool)) || item.input !== undefined && object(item.input) === undefined || item.when !== undefined && object(item.when) === undefined || item.agentId !== undefined && !(isWireText(item.agentId) && item.agentId.length <= 64)) return undefined;
+    if (item === undefined || !exact(item, ["op", "scheduleId", "tool", "input", "when", "agentId", "invocationId"]) || item.invocationId !== undefined && !(item.op === "stop" && isWireText(item.invocationId) && item.invocationId.length <= 128) || typeof item.op !== "string" || !ops.includes(item.op) || item.scheduleId !== undefined && !(isWireText(item.scheduleId) && item.scheduleId.length <= 64) || item.tool !== undefined && !(isWireText(item.tool) && /^[a-z][a-z0-9_]{0,62}$/.test(item.tool)) || item.input !== undefined && object(item.input) === undefined || item.when !== undefined && object(item.when) === undefined || item.agentId !== undefined && !(isWireText(item.agentId) && item.agentId.length <= 64)) return undefined;
     return { kind: "schedules_change", change: item as unknown as ScheduleChangeV1 };
   }
   if (id === "invocations.tool_calls" && operation === "query") {

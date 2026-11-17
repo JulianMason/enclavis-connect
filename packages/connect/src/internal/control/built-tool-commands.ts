@@ -23,7 +23,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
         connectionLabels: Object.fromEntries(tool.connections.map((use) => [use.alias, connectionLabels.get(use.connectionId) ?? "Removed connection"])),
       })),
       schedules: listSchedules(database).map((schedule) => ({ ...schedule, agentLabel: agentLabelFor(snapshot, schedule.agentId), ...(schedule.proposerAgent === undefined ? {} : { proposerLabel: agentLabelFor(snapshot, schedule.proposerAgent) }) })),
-      pastRuns: pastScheduleRuns(database),
+      pastRuns: pastScheduleRuns(database).map(({ agentId, ...run }) => ({ ...run, agentLabel: agentLabelFor(snapshot, agentId) })),
       harnesses: [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id))].map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),
     };
     return { status: 200, body: JSON.stringify(read) };

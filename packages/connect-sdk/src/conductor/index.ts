@@ -75,7 +75,7 @@ const stepTools = {
       const ended = await tools.catalogue.attempt({ name, token: begun.token });
       const failure = outcome.late === true ? new Error(\`The step \${name} ran longer than \${plan.timeout} ms.\`) : outcome.error;
       if (ended.retry !== true || failure?.nonRetryable === true || begun.attempt > plan.limit) throw failure;
-      await tools.catalogue.wait({ ms: plan.backoff === "constant" ? plan.delay : plan.backoff === "linear" ? plan.delay * begun.attempt : plan.delay * Math.pow(2, begun.attempt - 1) });
+      await tools.catalogue.wait({ name, ms: plan.backoff === "constant" ? plan.delay : plan.backoff === "linear" ? plan.delay * begun.attempt : plan.delay * Math.pow(2, begun.attempt - 1) });
     }
   },
 };

@@ -1,8 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { beginAttempt, markSending, readStep, runStopped, savedReceipt, saveReceipt, saveStep, stepSending } from "../internal/persistence/built-tool-step-store.js";
+import { beginAttempt, markSending, nextTryAt, readStep, runStopped, savedReceipt, saveReceipt, saveNextTry, saveStep, stepSending } from "../internal/persistence/built-tool-step-store.js";
 
-export const STOPPED_TEXT = "The person stopped this run in Connect.";
+import { STOPPED_TEXT } from "../contracts/operation-label.js";
+
+export { STOPPED_TEXT };
 const maximumSleepMs = 7 * 24 * 60 * 60_000;
 const backoffs = new Set(["constant", "linear", "exponential"]);
 /** Wakes every wait of a run when the person stops it. */
@@ -89,6 +91,9 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
         return { retry: !sending && !runStopped(database, invocationId) };
       }
       notStopped();
+      // A wait between tries that a restart cut short goes on until its saved time.
+      const due = nextTryAt(database, invocationId, name);
+      if (due !== undefined && due > Date.now()) { await nap(due - Date.now()); notStopped(); }
       const attempt = beginAttempt(database, invocationId, name);
       if (typeof attempt === "string") throw refusal(attempt);
       const token = randomUUID();
@@ -102,6 +107,7 @@ export const builtToolSteps = (database: DatabaseSync, invocationId: string) => 
       if (ms === undefined) throw refusal("wait needs ms up to a day.");
       const held = typeof record.token === "string" ? tries.get(record.token) : undefined;
       if (held !== undefined) { if (held.open) await nap(ms, (wake) => { held.wake = wake; }); return { ended: !held.open }; }
+      if (typeof record.name === "string") saveNextTry(database, invocationId, record.name, Date.now() + ms);
       await nap(ms);
       notStopped();
       return { waited: ms };

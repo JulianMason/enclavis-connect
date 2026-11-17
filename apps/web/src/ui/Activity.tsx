@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 
-import { toolCallName } from "../../../../packages/connect/src/contracts/operation-label";
+import { refusalForPerson, STOPPED_TEXT, toolCallName } from "../../../../packages/connect/src/contracts/operation-label";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1 } from "../../../../packages/connect/src/contracts/tool-call-types";
 import { clock, dayName, secs } from "../data/say";
 import { plain } from "../product-control/plain";
@@ -31,7 +32,7 @@ const when = (iso: string): string => {
   return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${dayName(at)}, ${clock(at)}`;
 };
 const about = (entry: Entry, kid?: boolean): string => [
-  kid ? undefined : entry.agent.label,
+  kid ? undefined : entry.scheduled ? `A schedule, as ${entry.agent.label}` : entry.agent.label,
   entry.account?.label,
   entry.approval ? APPROVAL[entry.approval.status] : undefined,
   entry.builtTool ? `Version ${entry.builtTool.version}` : undefined,
@@ -47,11 +48,24 @@ const nest = (entries: readonly Entry[]): { entry: Entry; kids: Entry[] }[] => {
   return entries.filter((entry) => !entry.parentInvocationId || !ids.has(entry.parentInvocationId)).map((entry) => ({ entry, kids: kids.get(entry.invocationId) ?? [] }));
 };
 
-const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
+/* A tool access refusal names what the person gave the harness; a built tool's own thrown error is its sentence; any other failure says it plainly. */
+const thrown = (entry: Entry): string | undefined => {
+  const said = /^Uncaught:?\s*(.+)$/s.exec(entry.failure!.message)?.[1]?.trim();
+  return said ? `${said[0]!.toUpperCase()}${said.slice(1)}${/[.!?]$/.test(said) ? "" : "."}${entry.scheduled ? " Try Run now when it is ready." : ""}` : undefined;
+};
+const failed = (entry: Entry): string => entry.failure!.message.startsWith(STOPPED_TEXT) ? entry.failure!.message.replace(STOPPED_TEXT, "You stopped this run.") : refusalForPerson(entry.failure!.message, { agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) })?.text ?? thrown(entry) ?? plain(entry.failure!.reason);
+
+const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (invocationId: string) => Promise<void> }) => {
+  const [stopping, setStopping] = useState(false);
+  const stop = async () => {
+    setStopping(true);
+    try { await onStop!(entry.invocationId); toast("The run is stopping"); }
+    catch (error) { setStopping(false); toast(error instanceof Error && error.message ? error.message : "Connect did not answer. Try again."); }
+  };
   // A call you denied, or nobody answered in time, did not fail; it never ran, and the row already says why.
   const denied = entry.approval?.status === "denied" || entry.approval?.status === "not_answered";
   const change = entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
-  const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : OUTCOME[entry.outcome];
+  const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
   return (
     <li className={kid ? "kid" : undefined}>
       <span className="row-face">
@@ -59,14 +73,15 @@ const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
         <span className="named">
           <h4>{toolCallName(entry.tool)}</h4>
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
-          {entry.failure && !denied ? <span className="s">{plain(entry.failure.reason)}</span> : null}
+          {entry.failure && !denied ? <span className="s">{failed(entry)}</span> : null}
           {entry.approval?.status === "not_answered" ? <span className="s">It was not answered, so it did not run.</span> : null}
           {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended because version {entry.builtTool.version} is live. {entry.agent.label} asks you again before each call.</span> : null}
         </span>
       </span>
       <span className="end">
         <span className={`state${outcome.tone}`}>{outcome.word}</span>
-        <span className="s num">{when(entry.occurredAt)}{entry.durationMs === undefined ? "" : ` · ${secs(entry.durationMs)}`}</span>
+        <span className="s num">{when(entry.occurredAt)}{entry.durationMs === undefined || denied ? "" : ` · ${secs(entry.durationMs)}`}</span>
+        {entry.stoppable && onStop ? <button type="button" className="pill" disabled={stopping} onClick={() => void stop()}>{stopping ? "Stopping" : "Stop"}</button> : null}
       </span>
     </li>
   );
@@ -74,7 +89,7 @@ const Call = ({ entry, kid }: { entry: Entry; kid?: boolean }) => {
 
 /** Every tool call your agents made through Connect: who, what, through which
  *  account, and how it ended. What was asked and what came back are not kept. */
-export function Activity({ read }: { read?: ToolCallReader }) {
+export function Activity({ read, onStop }: { read?: ToolCallReader; onStop?: (invocationId: string) => Promise<void> }) {
   const [failed, setFailed] = useState(false);
   const [text, setText] = useState("");
   const [seek, setSeek] = useState("");
@@ -127,8 +142,8 @@ export function Activity({ read }: { read?: ToolCallReader }) {
         {rows.length === 0 ? <p className="a-none" role="status">{none}</p> : (
           <ul className="rows activity">
             {rows.map(({ entry, kids }) => [
-              <Call key={entry.invocationId} entry={entry} />,
-              ...kids.map((kid) => <Call key={kid.invocationId} entry={kid} kid />),
+              <Call key={entry.invocationId} entry={entry} onStop={onStop} />,
+              ...kids.map((kid) => <Call key={kid.invocationId} entry={kid} kid onStop={onStop} />),
             ])}
           </ul>
         )}

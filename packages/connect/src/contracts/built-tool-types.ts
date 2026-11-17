@@ -32,8 +32,8 @@ export interface BuiltToolsReadV1 {
   readonly schema: "BuiltToolsReadV1";
   readonly tools: readonly (BuiltToolV1 & { readonly proposerLabel: string; readonly connectionLabels: Readonly<Record<string, string>> })[];
   readonly schedules: readonly (ScheduleV1 & { readonly agentLabel: string; readonly proposerLabel?: string })[];
-  /** Past scheduled runs of every schedule, removed ones too, newest first. */
-  readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string })[];
+  /** Past scheduled runs of every schedule, removed ones too, newest first, with the harness each ran as. */
+  readonly pastRuns: readonly (ScheduleRunV1 & { readonly tool: string; readonly agentLabel: string })[];
   /** Attached harnesses a person can pick to own a schedule. */
   readonly harnesses: readonly { readonly agentId: string; readonly label: string }[];
 }
@@ -68,7 +68,7 @@ export interface ScheduleV1 {
   /** The latest runs, newest first. */
   readonly runs: readonly ScheduleRunV1[];
 }
-/** A person's change to a schedule. create, make_live, edit, resume and run_now give power and take the Connect window; pause, decline, remove and stop only take it away. */
+/** A person's change to a schedule. create, make_live, edit, resume and run_now give power and take the Connect window; pause, decline, remove and stop only take it away. Stop with an invocationId stops a built tool run a harness started. */
 export interface ScheduleChangeV1 {
   readonly op: "create" | "make_live" | "decline" | "edit" | "resume" | "pause" | "remove" | "run_now" | "stop";
   readonly scheduleId?: string;
@@ -76,6 +76,7 @@ export interface ScheduleChangeV1 {
   readonly input?: Readonly<Record<string, unknown>>;
   readonly when?: ScheduleTimetableV1;
   readonly agentId?: string;
+  readonly invocationId?: string;
 }
 
 /** What a harness gets back when it proposes a tool. */

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isSea } from "node:sea";
 import type { DatabaseSync } from "node:sqlite";
 import { cronWords, macZone, nextCron, parseCron, zoneValid } from "./cron.js";
+import type { RunFixV1 } from "../../contracts/operation-label.js";
 import type { ScheduleDayV1, ScheduleRunResultV1, ScheduleRunV1, ScheduleTimetableV1, ScheduleV1 } from "../../contracts/built-tool-types.js";
 
 const days: readonly ScheduleDayV1[] = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
@@ -70,12 +71,13 @@ const scheduleOf = (db: DatabaseSync, row: ScheduleRow, runs: number): ScheduleV
 });
 
 export const listSchedules = (db: DatabaseSync, runs = 20): readonly ScheduleV1[] => (db.prepare("SELECT * FROM schedules WHERE status <> 'removed' ORDER BY created_at").all() as ScheduleRow[]).map((row) => scheduleOf(db, row, runs));
-/** Past runs of every schedule, newest first. ponytail: the newest 200 only; a cursor when a page needs more. */
-export const pastScheduleRuns = (db: DatabaseSync): readonly (ScheduleRunV1 & { readonly tool: string })[] =>
-  (db.prepare("SELECT r.run_id, r.slot_at, r.started_at, r.finished_at, r.result, r.version, r.reason, s.tool_name FROM schedule_runs r JOIN schedules s ON s.schedule_id = r.schedule_id ORDER BY r.started_at DESC, r.run_id DESC LIMIT 200").all() as Array<RunRow & { tool_name: string }>).map((row) => ({ ...runOf(row), tool: row.tool_name }));
-/** Schedules that wait for the person: proposed ones, and ones Connect paused with a reason. Home shows each under Needs attention. */
-export const schedulesNeedingYou = (db: DatabaseSync): readonly { readonly tool: string; readonly reason?: string }[] =>
-  (db.prepare("SELECT tool_name, pause_reason FROM schedules WHERE status = 'proposed' OR (status = 'paused' AND pause_reason IS NOT NULL) ORDER BY updated_at DESC LIMIT 20").all() as Array<{ tool_name: string; pause_reason: string | null }>).map((row) => ({ tool: row.tool_name, ...(row.pause_reason === null ? {} : { reason: row.pause_reason }) }));
+/** Past runs of every schedule, newest first, with the harness each ran as. ponytail: the newest 200 only; a cursor when a page needs more. */
+export const pastScheduleRuns = (db: DatabaseSync): readonly (ScheduleRunV1 & { readonly tool: string; readonly agentId: string })[] =>
+  (db.prepare("SELECT r.run_id, r.slot_at, r.started_at, r.finished_at, r.result, r.version, r.reason, s.tool_name, s.agent_id FROM schedule_runs r JOIN schedules s ON s.schedule_id = r.schedule_id ORDER BY r.started_at DESC, r.run_id DESC LIMIT 200").all() as Array<RunRow & { tool_name: string; agent_id: string }>).map((row) => ({ ...runOf(row), tool: row.tool_name, agentId: row.agent_id }));
+/** Schedules that wait for the person: proposed ones, and ones Connect paused with a reason and where to fix it. Home shows each under Needs attention. */
+export const schedulesNeedingYou = (db: DatabaseSync): readonly { readonly tool: string; readonly agentId: string; readonly reason?: string; readonly fix?: RunFixV1 }[] =>
+  (db.prepare("SELECT tool_name, agent_id, pause_reason, pause_fix FROM schedules WHERE status = 'proposed' OR (status = 'paused' AND pause_reason IS NOT NULL) ORDER BY updated_at DESC LIMIT 20").all() as Array<{ tool_name: string; agent_id: string; pause_reason: string | null; pause_fix: RunFixV1 | null }>)
+    .map((row) => ({ tool: row.tool_name, agentId: row.agent_id, ...(row.pause_reason === null ? {} : { reason: row.pause_reason }), ...(row.pause_fix === null ? {} : { fix: row.pause_fix }) }));
 export const findSchedule = (db: DatabaseSync, scheduleId: string): ScheduleV1 | undefined => { const row = db.prepare("SELECT * FROM schedules WHERE schedule_id = ?").get(scheduleId) as ScheduleRow | undefined; return row === undefined ? undefined : scheduleOf(db, row, 1); };
 
 export const insertSchedule = (db: DatabaseSync, schedule: { readonly tool: string; readonly input: string; readonly when: ScheduleTimetableV1; readonly agentId: string; readonly proposerAgent?: string; readonly status: "proposed" | "live"; readonly version?: number; readonly nextAt?: string }, at: string): string => {
@@ -85,10 +87,11 @@ export const insertSchedule = (db: DatabaseSync, schedule: { readonly tool: stri
   return scheduleId;
 };
 
-export type SchedulePatch = { readonly status?: ScheduleV1["status"]; readonly pauseReason?: string | null; readonly version?: number | null; readonly nextAt?: string | null; readonly failures?: number; readonly input?: string; readonly when?: ScheduleTimetableV1 };
-const patchColumns: Readonly<Record<keyof SchedulePatch, string>> = { status: "status", pauseReason: "pause_reason", version: "version", nextAt: "next_at", failures: "failures", input: "input_json", when: "timetable_json" };
-/** Changes a schedule only while it is still in one of the states the change expects. */
-export const updateSchedule = (db: DatabaseSync, scheduleId: string, from: readonly ScheduleV1["status"][], patch: SchedulePatch, at: string): boolean => {
+export type SchedulePatch = { readonly status?: ScheduleV1["status"]; readonly pauseReason?: string | null; readonly pauseFix?: RunFixV1 | null; readonly version?: number | null; readonly nextAt?: string | null; readonly failures?: number; readonly input?: string; readonly when?: ScheduleTimetableV1 };
+const patchColumns: Readonly<Record<keyof SchedulePatch, string>> = { status: "status", pauseReason: "pause_reason", pauseFix: "pause_fix", version: "version", nextAt: "next_at", failures: "failures", input: "input_json", when: "timetable_json" };
+/** Changes a schedule only while it is still in one of the states the change expects. A new pause reason clears the old fix unless it names its own. */
+export const updateSchedule = (db: DatabaseSync, scheduleId: string, from: readonly ScheduleV1["status"][], change: SchedulePatch, at: string): boolean => {
+  const patch: SchedulePatch = change.pauseReason !== undefined && change.pauseFix === undefined ? { ...change, pauseFix: null } : change;
   const keys = (Object.keys(patch) as (keyof SchedulePatch)[]).filter((key) => patch[key] !== undefined);
   const values = keys.map((key) => key === "when" ? JSON.stringify(patch.when) : patch[key] as string | number | null);
   return db.prepare(`UPDATE schedules SET ${keys.map((key) => `${patchColumns[key]} = ?, `).join("")}updated_at = ? WHERE schedule_id = ? AND status IN (${from.map(() => "?").join(", ")})`).run(...values, at, scheduleId, ...from).changes === 1;
@@ -96,7 +99,7 @@ export const updateSchedule = (db: DatabaseSync, scheduleId: string, from: reado
 
 /** A new live version, a rollback or a retire stops each live schedule of that tool until the person confirms it. */
 export const pauseSchedulesForTool = (db: DatabaseSync, tool: string, reason: string, at: string, keepVersion?: number): void => {
-  db.prepare("UPDATE schedules SET status = 'paused', pause_reason = ?, updated_at = ? WHERE tool_name = ? AND status = 'live' AND version IS NOT ?").run(reason.slice(0, 600), at, tool, keepVersion ?? null);
+  db.prepare("UPDATE schedules SET status = 'paused', pause_reason = ?, pause_fix = NULL, updated_at = ? WHERE tool_name = ? AND status = 'live' AND version IS NOT ?").run(reason.slice(0, 600), at, tool, keepVersion ?? null);
 };
 
 export const dueSchedules = (db: DatabaseSync, at: string): readonly ScheduleV1[] => (db.prepare("SELECT * FROM schedules WHERE status = 'live' AND next_at IS NOT NULL AND next_at <= ? ORDER BY next_at").all(at) as ScheduleRow[]).map((row) => scheduleOf(db, row, 1));

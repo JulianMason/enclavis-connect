@@ -562,9 +562,9 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
             onAct={recover}
           />
         ) : activity ? (
-          <Activity read={onToolCalls} />
+          <Activity read={onToolCalls} onStop={builtTools ? (invocationId) => builtTools.schedule({ op: "stop", invocationId }) : undefined} />
         ) : built ? (
-          <BuiltTools control={builtTools} />
+          <BuiltTools control={builtTools} opens={detail ?? undefined} />
         ) : usage ? (
           usageSnapshot ? <ProductionUsage usage={usageSnapshot} faces={usageFacesOf(world)} has={{ models: countOf(world, "models") > 0, agents: listOf(world, "agents").some((agent) => !agent.idle) }} stopped={stage.health === "Stopped"} offline={!!stage.offline} onQuery={onUsageQuery} onExport={onUsageExport} /> : <Usage
             spot={spot} setSpot={(s) => (s ? openUsage(s) : setSpot(null))}

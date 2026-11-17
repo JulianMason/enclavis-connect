@@ -24,6 +24,10 @@ export interface ToolCallLogEntryV1 {
   readonly parentInvocationId?: string;
   /** A tool a harness built: the version a run used, or what happened to the tool. */
   readonly builtTool?: { readonly event: BuiltToolEventKindV1; readonly version: number };
+  /** A schedule started this call, as the harness it belongs to. */
+  readonly scheduled?: true;
+  /** A built tool run that is going: Stop takes its power away at its next step, wait or change. */
+  readonly stoppable?: true;
 }
 
 export interface ToolCallLogQueryV1 { readonly limit?: number; readonly offset?: number; readonly tool?: string; readonly failed?: boolean }

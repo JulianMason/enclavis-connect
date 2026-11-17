@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentSnapshotV1, ConnectionSnapshotV1 } from "../../contracts/types.js";
 import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1, ToolCallOutcomeV1 } from "../../contracts/tool-call-types.js";
 import { agentLabelResolver } from "./agent-label.js";
+import { BUILT_TOOLS_SOURCE } from "../persistence/built-tool-store.js";
 import { withBuiltToolEvents } from "./built-tool-activity.js";
 
 type Row = {
@@ -49,6 +50,11 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
   const toolLabels = new Map(connections.flatMap((snapshot) => snapshot.toolSources.flatMap((item) => (item.detail?.operations ?? [])
     .filter((operation) => operation.label !== operation.operationKey)
     .map((operation) => [`${item.connectionId}\u0000${operation.operationKey}`, operation.label] as const))));
+  const built = new Set((database.prepare("SELECT connection_id FROM tool_connections WHERE protocol = 'custom' AND source = ?").all(BUILT_TOOLS_SOURCE) as { connection_id: string }[]).map((row) => row.connection_id));
+  // A schedule's own run row names the call, so a harness cannot pass its call off as scheduled.
+  // Stop works at a step, wait or sleep, so only a run that has reached one offers it.
+  const stepping = new Set((database.prepare("SELECT DISTINCT invocation_id FROM built_tool_steps").all() as { invocation_id: string }[]).map((row) => row.invocation_id));
+  const scheduled = new Set((database.prepare("SELECT invocation_id FROM schedule_runs WHERE invocation_id IS NOT NULL").all() as { invocation_id: string }[]).map((row) => row.invocation_id));
   const rows = database.prepare(`SELECT invocation_id, attachment_id, resource_address, lifecycle_state, failure_reason, failure_message, effect_reason, continuation_kind, approval_decision, parent_invocation_id, created_at, updated_at
     FROM invocations WHERE model_attempt_format = 'legacy' AND json_valid(resource_address) AND ${isToolCall("resource_address")}
     ORDER BY created_at DESC, invocation_id`).all() as Row[];
@@ -80,6 +86,8 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(durationMs === undefined ? {} : { durationMs }),
       ...(approval === undefined ? {} : { approval }),
       ...(row.parent_invocation_id === null ? {} : { parentInvocationId: row.parent_invocation_id }),
+      ...(scheduled.has(row.invocation_id) ? { scheduled: true as const } : {}),
+      ...(outcome === "running" && connectionId !== undefined && built.has(connectionId) && stepping.has(row.invocation_id) ? { stoppable: true as const } : {}),
     });
   }
   const all = withBuiltToolEvents(database, agents, entries, query);

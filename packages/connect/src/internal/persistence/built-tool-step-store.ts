@@ -18,9 +18,13 @@ export const readStep = (db: DatabaseSync, invocationId: string, name: string): 
   return { done: false, attempts: saved?.attempts ?? 0 };
 };
 
+/** Saves when the next try of a step may start, so a wait between tries outlasts a restart. */
+export const saveNextTry = (db: DatabaseSync, invocationId: string, name: string, at: number): void => { db.prepare("UPDATE built_tool_steps SET next_try_at = ? WHERE invocation_id = ? AND name = ? AND result_json IS NULL").run(at, invocationId, name); };
+export const nextTryAt = (db: DatabaseSync, invocationId: string, name: string): number | undefined => (db.prepare("SELECT next_try_at FROM built_tool_steps WHERE invocation_id = ? AND name = ?").get(invocationId, name) as { next_try_at: number | null } | undefined)?.next_try_at ?? undefined;
+
 /** Counts one more try of a step. A try is refused when a change from an earlier one may have gone out with no answer saved. */
 export const beginAttempt = (db: DatabaseSync, invocationId: string, name: string): number | string => {
-  const row = db.prepare("UPDATE built_tool_steps SET attempts = attempts + 1 WHERE invocation_id = ? AND name = ? AND result_json IS NULL AND sending = 0 AND attempts < 100 RETURNING attempts").get(invocationId, name) as { attempts: number } | undefined;
+  const row = db.prepare("UPDATE built_tool_steps SET attempts = attempts + 1, next_try_at = NULL WHERE invocation_id = ? AND name = ? AND result_json IS NULL AND sending = 0 AND attempts < 100 RETURNING attempts").get(invocationId, name) as { attempts: number } | undefined;
   return row?.attempts ?? `The step ${name} may have sent a change with no answer, so Connect does not try it again.`;
 };
 

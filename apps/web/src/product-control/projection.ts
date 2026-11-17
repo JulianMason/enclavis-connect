@@ -512,7 +512,9 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${approval.card.tool}` : "A harness is waiting for your approval", body: approval.card ? `The call waits until you answer. Allow it, or deny it${approval.card.connection ?? approval.card.sendsTo ? ` before it reaches ${approval.card.connection ?? approval.card.sendsTo}` : ""}.` : plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
   for (const [at, schedule] of (status.schedulesNeedingYou ?? []).entries()) {
     const tool = toolWords(schedule.tool);
-    items.push({ id: `schedule-${at}-${schedule.tool}`, title: schedule.reason ? `A schedule for ${tool} is paused` : `A schedule for ${tool} waits for you`, body: schedule.reason ?? "A harness proposed to run this tool on a schedule. It runs only after you turn it on.", level: "Waiting", act: schedule.reason ? "Fix" : "Review", to: { open: "built" } });
+    // Fix opens where the person can mend it: the harness's Tool access, or the tool with its schedule.
+    const harness = schedule.fix === "scope" || schedule.fix === "access_ended" ? product.agentAccess.agents.find((item) => item.agentId === schedule.agentId)?.displayName : undefined;
+    items.push({ id: `schedule-${at}-${schedule.tool}`, title: schedule.reason ? `A schedule for ${tool} is paused` : `A schedule for ${tool} waits for you`, body: schedule.reason ?? "A harness proposed to run this tool on a schedule. It runs only after you turn it on.", level: "Waiting", act: schedule.reason ? "Fix" : "Review", to: harness ? { open: "agents", detail: harness } : { open: "built", detail: schedule.tool } });
   }
   return items;
 };

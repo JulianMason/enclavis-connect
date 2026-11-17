@@ -131,15 +131,16 @@
 .sched .k-name { font-size: 13.5px; }
 .sched .k-said, .sched-list > .k-said, .sched-run .k-said { display: block; margin: 4px 0 8px; font-size: 12px; color: var(--ink2); }
 .sched .note-acts, .sched-form .note-acts { flex-wrap: wrap; gap: 8px; margin-top: 6px; }
-.sched-runs { margin-top: 8px; }
+.sched-runs { margin: 8px 0 0; padding: 0; list-style: none; }
 .sched .note-acts > .a-more, .sched-list .note-acts > .a-more { margin: 0; }
 .sched-run { display: block; padding: 6px 0; border-top: 1px solid var(--line); font-size: 12px; }
 .sched-said { color: var(--ink); }
-.sched-said.bad { color: var(--bad); }
+.sched-said .bad { color: var(--bad); }
 .sched-run .k-said { margin: 2px 0 0; }
 .sched-form { display: flex; flex-direction: column; gap: 10px; margin: 8px 0; }
 .sched-form .seg { width: fit-content; }
 .sched-form .field { margin-bottom: 0; }
+.sched-form .field .sel { height: 42px; padding: 0 12px 0 14px; border-radius: 11px; font-size: 13.5px; }
 .sched-line { display: flex; align-items: center; gap: 10px; }
 .sched-line .k-said { margin: 0; font-size: 13px; color: var(--ink2); }
 .sched-line .sel { width: 160px; }

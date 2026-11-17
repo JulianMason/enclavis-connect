@@ -113,6 +113,8 @@
 .at-say { min-width: 0; }
 .at-say h3 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; color: var(--ink); }
 .at-say p { margin: 2px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--ink3); }
+/* Home holds a card to two lines, as every row card does, so a long reason cannot push the page out of the window. The list of everything that needs attention shows it whole. */
+.home .at-say p { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
 /* The quiet pill the catalogue uses, brightened by the row it sits on rather
    than by the row's own hover, because this row leads nowhere by itself. */
 .at:hover .get { color: var(--ink); border-color: var(--ink3); }

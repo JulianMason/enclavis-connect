@@ -1,9 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ScheduleChangeV1, ScheduleTimetableV1 } from "../contracts/built-tool-types.js";
+import { refusalForPerson, toolWords, type RunFixV1 } from "../contracts/operation-label.js";
+import { agentDisplayName } from "../internal/agents/agent-adapter.js";
 import type { Catalogue } from "./index.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
-import { isBuiltToolsConnection, listBuiltTools } from "../internal/persistence/built-tool-store.js";
+import { BUILT_TOOLS_LABEL, isBuiltToolsConnection, listBuiltTools } from "../internal/persistence/built-tool-store.js";
 import { connectPaused } from "../internal/persistence/connect-hold-store.js";
 import { UNDONE_TEXT } from "../internal/persistence/held-call-store.js";
 import { cancelInvocationApproval } from "../internal/persistence/invocation-store.js";
@@ -70,12 +72,23 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     const schedule = findSchedule(database, scheduleId);
     if (schedule === undefined) return;
     const failures = schedule.failures + 1;
-    updateSchedule(database, scheduleId, ["live", "paused"], failures >= 3 && schedule.status === "live" ? { failures, status: "paused", pauseReason: `It failed three times in a row, so it is paused. Last reason: ${reason} Check the tool and its input, then turn it on.` } : { failures }, at);
+    updateSchedule(database, scheduleId, ["live", "paused"], failures >= 3 && schedule.status === "live" ? { failures, status: "paused", pauseReason: `It failed three times in a row, so it is paused. Last reason: ${reason} Turn it on, then try Run now.`, pauseFix: "run" } : { failures }, at);
   };
-  /* A schedule that cannot run as saved pauses at once with the reason, in place of failing again on every slot. */
-  const invalid = (scheduleId: string, runId: number | undefined, reason: string, at: string): void => {
+  /* A schedule that cannot run as saved pauses at once with the reason and where to fix it, in place of failing again on every slot. */
+  const invalid = (scheduleId: string, runId: number | undefined, reason: string, at: string, fix: Exclude<RunFixV1, "run"> = "edit"): void => {
     if (runId !== undefined) updateScheduleRun(database, runId, { result: "failed", reason }, at);
-    updateSchedule(database, scheduleId, ["live"], { status: "paused", pauseReason: `This schedule is not valid, so it is paused: ${reason} Edit it, then turn it on.`, nextAt: null }, at);
+    const agent = agentDisplayName(findSchedule(database, scheduleId)?.agentId ?? "") ?? "the harness";
+    const pauseReason = fix === "edit" ? `This schedule is not valid, so it is paused: ${reason} Edit it, then turn it on.`
+      : `This schedule cannot run, so it is paused. ${reason} ${fix === "scope" ? `Change Tool access for ${agent}` : `Choose Give access back for ${agent}`}, then turn it on.`;
+    updateSchedule(database, scheduleId, ["live"], { status: "paused", pauseReason, pauseFix: fix, nextAt: null }, at);
+  };
+  /* A refused or failed run, said for the person: a harness reads the code, the person reads what they can change. */
+  const refused = (scheduleId: string, runId: number, code: string | null | undefined, message: string | null | undefined, at: string): void => {
+    const schedule = findSchedule(database, scheduleId);
+    const person = schedule === undefined ? undefined : refusalForPerson(message ?? "", { agent: agentDisplayName(schedule.agentId) ?? "The harness", account: BUILT_TOOLS_LABEL, tool: toolWords(schedule.tool) });
+    if (person !== undefined && person.fix !== "edit" && person.fix !== "run") return invalid(scheduleId, runId, person.text, at, person.fix);
+    if (code === "invalid_request") return invalid(scheduleId, runId, plain(message, "The tool did not accept its input."), at);
+    fail(scheduleId, runId, plain(message, "The run failed."), at);
   };
   const reconcile = (run: OpenScheduleRun, now: number, at: string): void => {
     const invocation = database.prepare("SELECT invocation_id, lifecycle_state, approval_decision, failure_reason, failure_message, effect_reason, continuation_id FROM invocations WHERE client_request_id = ?").get(requestId(run.scheduleId, run.runId)) as { invocation_id: string; lifecycle_state: string; approval_decision: string | null; failure_reason: string | null; failure_message: string | null; effect_reason: string | null; continuation_id: string | null } | undefined;
@@ -100,8 +113,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
         if (invocation.failure_message === UNDONE_TEXT) { updateScheduleRun(database, run.runId, { result: "denied", reason: "You pressed Undo, so this run did not happen.", invocationId: id }, at); return; }
         if (invocation.failure_message?.startsWith(STOPPED_TEXT) === true) { updateScheduleRun(database, run.runId, { result: "stopped", reason: invocation.failure_message.replace(STOPPED_TEXT, "You stopped this run."), invocationId: id }, at); return; }
         updateScheduleRun(database, run.runId, { invocationId: id }, at);
-        if (invocation.failure_reason === "invalid_request") { invalid(run.scheduleId, run.runId, plain(invocation.failure_message, "The tool did not accept its input."), at); return; }
-        fail(run.scheduleId, run.runId, plain(invocation.failure_message, "The run failed."), at);
+        refused(run.scheduleId, run.runId, invocation.failure_reason, invocation.failure_message, at);
         return;
       default:
         updateScheduleRun(database, run.runId, { invocationId: id }, at);
@@ -127,8 +139,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     }).then((outcome) => {
       // A call refused before Connect wrote it down leaves no ledger row to read back, so its reason lands here.
       if (outcome.status !== "failed" || database.prepare("SELECT 1 FROM invocations WHERE client_request_id = ?").get(requestId(schedule.scheduleId, runId)) !== undefined) return;
-      const reason = plain(outcome.message, "The run failed.");
-      if (outcome.reason === "invalid_request") invalid(schedule.scheduleId, runId, reason, new Date().toISOString()); else fail(schedule.scheduleId, runId, reason, new Date().toISOString());
+      refused(schedule.scheduleId, runId, outcome.reason, outcome.message, new Date().toISOString());
       projectionChanged(database);
     }, (error: unknown) => console.error(JSON.stringify({ event: "schedule_run_failed", message: error instanceof Error ? error.message : String(error) })));
   };
@@ -176,6 +187,13 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
     const first = next(when);
     if (first === null) return "That timetable names no time to run.";
     insertSchedule(database, { tool: change.tool, input, when, agentId: change.agentId!, status: "live", version, nextAt: first }, at);
+    return undefined;
+  }
+  if (change.op === "stop" && change.invocationId !== undefined) {
+    // A built tool run a harness started stops the same way: it fails at its next step, wait or change.
+    const going = database.prepare("SELECT 1 FROM invocations WHERE invocation_id = ? AND lifecycle_state IN ('accepted', 'dispatching')").get(change.invocationId) !== undefined;
+    if (!going) return "This run is not going.";
+    if (!runStopped(database, change.invocationId)) { stopRun(database, change.invocationId, at); wakeRun(change.invocationId); }
     return undefined;
   }
   const schedule = change.scheduleId === undefined ? undefined : findSchedule(database, change.scheduleId);
