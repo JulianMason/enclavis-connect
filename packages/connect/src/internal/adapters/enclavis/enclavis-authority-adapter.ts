@@ -119,7 +119,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     inspect: (request: InvocationInspectRequestV1): Promise<InvocationInspectionV1> => remote("invocation.inspect", request as unknown as JsonV1),
     cancel: (request) => remote("invocation.cancel", request as unknown as JsonV1),
     retry: (request) => remote("invocation.retry", request as unknown as JsonV1),
-    result: (invocationId, continuationId, attachmentId) => remote("invocation.inspect", { schema: "RemoteInvocationResultRequestV1", invocationId, continuationId, attachmentId }),
+    result: (invocationId, continuationId, attachmentId) => remote("invocation.inspect", { schema: "RemoteInvocationResultRequestV1", invocationId, ...(continuationId === undefined ? {} : { continuationId }), attachmentId }),
   };
   return {
     connections,

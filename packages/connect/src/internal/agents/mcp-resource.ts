@@ -4,6 +4,8 @@ import type { InvocationOutcomeV1, ResourceAddressV1 } from "../../contracts/typ
 import type { ArtifactStore } from "../artifacts/local-owner.js";
 import { completeInputByElicitation, type Elicit } from "./mcp-elicitation.js";
 import { proposalFrom } from "../../catalogue/built-tools.js";
+import { missingText, type LocatedToolV1 } from "../../catalogue/tool-path.js";
+import { APPROVAL_REQUEST_MS } from "../persistence/invocation-store.js";
 
 /**
  * The one tool address an attached agent points at.
@@ -154,13 +156,15 @@ const toolTrouble = (id: unknown, message: string): McpAnswer =>
 
 /** The deliberately small vocabulary every attached agent learns once. */
 const catalogueTools = [
-  { name: "search", description: "Search the Enclavis Connect catalogue. Returns authority-qualified addresses and the catalogue revision they belong to. Use text for discovery; omit sourceLabel unless the exact configured label is known or copied from a previous result. When the exact configured label is known, pass it verbatim as sourceLabel.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, sourceLabel: { type: "string" }, cursor: { type: "string" } }, additionalProperties: false } },
-  { name: "describe", description: "Describe one authority-qualified catalogue address at the revision returned by search.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
-  { name: "invoke", description: "Invoke one authority-qualified operation at the revision returned by search. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", required: ["address", "catalogueRevision"], properties: { clientRequestId: { type: "string", maxLength: 128 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 }, input: { type: "object" } }, additionalProperties: false } },
-  { name: "resume", description: "Resume a call that paused for approval. Pass the invocationId and continuationId from the paused answer. Waits while the owner decides in Enclavis Connect, then returns the result. Only the owner can decide; this never re-runs work.", inputSchema: { type: "object", required: ["invocationId", "continuationId"], properties: { invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
-  { name: "result", description: "Read the durable result of a paused call without asking for a decision. Use resume to continue a paused call. This never approves, denies, or re-runs work.", inputSchema: { type: "object", required: ["invocationId", "continuationId"], properties: { invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
+  { name: "search", description: "Search the Enclavis Connect catalogue. Each tool comes with a short path, such as scratch_notes.create_note, that describe, invoke and call take. Use text for discovery and limit for fewer results (50 at most). Omit sourceLabel unless the exact configured label is known or copied from a previous result; then pass it verbatim.", inputSchema: { type: "object", properties: { text: { type: "string" }, resourceKind: { enum: ["model", "tool"] }, sourceLabel: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 50 }, cursor: { type: "string" } }, additionalProperties: false } },
+  { name: "describe", description: "Read a tool's input shape before you call it. Pass its path from search, or paths to describe up to 20 at once. A path that is not there comes back with the closest paths. An address with the catalogueRevision from search also works.", inputSchema: { type: "object", properties: { path: { type: "string" }, paths: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 20 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
+  { name: "invoke", description: "Call one tool. Pass its path from search and its input. Connect finds the tool when you call, and says plainly if it is gone. An address from search also works, with or without its catalogueRevision. When the person must approve the call, this waits for their answer; pass wait: false to get a requestId at once, then call resume with it. Use a stable clientRequestId to make retries identifiable.", inputSchema: { type: "object", properties: { path: { type: "string" }, input: { type: "object" }, wait: { type: "boolean" }, clientRequestId: { type: "string", maxLength: 128 }, address: resourceAddressSchema, catalogueRevision: { type: "integer", minimum: 0 } }, additionalProperties: false } },
+  { name: "call", description: "Call up to 100 tools side by side. calls is a list of { path, input }. One failure does not stop the others, and each result says ok true or false. A call the person must approve comes back at once with a requestId for resume.", inputSchema: { type: "object", required: ["calls"], properties: { calls: { type: "array", minItems: 1, maxItems: 100, items: { type: "object", required: ["path"], properties: { path: { type: "string" }, input: { type: "object" } }, additionalProperties: false } } }, additionalProperties: false } },
+  { name: "resume", description: "Wait for the person's answer to an approval, then return the call's result. Pass the requestId from the paused call. Only the person decides, in Enclavis Connect; this never approves, denies or runs work again.", inputSchema: { type: "object", properties: { requestId: { type: "string", minLength: 64, maxLength: 64 }, invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
+  { name: "requests", description: "List your approval requests the person has not answered yet. Each lives 15 minutes; pass its requestId to resume.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "result", description: "Read the durable result of a paused call without waiting for a decision. Pass its requestId. Use resume to wait for the answer. This never approves, denies or runs work again.", inputSchema: { type: "object", properties: { requestId: { type: "string", minLength: 64, maxLength: 64 }, invocationId: { type: "string", minLength: 64, maxLength: 64 }, continuationId: { type: "string", minLength: 64, maxLength: 64 } }, additionalProperties: false } },
   { name: "skills", description: "Read named guidance for Connect's catalogue, artifacts, and bounded composition tools. This is read-only guidance; it cannot grant access or change Toolkit policy.", inputSchema: { type: "object", properties: { name: { enum: ["catalogue", "artifacts", "composition"] } }, additionalProperties: false } },
-  { name: "execute", description: "Run one bounded JavaScript program. Its only API is catalogue.search(input), catalogue.describe({ address, catalogueRevision }), and catalogue.invoke({ address, catalogueRevision, input }); use those exact names. catalogue.search(...) returns { items, authorityRevision, ... }; pass address: page.items[n].address and catalogueRevision: page.authorityRevision to describe/invoke. To read a connection's HTTP API directly, catalogue.credentials({ connectionId }) returns stand ins for its sealed sign in fields and catalogue.fetch({ connectionId, url, method, headers, body }) sends GET or HEAD to that connection's own hosts, where Connect swaps the stand in for the real key. catalogue.propose(input) saves a new tool exactly as propose_tool does, and catalogue.proposeSchedule(input) saves a schedule exactly as propose_schedule does. Its search, describe and invoke calls are durably replayable; credentials and fetch run again on a resume.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 } }, additionalProperties: false } },
+  { name: "execute", description: "Run one bounded JavaScript program. Its only API is catalogue.search(input), catalogue.describe({ path }), and catalogue.invoke({ path, input }); use those exact names. catalogue.search(...) returns { items, ... }, and each tool item has a path such as scratch_notes.create_note. A tool that is gone throws a plain refusal with the closest paths. The address form, { address, catalogueRevision }, still works. To read a connection's HTTP API directly, catalogue.credentials({ connectionId }) returns stand ins for its sealed sign in fields and catalogue.fetch({ connectionId, url, method, headers, body }) sends GET or HEAD to that connection's own hosts, where Connect swaps the stand in for the real key. catalogue.propose(input) saves a new tool exactly as propose_tool does, and catalogue.proposeSchedule(input) saves a schedule exactly as propose_schedule does. Its search, describe and invoke calls are durably replayable; credentials and fetch run again on a resume. When a step needs the person's approval this waits; pass wait: false to get a requestId at once for resume.", inputSchema: { type: "object", required: ["code"], properties: { clientRequestId: { type: "string", maxLength: 128 }, code: { type: "string", maxLength: 65536 }, wait: { type: "boolean" } }, additionalProperties: false } },
   { name: "propose_tool", description: "Propose a new tool for yourself. It is saved and waits for the person, who reviews it in Enclavis Connect; nobody can call it until they make it live. connections gives each connection the tool needs a short alias: { alias: \"notes\", connection: <connectionId from search>, placement: { in: \"header\", name: \"authorization\" } }, where placement is where the key goes (header, query or body field; authorization header if left out). source is a program for the execute runtime that reads its arguments as input, may call only catalogue.credentials({ connection: \"notes\" }) and catalogue.fetch({ connection: \"notes\", url, method, headers, body }), and returns an object. It names a connection only by its alias; any other value is refused. Put the stand in from credentials where placement says, for example headers: { authorization: \"Bearer \" + fields[0].value }. hosts lists the addresses it calls, each one a host its connections already use. class read may send only GET or HEAD; class write asks the person before each call. Proposing an existing name makes a new version that waits while the live one keeps running. For work in several steps, wrap each in await catalogue.step(\"name\", async () => ...): a finished step is saved, so a run Connect stopped goes on after it and never sends a change twice.", inputSchema: { type: "object", required: ["name", "description", "inputSchema", "source", "hosts", "connections", "class"], properties: { name: { type: "string", pattern: "^[a-z][a-z0-9_]{0,62}$" }, description: { type: "string", maxLength: 200 }, inputSchema: { type: "object" }, source: { type: "string", maxLength: 32768 }, hosts: { type: "array", items: { type: "string" }, minItems: 1, maxItems: 16 }, connections: { type: "array", minItems: 1, maxItems: 8, items: { type: "object", required: ["alias", "connection"], properties: { alias: { type: "string", pattern: "^[a-z][a-z0-9_]{0,31}$" }, connection: { type: "string", description: "The connectionId from search." }, placement: { type: "object", required: ["in", "name"], properties: { in: { enum: ["header", "query", "body"] }, name: { type: "string" } } } }, additionalProperties: false } }, class: { enum: ["read", "write"] } }, additionalProperties: false } },
   { name: "propose_schedule", description: "Propose that one of your built tools runs on its own on a timetable, in this Mac's time zone, with a fixed input. It waits for the person, who turns it on in Enclavis Connect; it never runs before that. Each run uses your scope and the tool's live version. A write tool still asks the person before each run unless they chose Always allow. when is { kind: \"every\", minutes: 5 to 10080 }, { kind: \"daily\", at: \"HH:MM\" } or { kind: \"weekly\", days: [\"mon\", \"thu\"], at: \"HH:MM\" }, or { kind: \"cron\", cron: \"30 9 * * 1-5\", zone: \"Europe/London\" } with five fields and an IANA time zone (default: this Mac).", inputSchema: { type: "object", required: ["tool", "when"], properties: { tool: { type: "string", pattern: "^[a-z][a-z0-9_]{0,62}$" }, input: { type: "object" }, when: { type: "object" } }, additionalProperties: false } },
   { name: "artifact_create", description: "Create an immutable text, JSON or canonical-base64 binary artifact. Provide exactly one of content or contentBase64.", inputSchema: { type: "object", properties: { content: { type: "string" }, contentBase64: { type: "string" }, mediaType: { type: "string" }, label: { type: "string" } }, additionalProperties: false } },
@@ -218,6 +222,19 @@ const artifactBytes = (arguments_: Record<string, unknown>): Buffer | undefined 
   return bytes.toString("base64") === arguments_.contentBase64 ? bytes : undefined;
 };
 
+/** Calls each harness has running now. Executor caps all runs at 64 together; Connect caps each harness at 32, so one busy harness cannot starve the others. */
+const running = new Map<string, number>();
+const maximumRunningPerHarness = 32;
+const tooMany = { ok: false, status: "refused", retryable: true, message: `This harness already has ${maximumRunningPerHarness} calls running. Wait for one to finish, then try again.` };
+const counted = async <T>(attachmentId: string, work: () => Promise<T>): Promise<T | undefined> => {
+  const now = running.get(attachmentId) ?? 0;
+  if (now >= maximumRunningPerHarness) return undefined;
+  running.set(attachmentId, now + 1);
+  try { return await work(); } finally { const left = (running.get(attachmentId) ?? 1) - 1; if (left > 0) running.set(attachmentId, left); else running.delete(attachmentId); }
+};
+const notFound = (missing: Extract<LocatedToolV1, { status: "missing" }>): { readonly ok: false; readonly status: "not_found"; readonly retryable: false; readonly message: string; readonly matches: readonly string[] } =>
+  ({ ok: false, status: "not_found", retryable: false, message: missingText(missing), matches: missing.matches });
+
 /**
  * `budgetMs` is what is left of the pass the caller sent. Every call this
  * message starts finishes inside it, because authority to act ends when the
@@ -250,6 +267,59 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
     return result(id, { tools: catalogueTools, nextCursor: undefined });
   }
 
+  // A tool is named by its path from search, or by an address: a given revision is checked as before, else the tool is found now.
+  const locate = async (path: unknown, addressValue: unknown, revisionValue: unknown): Promise<LocatedToolV1 | undefined> => {
+    const address = asAddress(addressValue);
+    const revision = asRevision(revisionValue);
+    if (typeof path !== "string" && address !== undefined && revision !== undefined) return { status: "found", address, catalogueRevision: revision };
+    const target = typeof path === "string" && path.length > 0 ? path : address;
+    if (target === undefined) return undefined;
+    return catalogue.locate === undefined ? { status: "missing", message: "Pass the address and catalogueRevision from search.", matches: [] } : await catalogue.locate(target, attachmentId);
+  };
+  /* A failure says if trying again can help and carries a reference the person can find in Activity; a paused call carries the requestId for resume. */
+  const told = async (outcome: InvocationOutcomeV1): Promise<object> => {
+    if (outcome.status === "completed") return outcome;
+    if (outcome.status === "continuation") {
+      if (outcome.continuationKind !== "approval" || outcome.authorityId === "enclavis") return outcome;
+      const expiresAt = (await catalogue.requests?.(attachmentId))?.find((item) => item.requestId === outcome.invocationId)?.expiresAt ?? new Date(Date.now() + APPROVAL_REQUEST_MS).toISOString();
+      return { ...outcome, requestId: outcome.invocationId, expiresAt, next: "The person must approve this call in Enclavis Connect. Call resume with this requestId to wait for their answer. The request ends in 15 minutes." };
+    }
+    if (outcome.status === "effect_unknown") return { ...outcome, retryable: false, reference: outcome.invocationId, next: "Connect cannot tell if this call took effect. Check before you call it again." };
+    return { ...outcome, retryable: outcome.reason === "dispatch_failed", reference: outcome.invocationId, ...(outcome.reason === "permission_denied" || outcome.reason === "policy_changed" ? { next: "This call was refused. Do not retry it unchanged." } : {}) };
+  };
+  const shown = async (outcome: InvocationOutcomeV1, noun: string): Promise<Record<string, unknown>> => {
+    if (outcome.status !== "completed") return { ok: false, ...(await told(outcome)) };
+    if (outcome.output.kind !== "inline_json") return { ok: true, schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output: outcome.output, ...(artifactUri === undefined ? {} : { uri: artifactUri(outcome.output.artifactId) }) };
+    const output = parsedOutput(outcome.output.canonicalJson);
+    return output === undefined ? { ok: false, message: `The ${noun.toLowerCase()} returned a result Connect cannot safely represent.` } : { ok: true, schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output };
+  };
+  const answered = async (outcome: InvocationOutcomeV1, noun: string): Promise<McpAnswer> => {
+    onInvocationOutcome?.(outcome);
+    if (outcome.status === "completed") onCompletedInvocation?.();
+    if (outcome.status === "completed" && outcome.output.kind !== "inline_json") {
+      if (artifactUri === undefined) return toolTrouble(id, `The ${noun.toLowerCase()} returned an artifact but this Connect endpoint cannot deliver it.`);
+      const output = outcome.output;
+      return result(id, { content: [{ type: "resource_link", uri: artifactUri(output.artifactId), name: `${noun} result ${output.artifactId}`, mimeType: output.mediaType }], structuredContent: { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output }, isError: false });
+    }
+    const { ok, ...shownValue } = await shown(outcome, noun);
+    if (ok === true) return content(id, shownValue);
+    return outcome.status === "completed" ? toolTrouble(id, String(shownValue.message)) : content(id, shownValue, true);
+  };
+  // One call, by path or address. A batch slot never asks for missing input and never waits for the person.
+  const invokeOne = async (given: Record<string, unknown>, wait: boolean, slot?: number): Promise<InvocationOutcomeV1 | ReturnType<typeof notFound> | typeof tooMany | string> => {
+    const found = await locate(given.path, given.address, given.catalogueRevision);
+    const toolInput = given.input === undefined ? {} : asRecord(given.input);
+    const clientRequestId = given.clientRequestId;
+    if (found === undefined || toolInput === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return "invalid";
+    if (found.status === "missing") return notFound(found);
+    const { address, catalogueRevision } = found;
+    const input = elicit === undefined || slot !== undefined ? toolInput : await completeInputByElicitation(elicit, await catalogue.describe(address, catalogueRevision, attachmentId), toolInput);
+    if (input === undefined) return "The missing input was not given, so nothing ran.";
+    const first = await counted(attachmentId, () => catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input, ...(slot === undefined ? {} : { slot }) }), attachmentId, address, catalogueRevision, input }, budgetMs));
+    if (first === undefined) return tooMany;
+    return wait ? await waitForOwner(first) : first;
+  };
+
   if (method === "tools/call") {
     const asked = typeof params.name === "string" ? params.name : undefined;
     const given = params.arguments === undefined ? {} : asRecord(params.arguments);
@@ -274,22 +344,24 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const resourceKind = arguments_.resourceKind;
       const sourceLabel = typeof arguments_.sourceLabel === "string" ? arguments_.sourceLabel.trim() : arguments_.sourceLabel;
       const cursor = arguments_.cursor;
-      if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (sourceLabel !== undefined && typeof sourceLabel !== "string") || (cursor !== undefined && typeof cursor !== "string")) return error(id, -32602, "search arguments are invalid.");
-      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(sourceLabel ? { sourceLabel } : {}), ...(typeof cursor === "string" ? { cursor } : {}) }));
+      const limit = arguments_.limit;
+      if ((text !== undefined && typeof text !== "string") || (resourceKind !== undefined && resourceKind !== "model" && resourceKind !== "tool") || (sourceLabel !== undefined && typeof sourceLabel !== "string") || (cursor !== undefined && typeof cursor !== "string") || (limit !== undefined && (!Number.isSafeInteger(limit) || (limit as number) < 1 || (limit as number) > 50))) return error(id, -32602, "search arguments are invalid.");
+      return content(id, await catalogue.search({ attachmentId, ...(typeof text === "string" ? { text } : {}), ...(resourceKind === "model" || resourceKind === "tool" ? { resourceKind } : {}), ...(sourceLabel ? { sourceLabel } : {}), ...(typeof cursor === "string" ? { cursor } : {}), ...(typeof limit === "number" ? { limit } : {}) }));
     }
     if (asked === "result" || asked === "resume") {
-      const invocationId = arguments_.invocationId;
+      const invocationId = arguments_.requestId ?? arguments_.invocationId;
       const continuationId = arguments_.continuationId;
-      if (typeof invocationId !== "string" || !/^[0-9a-f]{64}$/.test(invocationId) || typeof continuationId !== "string" || !/^[0-9a-f]{64}$/.test(continuationId)) return error(id, -32602, `${asked} arguments are invalid.`);
+      if (typeof invocationId !== "string" || !/^[0-9a-f]{64}$/.test(invocationId) || (continuationId !== undefined && (typeof continuationId !== "string" || !/^[0-9a-f]{64}$/.test(continuationId)))) return error(id, -32602, `${asked} needs the requestId from the paused call.`);
       const read = await catalogue.result(invocationId, continuationId, attachmentId);
-      const outcome = asked === "resume" ? await waitForOwner(read) : read;
-      return content(id, outcome, outcome.status !== "completed");
+      const { ok, ...shownValue } = await shown(asked === "resume" ? await waitForOwner(read) : read, "Tool");
+      return content(id, shownValue, ok !== true);
     }
+    if (asked === "requests") return content(id, { schema: "ApprovalRequestsV1", requests: await catalogue.requests?.(attachmentId) ?? [] });
     if (asked === "skills") {
       const name = arguments_.name;
       if (name !== undefined && name !== "catalogue" && name !== "artifacts" && name !== "composition") return error(id, -32602, "skills arguments are invalid.");
       const skills = [
-        { name: "catalogue", guidance: "Use search to obtain the current authority-qualified address and revision, describe it when you need its input shape, then invoke it with that exact revision. A stale address must be searched again. When a call pauses for approval, call resume with its invocationId and continuationId." },
+        { name: "catalogue", guidance: "Use search to find a tool's path, describe it when you need its input shape, then invoke it by path, or use call for several at once. A path that is gone comes back with the closest paths. When a call pauses for approval, call resume with its requestId; requests lists the ones still open. A failure says retryable true or false and carries a reference; when it says not to retry, do not send the same call again." },
         { name: "artifacts", guidance: "Use artifact_create, artifact_show, artifact_update, and artifact_delete for durable local artifacts. Updates create immutable lineage versions; deletion tombstones the current version." },
         { name: "composition", guidance: "Use execute for bounded JavaScript that calls only catalogue.search, catalogue.describe, catalogue.invoke, catalogue.credentials, catalogue.fetch, catalogue.propose and catalogue.proposeSchedule. To keep a program as a tool, send it to propose_tool; the person decides if it goes live. To run a tool on a timetable, send it to propose_schedule. Child calls retain the attached Toolkit and durable parent/ordinal identity; an approval pauses before dispatch." },
       ];
@@ -309,49 +381,48 @@ export const answerMcpMessage = async (catalogue: Catalogue, _sourceNames: Reado
       const clientRequestId = arguments_.clientRequestId;
       const code = arguments_.code;
       if (typeof code !== "string" || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "execute arguments are invalid.");
-      const outcome = await waitForOwner(await catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs));
-      onInvocationOutcome?.(outcome);
-      if (outcome.status !== "completed") return content(id, outcome, true);
-      onCompletedInvocation?.();
-      if (outcome.output.kind !== "inline_json") {
-        if (artifactUri === undefined) return toolTrouble(id, "The program returned an artifact but this Connect endpoint cannot deliver it.");
-        const output = outcome.output;
-        return result(id, {
-          content: [{ type: "resource_link", uri: artifactUri(output.artifactId), name: `Program result ${output.artifactId}`, mimeType: output.mediaType }],
-          structuredContent: { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output },
-          isError: false,
+      const first = await counted(attachmentId, () => catalogue.execute({ schema: "ConductorRunRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { code }), attachmentId, code }, budgetMs));
+      if (first === undefined) return content(id, tooMany, true);
+      return answered(arguments_.wait === false ? first : await waitForOwner(first), "Program");
+    }
+    if (asked === "describe") {
+      const paths = arguments_.paths;
+      if (paths !== undefined) {
+        if (!Array.isArray(paths) || paths.length === 0 || paths.length > 20 || paths.some((path) => typeof path !== "string")) return error(id, -32602, "paths takes 1 to 20 tool paths.");
+        const read = await Promise.all((paths as string[]).map(async (path) => ({ path, found: await locate(path, undefined, undefined) })));
+        return content(id, {
+          schema: "ResourceDescriptionsV1",
+          described: await Promise.all(read.flatMap(({ found }) => found?.status === "found" ? [catalogue.describe(found.address, found.catalogueRevision, attachmentId)] : [])),
+          missing: read.flatMap(({ path, found }) => found?.status === "missing" ? [{ path, ...notFound(found) }] : []),
         });
       }
-      const output = parsedOutput(outcome.output.canonicalJson);
-      if (output === undefined) return toolTrouble(id, "The program returned a result Connect cannot safely represent.");
-      return content(id, { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output });
+      const found = await locate(arguments_.path, arguments_.address, arguments_.catalogueRevision);
+      if (found === undefined) return error(id, -32602, "Name a tool by its path from search.");
+      return found.status === "found" ? content(id, await catalogue.describe(found.address, found.catalogueRevision, attachmentId)) : content(id, notFound(found), true);
     }
-    const address = asAddress(arguments_.address);
-    const catalogueRevision = asRevision(arguments_.catalogueRevision);
-    if (address === undefined || catalogueRevision === undefined) return error(id, -32602, "Name an authority-qualified address and its catalogue revision.");
-    if (asked === "describe") return content(id, await catalogue.describe(address, catalogueRevision, attachmentId));
-    if (asked !== "invoke") return error(id, -32602, `No Connect tool is named ${asked}.`);
-    const toolInput = arguments_.input === undefined ? {} : asRecord(arguments_.input);
-    const clientRequestId = arguments_.clientRequestId;
-    if (toolInput === undefined || (clientRequestId !== undefined && (typeof clientRequestId !== "string" || clientRequestId.length === 0 || clientRequestId.length > 128))) return error(id, -32602, "invoke arguments are invalid.");
-    const input = elicit === undefined ? toolInput : await completeInputByElicitation(elicit, await catalogue.describe(address, catalogueRevision, attachmentId), toolInput);
-    if (input === undefined) return toolTrouble(id, "The missing input was not given, so nothing ran.");
-    const outcome = await waitForOwner(await catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: requestId(id, typeof clientRequestId === "string" ? clientRequestId : undefined, { address, catalogueRevision, input }), attachmentId, address, catalogueRevision, input }, budgetMs));
-    onInvocationOutcome?.(outcome);
-    if (outcome.status !== "completed") return content(id, outcome, true);
-    onCompletedInvocation?.();
-    if (outcome.output.kind !== "inline_json") {
-      if (artifactUri === undefined) return toolTrouble(id, "The operation returned an artifact but this Connect endpoint cannot deliver it.");
-      const output = outcome.output;
-      return result(id, {
-        content: [{ type: "resource_link", uri: artifactUri(output.artifactId), name: `Tool result ${output.artifactId}`, mimeType: output.mediaType }],
-        structuredContent: { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output },
-        isError: false,
-      });
+    if (asked === "invoke") {
+      const outcome = await invokeOne(arguments_, arguments_.wait !== false);
+      return typeof outcome === "string" ? (outcome === "invalid" ? error(id, -32602, "invoke needs a tool path from search and object input.") : toolTrouble(id, outcome)) : "ok" in outcome ? content(id, outcome, true) : answered(outcome, "Tool");
     }
-    const output = parsedOutput(outcome.output.canonicalJson);
-    if (output === undefined) return toolTrouble(id, "The operation returned a result Connect cannot safely represent.");
-    return content(id, { schema: outcome.schema, status: outcome.status, invocationId: outcome.invocationId, output });
+    if (asked === "call") {
+      const calls = arguments_.calls;
+      if (!Array.isArray(calls) || calls.length === 0 || calls.length > 100) return error(id, -32602, "calls takes 1 to 100 calls of { path, input }.");
+      // ponytail: eight at a time, so one batch stays well under the per harness cap; raise with the cap.
+      const results: Record<string, unknown>[] = new Array(calls.length);
+      let next = 0;
+      await Promise.all(Array.from({ length: Math.min(8, calls.length) }, async () => {
+        while (next < calls.length) {
+          const slot = next++;
+          const given = asRecord(calls[slot]);
+          const path = typeof given?.path === "string" ? given.path : `call ${slot + 1}`;
+          const outcome = given === undefined || typeof given.path !== "string" ? "invalid" : await invokeOne({ path: given.path, input: given.input }, false, slot);
+          results[slot] = typeof outcome === "string" ? { path, ok: false, message: outcome === "invalid" ? "Each call needs a tool path from search and object input." : outcome } : "ok" in outcome ? { path, ...outcome } : { path, ...(await shown(outcome, "Tool")) };
+        }
+      }));
+      if (results.some((item) => item.ok === true)) onCompletedInvocation?.();
+      return content(id, { schema: "CallResultsV1", results }, results.every((item) => item.ok === false));
+    }
+    return error(id, -32602, `No Connect tool is named ${asked}.`);
   }
 
   return error(id, -32601, `Connect does not answer ${method}.`);

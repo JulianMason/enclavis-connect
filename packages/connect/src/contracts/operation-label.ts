@@ -32,6 +32,8 @@ export type RunFixV1 = "scope" | "access_ended" | "edit" | "run";
 
 /** A tool access refusal a harness reads, said for the person, or undefined when the message is not one. */
 export const refusalForPerson = (message: string, who: { readonly agent: string; readonly account: string; readonly tool: string }): { readonly text: string; readonly fix: RunFixV1 } | undefined => {
+  if (message.startsWith("connect_paused:")) return { text: "Connect was paused, so this call did not run.", fix: "run" };
+  if (message.startsWith("harness_detached:")) return { text: `${who.agent} was detached from Connect, so this call did not run.`, fix: "run" };
   if (message.startsWith("access_ended:")) return { text: `${who.agent} went 30 days without using ${who.account}, so its access ended.`, fix: "access_ended" };
   if (!message.startsWith("outside_tool_scope:")) return undefined;
   return { text: message.includes("that read") ? `You gave ${who.agent} only the tools of ${who.account} that read, and ${who.tool} changes things.` : `You gave ${who.agent} only chosen tools of ${who.account}, and ${who.tool} is not one of them.`, fix: "scope" };

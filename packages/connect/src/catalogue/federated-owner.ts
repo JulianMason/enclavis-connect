@@ -72,7 +72,7 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
       const [localPage, remotePage] = await Promise.all([collect(local, baseQuery), collect(enclavis, baseQuery)]);
       const composite = remember(revisionOf(localPage, "local"), revisionOf(remotePage, "enclavis")); const set = setFor(composite)!;
       if (supplied !== undefined && (supplied.revision !== composite || supplied.digest !== set.digest)) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: composite };
-      const items = ordered([...localPage.items, ...remotePage.items]); const offset = supplied?.offset ?? 0; const page = items.slice(offset, offset + pageSize); const nextOffset = offset + page.length; const nextCursor = nextOffset < items.length ? encode({ schema: "FederatedSearchCursorV1", revision: composite, digest: set.digest, offset: nextOffset, query: baseQuery }) : null;
+      const items = ordered([...localPage.items, ...remotePage.items]); const offset = supplied?.offset ?? 0; const page = items.slice(offset, offset + Math.min(Math.max(baseQuery.limit ?? pageSize, 1), pageSize)); const nextOffset = offset + page.length; const nextCursor = nextOffset < items.length ? encode({ schema: "FederatedSearchCursorV1", revision: composite, digest: set.digest, offset: nextOffset, query: baseQuery }) : null;
       if (items.length === 0 && localPage.status === "empty" && remotePage.status === "empty") return { schema: "SearchPageV1", status: "empty", items: [], nextCursor: null, total: 0, authorityRevision: 0 };
       const degraded = localPage.status === "degraded" || remotePage.status === "degraded";
       return degraded ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: composite, degradation: localPage.status === "degraded" ? localPage.degradation : remotePage.status === "degraded" ? remotePage.degradation : "partial_catalogue" } : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: composite };
@@ -83,6 +83,9 @@ export const createFederatedCatalogue = (local: Catalogue, enclavis: Catalogue):
     execute: (request, budgetMs) => local.execute(request, budgetMs),
     ...(local.propose === undefined ? {} : { propose: local.propose }),
     ...(local.proposeSchedule === undefined ? {} : { proposeSchedule: local.proposeSchedule }),
+    // Found at the local revision now, then named by the composite revision invoke and describe read.
+    ...(local.locate === undefined ? {} : { locate: async (target, attachmentId) => { const found = await local.locate!(target, attachmentId); return found.status === "found" ? { ...found, catalogueRevision: remember(found.catalogueRevision, known.enclavis) } : found; } }),
+    ...(local.requests === undefined ? {} : { requests: local.requests }),
     resume: async (request: ResumeRequestV1) => useRemote(request) ? track(await enclavis.resume(request)) : local.resume(request),
     inspect: (request: InvocationInspectRequestV1) => useRemote(request) ? enclavis.inspect(request) : local.inspect(request),
     cancel: async (request) => { const outcome = useRemote(request) ? await enclavis.cancel(request) : await local.cancel(request); return useRemote(request) && outcome.schema === "InvocationResultV1" ? track(outcome) : outcome; },

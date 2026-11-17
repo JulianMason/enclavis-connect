@@ -88,7 +88,7 @@ export type ConnectionCredentialInputV1 =
   | { readonly kind: "api_key"; readonly value: string }
   /** A personal AgentCard connection token. It is kept in the OS credential store under the ordinary Connection lifecycle. */
   | { readonly kind: "agentcard_user_token"; readonly value: string }
-  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; /** Optional provider client material. It crosses this input boundary only and is stored in Keychain with the grant. */ readonly clientSecret?: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile }
+  | { readonly kind: "oauth"; readonly provider: string; readonly authorizationEndpoint: string; readonly tokenEndpoint: string; readonly clientId: string; /** Optional provider client material. It crosses this input boundary only and is stored in Keychain with the grant. */ readonly clientSecret?: string; readonly scopes: readonly string[]; readonly authorizationParameters?: OAuthAuthorizationParametersV1; /** The provider's RFC 7009 revocation endpoint. When it is set, removing the connection ends the grant at the provider too. */ readonly revocationEndpoint?: string; /** An optional, owner-reviewed API origin when a pinned spec is hosted elsewhere. */ readonly deliveryAudience?: string; readonly subscriptionProfile?: OAuthSubscriptionProfile }
   | { readonly kind: "none" };
 
 /** The source kinds Connect can speak. Only `mcp` answers before C2. */
@@ -138,6 +138,8 @@ export interface SearchQueryV1 {
   /** Exact connection label; pass the label verbatim when a user names a source. */
   readonly sourceLabel?: string;
   readonly cursor?: string;
+  /** Items per page, 1 to 50; 50 when left out. */
+  readonly limit?: number;
   /** Present only for an attached-agent scoped catalogue view. */
   readonly attachmentId?: string;
 }
@@ -331,6 +333,8 @@ export interface ResourceSummaryV1 {
   /** The user-facing connection label that offers a tool. */
   readonly sourceLabel?: string;
   readonly description: string;
+  /** A tool's short path, such as "scratch_notes.create_note"; invoke and describe take it in place of the address. */
+  readonly path?: string;
 }
 
 export interface EmptySearchPageV1 {

@@ -84,7 +84,9 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
     if (isOAuthAccountLabel(connection.accountLabel) && connection.credentialLocator !== undefined) {
       if (oauth === undefined) throw new EndpointRefusal(502, "This model subscription cannot be maintained in this Connect runtime, so Connect did not call it.", "subscription_unavailable", "not_sent");
       const maintained = await beforeDeadline(oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } }), Math.min(credentialReadMs, lease), subscriptionUnavailable);
-      if (maintained.status === "unavailable") throw new EndpointRefusal(401, "This model subscription needs you to sign in again before Connect can call it.", "subscription_unavailable", "not_sent");
+      if (maintained.status === "unavailable") throw maintained.reason === "refresh_failed" || maintained.reason === "effect_unknown" || maintained.reason === "refresh_in_progress"
+        ? new EndpointRefusal(503, "The provider did not renew this sign in just now. Connect kept it; try again in a moment.", "subscription_unavailable", "not_sent")
+        : new EndpointRefusal(401, "This model subscription needs you to sign in again before Connect can call it.", "subscription_unavailable", "not_sent");
     }
     const credential = await beforeDeadline(readConnectionCredential(credentials, connection), Math.min(credentialReadMs, lease), credentialUnavailable);
     const secret = credential.secret;

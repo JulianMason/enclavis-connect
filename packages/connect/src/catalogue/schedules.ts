@@ -8,7 +8,7 @@ import { currentAuthorityRevision } from "../internal/persistence/authority-revi
 import { BUILT_TOOLS_LABEL, isBuiltToolsConnection, listBuiltTools } from "../internal/persistence/built-tool-store.js";
 import { connectPaused } from "../internal/persistence/connect-hold-store.js";
 import { UNDONE_TEXT } from "../internal/persistence/held-call-store.js";
-import { cancelInvocationApproval } from "../internal/persistence/invocation-store.js";
+import { cancelInvocationApproval, expireApprovals } from "../internal/persistence/invocation-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { cronWords, parseCron } from "../internal/persistence/cron.js";
 import { runStopped, stopRun } from "../internal/persistence/built-tool-step-store.js";
@@ -150,6 +150,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
       const at = new Date(now).toISOString();
       const before = openState();
       for (const run of openScheduleRuns(database)) reconcile(run, now, at);
+      if (expireApprovals(database, at) > 0) projectionChanged(database);
       let started = false;
       for (const schedule of dueSchedules(database, at)) {
         const slot = schedule.nextAt!;

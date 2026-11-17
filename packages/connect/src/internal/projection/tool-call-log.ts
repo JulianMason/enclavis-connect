@@ -90,6 +90,10 @@ export const projectToolCallLog = (database: DatabaseSync, agents: AgentSnapshot
       ...(outcome === "running" && connectionId !== undefined && built.has(connectionId) && stepping.has(row.invocation_id) ? { stoppable: true as const } : {}),
     });
   }
-  const all = withBuiltToolEvents(database, agents, entries, query);
+  // A disconnect whose provider sign out failed or got no answer: Connect removed the grant here, but the provider may still hold it.
+  const unrevoked = (database.prepare("SELECT operation_id, connection_id, updated_at FROM oauth_operations WHERE operation_kind = 'revoke' AND lifecycle_state IN ('failed', 'effect_unknown')").all() as { operation_id: string; connection_id: string; updated_at: string }[])
+    .filter(() => wanted === undefined || wanted.length === 0 || "sign out at the provider".includes(wanted))
+    .map((row): ToolCallLogEntryV1 => ({ invocationId: `revoke-${row.operation_id}`, occurredAt: row.updated_at, agent: { attachmentId: "owner", label: "You" }, tool: { kind: "tool", operationKey: "sign_out", label: "Sign out at the provider" }, account: { connectionId: row.connection_id, label: accountLabels.get(row.connection_id) ?? "Removed account" }, outcome: "failed", failure: { reason: "revoke_unconfirmed", message: "The provider did not confirm it ended the grant." } }));
+  const all = [...withBuiltToolEvents(database, agents, entries, query), ...unrevoked].sort((left, right) => right.occurredAt.localeCompare(left.occurredAt));
   return { schema: "ToolCallLogV1", matched: all.length, entries: all.slice(offset, offset + limit) };
 };

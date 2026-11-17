@@ -5,6 +5,7 @@ import { listed } from "../data/say";
 const SAID: Record<string, string> = {
   invalid_confirmation: "Connect no longer holds this plan, so nothing changed. Plan again.",
   owner_denied: "You turned this down, so nothing changed.",
+  revoke_unconfirmed: "Connect removed this sign in from this Mac, but the provider did not confirm it ended. The provider may still hold the grant, so end it in your account settings there.",
   plan_expired: "This plan ran out before it was confirmed, so nothing changed. Plan again.",
   generation_conflict: "This changed after it was planned, so nothing changed. Plan again.",
   verification_failed: "Connect could not reach it. Check the address and that it is running, then try again.",

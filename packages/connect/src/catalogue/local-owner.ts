@@ -25,7 +25,7 @@ import { heldLabel } from "../internal/persistence/connect-hold-store.js";
 import { heldCallOutcome, holdThenRun, runHeldAfterRestart } from "./held-calls.js";
 import { approvalRemembered } from "../internal/persistence/approval-rule-store.js";
 import { toolScopeRefusal } from "../internal/persistence/tool-scope-store.js";
-import { beginInvocation, cancelInvocationApproval, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
+import { beginInvocation, cancelInvocationApproval, expireApprovals, openApprovalRequests, claimInvocation, refusedInvocationApproval, frozenConductorChildInvocation, frozenInvocation, hasAgentCardCartReceipt, hostedProviderReconciliationInvocation, listPendingInvocationApprovals, pauseConductorInvocationForApproval, pendingConductorChildInvocation, rejectInvocationForPolicyChange, rejectPendingForAttachmentRelease, replayInvocation, replayInvocationForAttachment, requestInvocationApproval, resolveInvocationApproval, resolvePendingConductorChild, settleHostedProviderReconciliation, settleInvocation } from "../internal/persistence/invocation-store.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { isOAuthAccountLabel, oauthDeliveryAudience } from "../internal/credentials/oauth-audience.js";
@@ -34,6 +34,7 @@ import { createMcpProtocolAdapter, createProtocolRegistry, type ProtocolRegistry
 import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { codeModeEgress } from "./code-mode-egress.js";
+import { locateTool, missingText, toolPath } from "./tool-path.js";
 import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, sendsHeld, type HttpGate } from "./built-tools.js";
 import { proposeSchedule } from "./schedules.js";
 import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store.js";
@@ -140,8 +141,8 @@ const ordered = (items: readonly ResourceSummaryV1[], text: string): readonly Re
   const scored = items.map((item) => ({ item, score: text.length === 0 ? 1 : relevance(item, text) })).filter(({ score }) => score > 0);
   return scored.sort((left, right) => right.score - left.score || addressText(left.item.address).localeCompare(addressText(right.item.address))).map(({ item }) => item);
 };
-const compactSearchSummary = (item: ResourceSummaryV1): ResourceSummaryV1 =>
-  item.description.length <= 320 ? item : { ...item, description: `${item.description.slice(0, 317)}...` };
+const compactSearchSummary = (item: ResourceSummaryV1): ResourceSummaryV1 => ({
+  ...item, ...(item.address.resourceKind === "tool" ? { path: toolPath(item) } : {}), ...(item.description.length <= 320 ? {} : { description: `${item.description.slice(0, 317)}...` }) });
 
 export const createLocalCatalogue = ({ database, credentials, tools, protocolRegistry, artifacts, oauth, egress, toolPolicy = policyForToolRecipe, authorityCatalogue }: LocalCatalogueOptions): Catalogue => {
   const protocols = protocolRegistry ?? createProtocolRegistry({ mcp: createMcpProtocolAdapter(undefined, tools) });
@@ -214,7 +215,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       if (items.length === 0) return sourceUnavailable
         ? { schema: "SearchPageV1", status: "degraded", items: [], nextCursor: null, total: 0, authorityRevision: revision, degradation: "stale_projection" }
         : { schema: "SearchPageV1", status: "ready", items: [], nextCursor: null, total: 0, authorityRevision: revision };
-      const page = items.slice(offset, offset + searchPageSize).map(compactSearchSummary);
+      const page = items.slice(offset, offset + Math.min(Math.max(query.limit ?? searchPageSize, 1), searchPageSize)).map(compactSearchSummary);
       if (page.length === 0) return { schema: "SearchPageV1", status: "catalogue_changed", items: [], nextCursor: null, total: 0, authorityRevision: revision };
       const nextOffset = offset + page.length;
       const nextCursor = nextOffset >= items.length ? null : (() => {
@@ -224,6 +225,16 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       return sourceUnavailable
         ? { schema: "SearchPageV1", status: "degraded", items: page, nextCursor, total: items.length, authorityRevision: revision, degradation: "stale_projection" }
         : { schema: "SearchPageV1", status: "ready", items: page, nextCursor, total: items.length, authorityRevision: revision };
+    },
+
+    requests: async (attachmentId) => { expireApprovals(database, new Date().toISOString()); return openApprovalRequests(database, attachmentId); },
+    locate: async (target, attachmentId) => {
+      if (typeof target !== "string" && target.authorityId !== "local") return { status: "missing", message: "Pass the catalogueRevision from search with this address.", matches: [] };
+      const availableTools = listCatalogueTools(database);
+      const policies = policiesFor(availableTools);
+      const capabilities = capabilitiesFor(availableTools);
+      const all = allItems("tool", availableTools);
+      return locateTool(target, currentAuthorityRevision(database), all, all.filter((item) => visibleToAttachment(attachmentId, item.address, policies, capabilities)));
     },
 
     describe: async (address: ResourceAddressV1, revision: number, attachmentId?: string): Promise<ResourceDescriptionV1> => {
@@ -398,7 +409,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const wantsKey = needsConnectionSecret(connection);
       if (isOAuthAccountLabel(connection.accountLabel) && oauth !== undefined && connection.credentialLocator !== undefined) {
         const maintained = await oauth.maintain({ connectionId: connection.connectionId, grantLocator: { kind: "oauth_grant", account: connection.credentialLocator } });
-        if (maintained.status === "unavailable") return finish(failed(invocationId, "dispatch_failed", "the OAuth grant could not be maintained, so Connect did not call this tool"));
+        if (maintained.status === "unavailable") return finish(failed(invocationId, "dispatch_failed", maintained.reason === "refresh_failed" || maintained.reason === "effect_unknown" || maintained.reason === "refresh_in_progress" ? "the provider did not renew the sign in just now; Connect kept it, so try again in a moment" : "the provider ended this sign in, so Connect did not call this tool; sign in again"));
       }
       const secret = await readConnectionSecret(credentials, connection);
       // A source the owner connected with a key is not called without it. An
@@ -566,6 +577,23 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         refusal = toolScopeRefusal(database, request.attachmentId, address, sourcePolicyFor(address, policiesFor(listCatalogueTools(database))) === "allow");
         if (refusal !== undefined) throw Object.assign(new Error(refusal), { name: "ConnectRefusal" });
       };
+      // A path, or an address without its revision, resolves now; an address with a revision must come from this program's own search page.
+      const located = async (called: Record<string, unknown> | undefined, verb: string): Promise<{ readonly address: ResourceAddressV1; readonly catalogueRevision: number; readonly identity: Record<string, string> }> => {
+        const address = decodeConductorResourceAddress(asRecord(called?.address));
+        const path = typeof called?.path === "string" && called.path.length > 0 ? called.path : undefined;
+        if (address !== undefined && Number.isSafeInteger(called?.catalogueRevision)) {
+          refuseOutsideScope(address);
+          const admitted = admittedResource(address, Number(called!.catalogueRevision));
+          return { address, catalogueRevision: Number(called!.catalogueRevision), identity: { addressDigest: admitted.addressDigest, projectionDigest: admitted.projectionDigest } };
+        }
+        const wanted = path ?? address;
+        const catalogue = authorityCatalogue?.() ?? owner;
+        if (wanted === undefined || catalogue.locate === undefined) throw new Error(`${verb} needs a tool path, or an address from search`);
+        const found = await catalogue.locate(wanted, request.attachmentId);
+        if (found.status === "missing") throw Object.assign(new Error(missingText(found)), { name: "ConnectRefusal" });
+        refuseOutsideScope(found.address);
+        return { address: found.address, catalogueRevision: found.catalogueRevision, identity: { target: path ?? digest(canonicalJson(found.address) ?? "") } };
+      };
       const { runConductor } = await loadConductor();
       const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true) });
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
@@ -593,34 +621,23 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
           return readCallback("search", identityQuery, () => (authorityCatalogue?.() ?? owner).search(canonicalQuery));
         },
         describe: async (input) => {
-          const described = asRecord(input);
-          const addressInput = asRecord(described?.address);
-          const address = decodeConductorResourceAddress(addressInput);
-          const revision = described?.catalogueRevision;
-          if (address === undefined || !Number.isSafeInteger(revision)) throw new Error("describe needs an address and catalogueRevision");
-          const catalogueRevision = Number(revision);
-          refuseOutsideScope(address);
-          const admitted = admittedResource(address, catalogueRevision);
-          const identityDescription = { schema: "ConductorDescribeCallbackIdentityV1", addressDigest: admitted.addressDigest, projectionDigest: admitted.projectionDigest };
-          return readCallback("describe", identityDescription, () => (authorityCatalogue?.() ?? owner).describe(address, catalogueRevision, request.attachmentId));
+          const { address, catalogueRevision, identity } = await located(asRecord(input), "describe");
+          return readCallback("describe", { schema: "ConductorDescribeCallbackIdentityV1", ...identity }, () => (authorityCatalogue?.() ?? owner).describe(address, catalogueRevision, request.attachmentId));
         },
         invoke: async (input) => {
           const childOrdinal = nextOrdinal();
           const called = asRecord(input);
-          const address = decodeConductorResourceAddress(asRecord(called?.address));
-          const revision = called?.catalogueRevision;
           const childInput = called?.input === undefined ? {} : asRecord(called.input);
-          if (address === undefined || !Number.isSafeInteger(revision) || childInput === undefined) throw new Error("invoke needs an address, catalogueRevision and object input");
-          refuseOutsideScope(address);
+          if (childInput === undefined) throw new Error("invoke needs object input");
+          const { address, catalogueRevision: revision } = await located(called, "invoke");
           const notBuilt = builtToolUnavailable(database, address.connectionId, address.operationKey);
           if (notBuilt !== undefined) throw Object.assign(new Error(notBuilt), { name: "ConnectRefusal" });
-          admittedResource(address, Number(revision));
           const child: InvocationRequestV1 = {
             schema: "InvocationRequestV1",
             clientRequestId: `code-${invocationId}-${childOrdinal}`,
             attachmentId: request.attachmentId,
             address,
-            catalogueRevision: revision as number,
+            catalogueRevision: revision,
             input: childInput,
           };
           const frozenChild = address.authorityId === "local" ? frozenConductorChildInvocation(database, invocationId, childOrdinal) : undefined;

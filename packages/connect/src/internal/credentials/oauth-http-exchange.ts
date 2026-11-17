@@ -1,8 +1,17 @@
 import { sendOutbound } from "../upstream/http-request.js";
 import type { OAuthExchangeRequest, OAuthGrantMaterial } from "./oauth-operations.js";
 
-/** An OAuth endpoint answered, so the request's effect is known even if it failed. */
-export class KnownOAuthExchangeFailure extends Error {}
+/** The error codes with which a provider says this grant has ended (RFC 6749 5.2 invalid_grant, and the aliases some services use). */
+const grantEndedCodes = new Set(["invalid_grant", "refresh_token_already_used", "bad_refresh_token", "invalid_refresh_token", "token_expired"]);
+
+/** An OAuth endpoint answered, so the request's effect is known even if it failed. Only a grant ended answer below 500 ends the grant. */
+export class KnownOAuthExchangeFailure extends Error {
+  constructor(message: string, readonly grantEnded = false) { super(message); }
+}
+
+const errorCode = (body: string): string | undefined => {
+  try { const code = (JSON.parse(body) as { error?: unknown }).error; return typeof code === "string" ? code.toLowerCase() : undefined; } catch { return undefined; }
+};
 
 const maximumJwtLength = 16 * 1024;
 const maximumJwtPayloadLength = 8 * 1024;
@@ -66,7 +75,7 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   // Providers commonly serve an HTML error document for a rejected or expired
   // code.  Classify the definite HTTP rejection before parsing a success
   // payload, so an error page never obscures the actual OAuth outcome.
-  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure("OAuth token endpoint rejected the authorization code");
+  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure(`OAuth token endpoint rejected the ${request.kind === "authorization_code" ? "authorization code" : "refresh token"}`, response.status < 500 && grantEndedCodes.has(errorCode(response.body) ?? ""));
   let body: Record<string, unknown>;
   try { body = JSON.parse(response.body) as Record<string, unknown>; } catch { throw new KnownOAuthExchangeFailure("OAuth token endpoint returned invalid JSON"); }
   const accessToken = body[accessField];
@@ -83,4 +92,18 @@ export const createHttpOAuthExchange = (): ((request: OAuthExchangeRequest) => P
   if (request.subscriptionProfile !== "codex_subscription") return grant;
   const accountId = validAccountId(body.account_id) ?? codexAccountIdFromToken(body.id_token);
   return accountId === undefined ? grant : { ...grant, accountId };
+};
+
+/** RFC 7009 token revocation: one form POST, no retry. A 2xx answer means the provider ended the token; any other answer is a known failure. */
+export const revokeOAuthToken = async (request: { readonly revocationEndpoint: string; readonly token: string; readonly hint: "access_token" | "refresh_token"; readonly clientId: string; readonly clientSecret?: string }): Promise<void> => {
+  const response = await sendOutbound({
+    url: request.revocationEndpoint,
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
+    body: new URLSearchParams({ token: request.token, token_type_hint: request.hint, client_id: request.clientId, ...(request.clientSecret === undefined ? {} : { client_secret: request.clientSecret }) }).toString(),
+    timeoutMs: 15_000,
+    overallTimeoutMs: 30_000,
+    maximumBytes: 16 * 1024,
+  });
+  if (response.status < 200 || response.status >= 300) throw new KnownOAuthExchangeFailure("OAuth revocation endpoint refused the request");
 };

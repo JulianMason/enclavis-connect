@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ResourceAddressV1, ToolScopeV1 } from "../../contracts/types.js";
-import { findAttachedById } from "./attachment-store.js";
+import { connectPaused, isHeld, PAUSED_TEXT } from "./connect-hold-store.js";
 
 /*
  * The scope rule is ported from Executor (packages/authorization/src/contracts/policy.ts, scopeSelects).
@@ -45,8 +45,13 @@ const scopeOf = (db: DatabaseSync, agentId: string, connectionId: string, now: n
  */
 export const toolScopeRefusal = (db: DatabaseSync, attachmentId: string | undefined, address: ResourceAddressV1, reads: boolean, renewAt?: string): string | undefined => {
   if (attachmentId === undefined || address.resourceKind !== "tool" || address.authorityId !== "local") return undefined;
-  const attachment = findAttachedById(db, attachmentId);
+  // Checked on every call, so a program, built tool or step already running stops at its next call too.
+  if (connectPaused(db)) return `connect_paused: ${PAUSED_TEXT} Do not retry until the owner turns it back on.`;
+  // Detach keeps the row, so a detached harness is always found here. A staging one is the attach check
+  // itself calling. An id with no row is an internal caller that never had an attachment.
+  const attachment = db.prepare("SELECT agent_id AS agentId, lifecycle_state AS state FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agentId: string; state: string } | undefined;
   if (attachment === undefined) return undefined;
+  if (attachment.state === "detached" || isHeld(db, "harness", attachment.agentId)) return "harness_detached: the owner detached this harness from Connect, so it cannot call tools. Do not retry.";
   const now = Date.now();
   const scope = scopeOf(db, attachment.agentId, address.connectionId, now);
   if (scope.ended) return `access_ended: this harness went ${IDLE_DAYS} days without using this connection, so its access ended. The owner can give it back in Connect.`;

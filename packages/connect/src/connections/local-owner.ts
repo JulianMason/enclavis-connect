@@ -414,6 +414,7 @@ export const createLocalConnections = ({
           tokenEndpoint: change.oauth.tokenEndpoint,
           clientId: change.oauth.clientId,
           clientSecret: change.oauth.clientSecret,
+          revocationEndpoint: change.oauth.revocationEndpoint,
           scopes: change.oauth.scopes,
           authorizationParameters: change.oauth.authorizationParameters,
           redirectUri: oauthRedirectFor(subscriptionProfile),
@@ -514,9 +515,12 @@ export const createLocalConnections = ({
     // holding its pointer. The connection is over, and the owner is told the
     // removal did not happen, which is what is true.
     if (!target.ours) return rejectedResult(plan.planId, "apply_failed");
+    // Read before the grant goes; the provider is asked after the local removal, so its answer never holds the disconnect.
+    const signOut = target.locator?.kind === "oauth_grant" ? await oauth?.revocation?.({ connectionId: draft.row.connectionId, grantLocator: target.locator }).catch(() => undefined) : undefined;
     try {
       if (target.locator !== undefined) await credentials.remove(target.locator);
       write.purged(stamp);
+      void signOut?.();
     } catch {
       // The row keeps its locator, so the next call finishes the purge. Saying
       // the disconnect is done while the owner's key is still stored is the one

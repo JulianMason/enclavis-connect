@@ -13,6 +13,7 @@ import type {
 } from "../contracts/types.js";
 import type { BuiltToolProposalRequestV1, BuiltToolProposalV1 } from "../contracts/built-tool-types.js";
 import type { PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
+import type { LocatedToolV1 } from "./tool-path.js";
 
 export interface Catalogue {
   search(query: SearchQueryV1): Promise<SearchPageV1>;
@@ -27,12 +28,16 @@ export interface Catalogue {
   propose?(request: BuiltToolProposalRequestV1): Promise<BuiltToolProposalV1>;
   /** Saves a schedule for a built tool; it waits for the owner and does not run until they turn it on. */
   proposeSchedule?(attachmentId: string, request: unknown): Promise<{ readonly status: "saved" | "refused"; readonly message: string }>;
+  /** Finds a tool by its path from search, or an address without a revision, at the current catalogue revision. */
+  locate?(target: string | ResourceAddressV1, attachmentId: string): Promise<LocatedToolV1>;
   resume(request: ResumeRequestV1): Promise<InvocationOutcomeV1>;
   inspect(request: InvocationInspectRequestV1): Promise<InvocationInspectionV1>;
   /** Cancels only work that is still pending approval; dispatched work remains settled or reconcilable. */
   cancel(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
   retry(request: InvocationInspectRequestV1): Promise<InvocationOutcomeV1 | InvocationContinuationUnsupportedV1>;
-  result(invocationId: string, continuationId: string, attachmentId: string): Promise<InvocationOutcomeV1>;
+  result(invocationId: string, continuationId: string | undefined, attachmentId: string): Promise<InvocationOutcomeV1>;
+  /** This harness's approval requests nobody has answered yet; each lives 15 minutes. */
+  requests?(attachmentId: string): Promise<readonly { readonly requestId: string; readonly prompt: string; readonly expiresAt: string }[]>;
 }
 
 export type { SearchPageV1 } from "../contracts/types.js";
