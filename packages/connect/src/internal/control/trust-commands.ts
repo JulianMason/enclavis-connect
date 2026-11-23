@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { AgentAccess } from "../../agent-access/index.js";
 import { projectionChanged } from "../persistence/projection-changes.js";
 import { agentLabelFor } from "../projection/agent-label.js";
+import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 import { listTrustRows, loosens, setTrust, TRUST, TRUST_PRESETS, trustValue, validTrustValue, type TrustKey, type TrustPlace, type TrustPreset} from "../trust/trust-settings.js";
 import type { CommandResponse } from "./connection-commands.js";
 import { harnessSuggestion, postureFile } from "../trust/trust-inherit.js";
@@ -51,7 +52,7 @@ export const handleTrust = async (path: string, raw: string, database: DatabaseS
   if (path === "/trust/value") { const asked = JSON.parse(raw) as { key: string }; return Object.hasOwn(TRUST, asked.key) ? { status: 200, body: JSON.stringify({ value: trustValue(database, asked.key as TrustKey) }) } : { status: 404, body: JSON.stringify({ error: "not_found" }) }; }
   if (path === "/trust/query") {
     const snapshot = await agents.snapshot({});
-    const attached = [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id))];
+    const attached = [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id).filter((agentId) => agentId !== enclavisChatAgentId))];
     const read: TrustReadV1 = {
       schema: "TrustReadV1",
       settings: Object.entries(TRUST).map(([key, item]) => ({ key, ...item })),

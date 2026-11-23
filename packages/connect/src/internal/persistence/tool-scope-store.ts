@@ -2,6 +2,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ResourceAddressV1, ToolScopeV1 } from "../../contracts/types.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "./connect-hold-store.js";
 import { durationWords, trustAmount } from "../trust/trust-settings.js";
+import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 
 /*
  * The scope rule is ported from Executor (packages/authorization/src/contracts/policy.ts, scopeSelects).
@@ -54,6 +55,8 @@ export const toolScopeRefusal = (db: DatabaseSync, attachmentId: string | undefi
   const attachment = db.prepare("SELECT agent_id AS agentId, lifecycle_state AS state FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agentId: string; state: string } | undefined;
   if (attachment === undefined) return undefined;
   if (attachment.state === "detached" || isHeld(db, "harness", attachment.agentId)) return "harness_detached: the owner detached this harness from Connect, so it cannot call tools. Do not retry.";
+  // Enclavis chat reads and never changes anything, whatever its scope says. Search, describe and call all stop here.
+  if (attachment.agentId === enclavisChatAgentId && !reads) return "read_only: Enclavis chat can use only the tools on this Mac that read. Do not retry.";
   const now = Date.now();
   const scope = scopeOf(db, attachment.agentId, address.connectionId, now);
   if (scope.ended) return `access_ended: this harness went ${scope.endsAfter} without using this connection, so its access ended. The owner can give it back in Connect.`;

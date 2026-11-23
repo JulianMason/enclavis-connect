@@ -115,6 +115,7 @@ const SECTIONS: readonly (readonly [string, readonly string[]])[] = [
   ["Approvals", ["ask_changes", "ask_deletes", "touch_id", "press_for_yes", "approve_from_notification"]],
   ["Sending", ["hold_sends", "hold_time"]],
   ["Built tools", ["review_built_tools", "end_allow_on_change", "ask_scheduled_runs", "confirm_triggers", "window_for_power", "code_mode_changes"]],
+  ["Enclavis chat", ["enclavis_chat_reads"]],
   ["Limits", []],
   ["Notifications", ["notify_approvals", "notify_needs"]],
 ];
@@ -162,7 +163,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
       </div>
     );
     const choice = choiceAt(read, setting, scope!, label);
-    const set = (value: TrustValueV1 | "inherit") => change({ scope: scope!, key: setting.key, value }, value === "inherit" ? `${setting.label}: back to ${choice.follows ? `${label}'s own setting` : "every harness"}.` : `${setting.label} for ${label}: ${words(setting, value)}.`);
+    const set = (value: TrustValueV1 | "inherit") => change({ scope: scope!, key: setting.key, value }, value === "inherit" ? `${setting.label}: back to ${choice.follows ? `${label}'s own setting` : "every harness"}.` : `${setting.label}${setting.levels.length === 1 ? "" : ` for ${label}`}: ${words(setting, value)}.`);
     const from = !choice.mine && scope !== "home" && choice.said !== "Same as every harness." ? choice.said : undefined;
     return (
       <div key={setting.key} className="set wrap" data-find={`trust:${setting.key}`}>

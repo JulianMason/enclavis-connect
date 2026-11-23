@@ -20,6 +20,7 @@ import { pastScheduleRuns, schedulesOfTools, waitingSchedules } from "../persist
 
 const SCHEDULES_PER_TOOL = 50;
 import { agentLabelFor } from "../projection/agent-label.js";
+import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 import { TRUST, trustAmount, trustOn } from "../trust/trust-settings.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { STEP_RUN_MS, usesSteps } from "../../catalogue/built-tool-steps.js";
@@ -139,7 +140,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
       pastRuns: pastScheduleRuns(database).map(({ agentId, ...run }) => ({ ...run, agentLabel: agentLabelFor(snapshot, agentId) })),
       events: Object.fromEntries(page.names.map((name) => { const summary = toolEventsSummary(database, name); return [name, { sent: summary.sent, listeners: summary.listeners.map((item) => ({ event: item.event, status: item.status, label: item.kind === "tool" ? toolWords(item.tool ?? "") : agentLabelFor(snapshot, item.agentId ?? "") })) }] as const; })),
       eventNames: [...CONNECT_EVENTS, ...(database.prepare("SELECT DISTINCT name FROM tool_events WHERE tool_name <> 'connect' ORDER BY name LIMIT 500").all() as { name: string }[]).map((row) => row.name)],
-      harnesses: [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id))].map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),
+      harnesses: [...new Set((database.prepare("SELECT agent_id FROM attachments WHERE lifecycle_state = 'attached' ORDER BY agent_id").all() as { agent_id: string }[]).map((row) => row.agent_id).filter((agentId) => agentId !== enclavisChatAgentId))].map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),
     };
     return { status: 200, body: JSON.stringify(read) };
   }

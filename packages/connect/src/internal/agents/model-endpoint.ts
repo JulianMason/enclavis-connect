@@ -39,6 +39,7 @@ import { askStreamUsage, refusesStreamUsage, relayModelAnswer } from "./model-en
 import { providerLimitsFrom } from "./provider-limits.js";
 import { recordProviderLimits } from "../persistence/provider-limit-store.js";
 import { connectPaused, isHeld, PAUSED_TEXT } from "../persistence/connect-hold-store.js";
+import { enclavisChatAgentId } from "./enclavis-chat-caller.js";
 import { EndpointRefusal, invocationOutcomeClass, openCodeSessionHeaders, codexFailureStatus, codexFailureEvidence, asks, toolNamed, refuses, providerErrorCode, providerRequestId, retryAfterMs, usageFromBody, toolPath, maximumRequestBytes, maximumAnswerBytes, maximumStreamBytes, upstreamTimeoutMs, streamIdleMs, grantWatchMs, maximumCallsAtOnce, maximumRequestsAtOnce, credentialReadMs, claudeLocalModelAlias, affinityPattern, hasChatCompletionTerminal, headers, send, sendRaw, sendArtifact, failure, carriedFrom, bearer, readBody, beforeDeadline, upstreamUrl, relayedPaths, anthropicDialect, supportsConnectionDialect, subscriptionKind, normalizeCodexSubscriptionRequest, countsTokensOnly, rememberedPort, rememberPort, bindLoopback, type AuthenticatedPrincipal, type ModelEndpoint, type ModelEndpointOptions, type Relay, type UpstreamCallV1 } from "./model-endpoint-primitives.js";
 
 export const startModelEndpoint = async ({ database, credentials, oauth, grants, catalogue, enclavis, modelDelivery, artifacts, witness, addressFile, isAgentCurrent, observeExternalMcpHandshake }: ModelEndpointOptions): Promise<ModelEndpoint> => {
@@ -750,7 +751,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
   const wanted = record.kind === "port" ? record.port : undefined;
   const kept = wanted !== undefined && await bindLoopback(server, wanted);
   const giveBack = async (): Promise<void> => { await new Promise<void>((resolve) => server.close(() => resolve())); };
-  if (!kept && liveAttachments(database).length > 0) {
+  if (!kept && liveAttachments(database).some((row) => row.agentId !== enclavisChatAgentId)) {
     await giveBack();
     throw new Error("Connect could not recover the remembered harness endpoint while live attachments still exist; detach and reattach those harnesses to recover safely");
   }

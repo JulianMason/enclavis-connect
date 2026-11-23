@@ -82,6 +82,7 @@ import { projectInvocationUsage } from "../projection/usage-projection.js";
 import { queryUsage } from "../projection/usage-query.js";
 import { recoverAttachSkills } from "../control/attach-skills.js";
 import { projectToolCallLog } from "../projection/tool-call-log.js";
+import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 
 export interface ProductionHost {
   readonly connections: Connections;
@@ -289,7 +290,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     });
     const registrationsChanged = async (): Promise<void> => {
       if (enclavis === undefined) return;
-      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => attachmentUsable(database.database, row)).flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, installationIdentity: database.installationIdentity, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
+      const registrations: RemoteAuthorityRegistrationV1[] = liveAttachments(database.database).filter((row) => row.agentId !== enclavisChatAgentId && attachmentUsable(database.database, row)).flatMap((row) => { const toolkit = currentToolkit(database.database, row.toolkitId); return toolkit === undefined ? [] : [{ schema: "RemoteAuthorityRegistrationV1", attachmentId: row.attachmentId, attachmentGeneration: row.generation, installationIdentity: database.installationIdentity, toolkitId: row.toolkitId, toolkitGeneration: toolkit.generation }]; });
       await enclavis.replaceRegistrations(registrations);
     };
     const startedAgent = await startModelEndpoint({
@@ -341,6 +342,7 @@ export const composeProductionHost = async (): Promise<ProductionHost> => {
     const updater = createAppUpdater({ database: database.database, dataDirectory: dataDirectory() });
     const startedBrowser = await startBrowserServer(projection, database, connections, ownerAgentAccess, startedAgent, catalogue, artifacts, packages, toolkits, herdr, productState, runtimeIdentity, enclavis, registrationsChanged, usageQuery, imports, updater, toolCalls, workspaces, credentials, localCatalogue);
     enclavis?.startRoomWake({ installationIdentity: database.installationIdentity, root: join(dataDirectory(), "room-wake"), run: async (input) => runRoomWake({ ...input, connect: await agentAccess.roomWakeConnect?.(input.agentId) }), works: roomWakeWorks, stopOrphan: stopRoomWakeOrphan, deviceName: roomWakeDeviceName, paused: () => connectPaused(database.database), removed: (projectId) => heldLabel(database.database, ["folder"], projectId), agents: async () => (await agentAccess.snapshot({})).agents.filter((summary) => summary.installed && roomWakeCertified(summary.agentId)).flatMap((summary) => { const found = agentAccess.roomWakeInstallation?.(summary.agentId); return found === undefined ? [] : [{ agentKey: summary.agentId, displayName: summary.displayName, version: found.binaryVersion, executablePath: found.binaryPath }]; }) });
+    enclavis?.startCatalogueServe({ database: database.database, catalogue: localCatalogue, artifacts });
     browser = startedBrowser;
     const startedControl = await startControlServer({ localOwner: localCatalogue, projection, database, browser: startedBrowser, connections, agents: ownerAgentAccess, attachmentCredential: agentAccess.readAttachmentCredential.bind(agentAccess), agent: startedAgent, grants, catalogue, packages, toolkits, channels, herdr, workspaces, productState, credentials, agentIds: adapters.map((adapter) => adapter.agentId), enclavis, registrationsChanged, usage: usageQuery, toolCalls, health: () => ({ schema: "ConnectHealthV1", status: "running", startedAt: daemonStartedAt, version: daemonVersion, processId: process.pid }), imports, updater });
     control = startedControl;

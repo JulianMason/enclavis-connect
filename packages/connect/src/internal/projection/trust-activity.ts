@@ -31,7 +31,7 @@ export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, q
     const harness = change.scope.startsWith("harness:") ? agentLabelFor(agents, change.scope.slice("harness:".length)) : "a harness";
     const said = change.origin === "harness"
       ? value === "inherit" ? `${change.note ?? "The harness's own setting changed"}.` : `${change.note ?? "From the harness's own setting"}: ${trustWords(key, value)}. Your own choice still wins.`
-      : value === "inherit" ? `Back to the setting below, ${where(change.scope, agents, connections)}.` : `${trustWords(key, value)}, ${where(change.scope, agents, connections)}.`;
+      : value === "inherit" ? `Back to the setting below, ${where(change.scope, agents, connections)}.` : TRUST[key].levels.length === 1 ? `${trustWords(key, value)}.` : `${trustWords(key, value)}, ${where(change.scope, agents, connections)}.`;
     return [{
       invocationId: `trust-${change.seq}`,
       occurredAt: change.at,

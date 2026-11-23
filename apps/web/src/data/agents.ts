@@ -234,6 +234,7 @@ export const agentSaid = (name: string): string | undefined => factsFor(name)?.s
 /** The face an agent wears wherever it is listed, known or not. One with no logo
  *  wears the harness icon. */
 export const agentFace = (name: string): { logo: string } | { mark: string } | { icon: string } => {
+  if (name === "Enclavis chat") return { icon: "enclavis" };
   const facts = factsFor(name);
   if (facts?.logo) return { logo: facts.logo };
   if (facts?.mark) return { mark: facts.mark };

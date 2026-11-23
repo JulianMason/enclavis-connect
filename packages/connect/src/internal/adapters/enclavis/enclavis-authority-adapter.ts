@@ -5,7 +5,8 @@ import type { Connections } from "../../../connections/index.js";
 import type { ConnectionCommandV1, ConnectionPlanV1, ConnectionResultV1, ConnectionSnapshotV1, EnclavisAccountSnapshotV1, EnclavisSignInChallengeV1, InvocationInspectRequestV1, InvocationInspectionV1, InvocationOutcomeV1, InvocationRequestV1, OwnerConfirmationV1, ResourceAddressV1, ResourceDescriptionV1, ResumeRequestV1, SearchPageV1, SearchQueryV1 } from "../../../contracts/types.js";
 import { sendOutbound } from "../../upstream/http-request.js";
 import type { EnclavisAccountSession } from "./account-session.js";
-import { createRemoteChannel, type RemoteChannel } from "./remote-channel.js";
+import { createRemoteChannel, type CatalogueServeHandlerV1, type RemoteChannel } from "./remote-channel.js";
+import { catalogueServeBusy, startCatalogueServe, type CatalogueServeOptions } from "./catalogue-serve.js";
 import { createRoomWakeOwner, type RoomWakeOwner } from "./room-wake.js";
 import type { RoomWakeChangeV1 } from "./room-wake-project.js";
 
@@ -45,6 +46,8 @@ export interface EnclavisAuthorityAdapter {
   retryRefused(): Promise<void>;
   /** Asks Enclavis once per agent it refused for want of the owner's yes, and returns the page where the owner decides. Undefined when no agent waits. */
   allowRefused(agentName: (attachmentId: string) => string | undefined): Promise<string | undefined>;
+  /** Lets Enclavis chat read with this Mac's tools while the owner allows it. */
+  startCatalogueServe(options: Omit<CatalogueServeOptions, "channel" | "accountReady">): void;
   replaceRegistrations(registrations: readonly RemoteAuthorityRegistrationV1[]): Promise<void>;
   streamModel(payload: JsonV1, onEvent: (event: JsonV1) => void, signal?: AbortSignal): Promise<JsonV1>;
   readArtifact(reference: RemoteAuthorityArtifactReferenceV1): Promise<Buffer>;
@@ -57,6 +60,9 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
   const channel: RemoteChannel = createRemoteChannel(account, releaseId);
   let desiredRegistrations: readonly RemoteAuthorityRegistrationV1[] = [];
   let roomWake: RoomWakeOwner | undefined;
+  let catalogueServe: { serve: CatalogueServeHandlerV1; close(): void } | undefined;
+  // The route exists from the first handshake, so Enclavis is offered chat reads at once. Until they start, it hears that Connect is starting.
+  channel.onServe(async (kind, payload, signal) => catalogueServe === undefined ? catalogueServeBusy(kind, payload, "Connect is still starting on this Mac. Try again shortly.") : catalogueServe.serve(kind, payload, signal));
   const unanswered = new Set<string>();
   const lastGood = new Map<string, JsonV1>();
   let allowWatch: NodeJS.Timeout | undefined; let shut = false;
@@ -174,6 +180,7 @@ export const createEnclavisAuthorityAdapter = (account: EnclavisAccountSession, 
     },
     startRoomWake: (options) => { roomWake ??= createRoomWakeOwner({ ...options, channel, accountReady: () => account.snapshot().state === "ready", principal: () => account.snapshot().principal }); },
     changeRoomWake: async (change) => roomWake === undefined ? "Room wake is not running on this Mac." : roomWake.change(change),
-    close: async () => { shut = true; if (allowWatch !== undefined) clearTimeout(allowWatch); roomWake?.close(); await channel.close(); await account.close(); },
+    startCatalogueServe: (options) => { catalogueServe ??= startCatalogueServe({ ...options, channel, accountReady: () => account.snapshot().state === "ready" }); },
+    close: async () => { shut = true; if (allowWatch !== undefined) clearTimeout(allowWatch); roomWake?.close(); catalogueServe?.close(); await channel.close(); await account.close(); },
   };
 };

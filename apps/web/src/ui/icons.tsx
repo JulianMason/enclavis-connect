@@ -3,6 +3,8 @@ import { useState, type ReactNode } from "react";
 import { markUrl } from "./marks";
 
 export const ICONS: Record<string, ReactNode> = {
+  /* The Enclavis mark, drawn like every other icon: it stands for Enclavis chat wherever that caller is listed. */
+  enclavis: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.4 L20.6 6.7 V17.3 L12 21.6 L3.4 17.3 V6.7 Z" strokeLinejoin="round" /><circle cx="12" cy="12" r="2.9" /><circle cx="12" cy="12" r="1.2" fill="currentColor" stroke="none" /></svg>,
   models: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 L13.8 10.2 L21 12 L13.8 13.8 L12 21 L10.2 13.8 L3 12 L10.2 10.2 Z" /></svg>,
   connections: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="7.5" cy="7.5" r="3.2" /><circle cx="16.5" cy="16.5" r="3.2" /><path d="M9.8 9.8 L14.2 14.2" /></svg>,
   agents: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3.5" /><path d="M8 10.6 L10.4 13 L8 15.4" /><path d="M13.2 15.4 H16.6" /></svg>,

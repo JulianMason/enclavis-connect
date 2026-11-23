@@ -33,8 +33,9 @@ export type RemoteAuthorityRequestKindV1 =
   | "artifact.open"
   | "artifact.cancel"
   | "ping"
-  | RoomWakeRequestKindV1;
-export type RemoteAuthorityServerKindV1 = "response" | "stream.event" | "stream.terminal" | "pong" | "auth.required" | "overload" | "protocol.error" | "wake.offer" | "wake.cancel" | "levels.lower";
+  | RoomWakeRequestKindV1
+  | "response";
+export type RemoteAuthorityServerKindV1 = "response" | "stream.event" | "stream.terminal" | "pong" | "auth.required" | "overload" | "protocol.error" | "wake.offer" | "wake.cancel" | "levels.lower" | CatalogueServeKindV1;
 
 /** Optional extension outside the V1 digest; the V1 list and digest stay byte identical. */
 export const roomWakeCapabilityV1 = "room-wake.v1" as const;
@@ -54,6 +55,10 @@ export const roomWakeWorksCapabilityV1 = "room-wake.works.v1" as const;
 export const roomWakeStageCapabilityV1 = "room-wake.stage.v1" as const;
 /** Opts in to ``project.landed`` on a settle: Connect landed the change itself at the finish level (a branch or a merge), so it was never a proposal and no outcome follows. */
 export const roomWakeLandedCapabilityV1 = "room-wake.landed.v1" as const;
+/** Opts in to the server asking this Mac: the server may send the six catalogue and invocation kinds below, each with a requestId, and Connect answers with a ``response`` on that requestId. Payloads are the V1 ones; reverse ``invocation.start`` may add ``budgetMs``. */
+export const catalogueServeCapabilityV1 = "catalogue-serve.v1" as const;
+export const catalogueServeKindsV1 = Object.freeze(["catalogue.search", "catalogue.describe", "invocation.start", "invocation.inspect", "invocation.resume", "invocation.cancel"] as const);
+export type CatalogueServeKindV1 = typeof catalogueServeKindsV1[number];
 export interface RoomWakeStageV1 { readonly schema: "RoomWakeStageV1"; readonly wakeId: string; readonly stage: "started" | "reading" | "command" | "writing" }
 export type RoomWakeRequestKindV1 = "agents.report" | "wake.claim" | "wake.output" | "wake.settle" | "projects.list" | "wake.outcome" | "levels.ack" | "wake.stage";
 export const roomWakeLimitsV1 = Object.freeze({ prompt: 16_000, chunk: 16_384, output: 262_144, finalText: 262_144, errorText: 1_000, agents: 32, displayName: 80, version: 64, timeoutMs: 24 * 60_000 });

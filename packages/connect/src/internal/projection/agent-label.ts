@@ -1,11 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { AgentSnapshotV1 } from "../../contracts/types.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
+import { enclavisChatAgentId, enclavisChatDisplayName } from "../agents/enclavis-chat-caller.js";
 
 /** Names an agent by its id, the way the harness list names it. */
 export const agentLabelFor = (agents: AgentSnapshotV1, agentId: string | undefined): string => {
   if (agentId === undefined) return "Unknown harness";
   if (agentId === "local") return "Local harness";
+  if (agentId === enclavisChatAgentId) return enclavisChatDisplayName;
   return agents.agents.find((agent) => agent.agentId === agentId)?.displayName ?? agentDisplayName(agentId) ?? "Unknown harness";
 };
 
