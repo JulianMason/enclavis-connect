@@ -123,5 +123,5 @@
 .mdl-name:hover > span { color: var(--accent); }
 .mdl-state { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
 .mdl.on .mdl-state { color: var(--accent); }
-.mdl-state.warn { color: var(--warn); }
+.mdl-state.warn, .mdl.on .mdl-state.warn { color: var(--warn); }
 .mdl-rows .whom { grid-column: 2 / -1; }

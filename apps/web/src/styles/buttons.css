@@ -1,0 +1,98 @@
+/* One button system. Three looks: filled for the one thing a screen is for,
+   outlined for every other action, outlined red for the ones that take
+   something away. Older class names keep their place in the layout and take
+   the shape from here, so no control is bare text or a bare icon. */
+
+.app-shell :is(button.see-all, button.at-rest, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why, button.danger:not(.btn)) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content;
+  min-height: 26px; padding: 0 11px; border: 1px solid var(--edge); border-radius: 999px;
+  background: transparent; color: var(--ink); font-size: 12px; line-height: 1.2;
+  text-decoration: none; white-space: nowrap; cursor: pointer;
+  transition: border-color 0.16s var(--ease), background 0.16s var(--ease), color 0.16s var(--ease);
+}
+.app-shell :is(button.see-all, button.at-rest, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why):hover:not(:disabled) {
+  border-color: var(--ink2); background: var(--tile); color: var(--ink);
+}
+.app-shell button.add.lead { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.app-shell button.add.lead:hover { background: var(--ink); opacity: 0.86; color: var(--bg); }
+.app-shell button.danger:not(.btn) { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 60%, transparent); margin-top: 0; }
+.app-shell button.danger:not(.btn):hover { color: var(--bad); border-color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+.app-shell :is(button.field-act, button.quiet, button.add, button.a-more):disabled { opacity: 0.5; cursor: default; }
+.app-shell .ways-out { margin-top: 18px; gap: 8px; flex-wrap: wrap; }
+.app-shell .side-why { min-height: 20px; margin-top: 3px; padding: 0 8px; font-size: 11px; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.app-shell .at-rest { margin-top: 10px; }
+.app-shell .a-note .pages { gap: 8px; }
+
+/* Tabs are pills: outlined at rest, a raised tint with an ink edge when chosen. */
+.app-shell .tab {
+  min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 999px;
+  background: transparent; color: var(--ink2); font-size: 12.5px;
+}
+.app-shell .tab:hover { color: var(--ink); border-color: var(--ink2); }
+.app-shell .tab.on, .app-shell .tab[aria-selected="true"] { background: var(--glass-on); border-color: var(--ink); color: var(--ink); }
+
+/* A shelf or a fold opens more of the list: a tile, like the sidebar items. */
+.app-shell .shelf-name { border-radius: 9px; background: var(--tile); padding: 2px 10px; transition: background 0.16s var(--ease); }
+.app-shell .shelf-name:hover { background: var(--tile-hover); }
+
+/* A provider's models are one card. The fold heading is a tinted band and
+   each model name is its row, raised; the switches sit on top at the end. */
+.page-body .mdl-group { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; margin-bottom: 14px; }
+.page-body .mdl-group + .mdl-group { border-top: 1px solid var(--line); }
+.page-body .mdl-head { position: static; box-shadow: none; background: none; min-height: 44px; padding: 0 14px; }
+.page-body .mdl-head > .mdl-fold {
+  grid-column: 1 / -1; grid-row: 1; align-self: stretch; margin: 0 -14px; padding: 0 14px;
+  background: var(--tile); transition: background 0.14s var(--ease);
+}
+.page-body .mdl-head > .mdl-fold:hover { background: var(--tile-hover); }
+.page-body .mdl-head > :not(.mdl-fold) { grid-column: -2 / -1; grid-row: 1; position: relative; z-index: 1; }
+.page-body .mdl-rows { margin: 0; }
+.page-body .mdl-rows .mdl { padding: 0 14px; }
+.page-body .mdl-rows .mdl > .mdl-name {
+  grid-column: 1 / -1; grid-row: 1; align-self: stretch; margin: 0 -14px; padding: 8px 14px;
+  display: grid; grid-template-columns: subgrid; align-items: center; row-gap: 1px;
+  background: var(--glass); transition: background 0.14s var(--ease);
+}
+.page-body .mdl-rows .mdl > .mdl-name:hover { background: var(--glass-on); }
+.page-body .mdl-rows .mdl > .mdl-name > * { grid-column: 2; }
+.page-body .mdl-rows.one .mdl > .mdl-name > * { grid-column: 1; }
+.page-body .mdl-rows .mdl > :is(span[aria-hidden], .mdl-state, .scope, .sw) { grid-row: 1; position: relative; z-index: 1; }
+.page-body .mdl-rows .mdl > span[aria-hidden] { grid-column: 1; }
+.page-body .mdl-rows .mdl > :is(.mdl-state, .scope) { grid-column: -3 / -2; }
+.page-body .mdl-rows .mdl > .sw { grid-column: -2 / -1; }
+.page-body .mdl-rows .mdl > .whom { grid-row: 2; padding-bottom: 8px; }
+
+/* A sheet closes and steps back through round outlined buttons. */
+.app-shell :is(.sheet-shut, .sheet-back) { border: 1px solid var(--edge); color: var(--ink2); }
+
+/* Lists in a page are one raised card, and each row that opens something is
+   the button itself: the row carries the glass, any deed sits on top of it. */
+.page-body .rows { flex: none; overflow: visible; border: 1px solid var(--line); border-radius: 14px; }
+.page-body .rows:not(:has(> li)) { border: 0; }
+.page-body .rows.wide { display: flex; flex-direction: column; margin-inline: 0; }
+.page-body .rows > li { padding: 11px 14px; background: var(--glass); border-radius: 0; border-bottom: 0; }
+.page-body .rows > li + li { border-top: 1px solid var(--line); }
+.page-body .rows > li:first-child { border-radius: 13px 13px 0 0; }
+.page-body .rows > li:last-child { border-radius: 0 0 13px 13px; }
+.page-body .rows > li:only-child { border-radius: 13px; }
+.page-body .rows > li.go { padding: 0; background: none; }
+.page-body .rows > li.go > .go-btn { padding: 11px 14px; background: var(--glass); border-radius: inherit; transition: background 0.14s var(--ease); }
+.page-body .rows > li.go:has(> button.row-face) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; align-items: center;
+}
+.page-body .rows > li.go > button.row-face {
+  grid-column: 1 / -1; grid-row: 1; align-self: stretch; display: grid; grid-template-columns: subgrid;
+  align-items: center; padding: 11px 14px; background: var(--glass); border-radius: inherit;
+  translate: none; transition: background 0.14s var(--ease);
+}
+.page-body .rows > li.go > button.row-face > :only-child { grid-column: 1 / 3; }
+.page-body .rows > li.go > .row-end { grid-column: 3; grid-row: 1; position: relative; z-index: 1; margin-right: 14px; }
+.page-body .rows > li.go > :not(button.row-face, .row-end, .go-btn) { grid-column: 1 / -1; padding: 0 14px 11px; background: var(--glass); }
+.page-body .rows > li.go:has(> :not(button.row-face, .row-end, .go-btn)) > button.row-face { border-radius: 13px 13px 0 0; }
+.page-body .rows > li.go > :is(.go-btn, button.row-face):hover { background: var(--glass-on); }
+.page-body .rows li.go:hover .row-face { translate: none; }
+.page-body .rows li.go:hover h4 { color: var(--ink); }
+
+@media (prefers-reduced-motion: reduce) {
+  .app-shell :is(.see-all, .at-rest, .a-more, .add, .field-act, .quiet, .tab, .shelf-name, .mdl-fold, .mdl-name, .go-btn, .row-face) { transition: none; }
+}
