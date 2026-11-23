@@ -1,4 +1,3 @@
-import type { Box, Layout } from "./geometry";
 import type { Health, Stage, World } from "../data/types";
 import type { Who } from "../data/enclavis";
 import type { EnclavisAccountSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
@@ -17,11 +16,7 @@ import type { Self } from "../data/connect";
 /** What the Connect window is given by the app around it. */
 export interface ConnectProps {
   shadow: string;
-  run: number;
-  ready: boolean;
   stage: Stage;
-  layout: Layout;
-  box: Box;
   still: boolean;
   onHealth: (health: Health) => void;
   onStart: () => void;
@@ -50,8 +45,6 @@ export interface ConnectProps {
   desktop?: boolean;
   productionSelf?: Self;
   onDiagnosticsExport?: () => void;
-  /** Changes each time the bar's Needs attention is pressed. */
-  seek?: number;
   /** Told whether a page that shows Skill copies, Skills or Packages, is open. */
   onWatch?: (page: "skills" | "packages" | null) => void;
 }

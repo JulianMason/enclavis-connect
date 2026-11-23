@@ -26,6 +26,9 @@ export const ICONS: Record<string, ReactNode> = {
      four point star, because that star is already Gemini's face. */
   engine: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.6" y="3.6" width="16.8" height="16.8" rx="4" /><rect x="9.2" y="9.2" width="5.6" height="5.6" rx="1.6" /></svg>,
   key: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="9" r="3.8" /><path d="M11.7 11.7 L19 19" /><path d="M16.2 16.2 L14.4 18" /></svg>,
+  home: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4 L19.4 7.4 V16.6 L12 20.6 L4.6 16.6 V7.4 Z" /><circle cx="12" cy="12" r="2.6" /></svg>,
+  trust: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.6 L19 6.4 V11.6 C19 15.8 16.2 18.8 12 20.4 C7.8 18.8 5 15.8 5 11.6 V6.4 Z" /><path d="M9 12 L11.2 14.2 L15.2 10" /></svg>,
+  tools: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14.6 4.2 A4.4 4.4 0 0 0 9.8 10 L4.4 15.4 A1.9 1.9 0 0 0 7.1 18.1 L12.5 12.7 A4.4 4.4 0 0 0 18.3 7.9 L15.6 10.6 L13.4 10.1 L12.9 7.9 Z" /></svg>,
   gear: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.4 H10" /><path d="M14 8.4 H20" /><circle cx="12" cy="8.4" r="2.2" /><path d="M4 15.6 H8" /><path d="M12 15.6 H20" /><circle cx="10" cy="15.6" r="2.2" /></svg>,
   /* The open web: a globe, ruled like the other round marks. */
   browser: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.4" /><path d="M3.6 12 H20.4" /><path d="M12 3.6 C8.6 7 8.6 17 12 20.4" /><path d="M12 3.6 C15.4 7 15.4 17 12 20.4" /></svg>,

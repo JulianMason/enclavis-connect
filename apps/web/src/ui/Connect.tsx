@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSonner } from "sonner";
 import { countOf, dropKeyIn, findThing, homeKeyIn, leaveWord, listOf, offerIn, rotateIn, ruleIn, turnIn } from "../data/world";
 import { titleOf, underOf } from "../data/links";
 import { ConnectedShelf, ThingRow } from "./LinkList";
@@ -41,19 +40,18 @@ import { Browse } from "./Browse";
 import type { Deed } from "./Deeds";
 import { Diagnostics } from "./Diagnostics";
 import { FlowPanel } from "./FlowPanel";
-import { coreY, cx, NAV, PAGE_MAX, PAGE_WIDE, RAIL, sectionOf } from "./geometry";
+import { sectionOf } from "./geometry";
 import { Home } from "./Home";
 import { ICONS } from "./icons";
-import { Mark } from "./Mark";
 import { HITS, type Place } from "./nav";
 import { Sheet } from "./Sheet";
-import { Spine } from "./Spine";
+import { Sidebar } from "./Sidebar";
+import { Settings } from "./Settings";
 import { Search } from "./Search";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage } from "./ProductionUsage";
 import { usageFacesOf } from "./usage-faces";
-import { recencyOf } from "./faces";
 import { Activity } from "./Activity";
 import { BuiltTools } from "./BuiltTools";
 import { Trust } from "./Trust";
@@ -62,17 +60,18 @@ import { toolDoorOf, useProductionIntents } from "./useProductionIntents";
 import { inApp } from "../product-control/plain";
 import { packageCommand, packageMend } from "../product-control/package-truth";
 import type { ConnectProps } from "./connect-props";
+/** The page header names fixed pages; section pages take their section label. */
+const TITLES: Record<string, string> = {
+  settings: "Settings", account: "Account", diagnostics: "Diagnostics", attention: "Needs attention",
+  activity: "Activity", built: "Built tools", trust: "Trust", usage: "Usage",
+};
 const TABS: { key: SectionKey; label: string }[] = [
   { key: "connections", label: "Apps & data" },
   { key: "packages", label: "Packages" },
 ];
-export function Connect({ shadow, run, ready, stage, layout, box, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, builtTools, trust, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, seek = 0, onWatch }: ConnectProps) {
-  /* A toast sits in the bottom corner, where the hint line runs, so the hint steps aside while one shows. */
-  const toasting = useSonner().toasts.length > 0;
+export function Connect({ shadow, stage, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, builtTools, trust, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, onWatch }: ConnectProps) {
   const [open, setOpen] = useState<string | null>(null);
-  const [menu, setMenu] = useState(false);
   const [finding, setFinding] = useState(false);
-  const [hover, setHover] = useState<string | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [tab, setTab] = useState<SectionKey>("connections");
   const [mTab, setMTab] = useState<ModelTab>("providers");
@@ -87,7 +86,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const [flow, setFlow] = useState<Running | null>(null);
   const [deep, setDeep] = useState<string | null>(null);
   const isOpen = open !== null;
-  const spine = isOpen || !!flow;
   const usage = open === "usage";
   const account = open === "account";
   const doctor = open === "diagnostics";
@@ -98,8 +96,8 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   /* With no skills yet, one way in leads: bring them from the harnesses on this Mac, or else add a folder. */
   const skillsLead = listOf(world, "skills").length ? undefined : (world.agents.rows ?? world.agents.marks).some((thing) => thing.agentControl?.installed) ? "import" : "folder";
   const wants = orderWants([...askAttends(world), ...worriesOf(stage), ...accountWorry(mood, world)]);
-  const loose = usage || account || doctor || worries || activity || built || trusting;
-  const index = NAV.findIndex((n) => n.key === open);
+  const settings = open === "settings";
+  const loose = usage || account || doctor || worries || activity || built || trusting || settings;
   const section = sectionOf(open);
   const body = world[section.key];
   useEffect(() => {
@@ -119,7 +117,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   useEffect(() => {
     setOpen(stage.shows?.key ?? stage.opens ?? null);
     setDetail(stage.shows?.name ?? null); setSpot(null); returnFocus.current = null; setFlow(null);
-    setMenu(false); setPast([]); setFuture([]);
+    setPast([]); setFuture([]);
     if (stage.removing) {
       const built = lifecycleFlow("Remove Connect", { as: stage.removing });
       setFlow({ step: 0, ...built, value: {} });
@@ -129,7 +127,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const [future, setFuture] = useState<Place[]>([]);
   const land = (p: Place) => { setOpen(p.open); setDetail(p.detail); setSpot(p.spot); };
   const here = (): Place => ({ open, detail, spot });
-  const shut = () => { setMenu(false); setFlow(null); };
+  const shut = () => { setFlow(null); };
   /* What opened a page from Home, so coming back Home hands the keyboard back to it. */
   const homeOpener = useRef<HTMLElement | null>(null);
   const go = (place: Place) => {
@@ -193,7 +191,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       note: r.state,
       said: underOf(r),
     }));
-  const recency = useMemo(() => recencyOf(world, usageSnapshot), [world, usageSnapshot]);
   const { stock, byHandCount } = useMemo(() => {
     if (!shop) return { stock: [], byHandCount: 0 };
     const got = new Set(mine.map((r) => r.name));
@@ -232,7 +229,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const addPlace = (o: Option) => {
     if (readOnly) { onProductIntent?.(modelIntent(o)); return; }
-    setMenu(false);
    
     setSheet(true);
     const built = addModelFlow(world, stage.check);
@@ -267,11 +263,11 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (item.to) go({ open: item.to.open, detail: item.to.detail ?? null, spot: null });
   };
   useNotices(wants, (item) => { if (item) onAttend(item); else openList("attention"); });
-  useEffect(() => {
-    if (!seek) return;
+  /* The sidebar's Needs attention word goes to the one thing that wants you, or to the list. */
+  const seek = () => {
     const item = wants.find((want) => want.id === "daemon") ?? (wants.length === 1 ? wants[0] : undefined);
     if (item) onAttend(item); else openList("attention");
-  }, [seek]);
+  };
   const recover = (run: string | undefined) => {
     if (!run) return;
     if (run === "start") { onStart(); return; }
@@ -281,7 +277,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   const start = (built: Flow | Promise<Flow>) => {
     if (readOnly) return;
     returnFocus.current = document.activeElement as HTMLElement | null;
-    setMenu(false);
    
     void Promise.resolve(built).then((flow) => setFlow({ step: 0, ...flow, value: { ...flow.seed } }));
   };
@@ -290,7 +285,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
       onProductIntent?.({ kind: "agent_action", command: "attach", agentId: "", label: o.name, unavailableReason: `Install ${o.name} on this Mac first. Then Connect can attach it.` });
       return;
     }
-    setMenu(false);
    
     const built = attachAgentFlow(world, stage.agent, !!stage.limited);
     const first = built.steps[0] as PickStep;
@@ -303,7 +297,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
   };
   const addService = (o: Option) => {
     if (readOnly) { onProductIntent?.(toolIntent(o)); return; }
-    setMenu(false);
    
     setSheet(true);
     void Promise.resolve(addConnectionFlow(world)).then((built) => setFlow({
@@ -327,18 +320,16 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     if (action.off && !readOnly) return;
     if (action.go) { openList(action.go); return; }
     if (action.update) {
-      setMenu(false);
       if (readOnly) onProductIntent?.({ kind: "product_update", ...(!desktop ? { unavailableReason: inApp("This page cannot update Connect, because an update replaces the Connect app on this Mac.") } : {}) });
       else start(updateFlow(stage));
       return;
     }
     if (readOnly && (action.start || action.run === "Stop Connect" || action.run === "Restart Connect")) {
       const lifecycle = action.start ? "start" : action.run === "Stop Connect" ? "stop" : "restart";
-      setMenu(false);
       onProductIntent?.({ kind: "lifecycle", action: lifecycle, ...(!desktop ? { unavailableReason: inApp(`This page cannot ${lifecycle} Connect, because the page itself runs through Connect.`) } : {}) });
       return;
     }
-    if (action.start) { setMenu(false); onStart(); return; }
+    if (action.start) { onStart(); return; }
     if (action.run) start(lifecycleFlow(action.run, { fails: stage.restartFails }));
   };
   const quitFlow = (done: Running) => {
@@ -400,12 +391,12 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
          menu takes the key for itself. */
       if (event.key === "Escape") {
         if (document.querySelector("[aria-modal=true], [role=menu], [role=listbox]")) return;
-        setMenu(false);
         if (flow) { outFlow(); return; }
         if (spot) { setSpot(null); return; }
-        if (open !== null) go({ open: detail ? open : null, detail: null, spot: null });
+        if (open !== null) go({ open: detail ? open : open === "account" || open === "diagnostics" ? "settings" : null, detail: null, spot: null });
         return;
       }
+      if (event.key === "," && event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); openList("settings"); return; }
       const typing = event.target instanceof HTMLElement && event.target.closest("input,textarea,select,[contenteditable]");
       const hit = HITS[event.key];
       if (hit && !typing && !event.metaKey && !event.ctrlKey && !event.altKey && !document.querySelector("[aria-modal=true]")) openList(hit);
@@ -432,76 +423,47 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
     window.addEventListener("wheel", onWheel, { passive: false });
     return () => { window.removeEventListener("wheel", onWheel); if (rest) clearTimeout(rest); };
   }, []);
-  const markSize = spine ? 34 : 74;
-  const markPos = spine ? { left: 25, top: 25 } : { left: cx(box) - markSize / 2, top: coreY(box, layout) - markSize / 2 };
-  const wordStyle = spine
-    ? { left: RAIL + 32, top: 31, fontSize: 11, transform: "translateX(0)" }
-    : { left: cx(box), top: coreY(box, layout) + 62, fontSize: 16, transform: "translateX(-50%)" };
+  const headTitle = flow && !sheet ? flow.title
+    : open === null ? "Home"
+      : TITLES[open] ?? section.label;
   return (
-    <div className="canvas" style={{ width: box.w, height: box.h }}>
-      <Spine
-        world={world} recency={recency} shadow={shadow} ready={ready} spine={spine}
-        layout={layout} box={box} still={still} stale={!!stage.stale}
-        open={open} detail={detail} flow={!!flow} usage={usage} index={index}
-        menu={menu} actions={actions} setHover={setHover}
-        onCore={() => { setMenu(false); setFlow(null); setDetail(null); setOpen(null); }}
-        onList={openList}
-        onFold={() => { setMenu(false); setOpen(null); }}
-        onUsage={() => openList("usage")}
-        onMenu={setMenu}
-        onAction={runAction}
-        onFind={() => setFinding(true)}
+    <div className="app-shell">
+      <Sidebar
+        world={world} open={flow && !sheet ? null : open} health={stage.health} offline={!!stage.offline} still={still}
+        onGo={(key) => { if (key === null) { setFlow(null); go({ open: null, detail: null, spot: null }); } else openList(key); }}
+        onFind={() => setFinding(true)} onSeek={seek}
       />
       <Search open={finding} onOpenChange={setFinding} world={world} packages={readOnly ? packageSources : undefined} onThing={openThing} onProvider={addPlace} onService={addService}
         onPackage={(item) => item.install && onProductIntent?.({ kind: "package_install", label: item.install.label, license: item.install.license, source: item.install.source, desiredState: "enabled" })} />
-      <div
-        style={{
-          position: "absolute", zIndex: 3, pointerEvents: "none",
-          left: markPos.left, top: markPos.top,
-          transition: "left var(--move) var(--ease), top var(--move) var(--ease)",
-        }}
-      >
-        <Mark size={markSize} run={run} />
-      </div>
-      <span className={`wordmark${spine ? " left" : ""}`} style={{ ...wordStyle, opacity: ready && !spine ? 1 : 0 }} aria-hidden={spine || undefined}>
-        <span className="wm-name">Enclavis</span>
-        <span className="wm-sub">Connect</span>
-      </span>
-      <div className="crown" style={{ opacity: ready ? 1 : 0 }}>
-        <Bell list={wants} open={worries} onOpen={() => openList("attention")} />
-      </div>
-      <Home
-        world={world} layout={layout} box={box} stage={stage} wants={wants}
-        shown={ready && !spine && !menu} still={still}
-        hover={hover} setHover={setHover} onList={openList}
-        /* Live, every Add opens its own list, where you pick what to add and
-           the way to add it by hand waits at the foot. Connect apps & data
-           lands on apps and data, whichever tab was open last. */
-        onAct={(key) => {
-          if (!readOnly) { start(addFlow(key)); return; }
-          if (key === "connections") setTab("connections");
-          openList(key);
-        }}
-        onAttend={onAttend}
-        onStart={onStart}
-        onUpdate={() => start(updateFlow(stage))}
-        onBench={() => { setMenu(false); if (readOnly) openWorkspace("new"); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
-        onWorkspace={readOnly && desktop && onProductIntent ? openWorkspace : undefined}
-      />
-      <div
-        inert={!spine}
-        className={`body ${spine ? "in" : "out"}`}
-        style={{
-          left: RAIL + 32, top: 103,
-          width: Math.min(box.w - RAIL - 84, wantsShop || wantsPlaces ? PAGE_WIDE : PAGE_MAX),
-          height: box.h - 129, zIndex: 1,
-        }}
-      >
-        {canBack ? <button className="back" title="Back" onClick={stepBack}>{ICONS.back}</button> : null}
-        {canOn ? <button className="back on" title="Forward" onClick={stepOn}>{ICONS.twist}</button> : null}
+      <main className="page">
+        <header className="page-head">
+          {canBack ? <button type="button" className="btn round" aria-label="Back" title="Back" onClick={stepBack}>{ICONS.back}</button> : null}
+          {canOn ? <button type="button" className="btn round" aria-label="Forward" title="Forward" onClick={stepOn}>{ICONS.twist}</button> : null}
+          <h1>{headTitle}</h1>
+          <span className="grow" />
+          <Bell list={wants} open={worries} onOpen={() => openList("attention")} />
+        </header>
+      <div className={`page-body${wantsShop || wantsPlaces ? " wide" : ""}`}>
         {flow && !sheet ? (
           <FlowPanel flow={flow} onSet={setFlow} onOut={outFlow} onShut={() => setFlow(null)} onQuit={quitFlow} onEnd={endFlow}
             onGo={(key) => start(addFlow(key as SectionKey))} shadow={shadow} />
+        ) : open === null ? (
+          <Home
+            world={world} stage={stage} wants={wants} still={still} onList={openList}
+            onAct={(key) => {
+              if (!readOnly) { start(addFlow(key)); return; }
+              if (key === "connections") setTab("connections");
+              openList(key);
+            }}
+            onAttend={onAttend}
+            onStart={onStart}
+            onUpdate={() => start(updateFlow(stage))}
+            onBench={() => { if (readOnly) openWorkspace("new"); else start(pickBenchFlow(world, stage.agent, !!stage.limited)); }}
+            onWorkspace={readOnly && desktop && onProductIntent ? openWorkspace : undefined}
+            recent={onToolCalls}
+          />
+        ) : settings ? (
+          <Settings actions={actions} health={stage.health} onAction={runAction} />
         ) : account ? (
           <AccountDoor
             mood={mood} world={world} setMood={setMood} setWorld={setWorld} start={start}
@@ -699,6 +661,7 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           </div>
         )}
       </div>
+      </main>
       {sheet ? (
         <Sheet
           label={flow ? flow.title : detail || "Connection"}
@@ -728,14 +691,6 @@ export function Connect({ shadow, run, ready, stage, layout, box, still, onHealt
           ) : null}
         </Sheet>
       ) : null}
-      <p
-        className={`hint${toasting || spine || menu || !ready || wants.length || stage.update || stage.progress !== undefined || stage.health === "Stopped" ? " fade-out" : ""}`}
-        /* On the line of the menu button in the corner, whose centre is
-           48 from the floor, so the words keep clear of the window edge. */
-        style={{ top: box.h - 48, translate: "0 -50%" }}
-      >
-        Click a circle to open it. Press Escape to come back.
-      </p>
     </div>
   );
 }

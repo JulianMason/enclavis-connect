@@ -15,12 +15,11 @@ import type { BuiltToolDataChangedV1, BuiltToolDataV1, BuiltToolFilesV1, BuiltTo
 import type { BuiltToolControl } from "./BuiltTools";
 import type { TrustControl } from "./Trust";
 import type { TrustReadV1 } from "../../../../packages/connect/src/contracts/trust-types";
-import { useBox } from "./box";
 import { Connect } from "./Connect";
 import type { ModelSwitch } from "./ModelList";
 import type { AccountNote } from "./Account";
 import type { PackageCatalogueItem } from "./PackageList";
-import { LAYOUTS, SHADOW } from "./geometry";
+import { SHADOW } from "./geometry";
 import { useInertGoo } from "./goo";
 import { Scenarios } from "./Scenarios";
 import { Unavailable, type ServiceFailure } from "./Unavailable";
@@ -80,7 +79,6 @@ export function App() {
   const theme = useResolvedTheme();
   useInertGoo();
   /* The window, measured once here and read everywhere. */
-  const box = useBox();
   /* The goo is poured in a real colour, so the shadow has to follow the theme
      rather than the preference: "auto" is not a colour. */
   const shadow = SHADOW[theme === "dark" ? "dark" : "light"];
@@ -95,7 +93,6 @@ export function App() {
   const [failure, setFailure] = useState<ServiceFailure | null>(null);
   const [accountNote, setAccountNote] = useState<AccountNote | null>(null);
   const [productIntent, setProductIntent] = useState<ProductIntent | null>(null);
-  const [seek, setSeek] = useState(0);
   const [packageSources, setPackageSources] = useState<readonly PackageCatalogueItem[]>([]);
   const [packageSourceFailure, setPackageSourceFailure] = useState<string | null>(null);
   const transport = useMemo(() => createControlTransport(), []);
@@ -286,9 +283,6 @@ export function App() {
     setProductIntent({ kind: "finish_sign_in", planId: ready.planId, planDigest: ready.planDigest, connectionId: ready.connectionId, label: ready.label });
   }, [status, productIntent]);
   const written = SCENARIOS ? stageOf(key || FIRST.key) : projection?.stage ?? LOADING_STAGE;
-  /* One arrangement, kept in a list because the list is what the seats and
-     the folds are written against. */
-  const layout = LAYOUTS[0]!;
 
   /* Starting and stopping have to land somewhere, or the lifecycle flow says
      "Connect is ready" over a header that still reads Stopped. The written
@@ -364,10 +358,6 @@ export function App() {
   const starting = !ready && waited >= 1000;
   const slow = !ready && waited >= 5000 && !!stage.because;
 
-  /* Stopped is not "starting": the health word is the truth about the machine,
-     and while the mark is still building the only truth is that it is. */
-  const health = ready ? stage.health : "Starting";
-
   if (!SCENARIOS && !projection) {
     return (
       <div className="shell">
@@ -382,29 +372,8 @@ export function App() {
   return (
     <HoldProvider value={holds}>
     <div className="shell">
-      <div className="bar">
-        <span className="brand">Enclavis Connect</span>
-        {/* Where Connect stands, in one word a person would use, and only when
-            that word is not "Ready". A working app saying it is working is the
-            interface reading its own screen out loud: the circles are already
-            there, and they are only there because it is running. */}
-        {health === "Ready" ? null : health === "Needs attention" ? (
-          <button type="button" className="well needs-attention" onClick={() => setSeek((n) => n + 1)}>
-            <i></i>
-            <span>{health}</span>
-          </button>
-        ) : (
-          <span className={`well ${health.toLowerCase().replace(/ /g, "-")}`}>
-            <i></i>
-            <span>{health}</span>
-          </span>
-        )}
-        {stage.offline ? <span className="well offline" title={stage.because ?? undefined}><i></i><span>Offline</span></span> : null}
-        <span className="grow"></span>
-      </div>
-
-      <div className={`stage${still ? " still" : ""}`} style={{ position: "relative" }}>
-        <Connect shadow={shadow} run={boot} ready={ready} stage={stage} layout={layout} box={box} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS ? undefined : trust} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} seek={seek} onWatch={SCENARIOS ? undefined : setWatching} />
+      <div className={`stage app-stage${still ? " still" : ""}`}>
+        <Connect shadow={shadow} stage={stage} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS ? undefined : trust} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} onWatch={SCENARIOS ? undefined : setWatching} />
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} account={status != null && status.product.enclavisAccount.state !== "signed_out"} heldCalls={status?.heldCalls?.map((call) => call.invocationId)} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={productIntent.kind === "disconnect" && productIntent.browser ? async () => { await askBrowser("browser.status"); await refresh(); } : refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
         {starting ? (
           <p className="lifting">
