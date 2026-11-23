@@ -3,7 +3,7 @@ import { countOf, dropKeyIn, findThing, homeKeyIn, leaveWord, listOf, offerIn, r
 import { titleOf, underOf } from "../data/links";
 import { ConnectedShelf, ThingRow } from "./LinkList";
 import { BrowserSetup } from "./BrowserSetup";
-import { ModelsBody, type ModelTab } from "./ModelsBody";
+import { ModelsBody } from "./ModelsBody";
 import { commas } from "../data/say";
 import { askAttends, askById } from "../data/asks";
 import { orderWants, worldFor, worriesOf } from "../data/stages";
@@ -66,17 +66,16 @@ import type { ConnectProps } from "./connect-props";
 const TITLES: Record<string, string> = {
   settings: "Settings", account: "Account", diagnostics: "Diagnostics", attention: "Needs attention",
   activity: "Activity", built: "Built tools", trust: "Trust", usage: "Usage",
+  "add-connection": "Add connection", "add-provider": "Add provider",
 };
-const TABS: { key: SectionKey; label: string }[] = [
-  { key: "connections", label: "Apps & data" },
-  { key: "packages", label: "Packages" },
-];
+/** The one main button in a list page header, by the page. Models and Connections open their catalogue page. */
+const HEAD_ADD: Partial<Record<string, readonly [SectionKey, string]>> = {
+  models: ["models", "Add provider"], connections: ["connections", "Add connection"], skills: ["skills", "Add skill"], packages: ["packages", "Add package"],
+};
 export function Connect({ shadow, stage, still, onHealth, onStart, projectionWorld, readOnly = false, accountWho, accountSnapshot, accountNote, usageSnapshot, onUsageQuery, onUsageExport, onToolCalls, builtTools, trust, packageSources, packageSourceFailure, onSignInAction, onCancelAction, onSignOutAction, onRoomWakeAction, onModelSwitch, onRefresh, onProductIntent, desktop = false, productionSelf, onDiagnosticsExport, onWatch }: ConnectProps) {
   const [open, setOpen] = useState<string | null>(null);
   const [finding, setFinding] = useState(false);
   const [detail, setDetail] = useState<string | null>(null);
-  const [tab, setTab] = useState<SectionKey>("connections");
-  const [mTab, setMTab] = useState<ModelTab>("providers");
   const [shop, setShop] = useState<Shop | null>(null);
   const [noShop, setNoShop] = useState(false);
   const [showByHand, setShowByHand] = useState(false);
@@ -100,16 +99,11 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const wants = orderWants([...askAttends(world), ...worriesOf(stage), ...accountWorry(mood, world)]);
   const settings = open === "settings";
   const loose = usage || account || doctor || worries || activity || built || trusting || settings;
-  const section = sectionOf(open);
-  const body = world[section.key];
-  useEffect(() => {
-    if (detail !== null || open === "connections") return;
-    if (!TABS.some((t) => t.key === open)) return;
-    setTab(open as SectionKey);
-    setOpen("connections");
-  }, [open, detail]);
+  /* The catalogue of what you can add is its own page under Models or Connections. */
+  const adding = open === "add-connection" ? "connections" : open === "add-provider" ? "models" : null;
+  const section = sectionOf(adding ?? open);
   const thing = detail && !loose ? findThing(world, section.key, detail) : null;
-  const watched = !isOpen || loose ? null : section.key === "skills" ? "skills" : section.key === "connections" && tab === "packages" ? "packages" : null;
+  const watched = !isOpen || loose ? null : section.key === "skills" ? "skills" : section.key === "packages" ? "packages" : null;
   useEffect(() => { onWatch?.(watched); }, [watched, onWatch]);
   const trail = thing && !readOnly ? trailOf(section.key, thing, stage.usage) : undefined;
   useEffect(() => {
@@ -169,8 +163,8 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const setRule = (name: string, area: string, act: string | null, rule: Rule) =>
     setWorld((w) => ruleIn(w, name, area, act, rule));
   const openUsage = (goes: Spot) => go({ open: "usage", detail: null, spot: goes });
-  const wantsShop = open === "connections" && tab === "connections" && (!detail || sheet);
-  const wantsPlaces = open === "models" && mTab === "providers" && (!detail || sheet);
+  const wantsShop = open === "add-connection" && (!detail || sheet);
+  const wantsPlaces = open === "add-provider" && (!detail || sheet);
   const held = listOf(world, "connections").map((r) => `${r.name}${r.idle ? "?" : ""}`).join("|");
   const stocked = useRef<string | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -335,7 +329,12 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     if (action.run) start(lifecycleFlow(action.run, { fails: stage.restartFails }));
   };
   /* The search runs the window's own buttons: Home's Add, a harness row's Attach and Detach, the Settings rows. */
-  const actOn = (key: SectionKey) => { if (!readOnly) { start(addFlow(key)); return; } if (key === "connections") setTab("connections"); openList(key); };
+  const actOn = (key: SectionKey) => {
+    if (key === "models" || key === "connections") { openList(key === "models" ? "add-provider" : "add-connection"); return; }
+    if (readOnly && key === "skills") { importSkillFolder(); return; }
+    if (!readOnly) start(addFlow(key)); else openList(key);
+  };
+  const headAdd = (flow && !sheet) || (detail !== null && !sheet) || open === null ? undefined : HEAD_ADD[open];
   const harnessDeed = (thing: Thing, command: "attach" | "detach") => {
     if (readOnly) { agentControl?.(thing, command); return; }
     if (command === "detach") { start(leaveFlow(world, "agents", thing)); return; }
@@ -416,7 +415,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         if (document.querySelector("[aria-modal=true], [role=menu], [role=listbox]")) return;
         if (flow) { outFlow(); return; }
         if (spot) { setSpot(null); return; }
-        if (open !== null) go({ open: detail ? open : open === "account" || open === "diagnostics" ? "settings" : null, detail: null, spot: null });
+        if (open !== null) go({ open: detail ? open : open === "account" || open === "diagnostics" ? "settings" : open === "packages" ? "skills" : adding, detail: null, spot: null });
         return;
       }
       if (event.key === "," && event.metaKey && !event.ctrlKey && !event.altKey) { event.preventDefault(); openList("settings"); return; }
@@ -464,6 +463,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
           {canOn ? <button type="button" className="btn round" aria-label="Forward" title="Forward" onClick={stepOn}>{ICONS.twist}</button> : null}
           <h1>{headTitle}</h1>
           <span className="grow" />
+          {headAdd && !(readOnly && headAdd[0] === "packages") ? <button type="button" className="btn main" onClick={() => actOn(headAdd[0])}>{ICONS.plus}{headAdd[1]}</button> : null}
           <Bell list={wants} open={worries} onOpen={() => openList("attention")} />
         </header>
       <div className={`page-body${wantsShop || wantsPlaces ? " wide" : ""}`}>
@@ -541,97 +541,63 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
           />
         ) : (
           <div className="panel" key={`l:${section.key}`}>
-            <div className="body-top">
-              <h3 ref={sectionTop} tabIndex={-1}>{section.key === "connections" || section.key === "models" || section.key === "agents"
-                ? section.label
-                : <>{section.label}<span className="count num">{countOf(world, section.key)}</span></>}</h3>
-              {section.key === "connections" || section.key === "models"
-                || section.key === "agents" ? null : (
-                <button
-                  className={`add${readOnly && section.key === "skills" && skillsLead === "folder" ? " lead" : ""}`}
-                  onClick={() => readOnly && section.key === "skills" ? importSkillFolder() : start(addFlow(section.key))}
-                >{readOnly && section.key === "skills" ? "Add a skill folder" : body.add}</button>
-              )}
-            </div>
+            <div className="body-top"><h3 ref={sectionTop} tabIndex={-1}>{adding ? TITLES[open!] : section.label}</h3></div>
             {section.key === "models" ? (
               <ModelsBody
-                world={world} tab={mTab} setTab={setMTab} deedsOnPlace={deedsOnPlace} onOpen={openSheet} onAdd={addPlace}
+                world={world} adding={adding === "models"} deedsOnPlace={deedsOnPlace} onOpen={openSheet} onAdd={addPlace}
                 onModel={(name) => openThing("models", name)} onOffer={offerModel} onSwitch={onModelSwitch}
               />
-            ) : section.key === "connections" ? (<>
-              <div className="tabs" role="tablist" aria-label="Connections">
-                {TABS.map(({ key, label }) => (
-                  <button
-                    key={key}
-                    role="tab"
-                    aria-selected={tab === key}
-                    className={`tab${tab === key ? " on" : ""}`}
-                    onClick={() => setTab(key)}
-                  >
-                    {label}<span className="count num">{countOf(world, key)}</span>
+            ) : section.key === "connections" && adding ? (
+              <Browse
+                key="shop"
+                options={[...mine, ...stock]}
+                shelves={stockShelves}
+                seat={shop ? `Search ${commas(mine.length + stock.length)} services`
+                  : noShop ? "Search your own. Reload for the catalogue"
+                    : "Reading the catalogue"}
+                tail={shop ? shop.tail : undefined}
+                page={100} wide={true}
+                act="Add"
+                menuFor={deedsFor}
+                onPick={(o) => (o.got ? openSheet(o.name) : addService(o))}
+                foot={byHandCount ? (
+                  <button type="button" className="see-all by-hand" aria-pressed={showByHand} onClick={() => setShowByHand(!showByHand)}>
+                    {showByHand ? "Hide" : "Show"} services without a known address ({commas(byHandCount)})
                   </button>
-                ))}
-                {tab === "connections" || readOnly ? null : (
-                  <button className="add quiet" onClick={() => start(addFlow(tab))}>{world[tab].add}</button>
-                )}
-              </div>
-              {tab === "connections" ? (
-                <Browse
-                  key="shop"
-                  options={[...mine, ...stock]}
-                  shelves={stockShelves}
-                  seat={shop ? `Search ${commas(mine.length + stock.length)} services`
-                    : noShop ? "Search your own. Reload for the catalogue"
-                      : "Reading the catalogue"}
-                  tail={shop ? shop.tail : undefined}
-                  page={100} wide={true}
-                  act="Add"
-                  menuFor={deedsFor}
-                  onPick={(o) => (o.got ? openSheet(o.name) : addService(o))}
-                  head={<>{readOnly ? <BrowserSetup onIntent={onProductIntent} /> : null}{mine.length ? <ConnectedShelf list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} /> : null}</>}
-                  foot={byHandCount ? (
-                    <button type="button" className="see-all by-hand" aria-pressed={showByHand} onClick={() => setShowByHand(!showByHand)}>
-                      {showByHand ? "Hide" : "Show"} services without a known address ({commas(byHandCount)})
-                    </button>
-                  ) : null}
-                />
-              ) : tab === "packages" ? (
-                <PackageList
-                  world={world}
-                  catalogue={readOnly ? packageSources ?? [] : undefined}
-                  catalogueFailure={readOnly ? packageSourceFailure ?? undefined : undefined}
-                  allowLocalSources={!readOnly}
-                  onPack={(name) => openThing("packages", name)}
-                  onDeed={(row) => {
-                    if (readOnly && row.packageControl) {
-                      const command = row.state === "Update available" ? "update" : packageMend(row.packageControl.lifecycleState, row.packageControl.trouble);
-                      if (command) packageAction(row, command); else openThing("packages", row.name);
-                      return;
-                    }
-                    const deed = packDeed(row);
-                    if (!deed) return;
-                    if (deed.kind === "recover") start(packRecoverFlow(world, row));
-                    else if (deed.kind === "update") start(packUpdateFlow(world, row));
-                    else openThing("packages", row.name);
-                  }}
-                  onAdd={(name) => start(installPackageFlow(world, name))}
-                  onCatalogue={(item) => {
-                    if (!readOnly || item.install === undefined) return;
-                    onProductIntent?.({ kind: "package_install", label: item.install.label, license: item.install.license, source: item.install.source, desiredState: "enabled" });
-                  }}
-                  onLink={() => start(packLinkFlow(world))}
-                  onFile={() => start(packFileFlow(world))}
-                />
-              ) : listOf(world, tab).length === 0 ? (
-                <p className="group-none">{world[tab].none}</p>
-              ) : (
-                <ul className="rows" key={tab}>
-                  {listOf(world, tab).map((row) => (
-                    <ThingRow key={row.name} row={row} on={() => openThing(tab, row.name)} />
-                  ))}
-                </ul>
-              )}
-            </>) : section.key === "skills" ? (
+                ) : null}
+              />
+            ) : section.key === "connections" ? (<>
+              {listOf(world, "connections").length ? <ConnectedShelf title="Attached" list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} />
+                : <p className="group-none">{world.connections.none}</p>}
+              {readOnly ? <BrowserSetup onIntent={onProductIntent} /> : null}
+            </>) : section.key === "packages" ? (
+              <PackageList
+                world={world}
+                catalogue={readOnly ? packageSources ?? [] : undefined}
+                catalogueFailure={readOnly ? packageSourceFailure ?? undefined : undefined}
+                allowLocalSources={!readOnly}
+                onPack={(name) => openThing("packages", name)}
+                onDeed={(row) => {
+                  if (readOnly && row.packageControl) {
+                    const command = row.state === "Update available" ? "update" : packageMend(row.packageControl.lifecycleState, row.packageControl.trouble);
+                    if (command) packageAction(row, command); else openThing("packages", row.name);
+                    return;
+                  }
+                  const deed = packDeed(row);
+                  if (!deed) return;
+                  if (deed.kind === "recover") start(packRecoverFlow(world, row));
+                  else if (deed.kind === "update") start(packUpdateFlow(world, row));
+                  else openThing("packages", row.name);
+                }}
+                onAdd={(name) => start(installPackageFlow(world, name))}
+                onCatalogue={(item) => {
+                  if (!readOnly || item.install === undefined) return;
+                  onProductIntent?.({ kind: "package_install", label: item.install.label, license: item.install.license, source: item.install.source, desiredState: "enabled" });
+                }}
+                onLink={() => start(packLinkFlow(world))}
+                onFile={() => start(packFileFlow(world))}
+              />
+            ) : section.key === "skills" ? (<>
               <SkillList
                 world={world}
                 available={readOnly ? [] : undefined}
@@ -655,7 +621,15 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
                 }}
                 onAdd={(name) => start(enableNamedFlow(world, name, stage.skill))}
               />
-            ) : section.key === "agents" ? (
+              <section className="shelf" aria-label="Packages">
+                <div className="shelf-top"><h4>Packages</h4></div>
+                <div className="list">
+                  <div className="set" data-find="packages">{ICONS.packages}<span>Packages<small>{countOf(world, "packages")} installed, each a source of skills and tools</small></span>
+                    <button type="button" className="btn sm" onClick={() => openList("packages")}>Open</button>
+                  </div>
+                </div>
+              </section>
+            </>) : section.key === "agents" ? (
               <AgentList
                 world={world}
                 onAgent={(name) => openThing("agents", name)}

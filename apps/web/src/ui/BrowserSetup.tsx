@@ -34,6 +34,7 @@ export function BrowserSetup({ onIntent }: { onIntent?: ((intent: ProductIntent)
   const state = working ? "setting_up" : status.state;
   return (
     <section className="shelf">
+      <div className="shelf-top"><h4>Browser</h4></div>
       <ul className="rows links">
         <li>
           <div className="row-face">

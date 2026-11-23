@@ -88,14 +88,15 @@ export const LinkList = ({ list, onOpen, forGroup }: {
 
 /** What you already have, above the catalogue of what you could add. Models
  *  and Connections both open with it, so the two pages read the same way. */
-export const ConnectedShelf = ({ list, onOpen, forGroup }: {
+export const ConnectedShelf = ({ title = "Connected", list, onOpen, forGroup }: {
+  title?: string;
   list: Thing[];
   onOpen: (name: string) => void;
   forGroup?: (head: string, rows: Thing[]) => Deed[];
 }) => list.length ? (
   <section className="shelf">
     <div className="shelf-top">
-      <h4>Connected<span className="count num">{list.length}</span></h4>
+      <h4>{title}<span className="count num">{list.length}</span></h4>
     </div>
     <LinkList list={list} onOpen={onOpen} forGroup={forGroup} />
   </section>

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
 import type { BuiltToolDecisionV1, BuiltToolRunV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
@@ -16,8 +16,10 @@ import { ScreenTab } from "./ToolScreen";
 import { FilesTab, FolderDiff, HistoryTab, RunsTab, SkillsTab } from "./ToolTabs";
 import { openTrust } from "./Trust";
 
-const TABS = ["Overview", "Files", "Data", "Screen", "History", "Skills", "Schedules", "Triggers", "Runs"] as const;
-type Tab = (typeof TABS)[number];
+/* Three tabs: what it is and when it runs, what it is made of, and what it keeps. Its screen opens from its own button. */
+const TABS = ["Overview", "Files", "Data"] as const;
+type Tab = (typeof TABS)[number] | "Screen";
+const part = (name: string, body: ReactNode) => <section className="tool-part" aria-label={name}><h4 className="a-head">{name}</h4>{body}</section>;
 const RAN: Record<BuiltToolRunV1["status"], string> = { completed: "Done", failed: "Failed", waiting: "Waits for your answer", running: "Still running", unknown: "Did not finish cleanly" };
 const asJson = "Write the input as a JSON object, such as {}.";
 /* A result that is JSON reads better spread over lines. */
@@ -85,7 +87,7 @@ function RunByHand({ tool, schema, control, onClose }: { tool: Version; schema: 
   );
 }
 
-/** One built tool: what it does and its one main action first, then its files, history, skills, schedules, triggers and runs. */
+/** One built tool: what it does, its one main action, schedules, triggers and runs first; then its files, versions and skills; then its data. */
 export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, onClose }: { versions: readonly Version[]; read: BuiltToolsReadV1; control: BuiltToolControl; calls?: ToolCallReader; onDone: () => void; onRenamed: (name: string) => void; onClose: () => void }) {
   const [tab, setTab] = useState<Tab>("Overview");
   const [form, setForm] = useState<"rename" | "copy" | null>(null);
@@ -164,6 +166,9 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           <button type="button" className="a-more" onClick={() => { onClose(); openTrust(); }}>Trust settings</button>
         </div>
       </section>
+      {part("Schedules", schedules("timed"))}
+      {part("Triggers", schedules("webhook"))}
+      {part("Runs", <RunsTab name={version.name} calls={calls} />)}
     </div>
   );
   /* The one main button: decide a waiting version, run the live one, or bring a retired one back. */
@@ -176,16 +181,18 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
         <div className="body-top"><h3>{title}</h3></div>
         <div className="tabs window" role="tablist" aria-label="Tool">
           {TABS.map((item) => <button key={item} type="button" role="tab" aria-selected={item === tab} className={`tab${item === tab ? " on" : ""}`} onClick={() => setTab(item)}>{item}</button>)}
+          <span className="grow" />
+          <button type="button" className="btn sm" aria-pressed={tab === "Screen"} onClick={() => setTab(tab === "Screen" ? "Overview" : "Screen")}>{tab === "Screen" ? "Close screen" : "Open screen"}</button>
         </div>
         {tab === "Overview" ? overview
-          : tab === "Files" ? <FilesTab key={version.version} version={version} control={control} />
-            : tab === "Data" ? <DataTab name={version.name} control={control} />
-            : tab === "Screen" ? <ScreenTab key={version.name} name={version.name} control={control} />
-            : tab === "History" ? <HistoryTab versions={versions} older={read.older[version.name] ?? 0} control={control} onDone={onDone} {...(against ? { compare: [against.version, version.version] as const } : {})} />
-              : tab === "Skills" ? <SkillsTab key={versions[0]!.version} version={versions[0]!} control={control} onDone={onDone} />
-                : tab === "Schedules" ? schedules("timed")
-                  : tab === "Triggers" ? schedules("webhook")
-                    : <RunsTab name={version.name} calls={calls} />}
+          : tab === "Files" ? (
+            <div className="scroll">
+              {part("Files", <FilesTab key={version.version} version={version} control={control} />)}
+              {part("Versions", <HistoryTab versions={versions} older={read.older[version.name] ?? 0} control={control} onDone={onDone} {...(against ? { compare: [against.version, version.version] as const } : {})} />)}
+              {part("Skills", <SkillsTab key={versions[0]!.version} version={versions[0]!} control={control} onDone={onDone} />)}
+            </div>
+          ) : tab === "Data" ? <DataTab name={version.name} control={control} />
+            : <ScreenTab key={version.name} name={version.name} control={control} />}
         {tab === "Overview" && main ? <div className="note-acts acct-foot">{main}</div> : null}
       </div>
     </Sheet>

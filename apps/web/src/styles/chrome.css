@@ -20,10 +20,10 @@
 
 .seg { display: flex; gap: 2px; padding: 2px; border-radius: 9px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
 .seg button { font-size: 12px; padding: 5px 11px; border-radius: 7px; color: var(--ink2); }
-.seg button[aria-pressed="true"] { background: var(--liquid); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.seg button[aria-pressed="true"] { background: var(--glass-on); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 /* The Usage grouping row is raised off its track, so its chosen segment still
    reads in dark, where the liquid surface matches the track. */
-.seg button[aria-selected="true"] { background: var(--raised); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
+.seg button[aria-selected="true"] { background: var(--glass-on); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 
 .stage { flex: 1; min-height: 0; display: grid; place-items: center; overflow: auto; }
 

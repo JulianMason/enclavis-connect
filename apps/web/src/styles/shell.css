@@ -12,6 +12,9 @@
   --tile-on: color-mix(in srgb, var(--ink) 11%, transparent);
   --glass: color-mix(in srgb, #fff 42%, transparent);
   --glass-on: color-mix(in srgb, #fff 66%, transparent);
+  /* A sheet, the search and a toast float over the scrim on a denser glass:
+     a warm step above the page, never the white of paper. */
+  --paper: color-mix(in srgb, #f6f6f3 86%, transparent);
   /* The off thumb reads against its track at 3:1 or better in both themes. */
   --thumb-off: var(--ink2);
   --side: 208px;
@@ -20,12 +23,14 @@
   --win-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
   --glass: color-mix(in srgb, var(--ink) 5%, transparent);
   --glass-on: color-mix(in srgb, var(--ink) 9%, transparent);
+  --paper: color-mix(in srgb, var(--liquid) 82%, transparent);
 }
 @media (prefers-color-scheme: dark) {
   :root[data-theme="auto"] {
     --win-shadow: 0 24px 60px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
     --glass: color-mix(in srgb, var(--ink) 5%, transparent);
     --glass-on: color-mix(in srgb, var(--ink) 9%, transparent);
+    --paper: color-mix(in srgb, var(--liquid) 82%, transparent);
   }
 }
 
@@ -186,3 +191,6 @@
   .page-head { background: var(--page); backdrop-filter: none; -webkit-backdrop-filter: none; }
   .circle, .list > *, .side-find, .banner.quiet { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
+/* A tool's tabs hold several parts, each with its own list; the tab scrolls once, so a part inside it does not scroll on its own. */
+.scroll .scroll { flex: none; overflow: visible; mask-image: none; animation: none; margin: 0; padding: 0; }
+.tool-part > .a-head { margin-top: 28px; }

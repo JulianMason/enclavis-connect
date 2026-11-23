@@ -8,20 +8,13 @@ import type { Option } from "../flows/types";
 import { Browse } from "./Browse";
 import type { Deed } from "./Deeds";
 import { ConnectedShelf } from "./LinkList";
-import { ModelList, modelRows, type ModelSwitch } from "./ModelList";
+import { ModelList, type ModelSwitch } from "./ModelList";
 
-export type ModelTab = "providers" | "models";
-const MODEL_TABS: { key: ModelTab; label: string }[] = [
-  { key: "providers", label: "Providers" },
-  { key: "models", label: "Models" },
-];
-
-/** The Models page under its title: the two tabs, then the providers you have
- *  above the catalogue, or every model you can use. */
-export function ModelsBody({ world, tab, setTab, deedsOnPlace, onOpen, onAdd, onModel, onOffer, onSwitch }: {
+/** The Models page under its title: the providers you have, then every model
+ *  you can use. Adding, it is the catalogue of providers instead. */
+export function ModelsBody({ world, adding, deedsOnPlace, onOpen, onAdd, onModel, onOffer, onSwitch }: {
   world: World;
-  tab: ModelTab;
-  setTab: (tab: ModelTab) => void;
+  adding: boolean;
   deedsOnPlace: (name: string) => Deed[] | null;
   onOpen: (name: string) => void;
   onAdd: (option: Option) => void;
@@ -41,27 +34,22 @@ export function ModelsBody({ world, tab, setTab, deedsOnPlace, onOpen, onAdd, on
     const own = places.filter((p) => !PROVIDERS.some((s) => s.name === p.name));
     return [...own, ...shop] as unknown as Option[];
   }, [places.map((p) => `${p.name}:${p.state}`).join("|")]);
+  if (adding) return (
+    <Browse
+      key="places" options={allPlaces} shelves={MODEL_AISLES}
+      seat={`Search ${commas(allPlaces.length)} providers`}
+      tail={[CUSTOM as unknown as Option]} wide={true} act="Add"
+      menuFor={(o) => (o.got ? deedsOnPlace(o.name) : null)}
+      onPick={(o) => (o.got ? onOpen(o.name) : onAdd(o))}
+    />
+  );
   return (
     <>
-      <div className="tabs" role="tablist" aria-label="Models">
-        {MODEL_TABS.map(({ key, label }) => (
-          <button key={key} role="tab" aria-selected={tab === key} className={`tab${tab === key ? " on" : ""}`} onClick={() => setTab(key)}>
-            {label}<span className="count num">{key === "providers" ? places.length : modelRows(world).length}</span>
-          </button>
-        ))}
-      </div>
-      {tab === "providers" ? (
-        <Browse
-          key="places" options={allPlaces} shelves={MODEL_AISLES}
-          seat={`Search ${commas(allPlaces.length)} providers`}
-          tail={[CUSTOM as unknown as Option]} wide={true} act="Add"
-          menuFor={(o) => (o.got ? deedsOnPlace(o.name) : null)}
-          onPick={(o) => (o.got ? onOpen(o.name) : onAdd(o))}
-          head={<ConnectedShelf list={places} onOpen={onOpen} />}
-        />
-      ) : (
+      <ConnectedShelf title="Providers" list={places} onOpen={onOpen} />
+      <section className="shelf">
+        <div className="shelf-top"><h4>Models</h4></div>
         <ModelList key="models" world={world} onModel={onModel} onOffer={onOffer} onSwitch={onSwitch} />
-      )}
+      </section>
     </>
   );
 }

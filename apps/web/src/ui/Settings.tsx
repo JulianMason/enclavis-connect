@@ -48,17 +48,6 @@ export function Settings({ actions, health, onAction }: {
         </div>
       </section>
       <section>
-        <h2>Connect service</h2>
-        <div className="list">
-          <div className="set" data-find="set-service">{ICONS.power}<span>{SERVICE[health]}</span>
-            {button(restart, "Restart")}
-            {button(power, power?.start ? "Start" : "Stop", power?.start ? "main" : "danger")}
-          </div>
-          <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates</span>{button(update, "Check for updates")}</div>
-          {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
-        </div>
-      </section>
-      <section>
         <h2>Appearance</h2>
         <div className="list">
           <div className="set" data-find="set-theme">{ICONS.appearance}<span>Theme</span>
@@ -79,6 +68,17 @@ export function Settings({ actions, health, onAction }: {
           <div className="set" data-find="set-touch">{ICONS.touch}<span id="set-touch">Touch ID for approvals<small>{touch?.off ?? "Asks for Touch ID before a yes counts."}</small></span>
             <Switch aria-labelledby="set-touch" checked={touchId === true} disabled={!!touch?.off || touchId === undefined} onCheckedChange={() => flipTouchId()} />
           </div>
+        </div>
+      </section>
+      <section>
+        <h2>Connect service</h2>
+        <div className="list">
+          <div className="set" data-find="set-service">{ICONS.power}<span>{SERVICE[health]}</span>
+            {button(restart, "Restart")}
+            {button(power, power?.start ? "Start" : "Stop", power?.start ? "main" : "danger")}
+          </div>
+          <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates</span>{button(update, "Check for updates")}</div>
+          {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
       </section>
       <section>

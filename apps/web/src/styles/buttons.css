@@ -62,7 +62,10 @@
 .page-body .mdl-rows .mdl > .whom { grid-row: 2; padding-bottom: 8px; }
 
 /* A sheet closes and steps back through round outlined buttons. */
-.app-shell :is(.sheet-shut, .sheet-back) { border: 1px solid var(--edge); color: var(--ink2); }
+.sheet > :is(.sheet-shut, .sheet-back) { border: 1px solid var(--edge); color: var(--ink2); }
+/* A row's Manage menu is an outlined round button, never a faint bare glyph. */
+:is(.app-shell, .sheet) button.dot { width: 30px; height: 26px; border: 1px solid var(--edge); border-radius: 999px; opacity: 1; color: var(--ink2); }
+:is(.app-shell, .sheet) button.dot:hover { border-color: var(--ink2); color: var(--ink); background: var(--tile); }
 
 /* Lists in a page are one raised card, and each row that opens something is
    the button itself: the row carries the glass, any deed sits on top of it. */
@@ -95,3 +98,10 @@
 @media (prefers-reduced-motion: reduce) {
   .app-shell :is(.see-all, .a-more, .add, .field-act, .quiet, .tab, .shelf-name, .mdl-fold, .mdl-name, .go-btn, .row-face) { transition: none; }
 }
+/* An Activity row opens its detail from the row itself; its own buttons stay at the end. */
+.page-body .rows.activity > li > button.call-open {
+  flex: 1; min-width: 0; margin: -6px 8px -6px -8px; padding: 6px 8px; border: 0; border-radius: 9px;
+  background: var(--glass); color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: background 0.14s var(--ease);
+}
+.page-body .rows.activity > li > button.call-open:hover { background: var(--glass-on); }

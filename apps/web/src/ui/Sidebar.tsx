@@ -21,7 +21,7 @@ export const LOW_PAGES: readonly { key: string; label: string; icon: string }[] 
   { key: "settings", label: "Settings", icon: "gear" },
 ];
 /** Pages reached from another page, and the sidebar item they belong under. */
-const UNDER: Record<string, string> = { packages: "skills", account: "settings", diagnostics: "settings", attention: "" };
+const UNDER: Record<string, string> = { packages: "skills", "add-connection": "connections", "add-provider": "models", account: "settings", diagnostics: "settings", attention: "" };
 
 const stateOf = (health: Health, paused: boolean, offline: boolean): { word: string; dot: string } =>
   health === "Stopped" ? { word: "Stopped", dot: "off" }

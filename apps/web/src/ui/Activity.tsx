@@ -7,7 +7,8 @@ import type { ToolCallLogEntryV1, ToolCallLogQueryV1, ToolCallLogV1 } from "../.
 import { clock, dayName, secs } from "../data/say";
 import { plain } from "../product-control/plain";
 import { AgentFace } from "./RoomWakeRows";
-import { CopyName } from "./Note";
+import { CopyName, WarnNote } from "./Note";
+import { Sheet } from "./Sheet";
 import { ICONS } from "./icons";
 import type { BuiltToolControl } from "./BuiltTools";
 import { EventHooks } from "./EventHooks";
@@ -62,21 +63,30 @@ const thrown = (entry: Entry): string | undefined => {
 };
 const failed = (entry: Entry): string => byHarness(entry) ? entry.failure!.message : entry.failure!.message.startsWith(STOPPED_TEXT) ? entry.failure!.message.replace(STOPPED_TEXT, "You stopped this run.") : refusalForPerson(entry.failure!.message, { agent: entry.agent.label, account: entry.account?.label ?? "this connection", tool: toolCallName(entry.tool) })?.text ?? thrown(entry) ?? plain(entry.failure!.reason);
 
-export const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onStop?: (invocationId: string) => Promise<void> }) => {
+/* How a call ended, in one word and its tone. */
+const outcomeOf = (entry: Entry): { word: string; tone: string; denied: boolean } => {
+  const harness = byHarness(entry);
+  // A call you denied, or nobody answered in time, did not fail; it never ran, and the row already says why.
+  const denied = !harness && (entry.approval?.status === "denied" || entry.approval?.status === "not_answered");
+  const change = entry.trust ? "Changed" : entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
+  const said = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : harness || entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
+  return { ...said, denied };
+};
+
+export const Call = ({ entry, kid, onStop, onOpen }: { entry: Entry; kid?: boolean; onStop?: (invocationId: string) => Promise<void>; onOpen?: (entry: Entry) => void }) => {
   const [stopping, setStopping] = useState(false);
   const stop = async () => {
     setStopping(true);
     try { await onStop!(entry.invocationId); toast("The run is stopping"); }
     catch (error) { setStopping(false); toast(error instanceof Error && error.message ? error.message : "Connect did not answer. Try again."); }
   };
-  // A call you denied, or nobody answered in time, did not fail; it never ran, and the row already says why.
   const harness = byHarness(entry);
-  const denied = !harness && (entry.approval?.status === "denied" || entry.approval?.status === "not_answered");
-  const change = entry.trust ? "Changed" : entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
-  const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : harness || entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
+  const outcome = outcomeOf(entry);
+  const denied = outcome.denied;
+  const Face = onOpen ? "button" : "span";
   return (
     <li className={kid ? "kid" : undefined} data-find={`call:${entry.invocationId}`}>
-      <span className="row-face">
+      <Face {...(onOpen ? { type: "button" as const, onClick: () => onOpen(entry), "aria-label": `${toolCallName(entry.tool)}, details` } : {})} className={`row-face${onOpen ? " call-open" : ""}`}>
         {kid ? null : <AgentFace name={entry.agent.label} />}
         <span className="named">
           <h4>{toolCallName(entry.tool)}</h4>
@@ -86,7 +96,7 @@ export const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onSt
           {entry.trust ? <span className="s">{entry.trust.said}</span> : null}
           {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended because version {entry.builtTool.version} is live. {entry.agent.label} asks you again before each call.</span> : null}
         </span>
-      </span>
+      </Face>
       <span className="end">
         <span className={`state${outcome.tone}`}>{outcome.word}</span>
         <span className="s num">{when(entry.occurredAt)}{entry.durationMs === undefined || denied ? "" : ` · ${secs(entry.durationMs)}`}</span>
@@ -109,6 +119,7 @@ export function Activity({ read, events, onStop }: { read?: ToolCallReader; even
   const [log, setLog] = useState<ToolCallLogV1 | null>(null);
   const [lost, setLost] = useState(false);
   const scroll = useRef<HTMLDivElement>(null);
+  const [shown, setShown] = useState<Entry | null>(null);
 
   // The search runs in Connect's store, so it reaches every call it kept, not only the page on screen.
   useEffect(() => {
@@ -154,8 +165,8 @@ export function Activity({ read, events, onStop }: { read?: ToolCallReader; even
         {rows.length === 0 ? <p className="a-none" role="status">{none}</p> : (
           <ul className="rows activity">
             {rows.map(({ entry, kids }) => [
-              <Call key={entry.invocationId} entry={entry} onStop={onStop} />,
-              ...kids.map((kid) => <Call key={kid.invocationId} entry={kid} kid onStop={onStop} />),
+              <Call key={entry.invocationId} entry={entry} onStop={onStop} onOpen={setShown} />,
+              ...kids.map((kid) => <Call key={kid.invocationId} entry={kid} kid onStop={onStop} onOpen={setShown} />),
             ])}
           </ul>
         )}
@@ -169,9 +180,42 @@ export function Activity({ read, events, onStop }: { read?: ToolCallReader; even
           </p>
         ) : null}
         <p className="a-note">Connect keeps when a tool ran, which harness ran it and how it ended. It does not keep what was asked or what came back.</p>
-        {events ? <button type="button" className="a-more" data-find="send-events" onClick={() => setSending(true)}>Send events to an address</button> : null}
+        {events ? <button type="button" className="btn sm" data-find="send-events" onClick={() => setSending(true)}>Send events to an address</button> : null}
       </div>
+      {shown ? <CallDetail entry={shown} onClose={() => setShown(null)} /> : null}
       {events && sending ? createPortal(<EventHooks control={events} onClose={() => setSending(false)} />, document.body) : null}
     </div>
+  );
+}
+
+/** One call in full, over the list: how it ended and why, who ran it, through what, when and for how long. */
+function CallDetail({ entry, onClose }: { entry: Entry; onClose: () => void }) {
+  const outcome = outcomeOf(entry);
+  const name = toolCallName(entry.tool);
+  const why = entry.failure && !outcome.denied ? failed(entry) : entry.approval?.status === "not_answered" && !byHarness(entry) ? "It was not answered, so it did not run." : undefined;
+  const facts: [string, string | undefined][] = [
+    ["Result", outcome.word],
+    ["Harness", entry.agent.label],
+    ["Started by", entry.startedBy ? STARTED[entry.startedBy] : entry.scheduled ? "A schedule" : undefined],
+    ["Connection", entry.account?.label],
+    ["Approval", entry.approval && entry.approval.status !== "pending" ? APPROVAL[entry.approval.status] : undefined],
+    ["When", when(entry.occurredAt)],
+    ["Took", entry.durationMs === undefined || outcome.denied ? undefined : secs(entry.durationMs)],
+  ];
+  return createPortal(
+    <Sheet label={name} onClose={onClose}>
+      <div className="panel acct-sheet">
+        <div className="body-top"><h3>{name}</h3></div>
+        <div className="scroll">
+          {why ? <WarnNote role="status">{why}</WarnNote> : entry.trust?.said ? <p className="line">{entry.trust.said}</p> : null}
+          <dl className="fields">{facts.filter(([, value]) => value).map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
+        </div>
+        <div className="note-acts acct-foot">
+          {entry.invocationId.startsWith("revoke-") ? null : <CopyName name={entry.invocationId} label="Copy reference" className="btn" />}
+          <button type="button" className="btn" onClick={onClose}>Close</button>
+        </div>
+      </div>
+    </Sheet>,
+    document.body,
   );
 }

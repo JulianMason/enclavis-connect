@@ -11,7 +11,7 @@ import { projectionChanged } from "../persistence/projection-changes.js";
 import type { CommandResponse } from "./connection-commands.js";
 
 /** How long the owner has to undo a removal before Connect runs it. */
-export const UNDO_WINDOW_MS = 8_000;
+export const UNDO_WINDOW_MS = 5_000;
 export const HELD_REMOVAL_KINDS: readonly HeldRemovalKindV1[] = ["provider", "connection", "skill", "harness", "folder", "package", "approval_rule"];
 export interface HeldRemovalRequestV1 { readonly kind: HeldRemovalKindV1; readonly itemId: string; readonly label: string; readonly input: Record<string, unknown> }
 
