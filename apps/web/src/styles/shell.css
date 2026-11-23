@@ -186,6 +186,7 @@
 @media (prefers-reduced-motion: reduce) {
   .side-item, .btn, .circle, .list > button.row { transition: none; }
   .circle:hover { transform: none; }
+  .mark.live .pupil, .panel, .back, .cmd-scrim, .side-why { animation: none; transition: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .page-head { background: var(--page); backdrop-filter: none; -webkit-backdrop-filter: none; }

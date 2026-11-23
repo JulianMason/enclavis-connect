@@ -3,32 +3,32 @@
    something away. Older class names keep their place in the layout and take
    the shape from here, so no control is bare text or a bare icon. */
 
-.app-shell :is(button.see-all, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why, button.danger:not(.btn)) {
+:is(.app-shell, .sheet) :is(button.see-all, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why, button.danger:not(.btn)) {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content;
   min-height: 26px; padding: 0 11px; border: 1px solid var(--edge); border-radius: 999px;
   background: transparent; color: var(--ink); font-size: 12px; line-height: 1.2;
   text-decoration: none; white-space: nowrap; cursor: pointer;
   transition: border-color 0.16s var(--ease), background 0.16s var(--ease), color 0.16s var(--ease);
 }
-.app-shell :is(button.see-all, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why):hover:not(:disabled) {
+:is(.app-shell, .sheet) :is(button.see-all, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why):hover:not(:disabled) {
   border-color: var(--ink2); background: var(--tile); color: var(--ink);
 }
-.app-shell button.add.lead { background: var(--ink); border-color: var(--ink); color: var(--bg); }
-.app-shell button.add.lead:hover { background: var(--ink); opacity: 0.86; color: var(--bg); }
-.app-shell button.danger:not(.btn) { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 60%, transparent); margin-top: 0; }
-.app-shell button.danger:not(.btn):hover { color: var(--bad); border-color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); }
-.app-shell :is(button.field-act, button.quiet, button.add, button.a-more):disabled { opacity: 0.5; cursor: default; }
-.app-shell .ways-out { margin-top: 18px; gap: 8px; flex-wrap: wrap; }
-.app-shell .side-why { min-height: 20px; margin-top: 3px; padding: 0 8px; font-size: 11px; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
-.app-shell .a-note .pages { gap: 8px; }
+:is(.app-shell, .sheet) button.add.lead { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+:is(.app-shell, .sheet) button.add.lead:hover { background: var(--ink); opacity: 0.86; color: var(--bg); }
+:is(.app-shell, .sheet) button.danger:not(.btn) { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 60%, transparent); margin-top: 0; }
+:is(.app-shell, .sheet) button.danger:not(.btn):hover { color: var(--bad); border-color: var(--bad); background: color-mix(in srgb, var(--bad) 9%, transparent); }
+:is(.app-shell, .sheet) :is(button.field-act, button.quiet, button.add, button.a-more):disabled { opacity: 0.5; cursor: default; }
+:is(.app-shell, .sheet) .ways-out { margin-top: 18px; gap: 8px; flex-wrap: wrap; }
+:is(.app-shell, .sheet) .side-why { min-height: 20px; margin-top: 3px; padding: 0 8px; font-size: 11px; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+:is(.app-shell, .sheet) .a-note .pages { gap: 8px; }
 
 /* Tabs are pills: outlined at rest, a raised tint with an ink edge when chosen. */
-.app-shell .tab {
+:is(.app-shell, .sheet) .tab {
   min-height: 28px; padding: 0 12px; border: 1px solid var(--edge); border-radius: 999px;
   background: transparent; color: var(--ink2); font-size: 12.5px;
 }
-.app-shell .tab:hover { color: var(--ink); border-color: var(--ink2); }
-.app-shell .tab.on, .app-shell .tab[aria-selected="true"] { background: var(--glass-on); border-color: var(--ink); color: var(--ink); }
+:is(.app-shell, .sheet) .tab:hover { color: var(--ink); border-color: var(--ink2); }
+:is(.app-shell, .sheet) :is(.tab.on, .tab[aria-selected="true"]) { background: var(--glass-on); border-color: var(--ink); color: var(--ink); }
 
 /* A shelf or a fold opens more of the list: a tile, like the sidebar items. */
 .app-shell .shelf-name { border-radius: 9px; background: var(--tile); padding: 2px 10px; transition: background 0.16s var(--ease); }
@@ -96,12 +96,18 @@
 .page-body .rows li.go:hover h4 { color: var(--ink); }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-shell :is(.see-all, .a-more, .add, .field-act, .quiet, .tab, .shelf-name, .mdl-fold, .mdl-name, .go-btn, .row-face) { transition: none; }
+  :is(.app-shell, .sheet) :is(.see-all, .a-more, .add, .field-act, .quiet, .tab, .shelf-name, .mdl-fold, .mdl-name, .go-btn, .row-face) { transition: none; }
 }
 /* An Activity row opens its detail from the row itself; its own buttons stay at the end. */
-.page-body .rows.activity > li > button.call-open {
+:is(.page-body, .sheet) .rows.activity > li > button.call-open {
   flex: 1; min-width: 0; margin: -6px 8px -6px -8px; padding: 6px 8px; border: 0; border-radius: 9px;
   background: var(--glass); color: inherit; font: inherit; text-align: left; cursor: pointer;
   transition: background 0.14s var(--ease);
 }
-.page-body .rows.activity > li > button.call-open:hover { background: var(--glass-on); }
+:is(.page-body, .sheet) .rows.activity > li > button.call-open:hover { background: var(--glass-on); }
+/* In a sheet, a list of rows that open something is the same raised card as on a page. */
+.sheet .rows:has(> li.go) { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.sheet .rows > li.go { padding: 0; border-bottom: 0; }
+.sheet .rows > li.go + li { border-top: 1px solid var(--line); }
+.sheet .rows > li.go > .go-btn { padding: 11px 14px; background: var(--glass); transition: background 0.14s var(--ease); }
+.sheet .rows > li.go > .go-btn:hover { background: var(--glass-on); }
