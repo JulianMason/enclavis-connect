@@ -19,8 +19,8 @@ const later = (a: string | undefined, b: string | undefined): string | undefined
 
 const answerSaid = (label: string, answer: ConnectionRecheckV1): Said => {
   if (answer.outcome === "answered") return { text: `${label} answered.`, bad: false };
-  if (answer.outcome === "no_answer") return { text: `${label} did not answer. Check that it is running and that this Mac is online, then check again.`, bad: true };
-  if (answer.outcome === "credential_rejected") return { text: `${label} did not accept its key or sign in. Check it, then check again.`, bad: true };
+  if (answer.outcome === "no_answer") return { text: "Did not answer", bad: true };
+  if (answer.outcome === "credential_rejected") return { text: "Refused its key or sign in", bad: true };
   return { text: [answer.cause, answer.fix].filter(Boolean).join(" ") || `Connect did not ask ${label}. Try again.`, bad: true };
 };
 

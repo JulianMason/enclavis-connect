@@ -195,8 +195,8 @@ export const fieldFlow = (
 
 /* The title names the deed, the question names the thing, the button ends
    it. The same sentence is never printed three times. */
-export const leaveFlow = (world: World, key: SectionKey, thing: Thing): Flow => ({
-  title: leaveWord(world, key, thing),
+export const leaveFlow = (key: SectionKey, thing: Thing): Flow => ({
+  title: leaveWord(key),
   steps: [
     {
       kind: "note", title: `${thing.name} goes. Here is what that means.`,

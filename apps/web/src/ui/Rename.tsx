@@ -9,7 +9,7 @@ import { WarnNote } from "./Note";
 export function Rename({ name, description, hint, onSave, onCancel }: {
   name: string;
   description?: string;
-  hint: string;
+  hint?: string;
   onSave: (name: string, description: string) => Promise<string | undefined>;
   onCancel: () => void;
 }) {
@@ -37,7 +37,7 @@ export function Rename({ name, description, hint, onSave, onCancel }: {
           <input id="rename-line" value={line} maxLength={300} placeholder="What it is for, in one line" onChange={(event) => setLine(event.target.value)} />
         </div>
       )}
-      <p className="k-said">{hint}</p>
+      {hint ? <p className="k-said">{hint}</p> : null}
       <div className="note-acts">
         <button type="submit" className="cta" disabled={busy || label.trim() === ""}>{busy ? "Working" : "Save"}</button>
         <button type="button" className="pill" disabled={busy} onClick={onCancel}>Cancel</button>

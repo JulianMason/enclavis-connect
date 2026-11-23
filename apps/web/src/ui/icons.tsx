@@ -55,6 +55,7 @@ export const ICONS: Record<string, ReactNode> = {
   down: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.8 9.4 L12 15.6 L18.2 9.4" /></svg>,
   /* Something quietly waiting to be taken, not something wrong. */
   fresh: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4 V14.6" /><path d="M7.6 10.2 L12 14.6 L16.4 10.2" /><path d="M4.6 19.4 H19.4" /></svg>,
+  clock: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.2" /><path d="M12 7.6 V12 L15 14" /></svg>,
   offline: <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4 L20 20" /><path d="M3.2 9.4 A14 14 0 0 1 8.4 6.3" /><path d="M20.8 9.4 A14 14 0 0 0 13.6 5.9" /><path d="M7 13.4 A9 9 0 0 1 9.9 11.6" /><path d="M17 13.4 A9 9 0 0 0 15.2 12.2" /><path d="M12 18.6 V18.8" /></svg>,
 };
 

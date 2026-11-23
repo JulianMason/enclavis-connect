@@ -207,12 +207,12 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const deedsOnPlace = (name: string): Deed[] | null => {
     const held = findThing(world, "models", name);
     if (!held) return null;
-    if (readOnly && !(held.control && connectionControl)) return [{ name: "Manage", run: () => openSheet(name) }];
+    if (readOnly && !(held.control && connectionControl)) return [{ name: "Manage", run: () => openThing("models", name) }];
     return [
-      { name: "Manage", run: () => openSheet(name) },
+      { name: "Manage", run: () => openThing("models", name) },
       {
-        name: leaveWord(world, "models", held), danger: true,
-        run: () => { if (readOnly) connectionControl?.("disconnect", held); else { setSheet(true); start(leaveFlow(world, "models", held)); } },
+        name: leaveWord("models"), danger: true,
+        run: () => { if (readOnly) connectionControl?.("disconnect", held); else { setSheet(true); start(leaveFlow("models", held)); } },
       },
     ];
   };
@@ -337,14 +337,14 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const headAdd = (flow && !sheet) || (detail !== null && !sheet) || open === null ? undefined : HEAD_ADD[open];
   const harnessDeed = (thing: Thing, command: "attach" | "detach") => {
     if (readOnly) { agentControl?.(thing, command); return; }
-    if (command === "detach") { start(leaveFlow(world, "agents", thing)); return; }
+    if (command === "detach") { start(leaveFlow("agents", thing)); return; }
     const deed = agentDeed(thing, stage.agent, (t) => installAgentFlow(world, t, stage.agent), (t) => attachHeldFlow(world, t, stage.agent), !!stage.limited);
     if (deed) start(deed.flow);
   };
   const commands = commandsFor({
     world, wants, actions, tokens: readOnly, onAttend, runAction, onAct: actOn, onHarness: harnessDeed, openThing,
     openList: (key) => key === null ? go({ open: null, detail: null, spot: null }) : openList(key),
-    makeToken: (thing) => { openThing("agents", thing.name); seekRow("token-make", true); },
+    makeToken: (thing) => { openThing("agents", thing.name); seekRow("token-make"); },
     ...(builtTools ? { sendEvents: () => { openList("activity"); seekRow("send-events", true); } } : {}),
   });
   const lands: SearchLands = {
@@ -401,10 +401,14 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     if (at === null || at === document.body || at.closest("[inert]")) homeOpener.current?.focus();
     homeOpener.current = null;
   }, [open]);
-  const stepBack = () => { if (flow) outFlow(); else back(); };
+  /* Only a page under a list has a way back: a thing, a catalogue, a flow, or a page reached from Settings or Skills. */
+  const upTo = thing && !sheet ? section.key : adding ?? (account || doctor ? "settings" : open === "packages" ? "skills" : null);
+  const inner = (!!flow && !sheet) || upTo !== null;
+  const stepBack = () => { if (flow) outFlow(); else if (past.length) back(); else if (upTo) openList(upTo); };
   const stepOn = () => { if (!flow) ahead(); };
-  const canBack = !!flow || past.length > 0;
-  const canOn = !flow && future.length > 0;
+  const canBack = inner;
+  const canOn = inner && !flow && future.length > 0;
+  const [headSlot, setHeadSlot] = useState<HTMLElement | null>(null);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       /* Escape goes up, never back through history: from a thing to its list,
@@ -461,9 +465,11 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         <header className="page-head">
           {canBack ? <button type="button" className="btn round" aria-label="Back" title="Back" onClick={stepBack}>{ICONS.back}</button> : null}
           {canOn ? <button type="button" className="btn round" aria-label="Forward" title="Forward" onClick={stepOn}>{ICONS.twist}</button> : null}
-          <h1>{headTitle}</h1>
-          <span className="grow" />
-          {headAdd && !(readOnly && headAdd[0] === "packages") ? <button type="button" className="btn main" onClick={() => actOn(headAdd[0])}>{ICONS.plus}{headAdd[1]}</button> : null}
+          {thing && !sheet && !flow ? <div className="head-slot" ref={setHeadSlot} /> : <>
+            <h1>{headTitle}</h1>
+            <span className="grow" />
+            {headAdd && !(readOnly && headAdd[0] === "packages") ? <button type="button" className="btn main" onClick={() => actOn(headAdd[0])}>{ICONS.plus}{headAdd[1]}</button> : null}
+          </>}
           <Bell list={wants} open={worries} onOpen={() => openList("attention")} />
         </header>
       <div className={`page-body${wantsShop || wantsPlaces ? " wide" : ""}`}>
@@ -508,7 +514,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             onAct={recover}
           />
         ) : activity ? (
-          <Activity read={onToolCalls} events={builtTools} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
+          <Activity read={onToolCalls} events={builtTools} onGo={(key, name) => key === "built" ? go({ open: "built", detail: name, spot: null }) : openThing(key, name)} onStop={builtTools ? async (invocationId) => { await builtTools.schedule({ op: "stop", invocationId }); } : undefined} />
         ) : built ? (
           <BuiltTools control={builtTools} calls={onToolCalls} opens={detail ?? undefined} />
         ) : trusting ? (
@@ -525,6 +531,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
           />
         ) : thing && !sheet ? (
           <ThingPanel
+            key={`${section.key}:${thing.name}`} head={headSlot} onAddTools={() => openList("add-connection")}
             world={world} section={section} thing={thing} trail={trail} shadow={shadow}
             deep={deep} setDeep={setDeep} mood={stage.agent} skillMood={stage.skill} limited={!!stage.limited}
             onList={() => openList(section.key)}
@@ -544,7 +551,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
             <div className="body-top"><h3 ref={sectionTop} tabIndex={-1}>{adding ? TITLES[open!] : section.label}</h3></div>
             {section.key === "models" ? (
               <ModelsBody
-                world={world} adding={adding === "models"} deedsOnPlace={deedsOnPlace} onOpen={openSheet} onAdd={addPlace}
+                world={world} adding={adding === "models"} deedsOnPlace={deedsOnPlace} onOpen={(name) => openThing("models", name)} onAdd={addPlace}
                 onModel={(name) => openThing("models", name)} onOffer={offerModel} onSwitch={onModelSwitch}
               />
             ) : section.key === "connections" && adding ? (
@@ -562,12 +569,12 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
                 onPick={(o) => (o.got ? openSheet(o.name) : addService(o))}
                 foot={byHandCount ? (
                   <button type="button" className="see-all by-hand" aria-pressed={showByHand} onClick={() => setShowByHand(!showByHand)}>
-                    {showByHand ? "Hide" : "Show"} services without a known address ({commas(byHandCount)})
+                    {showByHand ? "Hide" : "Show"} {commas(byHandCount)} without address
                   </button>
                 ) : null}
               />
             ) : section.key === "connections" ? (<>
-              {listOf(world, "connections").length ? <ConnectedShelf title="Attached" list={listOf(world, "connections")} onOpen={openSheet} forGroup={forGroup} />
+              {listOf(world, "connections").length ? <ConnectedShelf title="Attached" list={listOf(world, "connections")} onOpen={(name) => openThing("connections", name)} forGroup={forGroup} />
                 : <p className="group-none">{world.connections.none}</p>}
               {readOnly ? <BrowserSetup onIntent={onProductIntent} /> : null}
             </>) : section.key === "packages" ? (
@@ -636,7 +643,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
                 onGet={getAgent}
                 onImport={readOnly ? () => onProductIntent?.({ kind: "agent_import" }) : undefined}
                 onDeed={(row) => {
-                  if (readOnly) { if (agentWord(row.state) === "Open") openWorkbench(row); else agentControl?.(row); return; }
+                  if (readOnly) { if (agentWord(row.state) === "Open") openWorkbench(row); else agentControl?.(row, undefined, true); return; }
                   const deed = agentDeed(
                     row, stage.agent, (t) => installAgentFlow(world, t, stage.agent),
                     (t) => attachHeldFlow(world, t, stage.agent), !!stage.limited,

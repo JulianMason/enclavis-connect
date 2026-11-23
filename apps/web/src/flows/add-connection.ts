@@ -71,7 +71,7 @@ const scopeStep = (w: { name: string }, scopes: Scope[]): FlowStep[] => {
     /* Somebody will want to check these against the provider's own screen,
        which is the only way to tell a description from a promise. */
     more: scopes.map((s) => `${s.scope} · ${s.said}`),
-    moreWord: "The permissions as the provider names them",
+    moreWord: "Exact permissions",
     cta: "Continue",
   }];
 };
@@ -454,7 +454,7 @@ const reviewStep = (world: World, held?: Thing): FlowStep => ({
       "The pass is kept on this Mac. Connect sends it nowhere.",
     ];
   },
-  moreWord: "What that means in detail",
+  moreWord: "In detail",
   cta: "Connect it",
 });
 

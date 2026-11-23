@@ -1,11 +1,12 @@
-import { Fragment, useState } from "react";
+import { Fragment, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 import { packEnableFlow, packRemoveFlow } from "../flows/package-manage";
 import { packageCommand, packageMend } from "../product-control/package-truth";
 import { agentAttached, detachNeed, onThisMac, ownedByConnect } from "../data/agent-state";
 import { PLACES } from "../data/places";
 import { canTurn, keyName, keyNote, keyWord, TURNS } from "../data/ways-in";
-import { kinWord, packageKin } from "../data/skill-state";
+import { packageKin } from "../data/skill-state";
 import { leaveWord, listOf } from "../data/world";
 
 import { addKeyFlow, nameKeyFlow, usePlanFlow } from "../flows/add-model";
@@ -186,7 +187,12 @@ export function ThingPanel({
   onList, onModel, onOffer, onDropKey, onHomeKey, onTurn, onRotate, onRule, onUsage, start,
   onConnectionIntent,
   onAgentAction, onAccessIntent, onWorkbench, onPackageAction, onPackageIntent, onSwitch, usageSnapshot, onUsageQuery,
+  head, onAddTools,
 }: {
+  /** On a page, the window's header: the name, state and buttons go up there. */
+  head?: HTMLElement | null;
+  /** Add tools on a harness whose tools are already attached: add a connection. */
+  onAddTools?: () => void;
   world: World;
   section: { key: SectionKey; label: string };
   thing: Thing;
@@ -226,12 +232,13 @@ export function ThingPanel({
   onUsageQuery?: UsageQuery;
 }) {
   const deepKey = (label: string) => `${thing.name} · ${label}`;
+  const [renaming, setRenaming] = useState(false);
   /* A skill whose package brought others with it cannot turn on, off or go
      alone, so those words name the package and how many skills move. */
   /* Where a pick per connection can be made on this page, the access line is the list of those picks. */
-  const scoped = useHolds() !== null && thing.accessControl !== undefined && scopeTargets(thing.accessControl).length > 0;
+  const held = useHolds() !== null;
+  const scoped = held && thing.accessControl !== undefined && scopeTargets(thing.accessControl).length > 0;
   const kin = section.key === "skills" && thing.packageControl ? packageKin(world, thing).length : 1;
-  const pack = thing.packageControl?.label ?? thing.name;
   /* What the daemon accepts from the lifecycle it settled in, never from the
      last request: turning off what is settled on, and making whole what a
      failed change left behind. */
@@ -245,7 +252,7 @@ export function ThingPanel({
         ? disableSkillFlow(thing)
         : section.key === "connections"
           ? dropLinkFlow(world, thing)
-          : leaveFlow(world, section.key, thing))
+          : leaveFlow(section.key, thing))
     : section.key === "models" && thing.control
       ? () => onConnectionIntent("disconnect", thing)
       : section.key === "skills" && turnOff && onPackageAction
@@ -270,7 +277,7 @@ export function ThingPanel({
     : section.key === "skills"
       ? (() => {
         const d = skillDeed(world, thing, skillMood, (t) => enableNamedFlow(world, t.name, skillMood));
-        return d ? { word: kin > 1 && thing.state === "Off" ? `Turn on ${kinWord(kin)} in ${pack}` : d.word, run: d.flow } : null;
+        return d ? { word: kin > 1 && thing.state === "Off" ? `Turn on ${kin} skills` : d.word, run: d.flow } : null;
       })()
       /* And a connection: Setup required offers the setup, Needs attention
          offers the sign in, paused offers the un pausing. A Ready connection
@@ -285,22 +292,77 @@ export function ThingPanel({
   const typed = thing.link ? undefined : thing.typed;
   const heading = typed ?? titleOf(thing);
   const kind = typed === undefined ? undefined : thing.name;
+  /* On a page the buttons sit in the header in its button style; in a sheet they stay under the name. */
+  const page = head !== undefined;
+  const look = (tone: "main" | "quiet" | "danger") => page ? (tone === "main" ? "btn main" : tone === "danger" ? "btn danger" : "btn") : tone === "main" ? "say-do" : tone;
+  /* Paused is not a sixth state. It is a switch across all five, so it is
+     read off the link rather than written into the state, which is how a
+     paused connection can still say what it would be. */
+  const state = <span className={`state${section.key === "connections" ? toneOf(thing) : `${thing.idle ? " idle" : ""}${thing.warn ? " warn" : ""}`}`}>
+    {section.key === "connections" ? wordOf(thing) : thing.state}
+  </span>;
+  const harness = section.key === "agents" && onAgentAction ? thing.agentControl : undefined;
+  const linked = section.key === "connections" && thing.control && onConnectionIntent ? thing.control : undefined;
+  /* Add tools attaches Connect's tools where they are not yet, and otherwise adds a connection for them. */
+  const addTools = harness?.attached && harness.toolsCapable
+    ? !harness.toolsAttached && world.connections.marks.length > 0 ? () => onAgentAction!(thing, "attach") : onAddTools
+    : undefined;
+  const first: ReactNode = <>
+    {deed && !(thing.packageControl && onPackageAction && !makeWhole) ? <button type="button" className={look("main")} onClick={() => {
+      if (thing.packageControl && onPackageAction && makeWhole) onPackageAction(thing, makeWhole);
+      else start(deed.run());
+    }}>{page ? null : ICONS["agents"]}<span>{deed.word}</span></button> : null}
+    {linked?.signsInAgain ? <button className={look("main")} type="button" onClick={() => onConnectionIntent!("reauthorize", thing)}>{page ? null : ICONS["who"]}<span>Sign in again</span></button> : null}
+    {page && held && section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <button className="btn" type="button" onClick={() => setRenaming(true)}>Rename</button> : null}
+    {harness ? <>
+      {harness.needsDetach ? <button className={look("main")} type="button" onClick={() => onAgentAction!(thing, "detach")}>{page ? null : ICONS["agents"]}<span>Detach</span></button> : null}
+      {harness.needsDetach || (harness.attached && !harness.needsRepair) ? null : <button className={look("main")} type="button" onClick={() => onAgentAction!(thing, "attach")}>{page ? null : ICONS["agents"]}<span>{harness.needsRepair ? "Repair" : "Attach"}</span></button>}
+      {addTools ? <button className={look("main")} type="button" onClick={addTools}>{ICONS.plus}<span>Add tools</span></button> : null}
+      {harness.updateAvailable && !harness.needsDetach ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "update")}>Update</button> : null}
+      {harness.attached ? <button className={look("quiet")} type="button" onClick={() => openTrust(harness.agentId)}>Edit trust</button> : null}
+      {harness.workbenchEligible && harness.attached && onWorkbench ? <button className={look("quiet")} type="button" onClick={() => onWorkbench(thing)}>Open pane</button> : null}
+      {/* A setup that is still pending or needs repair is still Connect's to take out. It takes something away, so it is red and last. */}
+      {!harness.needsDetach && (harness.attached || harness.attachmentId !== undefined) ? <button className={look("danger")} type="button" onClick={() => onAgentAction!(thing, "detach")}>Detach</button> : null}
+    </> : null}
+  </>;
+  /* Read from the real service, a way out either goes through that service or
+     is not offered. Nothing to remove where nothing arrived: an agent that is
+     not on this Mac has no detaching to do. Pausing is not disconnecting; off
+     and gone are two answers; uninstall is offered only for what Connect
+     installed itself. */
+  const out: ReactNode = section.key === "agents" && !onThisMac(thing) ? null : <>
+    {section.key === "connections" && !onConnectionIntent ? <button className={look("quiet")} onClick={() => start(pauseFlow(world, thing))}>{thing.link?.off ? "Turn back on" : "Pause"}</button> : null}
+    {thing.link?.own?.held ? <button className={look("quiet")} onClick={() => start(dropClientFlow(world, thing))}>Remove {thing.link.own.need.service} app</button> : null}
+    {section.key === "packages" ? (
+      <button className={look("quiet")} disabled={!!(onPackageAction && lifecycle !== undefined && !packageCommand(lifecycle, thing.on === false))} onClick={() => { const command = lifecycle === undefined ? undefined : packageCommand(lifecycle, thing.on === false); if (onPackageAction && command) onPackageAction(thing, command); else if (!onPackageAction) start(packEnableFlow(world, thing)); }}>
+        {thing.on === false ? "Enable" : "Disable"}
+      </button>
+    ) : null}
+    {section.key === "packages" ? <button className={look("danger")} onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, "uninstall") : start(packRemoveFlow(world, thing))}>Remove</button> : null}
+    {leave && section.key !== "packages" && (section.key !== "agents" || agentAttached(thing)) && (section.key !== "skills" || thing.on)
+      ? <button className={look("danger")} onClick={leave}>{kin > 1 ? `Turn off ${kin} skills` : leaveWord(section.key)}</button> : null}
+    {section.key === "skills" ? <button className={look("danger")} onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, "uninstall") : start(uninstallSkillFlow(thing))}>{kin > 1 ? `Remove ${kin} skills` : "Remove"}</button> : null}
+    {section.key === "agents" && ownedByConnect(thing) ? <button className={look("danger")} onClick={() => start(uninstallFlow(thing))}>Uninstall</button> : null}
+  </>;
+  const drop = linked && !linked.fixed ? <button className={look("danger")} type="button" onClick={() => onConnectionIntent!("disconnect", thing)}>Remove</button> : null;
   return (
     <div className="panel" key={`d:${thing.name}`}>
-      <div className="body-top">
+      {page ? (head ? createPortal(<>
         {/* The label, where there is one, and never the stored name: two Gmail
             connections are told apart by the account they hold, so the name
             carries it and the heading does not have to. */}
-        <h3 className="thing"><Face item={thing} />{heading}<Authority of={thing.authority !== heading ? thing.authority : undefined} /></h3>
-        <button className="add quiet" onClick={onList}>All {section.label.toLowerCase()}</button>
-      </div>
+        <h1 className="thing-head"><Face item={thing} />{heading}<Authority of={thing.authority !== heading ? thing.authority : undefined} /></h1>
+        {state}
+        <span className="grow" />
+        <span className="head-acts">{first}{out}{drop}</span>
+      </>, head) : null) : (
+        <div className="body-top">
+          <h3 className="thing"><Face item={thing} />{heading}<Authority of={thing.authority !== heading ? thing.authority : undefined} /></h3>
+          <button className="add quiet" onClick={onList}>All {section.label.toLowerCase()}</button>
+        </div>
+      )}
       <p className="thing-line under">
-        {/* Paused is not a sixth state. It is a switch across all five, so it
-            is read off the link rather than written into the state, which is
-            how a paused connection can still say what it would be. */}
-        <span className={`state${section.key === "connections" ? toneOf(thing) : `${thing.idle ? " idle" : ""}${thing.warn ? " warn" : ""}`}`}>
-          {section.key === "connections" ? wordOf(thing) : thing.state}
-        </span>
+        {page ? null : state}
         {kind ? <span className="thing-meta">{kind}</span> : null}
         {thing.meta === heading || thing.meta === kind ? null : <span className="thing-meta">{thing.meta}</span>}
       </p>
@@ -317,45 +379,15 @@ export function ThingPanel({
       {section.key === "agents" && thing.agentControl?.repair ? <p className="thing-why">{thing.agentControl.repair.cause} {thing.agentControl.repair.fix}</p> : null}
       {/* A Repair that did not finish leaves the harness detached and needing repair, and only its answer said why. */}
       {section.key === "agents" && thing.agentControl?.needsRepair && !thing.agentControl.attached && repairSaid(thing.agentControl.agentId) ? <p className="thing-why">{repairSaid(thing.agentControl.agentId)}</p> : null}
-      {deed && !(thing.packageControl && onPackageAction && !makeWhole) ? (
-      <div className="thing-do">
-          <button className="say-do" onClick={() => {
-            if (thing.packageControl && onPackageAction && makeWhole) onPackageAction(thing, makeWhole);
-            else start(deed.run());
-          }}>
-            {ICONS["agents"]}<span>{deed.word}</span>
-          </button>
-        </div>
-      ) : null}
+      {page ? null : <div className="thing-do">{first}{drop}</div>}
       {section.key === "skills" && thing.packageControl?.harnesses ? <SkillFolders harnesses={thing.packageControl.harnesses} /> : null}
       {section.key === "skills" && onPackageIntent ? <KeptCopies rows={[thing]} onIntent={onPackageIntent} /> : null}
-      {section.key === "connections" && thing.control && onConnectionIntent ? (
-        <div className="thing-do">
-          {thing.control.signsInAgain ? <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
-            {ICONS["who"]}<span>Sign in again</span>
-          </button> : null}
-          {thing.control.fixed ? null : <button className="danger" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Remove</button>}
-        </div>
-      ) : null}
-      {section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <RenameRow connectionId={thing.control.connectionId} name={thing.name} /> : null}
+      {section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <RenameRow connectionId={thing.control.connectionId} name={thing.name} open={renaming} setOpen={page ? setRenaming : undefined} /> : null}
       {section.key === "connections" && thing.control?.authorityId === "local" ? <HoldSendsRow connectionId={thing.control.connectionId} name={thing.name} /> : null}
-      {section.key === "agents" && thing.agentControl && onAgentAction ? (
-        <div className="thing-do">
-          {thing.agentControl.updateAvailable && thing.agentControl.attached ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "update")}>{ICONS["agents"]}<span>Update</span></button> : null}
-          {thing.agentControl.attached && thing.agentControl.toolsCapable && !thing.agentControl.toolsAttached && world.connections.marks.length > 0 ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Add tools</span></button> : null}
-          {thing.agentControl.needsDetach ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "detach")}>{ICONS["agents"]}<span>Detach</span></button> : null}
-          {thing.agentControl.needsDetach || (thing.agentControl.attached && !thing.agentControl.needsRepair) ? null : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
-          {thing.agentControl.updateAvailable && !thing.agentControl.attached && !thing.agentControl.needsDetach ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "update")}>Update</button> : null}
-          {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => openTrust(thing.agentControl!.agentId)}>Trust settings</button> : null}
-          {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open in the Harness Orchestration Pane</button> : null}
-          {/* A setup that is still pending or needs repair is still Connect's to take out. It takes something away, so it is red and last. */}
-          {!thing.agentControl.needsDetach && (thing.agentControl.attached || thing.agentControl.attachmentId !== undefined) ? <button className="danger" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : null}
-        </div>
-      ) : null}
       {section.key === "agents" && thing.agentControl?.attached && thing.agentControl.paneRefusal ? (
         thing.agentControl.paneRefusal.startsInTerminal
           ? <StartInTerminal agentId={thing.agentControl.agentId} name={thing.name} cause={thing.agentControl.paneRefusal.cause} />
-          : <p className="thing-pane-note">Not in the Harness Orchestration Pane. {thing.agentControl.paneRefusal.cause} {thing.agentControl.paneRefusal.fix}</p>
+          : <p className="thing-pane-note">Not in the pane. {thing.agentControl.paneRefusal.cause} {thing.agentControl.paneRefusal.fix}</p>
       ) : null}
       {section.key === "agents" && thing.agentControl && onPackageIntent ? <KeptCopies rows={listOf(world, "skills")} agentId={thing.agentControl.agentId} onIntent={onPackageIntent} /> : null}
       {section.key === "models" && onSwitch ? <ModelSwitchRow thing={thing} onSwitch={onSwitch} /> : null}
@@ -455,7 +487,7 @@ export function ThingPanel({
                   aria-expanded={deep === deepKey("tech")}
                   onClick={() => setDeep(deep === deepKey("tech") ? null : deepKey("tech"))}
                 >
-                  {deep === deepKey("tech") ? "Hide what the service said" : "What the service said"}
+                  {deep === deepKey("tech") ? "Hide reply" : "Service reply"}
                 </button>
                 {deep === deepKey("tech")
                   ? <p className="thing-tech num">{techOf(thing)}</p>
@@ -482,100 +514,30 @@ export function ThingPanel({
             onOpen={() => onUsage(trail.spot)} onSpot={onUsage}
           />
         ) : null}
-        {/* Nothing to remove where nothing arrived. An agent that is not on
-            this Mac has no detaching to do, and a Detach button under it would
-            be an offer to undo nothing. */}
-        {/* Read from the real service, a way out either goes through that
-            service or is not offered. The ones Connect has no command for
-            stay off the page rather than stand there doing nothing. */}
-        {section.key === "agents" && !onThisMac(thing) ? null : (
-          <div className="ways-out">
-            {/* Pausing is not disconnecting, and the page used to offer only
-                the second. Somebody who wants an agent to stop using a
-                connection for a week should not have to hand the credentials
-                back and build it again. */}
-            {section.key === "connections" && !onConnectionIntent ? (
-              <button className="quiet" onClick={() => start(pauseFlow(world, thing))}>
-                {thing.link?.off ? `Turn ${titleOf(thing)} back on` : `Pause ${titleOf(thing)}`}
-              </button>
-            ) : null}
-            {/* Taking back the app you registered with the provider. It
-                stands here rather than on a page of its own, and the screen
-                behind it names the connections that depend on it, because a
-                registration is only ever worth as much as what stands on
-                it. */}
-            {thing.link?.own?.held ? (
-              <button className="quiet" onClick={() => start(dropClientFlow(world, thing))}>
-                Remove the {thing.link.own.need.service} app
-              </button>
-            ) : null}
-            {/* Detaching an agent is not removing it. It stops Connect
-                driving it and leaves the program where it stands, so it goes
-                through its own flow rather than the one that drops a row. */}
-            {/* Already detached, there is nothing to detach. */}
-            {/* A skill that is already off has nothing to turn off, so the
-                only word left under it is the one that takes it away. */}
-            {/* A package that is off has nothing to turn off either, and its
-                removal is a different sentence from a skill's, so it is not
-                served by the generic word. */}
-            {section.key === "packages" ? (
-              <button className="quiet" disabled={!!(onPackageAction && lifecycle !== undefined && !packageCommand(lifecycle, thing.on === false))} onClick={() => { const command = lifecycle === undefined ? undefined : packageCommand(lifecycle, thing.on === false); if (onPackageAction && command) onPackageAction(thing, command); else if (!onPackageAction) start(packEnableFlow(world, thing)); }}>
-                {thing.on === false ? `Enable ${thing.name}` : `Disable ${thing.name}`}
-              </button>
-            ) : null}
-            {section.key === "packages" ? (
-              <button className="danger" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, "uninstall") : start(packRemoveFlow(world, thing))}>
-                Remove {thing.name}
-              </button>
-            ) : null}
-            {leave
-              && section.key !== "packages"
-              && (section.key !== "agents" || agentAttached(thing))
-              && (section.key !== "skills" || thing.on) ? (
-              <button className="danger" onClick={leave}>
-                {kin > 1 ? `Turn off ${kinWord(kin)} in ${pack}` : leaveWord(world, section.key, thing)}
-              </button>
-            ) : null}
-            {/* Off and gone are two different answers, and one button used to
-                serve both. Turning a skill off withdraws the copies and leaves
-                the row; removing it takes the saved revision away as well. */}
-            {section.key === "skills" ? (
-              <button className="danger" onClick={() => onPackageAction && thing.packageControl ? onPackageAction(thing, "uninstall") : start(uninstallSkillFlow(thing))}>
-                {kin > 1 ? `Remove ${pack} and ${kinWord(kin)} in it` : `Remove ${thing.name}`}
-              </button>
-            ) : null}
-            {/* Taking it off the Mac is a second thing, said in its own word.
-                It used to be a question two steps inside Detach, so this page
-                carried no word "uninstall" anywhere on it. Connect only offers
-                it for what it installed itself: an agent that was here before
-                Connect met it belongs to whoever put it there. */}
-            {section.key === "agents" && ownedByConnect(thing) ? (
-              <button className="danger" onClick={() => start(uninstallFlow(thing))}>
-                Uninstall {thing.name}
-              </button>
-            ) : null}
-          </div>
-        )}
+        {page || out === null ? null : <div className="ways-out">{out}</div>}
       </div>
     </div>
   );
 }
 
 /* The connection's name, which is also the start of its tools' paths, and the line agents read about it in search. */
-function RenameRow({ connectionId, name }: { connectionId: string; name: string }) {
+/* On a page the header's Rename opens the form here; in a sheet the row keeps its own button. */
+function RenameRow({ connectionId, name, open: shown, setOpen: setShown }: { connectionId: string; name: string; open: boolean; setOpen?: (open: boolean) => void }) {
   const holds = useHolds();
-  const [open, setOpen] = useState(false);
+  const [mine, setMine] = useState(false);
+  const open = setShown ? shown : mine;
+  const setOpen = setShown ?? setMine;
   if (!holds) return null;
   const note = holds.note(connectionId);
   return open ? (
     <div className="thing-rename">
-      <Rename name={name} description={note} hint="Harnesses find its tools under the new name from their next search. Calls already made are not affected."
+      <Rename name={name} description={note}
         onSave={(label, description) => holds.rename(connectionId, label, description)} onCancel={() => setOpen(false)} />
     </div>
-  ) : (
+  ) : setShown && !note ? null : (
     <div className="thing-do mdl-own">
-      <button type="button" className="pill" onClick={() => setOpen(true)}>Rename</button>
-      <span>{note ? `Agents read: ${note}` : "Agents see only its name. Add a line that says what it is for."}</span>
+      {setShown ? null : <button type="button" className="pill" onClick={() => setOpen(true)}>Rename</button>}
+      {note ? <span>For agents: {note}</span> : null}
     </div>
   );
 }
@@ -588,7 +550,7 @@ function HoldSendsRow({ connectionId, name }: { connectionId: string; name: stri
   return (
     <div className="thing-do mdl-own">
       <button type="button" className="sw" aria-pressed={on} aria-label={`Hold before sending through ${name}`} onClick={() => void holds.setHoldsSends(connectionId, !on)} />
-      <span>{on ? "Hold before sending is on. Sends and changes wait a moment so you can undo them." : "Hold before sending is off. Sends and changes run at once."}</span>
+      <span>Hold before sending</span>
     </div>
   );
 }

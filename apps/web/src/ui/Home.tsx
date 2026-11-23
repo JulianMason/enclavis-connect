@@ -61,7 +61,8 @@ export function Home({
       {say ? <p className="banner">{ICONS.warn}<span>{say}</span></p> : null}
       <section className="circles" aria-label="Summary">
         {CIRCLES.map(({ key, label }) => {
-          const marks = homeMarks(world, key).slice(0, 3);
+          /* Only real logos stand in the circle, each once; with none, the section's one icon does. */
+          const marks = homeMarks(world, key).filter((thing, at, all) => (thing.logo ?? thing.mark) !== undefined && all.findIndex((other) => (other.logo ?? other.mark) === (thing.logo ?? thing.mark)) === at).slice(0, 3);
           const count = homeCount(world, key);
           const flag = flagged(key);
           return (
@@ -110,7 +111,7 @@ export function Home({
           <h2>Work</h2>
           <div className="list">
             <div className="set">{ICONS.agents}
-              <span>Harness Orchestration Pane<small>Runs your attached harnesses side by side, each in a folder you choose.</small></span>
+              <span>Harness Orchestration Pane<small>Harnesses side by side</small></span>
               <button type="button" className="btn main" onClick={onBench}>Open</button>
               {onWorkspace && saved.length ? (
                 <Menu>

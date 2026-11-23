@@ -143,9 +143,6 @@ export const packageKin = (world: World, thing: Thing): Thing[] => {
   return packageId === undefined ? [thing] : listOf(world, "skills").filter((row) => row.packageControl?.packageId === packageId);
 };
 
-/** "both skills" or "all 3 skills", for words that change a whole package. */
-export const kinWord = (count: number): string => count === 2 ? "both skills" : `all ${count} skills`;
-
 /** The harnesses these skills go to: each one Connect wrote or is writing a
  *  copy for. Connect reports a copy for every attached harness that reads a
  *  shared folder, so the page never guesses who shares one. */

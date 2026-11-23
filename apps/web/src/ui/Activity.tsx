@@ -32,6 +32,12 @@ const BUILT: Record<Exclude<NonNullable<Entry["builtTool"]>["event"], "ran">, st
 };
 const STARTED: Record<NonNullable<Entry["startedBy"]>, string> = { schedule: "A schedule", webhook: "A webhook", trial: "Trial", hand: "By hand", screen: "Its screen" };
 const PAGE = 100;
+type GoKey = "built" | "connections" | "agents";
+/* The page a call belongs to: the built tool it ran, the connection it went through, or the harness that asked. */
+const whereOf = (entry: Entry): readonly [GoKey, string, string] | undefined =>
+  entry.builtTool || entry.account?.connectionId === "built-tools" ? ["built", entry.tool.operationKey, toolCallName(entry.tool)]
+    : entry.account && !entry.invocationId.startsWith("revoke-") ? ["connections", entry.account.label, entry.account.label]
+      : entry.agent.attachmentId !== "owner" ? ["agents", entry.agent.label, entry.agent.label] : undefined;
 /** The harness took back its own request, or left while it waited: it says so, not that nobody answered. */
 const byHarness = (entry: Entry): boolean => entry.failure?.message === HARNESS_STOPPED_TEXT || entry.failure?.message === HARNESS_LEFT_TEXT;
 
@@ -66,7 +72,7 @@ const failed = (entry: Entry): string => byHarness(entry) ? entry.failure!.messa
 /* How a call ended, in one word and its tone. */
 const outcomeOf = (entry: Entry): { word: string; tone: string; denied: boolean } => {
   const harness = byHarness(entry);
-  // A call you denied, or nobody answered in time, did not fail; it never ran, and the row already says why.
+  // A call you denied, or nobody answered in time, did not fail; it never ran, and its detail says why.
   const denied = !harness && (entry.approval?.status === "denied" || entry.approval?.status === "not_answered");
   const change = entry.trust ? "Changed" : entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
   const said = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : harness || entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
@@ -80,7 +86,6 @@ export const Call = ({ entry, kid, onStop, onOpen }: { entry: Entry; kid?: boole
     try { await onStop!(entry.invocationId); toast("The run is stopping"); }
     catch (error) { setStopping(false); toast(error instanceof Error && error.message ? error.message : "Connect did not answer. Try again."); }
   };
-  const harness = byHarness(entry);
   const outcome = outcomeOf(entry);
   const denied = outcome.denied;
   const Face = onOpen ? "button" : "span";
@@ -91,10 +96,8 @@ export const Call = ({ entry, kid, onStop, onOpen }: { entry: Entry; kid?: boole
         <span className="named">
           <h4>{toolCallName(entry.tool)}</h4>
           <span className="s">{about(entry, kid) || "Called by the code above"}</span>
-          {entry.failure && !denied ? <span className="s">{failed(entry)}</span> : null}
-          {entry.approval?.status === "not_answered" && !harness ? <span className="s">It was not answered, so it did not run.</span> : null}
           {entry.trust ? <span className="s">{entry.trust.said}</span> : null}
-          {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended because version {entry.builtTool.version} is live. {entry.agent.label} asks you again before each call.</span> : null}
+          {entry.builtTool?.event === "allow_ended" ? <span className="s">Always allow ended at version {entry.builtTool.version}</span> : null}
         </span>
       </Face>
       <span className="end">
@@ -110,9 +113,9 @@ export const Call = ({ entry, kid, onStop, onOpen }: { entry: Entry; kid?: boole
 
 /** Every tool call your agents made through Connect: who, what, through which
  *  account, and how it ended. What was asked and what came back are not kept. */
-export function Activity({ read, events, onStop }: { read?: ToolCallReader; events?: Pick<BuiltToolControl, "events" | "changeEvents">; onStop?: (invocationId: string) => Promise<void> }) {
+export function Activity({ read, events, onStop, onGo }: { read?: ToolCallReader; events?: Pick<BuiltToolControl, "events" | "changeEvents">; onStop?: (invocationId: string) => Promise<void>; onGo?: (key: GoKey, name: string) => void }) {
   const [sending, setSending] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [only, setOnly] = useState<"all" | "failed" | "waiting">("all");
   const [text, setText] = useState("");
   const [seek, setSeek] = useState("");
   const [page, setPage] = useState(0);
@@ -130,14 +133,14 @@ export function Activity({ read, events, onStop }: { read?: ToolCallReader; even
   useEffect(() => {
     if (!read) return;
     let live = true;
-    const load = () => read({ limit: PAGE, offset: page * PAGE, ...(seek ? { tool: seek } : {}), ...(failed ? { failed: true } : {}) }).then(
+    const load = () => read({ limit: PAGE, offset: page * PAGE, ...(seek ? { tool: seek } : {}), ...(only === "all" ? {} : { [only]: true }) }).then(
       (got) => { if (live) { setLog(got); setLost(false); } },
       () => { if (live) setLost(true); },
     );
     void load();
     const timer = window.setInterval(() => void load(), 5000);
     return () => { live = false; window.clearInterval(timer); };
-  }, [read, failed, seek, page]);
+  }, [read, only, seek, page]);
 
   const turn = (to: number) => { setPage(to); scroll.current?.scrollTo({ top: 0 }); };
   const rows = nest(log?.entries ?? []);
@@ -147,14 +150,14 @@ export function Activity({ read, events, onStop }: { read?: ToolCallReader; even
     : lost && !log ? "Connect could not read its activity. It tries again in a moment."
       : !log ? "Reading activity."
         : seek ? `No tool or reference matches “${seek}”.`
-          : failed ? "Nothing failed." : "No tool calls yet. When a harness uses a tool through Connect, it shows up here.";
+          : only === "failed" ? "Nothing failed." : only === "waiting" ? "Nothing waits for you." : "No tool calls yet.";
 
   return (
     <div className="panel" key="activity">
       <div className="body-top"><h3>Activity</h3></div>
       <div className="tabs" role="tablist" aria-label="Activity">
-        {([[false, "All calls"], [true, "Failed"]] as const).map(([value, label]) => (
-          <button key={label} role="tab" aria-selected={failed === value} className={`tab${failed === value ? " on" : ""}`} onClick={() => { setFailed(value); setPage(0); }}>{label}</button>
+        {([["all", "All calls"], ["failed", "Failed"], ["waiting", "Waiting"]] as const).map(([value, label]) => (
+          <button key={label} role="tab" aria-selected={only === value} className={`tab${only === value ? " on" : ""}`} onClick={() => { setOnly(value); setPage(0); }}>{label}</button>
         ))}
       </div>
       <div className="hunt">
@@ -179,18 +182,18 @@ export function Activity({ read, events, onStop }: { read?: ToolCallReader; even
             </span>
           </p>
         ) : null}
-        <p className="a-note">Connect keeps when a tool ran, which harness ran it and how it ended. It does not keep what was asked or what came back.</p>
-        {events ? <button type="button" className="btn sm" data-find="send-events" onClick={() => setSending(true)}>Send events to an address</button> : null}
+        {events ? <button type="button" className="btn sm" data-find="send-events" onClick={() => setSending(true)}>Send events</button> : null}
       </div>
-      {shown ? <CallDetail entry={shown} onClose={() => setShown(null)} /> : null}
+      {shown ? <CallDetail entry={shown} onClose={() => setShown(null)} onGo={onGo} /> : null}
       {events && sending ? createPortal(<EventHooks control={events} onClose={() => setSending(false)} />, document.body) : null}
     </div>
   );
 }
 
 /** One call in full, over the list: how it ended and why, who ran it, through what, when and for how long. */
-function CallDetail({ entry, onClose }: { entry: Entry; onClose: () => void }) {
+function CallDetail({ entry, onClose, onGo }: { entry: Entry; onClose: () => void; onGo?: (key: GoKey, name: string) => void }) {
   const outcome = outcomeOf(entry);
+  const to = whereOf(entry);
   const name = toolCallName(entry.tool);
   const why = entry.failure && !outcome.denied ? failed(entry) : entry.approval?.status === "not_answered" && !byHarness(entry) ? "It was not answered, so it did not run." : undefined;
   const facts: [string, string | undefined][] = [
@@ -213,6 +216,7 @@ function CallDetail({ entry, onClose }: { entry: Entry; onClose: () => void }) {
         <div className="note-acts acct-foot">
           {entry.invocationId.startsWith("revoke-") ? null : <CopyName name={entry.invocationId} label="Copy reference" className="btn" />}
           <button type="button" className="btn" onClick={onClose}>Close</button>
+          {to && onGo ? <button type="button" className="btn main" onClick={() => { onClose(); onGo(to[0], to[1]); }}>Open {to[2]}</button> : null}
         </div>
       </div>
     </Sheet>,

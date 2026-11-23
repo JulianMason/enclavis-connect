@@ -34,5 +34,5 @@ export interface ToolCallLogEntryV1 {
   readonly trust?: { readonly said: string };
 }
 
-export interface ToolCallLogQueryV1 { readonly limit?: number; readonly offset?: number; readonly tool?: string; readonly failed?: boolean }
+export interface ToolCallLogQueryV1 { readonly limit?: number; readonly offset?: number; readonly tool?: string; readonly failed?: boolean; readonly waiting?: boolean }
 export interface ToolCallLogV1 { readonly schema: "ToolCallLogV1"; readonly matched: number; readonly entries: readonly ToolCallLogEntryV1[] }

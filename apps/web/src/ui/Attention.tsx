@@ -52,11 +52,7 @@ export function Attention({ list, onGo, onAll, still, all = false }: {
           {shown === item.id && item.detail ? <p className="at-tech">{item.detail}</p> : null}
         </div>
       ))}
-      {rest > 0 ? (
-        <button type="button" className="row at-rest" onClick={onAll}>
-          <span className="what"><b>{rest === 1 ? "One more thing needs you" : `${rest} more things need you`}</b></span>
-        </button>
-      ) : null}
+      {rest > 0 && onAll ? <div className="at-rest"><button type="button" className="btn sm" onClick={onAll}>Show all</button></div> : null}
     </div>
   );
 }

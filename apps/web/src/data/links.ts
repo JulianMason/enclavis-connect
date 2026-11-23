@@ -145,11 +145,11 @@ export type LinkState = (typeof LINK_STATES)[number];
 
 /** What the state means, for the reader who is not sure. */
 export const LINK_WHY: Record<LinkState, string> = {
-  "Ready": "Added, and its actions are known",
-  "Setup required": "Added, but it still needs a way in before anything can use it",
-  "Found on this Mac": "Running here already. Nobody has connected it yet",
-  "Needs attention": "Connect could not reach it, so no harness can use it for now. Check that it is running and online. Connect keeps trying it, and it works again once it answers",
-  "Unsupported": "Connect has no way into this one yet",
+  "Ready": "",
+  "Setup required": "Needs a way in",
+  "Found on this Mac": "Running here, not connected",
+  "Needs attention": "Connect cannot reach it",
+  "Unsupported": "Connect has no way in yet",
 };
 
 /** Ready, or not, from the one fact that decides it.
@@ -167,12 +167,12 @@ export const readyIf = (found: number | undefined): LinkState =>
  *  nothing", and those are opposite repairs. */
 export const whyOf = (thing: Thing): string => {
   const link = thing.link;
-  if (link?.off) return "No harness may use it until you turn it back on. Nothing was handed back.";
+  if (link?.off) return "Paused. No harness can use it";
   if (thing.state === "Needs attention" && faultOf(thing)?.works) {
-    return "It still works, but not for everything it used to. Look at what changed";
+    return "Works, but not for everything";
   }
   if (thing.state === "Setup required" && link?.checked && link.found === 0) {
-    return "The credentials work. It answered with nothing it can do, so nothing may use it yet.";
+    return "Signed in, but it offers no tools";
   }
   /* Two different repairs wearing one word. A provider that will take an app
      of yours is waiting for you to make one; a provider that will only take a

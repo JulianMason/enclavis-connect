@@ -55,6 +55,9 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
   /* A place is found by its own name, by its address, or by the words it uses
      about itself. */
   const hunt = text.trim().toLowerCase();
+  /* A pasted address goes to the hand added row, which opens with it filled in. */
+  const address = /^https?:\/\/\S+$/i.test(text.trim()) ? text.trim() : undefined;
+  const door = tail?.find((o) => o.manual === true);
   const aisle = picked.size ? options.filter((o) => picked.has(String(o.aisle))) : options;
   const met = hunt
     ? aisle.filter((o) => `${o.name} ${o.also || ""}`.toLowerCase().includes(hunt))
@@ -168,6 +171,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
           type="search" value={text}
           placeholder={seat || "Search"} spellCheck={false} autoComplete="off"
           onChange={(e) => { setText(e.target.value); setPage(0); }}
+          onKeyDown={(e) => { if (e.key === "Enter" && address && door) { e.preventDefault(); onPick({ ...door, address }); } }}
         />
         {shelves ? (
           <span className="picker" ref={pick}>
@@ -280,7 +284,7 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
       {/* The door that is never filtered away, because the thing it opens is
           the thing no list contains. */}
       {browsing ? null : foot}
-      {tail ? <ul className="rows last">{tail.map(row)}</ul> : null}
+      {tail ? <ul className="rows last">{tail.map((o) => row(o === door && address ? { ...o, address } : o))}</ul> : null}
     </>
   );
 }

@@ -42,7 +42,7 @@ const cannot = (thing: Thing, need: ClientNeed): Flow => ({
       "Connect runs on your Mac and has no server, so it has nowhere to keep a secret a provider would trust.",
       "Connect holds no client secret for any provider, here or anywhere else.",
     ],
-    moreWord: "Why a secret cannot be held",
+    moreWord: "Why no secret",
     cta: "Close",
   }],
   land: thing.name,
@@ -64,8 +64,8 @@ const explainStep = (need: ClientNeed): FlowStep => ({
     "Connect asks for a client ID and nothing else. It collects no client secret and holds none.",
   ],
   more: need.guide,
-  moreWord: `What to do on ${need.service}'s own page`,
-  cta: "I have made the app",
+  moreWord: `Steps on ${need.service}`,
+  cta: "I made it",
 });
 
 /** Only the boxes this provider's certified adapter reads. */
@@ -120,7 +120,7 @@ export const providerSetupFlow = (_world: World, thing: Thing): Flow => {
           "Nothing else. Connect asks for no address book and no contacts.",
         ],
         more: scopes.map((s) => `${s.scope} · ${s.said}`),
-        moreWord: "The permissions as the provider names them",
+        moreWord: "Exact permissions",
         cta: "Continue",
       },
       connHand(

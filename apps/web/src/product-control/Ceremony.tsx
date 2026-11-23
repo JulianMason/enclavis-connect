@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { toast } from "sonner";
 
 import type { ApprovalCardV1, ConnectionSnapshotV1, PackageSourceInputV1, ToolProtocolV1 } from "../../../../packages/connect/src/contracts/types";
 import { OAUTH_SUBSCRIPTIONS } from "../../../../packages/connect/src/contracts/oauth-subscriptions";
@@ -48,7 +49,7 @@ export type ProductIntent =
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string; readonly browser?: true }
-  | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string; readonly repairWhy?: string }
+  | { readonly kind: "agent_action"; readonly command: "attach" | "attach_model" | "detach" | "update" | "repair"; readonly agentId: string; readonly label: string; readonly unavailableReason?: string; readonly repairWhy?: string; readonly inPlace?: true }
   | { readonly kind: "access_change"; readonly access: AccessControl }
   | { readonly kind: "resume_approval"; readonly authorityId?: AuthorityId; readonly invocationId: string; readonly continuationId: string; readonly prompt: string; readonly card?: ApprovalCardV1 }
   | { readonly kind: "workbench_open"; readonly agentId?: string; readonly label?: string; readonly candidates?: readonly { readonly agentId: string; readonly label: string }[]; readonly unavailableReason?: string }
@@ -185,6 +186,8 @@ const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS 
 
 /* What the button says between the press and the answer, so a commit that
    takes a few seconds reads as work and not as a press that did nothing. */
+/* The kind an address reads as: a spec file is OpenAPI, an /mcp or /sse path is MCP, GraphQL and Google Discovery by their paths, anything else a website. */
+const kindOf = (address: string): ToolProtocolV1 => /googleapis\.com\/discovery|\$discovery/i.test(address) ? "discovery" : /\.(json|ya?ml)([?#]|$)|openapi|swagger/i.test(address) ? "openapi" : /\/(mcp|sse)(\/|[?#]|$)/i.test(address) ? "mcp" : /graphql/i.test(address) ? "graphql" : "website";
 const AGENT_WORKING = { attach: "Attaching…", attach_model: "Attaching…", detach: "Detaching…", update: "Updating…", repair: "Repairing…" } as const;
 /* An attach or repair ends with a test through the harness that can take a
    minute, so the sheet says what it waits on while the button spins. */
@@ -295,13 +298,19 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const asks = useRef(0);
   /* A pane change confirmed while another ran stays open, so Try again sends it again while it is fresh. */
   const waited = useRef<Pending | null>(null);
+  /* An attach pressed on a row runs in place: no sheet unless Connect asks something, takes Skills away, or fails. */
+  const [quiet, setQuiet] = useState(false);
+  /* The kind follows the address until the person picks one. */
+  const kindSet = useRef(false);
 
   useEffect(() => {
+    setQuiet(intent.kind === "agent_action" && intent.inPlace === true && !intent.unavailableReason);
     setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false);
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
     setLabel("label" in intent ? intent.label ?? "" : "");
-    setProtocol(intent.kind === "add_tool_source" && intent.protocol ? intent.protocol : "mcp");
+    setProtocol(intent.kind === "add_tool_source" ? intent.protocol ?? (intent.source ? kindOf(intent.source) : "mcp") : "mcp");
+    kindSet.current = intent.kind === "add_tool_source" && intent.protocol !== undefined;
     setSource(intent.kind === "add_tool_source" ? intent.source ?? "" : "");
     setAgentId(intent.kind === "workbench_open" ? intent.agentId ?? "" : "");
     if (intent.kind === "access_change") {
@@ -402,7 +411,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       const restart = restartWords(intent.label, result);
       if (skills.length || restart !== undefined) { setDone({ say: ["Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
     }
-    if (outcome.kind === "success") { await close(); return; }
+    if (outcome.kind === "success") { if (quiet && intent.kind === "agent_action") toast(`${intent.label} is attached`, { id: `in-place-${intent.agentId}` }); await close(); return; }
     const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && REPLAN.includes(String(record(result)?.reason));
     setReplan(again ? String(record(result)?.reason) : false);
     if (outcome.kind === "failure" && intent.kind === "package_action" && !again) setSpent(true);
@@ -573,6 +582,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     return go();
   };
   const leave = () => { if (!running()) void close(); };
+  useEffect(() => {
+    if (!quiet || intent.kind !== "agent_action") return;
+    if (message !== null || unlisted || lostLines.length) { toast.dismiss(`in-place-${intent.agentId}`); setQuiet(false); return; }
+    if (done !== null) { toast(`${intent.label} is attached`, { id: `in-place-${intent.agentId}`, description: [done.say, ...done.lines].join(" ") }); void close(); return; }
+    if (planned !== null && !going) { toast(AGENT_WORKING[intent.command], { id: `in-place-${intent.agentId}` }); once(go); }
+  }, [quiet, planned, message, done]);
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked && !spent) once(primary); };
   const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;
@@ -584,12 +599,13 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     <Box id={id} label={text}><Select value={value} onValueChange={set}><SelectTrigger id={id}><SelectValue /></SelectTrigger><SelectContent>{options.map(([key, word]) => <SelectItem key={key} value={key}>{word}</SelectItem>)}</SelectContent></Select></Box>;
   /* A provider or service picked from the list already has its address and
      name, so its sheet asks for the key alone and keeps the rest one press away. */
-  const listed = (intent.kind === "add_model" && Boolean(intent.endpoint)) || (intent.kind === "add_tool_source" && Boolean(intent.source));
+  const listed = (intent.kind === "add_model" && Boolean(intent.endpoint)) || (intent.kind === "add_tool_source" && Boolean(intent.source) && intent.protocol !== undefined);
   const unfolded = !listed || more;
   const keyBox = <Box id="cer-key" label={intent.kind === "add_model" && intent.needsKey ? "API key" : "API key (optional)"} note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>;
   const moreRow = <button type="button" className="a-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer options" : "More options"}</button>;
   const keyFirst = listed ? <>{keyBox}{moreRow}</> : null;
 
+  if (quiet) return null;
   if (intent.kind === "product_update" && !intent.unavailableReason) return <Sheet label={intentTitle(intent)} onClose={close}><ProductUpdate transport={transport} onDone={close} onRestarted={onLifecycle} /></Sheet>;
   if (waiting) return <Sheet label={intentTitle(intent)} onClose={close}><SignInWait title={intentTitle(intent)} waiting={waiting} connections={connections} transport={transport} refresh={refresh} onDone={close} onPlanAgain={() => { setWaiting(null); return go(); }} /></Sheet>;
   if (intent.kind === "workspace") return <Sheet label={intentTitle(intent)} onClose={close}><Workspaces intent={intent} transport={transport} onSwitch={onSwitch} onDone={close} /></Sheet>;
@@ -630,8 +646,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           {intent.unavailableReason ? warn(intent.unavailableReason) : <>
             {keyFirst}
             {unfolded ? <>
-              {select("cer-kind", "Kind", protocol, (value) => setProtocol(value as ToolProtocolV1), [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Find it from its address"], ["website", "Website"], ["custom", "Custom"]])}
-              <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => setSource(event.target.value)} placeholder={protocol === "openapi" ? "https://example.com/openapi.json" : "https://example.com/mcp"} autoComplete="url" spellCheck={false} /></Box>
+              <Box id="cer-source" label="Address"><input id="cer-source" value={source} onChange={(event) => { setSource(event.target.value); if (!kindSet.current) setProtocol(kindOf(event.target.value)); }} placeholder="https://example.com/mcp" autoComplete="url" spellCheck={false} /></Box>
+              {select("cer-kind", "Kind", protocol, (value) => { kindSet.current = true; setProtocol(value as ToolProtocolV1); }, [["mcp", "MCP server"], ["openapi", "OpenAPI"], ["graphql", "GraphQL"], ["discovery", "Google Discovery"], ["website", "Website"], ["custom", "Custom"]])}
             </> : null}
             {elsewhere(source, intent.domain)}
             {unfolded ? <Box id="cer-label" label="Name (optional)"><input id="cer-label" value={label} onChange={(event) => setLabel(event.target.value)} autoComplete="off" /></Box> : null}
@@ -694,7 +710,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
             </MenuContent>
           </Menu> : null}
           {intent.kind === "resume_approval" ? <button className="pill" type="button" disabled={busy || working} onClick={() => once(() => direct("deny"))}>Deny</button> : null}
-          {intent.kind === "resume_approval" ? <button className="a-more" type="button" onClick={() => { leave(); openTrust(); }}>Trust settings</button> : null}
+          {intent.kind === "resume_approval" ? <button className="a-more" type="button" onClick={() => { leave(); openTrust(); }}>Edit trust</button> : null}
           {/* An approval has three answers. Closing it is not one, so the way out shows only once Connect says why an answer did not land. */}
           {intent.kind === "resume_approval" && message === null ? null : <button className="pill" type="button" disabled={busy || going || working} onClick={leave}>{unlisted || blocked || spent || intent.kind === "resume_approval" ? "Close" : "Cancel"}</button>}
         </div>

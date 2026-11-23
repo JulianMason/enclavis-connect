@@ -18,7 +18,7 @@ export interface CommandHands {
   onHarness: (thing: Thing, command: "attach" | "detach") => void;
   openThing: (key: SectionKey, name: string) => void;
   openList: (key: string | null) => void;
-  /** Opens a harness's page and presses its Make token button. */
+  /** Opens a harness's page at its open Make token form. */
   makeToken: (thing: Thing) => void;
   /** Opens Activity and presses its Send events button. */
   sendEvents?: () => void;

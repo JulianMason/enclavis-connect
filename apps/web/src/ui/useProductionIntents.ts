@@ -35,7 +35,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     };
   };
   const toolIntent = (option: Option): ProductIntent => {
-    if (option.manual === true) return { kind: "add_tool_source" };
+    if (option.manual === true) return { kind: "add_tool_source", ...(typeof option.address === "string" ? { source: option.address } : {}) };
     const { kind, address, protocol } = toolDoorOf(option);
     const { dom: domain, reaches } = option as Option & Pick<Row, "dom" | "reaches">;
     if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, ...(domain ? { domain } : {}) } : {}), label: reaches ?? option.name };
@@ -55,7 +55,11 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
       : requestedCommand;
     return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: `Install ${thing.name} on this Mac first. Then Connect can attach it.` } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name, ...(command === "repair" && control.repair ? { repairWhy: `${control.repair.cause} ${control.repair.fix}` } : {}) };
   };
-  const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update") => onProductIntent(agentIntent(thing, command)) : undefined;
+  /* An attach pressed on a row runs in place; the sheet opens only when it has something to ask. */
+  const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update", inPlace?: true) => {
+    const intent = agentIntent(thing, command);
+    onProductIntent(inPlace && intent.kind === "agent_action" && (intent.command === "attach" || intent.command === "attach_model") ? { ...intent, inPlace } : intent);
+  } : undefined;
   const accessIntent = readOnly && onProductIntent ? (access: AccessControl) => onProductIntent({ kind: "access_change", access }) : undefined;
   const openWorkbench = (selected?: Thing) => {
     if (!onProductIntent) return;

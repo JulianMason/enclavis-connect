@@ -111,7 +111,7 @@ const DROP: FlowStep[] = [
     ],
     danger: true,
     cta: "Continue",
-    moreWord: "What is not yours to lose here",
+    moreWord: "What stays safe",
     more: [
       "Harnesses you installed yourself stay installed and keep working",
       "Your project files and folders are never touched",

@@ -128,7 +128,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
     <div className="scroll">
       <p className="ask">{version.description}</p>
       {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
-      {form === "rename" ? <Rename name={title} hint="Its versions, schedules and Always allow move with it. Harnesses find it under the new name from their next search."
+      {form === "rename" ? <Rename name={title}
         onSave={async (words) => { try { const to = slugOf(words); await control.rename(version.name, to); toast(`${title} is now ${toolWords(to)}`); onRenamed(to); return undefined; } catch (error) { return said(error); } }}
         onCancel={() => setForm(null)} /> : null}
       {form === "copy" ? <Rename name={`${title} copy`} hint={`A copy of version ${version.version}, for ${version.proposerLabel}. It waits for you to make it live. Schedules and Always allow stay with ${title}.`}
@@ -163,7 +163,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           <button type="button" className="pill" disabled={busy || form !== null} onClick={() => setForm("copy")}>Make a copy</button>
           <button type="button" className="pill" onClick={() => void copy()}>Copy to share</button>
           {version.status === "live" ? <button type="button" className="pill" disabled={busy} onClick={() => void decide("retire")}>Retire</button> : null}
-          <button type="button" className="a-more" onClick={() => { onClose(); openTrust(); }}>Trust settings</button>
+          <button type="button" className="a-more" onClick={() => { onClose(); openTrust(); }}>Edit trust</button>
         </div>
       </section>
       {part("Schedules", schedules("timed"))}
@@ -174,7 +174,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   /* The one main button: decide a waiting version, run the live one, or bring a retired one back. */
   const main = version.status === "proposed" ? <button type="button" className="cta" disabled={busy} onClick={() => void decide("make_live")}>{busy ? "Working" : "Make live"}</button>
     : version.status === "live" && !running ? <button type="button" className="cta" onClick={() => setRunning(true)}>Run</button>
-      : version.status === "retired" ? <button type="button" className="cta" disabled={busy} onClick={() => void decide("rollback")}>{busy ? "Working" : "Roll back to this version"}</button> : null;
+      : version.status === "retired" ? <button type="button" className="cta" disabled={busy} onClick={() => void decide("rollback")}>{busy ? "Working" : "Roll back"}</button> : null;
   return (
     <Sheet label={title} onClose={onClose}>
       <div className="panel acct-sheet">

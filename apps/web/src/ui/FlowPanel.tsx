@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 
-import { unCap } from "../data/say";
 import { say } from "../data/say-more";
 import type { FlowStep, Option, Running, Values } from "../flows/types";
 import { Browse } from "./Browse";
@@ -286,10 +285,7 @@ export function FlowPanel({ flow, onSet, onOut, onShut, onQuit, onEnd, onGo, sha
           {moreLines.length ? (
             <>
               <button className="a-more" aria-expanded={deep} onClick={() => setDeep(!deep)}>
-                {/* Lowering only the first letter. Lowering the whole phrase
-                    turned "What Connect found" into "what connect found", which
-                    is the product's own name spelled wrong on its own button. */}
-                {deep ? `Hide ${unCap(s.moreWord || "technical details")}` : (s.moreWord || "Technical details")}
+                {deep ? "Hide" : (s.moreWord || "Technical details")}
               </button>
               {deep ? <ul className="lines quiet">{moreLines.map((line: string) => <li key={line}>{line}</li>)}</ul> : null}
             </>

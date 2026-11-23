@@ -43,24 +43,13 @@ export const homeCount = (world: World, key: SectionKey): number =>
 export const findThing = (world: World, key: SectionKey, name: string): Thing | undefined =>
   [...world[key].marks, ...(world[key].rows ?? [])].find((t) => (t.id ?? t.name) === name);
 
-export const isMark = (world: World, key: SectionKey, thing: Thing): boolean =>
-  world[key].marks.includes(thing);
-
-/** The one way out of a settings page, said in that thing's own words. In
- *  Models a mark is the place models come from, so taking it away is not
- *  the same as taking away one model. */
-export const leaveWord = (world: World, key: SectionKey, thing: Thing): string =>
+/** The one way out of a settings page. The header beside it names the thing. */
+export const leaveWord = (key: SectionKey): string =>
   key === "agents"
-    ? "Detach this harness"
-    : key === "connections"
-      ? "Remove this connection"
-      : key === "skills"
-        ? "Turn this skill off"
-        : key === "packages"
-          ? "Remove this package"
-          : isMark(world, key, thing)
-            ? "Remove this provider"
-            : "Remove this model";
+    ? "Detach"
+    : key === "skills"
+      ? "Turn off"
+      : "Remove";
 
 /* ---------------- changing the world ---------------- */
 

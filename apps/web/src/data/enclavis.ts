@@ -242,11 +242,9 @@ export const accountWorry = (mood: AccountMood | undefined, world: World): Atten
   return [{
     id: "enclavis-account",
     title: reauth ? `Sign in again to use ${HOST} resources` : `${HOST} hosted resources are unavailable`,
-    body: `${why} ${stuck.length
-      ? `${stuck.join(" and ")} ${stuck.length > 1 ? "have" : "has"} nothing local to fall back on and will stop.`
-      : "Every harness with a local model carries on unaffected."}`,
+    body: stuck.length ? `${stuck.join(" and ")} will stop` : "Local models carry on",
     level: reauth ? "Degraded" : "Blocked",
-    act: reauth ? "Sign in again" : "Open the account",
+    act: reauth ? "Sign in again" : "Open",
     to: { open: "account" },
     self: true,
     icon: "who",

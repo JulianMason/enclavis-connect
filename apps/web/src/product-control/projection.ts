@@ -1,12 +1,12 @@
 import type { ControlStatusV1, EnclavisAccountSnapshotV1, ResourceSummaryV1 } from "../../../../packages/connect/src/contracts/types";
 
 import { agentFace } from "../data/agents";
-import { agentHurt, detachNeed, onThisMac } from "../data/agent-state";
+import { agentHurt, onThisMac } from "../data/agent-state";
 import { keychainSaid } from "./keychain";
 import { packageBusy, packageOn, packageTrouble } from "./package-truth";
 import { plain, refusalSays } from "./plain";
 import { operationName, plainToolNames, policyFor } from "./tool-words";
-import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
+import { toolWords, type RunFixV1 } from "../../../../packages/connect/src/contracts/operation-label";
 import { BROWSE_BINARY_SHA256 } from "../../../../packages/connect/src/contracts/browser-setup";
 import { PLACES } from "../data/places";
 import { dayName } from "../data/say";
@@ -36,9 +36,11 @@ const credentialText = (method: string | undefined): string => method === undefi
 /* Programs never hold a sealed sign in field: they get a stand in, and Connect puts the real value in only when it calls the service. */
 const signInText = (method: string | undefined, fields: readonly { readonly name: string; readonly exposure: string }[] = []): string => {
   const plain = fields.filter((field) => field.exposure === "plain").map((field) => field.name.replaceAll("_", " "));
-  const notes = [fields.some((field) => field.exposure === "sealed") ? "Sealed: programs get a stand in, and Connect adds the real key only when it calls this service." : "", plain.length > 0 ? `Visible to programs: ${plain.join(", ")}.` : ""].filter(Boolean);
-  return notes.length === 0 ? credentialText(method) : `${credentialText(method)}. ${notes.join(" ")}`;
+  const notes = [fields.some((field) => field.exposure === "sealed") ? "sealed" : "", plain.length > 0 ? `${plain.join(", ")} visible to programs` : ""].filter(Boolean);
+  return [credentialText(method), ...notes].join(", ");
 };
+/* A paused schedule in one line; the page Fix opens says the rest. */
+const PAUSED: Record<RunFixV1, string> = { scope: "Tool access does not cover it", access_ended: "Its access ended", edit: "Needs an edit", run: "Failed three times" };
 const KINDS: Record<string, string> = { mcp: "MCP server", openapi: "OpenAPI", graphql: "GraphQL", discovery: "Found on this Mac", website: "Website", custom: "Custom", executable: "Program on this Mac" };
 const kindText = (protocol: string): string => KINDS[protocol] ?? protocol;
 const fileName = (path: string): string => path.split("/").filter(Boolean).at(-1) ?? path;
@@ -463,33 +465,34 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const product = status.product;
   const items: Attend[] = [];
   const add = (id: string, title: string, body: string, level: Attend["level"], open: string, detail?: string): void => {
-    items.push({ id, title, body, level, act: "Open", to: detail ? { open, detail } : { open } });
+    items.push({ id, title, body, level, act: "Open", to: detail ? { open, detail } : { open }, icon: open === "diagnostics" ? "doctor" : open === "account" ? "who" : open });
   };
   if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
   else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
   if (keychain) items.push({ id: "keychain", title: keychain.what, body: keychain.todo, level: keychain.blocks ? "Blocked" : "Degraded", self: true, detail: keychain.code, ...(keychain.blocks ? { act: "Try again", controlAction: "check_keychain" as const } : { act: "Open", to: { open: "diagnostics" } }) });
-  if (product.connections.status === "degraded") add("connections", "Some connections need attention", plain(product.connections.degradation), "Degraded", "connections");
+  if (product.connections.status === "degraded") add("connections", "Some connections need attention", "One is not answering", "Degraded", "connections");
   const catalogueStaleSaidElsewhere = product.catalogue.status === "degraded" && product.catalogue.degradation === "stale_projection" && (product.connections.status === "degraded" || stuck(product, staleForMs));
   if (product.catalogue.status === "degraded" && !catalogueStaleSaidElsewhere) add("catalogue", "The model list is out of date", plain(product.catalogue.degradation), "Degraded", "models");
   if (product.agentAccess.status === "degraded") add("agents", "Some harnesses need attention", plain(product.agentAccess.degradation), "Degraded", "agents");
-  for (const item of product.agentAccess.agents) if (item.needsDetach === true) { const need = detachNeed(item.displayName); items.push({ id: `agent-detach-${item.agentId}`, title: `A change to ${item.displayName} did not finish`, body: `${need.where} ${need.fix}`, level: "Degraded", act: "Detach", controlAction: "agent_detach", controlAgentId: item.agentId, icon: "agents", ...agentFace(item.displayName) }); }
+  for (const item of product.agentAccess.agents) if (item.needsDetach === true) { items.push({ id: `agent-detach-${item.agentId}`, title: `A change to ${item.displayName} did not finish`, body: `Detach it, then attach again`, level: "Degraded", act: "Detach", controlAction: "agent_detach", controlAgentId: item.agentId, icon: "agents", ...agentFace(item.displayName) }); }
   // A signed out or unanswered account is said once, by accountWorry. One row per waiting change, so the count drops as each one is decided.
-  for (const proposal of product.enclavisAccount.roomWake?.proposals ?? []) add(`room-wake-proposal-${proposal.proposalId}`, `${proposal.requestedBy || "A teammate"} proposed a change to ${proposal.projectName}`, proposal.request ? `They asked: ${proposal.request}` : "Open your Enclavis Account to look at the change and decide.", "Waiting", "account");
+  for (const proposal of product.enclavisAccount.roomWake?.proposals ?? []) add(`room-wake-proposal-${proposal.proposalId}`, `${proposal.requestedBy || "A teammate"} proposed a change to ${proposal.projectName}`, proposal.request ? `They asked: ${proposal.request}` : "Waits for your decision", "Waiting", "account");
   // Changes Connect landed on its own are not waiting, except a merge that could only add a branch, until the owner has seen it.
-  for (const landing of product.enclavisAccount.roomWake?.landings ?? []) if (landing.fellBack !== undefined && landing.seen !== true && landing.undone === undefined) add(`room-wake-landing-${landing.landingId}`, `A change to ${landing.projectName} was not merged`, `Connect added it as a new branch because ${landing.fellBack}.`, "Waiting", "account");
+  for (const landing of product.enclavisAccount.roomWake?.landings ?? []) if (landing.fellBack !== undefined && landing.seen !== true && landing.undone === undefined) add(`room-wake-landing-${landing.landingId}`, `A change to ${landing.projectName} was not merged`, "Added as a new branch", "Waiting", "account");
   const refusal = product.enclavisAccount.state === "ready" ? product.enclavisAccount.channel?.refusal : undefined;
   if (refusal) { const says = refusalSays(refusal.code, product.agentAccess.agents.filter((item) => refusal.attachmentIds.includes(item.attachmentId ?? "")).map((item) => item.displayName)); add("enclavis-refused", says.title, says.body, "Degraded", "account"); }
   /* On a new install the first useful step comes before the pane: a model, then a harness already on this Mac. */
   const found = product.agentAccess.agents.filter((item) => item.installed && !item.attached);
-  if (product.connections.models.length + product.enclavisConnections.models.length === 0) items.push({ id: "first-model", title: "Add a model", body: "Nothing can answer yet. Add a model provider, and your harnesses can use it.", level: "Waiting", act: "Add", to: { open: "models" } });
-  else if (found.length > 0 && !product.agentAccess.agents.some((item) => item.attached)) items.push({ id: "first-harness", title: found.length === 1 ? `Attach ${found[0]!.displayName}` : "Attach a harness", body: found.length === 1 ? `${found[0]!.displayName} is on this Mac. Attach it to use your models through Connect.` : `${found.length} harnesses are on this Mac. Attach one to use your models through Connect.`, level: "Waiting", act: "Attach", to: { open: "agents" } });
+  if (product.connections.models.length + product.enclavisConnections.models.length === 0) items.push({ id: "first-model", title: "Add a model", body: "Nothing can answer yet", level: "Waiting", act: "Add", to: { open: "models" }, icon: "models" });
+  else if (found.length > 0 && !product.agentAccess.agents.some((item) => item.attached)) items.push({ id: "first-harness", title: found.length === 1 ? `Attach ${found[0]!.displayName}` : "Attach a harness", body: found.length === 1 ? "On this Mac, not attached" : `${found.length} on this Mac, not attached`, level: "Waiting", act: "Attach", to: { open: "agents" }, ...(found.length === 1 ? { icon: "agents", ...agentFace(found[0]!.displayName) } : { icon: "agents" }) });
   if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available")) {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : "update" as const;
     items.push({
       id: "workbench-update",
       title: operation === "install" ? "Install the Harness Orchestration Pane" : "A Harness Orchestration Pane update is ready",
-      body: operation === "install" ? "The Harness Orchestration Pane lets your harnesses work side by side in one window." : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.",
+      body: operation === "install" ? "Harnesses side by side" : product.workbench.targetVersion ? `Version ${product.workbench.targetVersion}` : "A new version",
+      icon: "agents",
       level: "Waiting",
       act: operation === "install" ? "Install" : "Update",
       to: { open: "agents" },
@@ -497,26 +500,26 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
       controlOperation: operation,
       ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}),
     });
-  } else if (product.workbench.status === "unavailable") add("workbench", "The Harness Orchestration Pane cannot open", `${plain(product.workbench.reason)} Your harnesses still work without it.`, "Degraded", "diagnostics");
+  } else if (product.workbench.status === "unavailable") add("workbench", "The Harness Orchestration Pane cannot open", plain(product.workbench.reason), "Degraded", "diagnostics");
   /* Only the harness that needs Herdr's current setup waits on a repair; the others keep opening in the pane. */
   const repair = product.workbench.status === "ready" ? product.workbench.refusedAgents.find((refusal) => refusal.reason === "herdr_integration_unavailable") : undefined;
-  if (repair) items.push({ id: "workbench-repair", title: "Repair the Harness Orchestration Pane", body: `${repair.cause} Your other harnesses still open in the pane.`, level: "Waiting", act: "Repair", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "repair" });
-  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Harness Orchestration Pane update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion} is ready to install.` : "A new version is ready to install.", level: "Waiting", act: "Update", to: { open: "agents" }, controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
+  if (repair) items.push({ id: "workbench-repair", title: "Repair the Harness Orchestration Pane", body: repair.cause, level: "Waiting", act: "Repair", to: { open: "agents" }, icon: "agents", controlAction: "workbench_update", controlOperation: "repair" });
+  if (product.workbench.status === "ready" && product.workbench.updateAvailable) items.push({ id: "workbench-update", title: "A Harness Orchestration Pane update is ready", body: product.workbench.targetVersion ? `Version ${product.workbench.targetVersion}` : "A new version", level: "Waiting", act: "Update", to: { open: "agents" }, icon: "agents", controlAction: "workbench_update", controlOperation: "update", ...(product.workbench.targetVersion ? { controlTargetVersion: product.workbench.targetVersion } : {}) });
   for (const { planId, planDigest, connectionId, label, state } of product.connections.pendingAuthorizations ?? []) {
     const signedIn = state === "authorized";
-    items.push({ id: `authorization-${connectionId}`, title: signedIn ? `${label} is ready to finish` : `${label} is waiting for you to sign in`, body: signedIn ? "You signed in. Finish the setup to use its models." : "Sign in on the page in your browser. You can open it again or cancel.", level: "Waiting", act: signedIn ? "Finish" : "Open", controlSignIn: { planId, planDigest, connectionId, label } });
+    items.push({ id: `authorization-${connectionId}`, title: signedIn ? `${label} is ready to finish` : `${label} is waiting for you to sign in`, body: signedIn ? "Finish the setup" : "Sign in in your browser", level: "Waiting", icon: "models", act: signedIn ? "Finish" : "Open", controlSignIn: { planId, planDigest, connectionId, label } });
   }
   for (const authorization of product.enclavisConnections.pendingAuthorizations ?? []) {
-    add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for you to sign in`, authorization.state === "authorized" ? "You signed in. Connect is finishing the setup." : "Finish signing in in your browser, then come back to Connect.", "Waiting", "connections", authorization.label);
+    add(`authorization-${authorization.connectionId}`, `${authorization.label} is waiting for you to sign in`, authorization.state === "authorized" ? "Finishing the setup" : "Sign in in your browser", "Waiting", "connections", authorization.label);
   }
   const built = status.builtToolsWaiting ?? 0;
-  if (built > 0) items.push({ id: "built-tools-waiting", title: built === 1 ? "A built tool waits for you" : `${built} built tools wait for you`, body: "A harness proposed a tool for itself. It runs only after you make it live.", level: "Waiting", act: "Review", to: { open: "built" } });
-  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${approval.card.tool}` : "A harness is waiting for your approval", body: approval.card ? `The call waits until you answer. Allow it, or deny it${approval.card.connection ?? approval.card.sendsTo ? ` before it reaches ${approval.card.connection ?? approval.card.sendsTo}` : ""}.` : plainToolNames(approval.prompt), level: "Waiting", act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
+  if (built > 0) items.push({ id: "built-tools-waiting", title: built === 1 ? "A built tool waits for you" : `${built} built tools wait for you`, body: "Runs once you make it live", level: "Waiting", act: "Review", to: { open: "built" }, icon: "tools" });
+  for (const approval of status.pendingApprovals) items.push({ id: `approval-${approval.invocationId}`, title: approval.card ? `${approval.card.harness} asks to use ${approval.card.tool}` : "A harness is waiting for your approval", body: approval.card ? approval.card.connection ?? approval.card.sendsTo ?? "Waits for your answer" : plainToolNames(approval.prompt), level: "Waiting", icon: "agents", ...(approval.card ? agentFace(approval.card.harness) : {}), act: "Review", to: { open: "attention" }, controlApproval: { authorityId: approval.authorityId, invocationId: approval.invocationId, continuationId: approval.continuationId, prompt: plainToolNames(approval.prompt), ...(approval.card ? { card: approval.card } : {}) } });
   for (const [at, schedule] of (status.schedulesNeedingYou ?? []).entries()) {
     const tool = toolWords(schedule.tool);
     // Fix opens where the person can mend it: the harness's Tool access, or the tool with its schedule.
     const harness = schedule.fix === "scope" || schedule.fix === "access_ended" ? product.agentAccess.agents.find((item) => item.agentId === schedule.agentId)?.displayName : undefined;
-    items.push({ id: `schedule-${at}-${schedule.tool}`, title: schedule.reason ? `A schedule for ${tool} is paused` : `A schedule for ${tool} waits for you`, body: schedule.reason ?? "A harness proposed to run this tool on a schedule. It runs only after you turn it on.", level: "Waiting", act: schedule.reason ? "Fix" : "Review", to: harness ? { open: "agents", detail: harness } : { open: "built", detail: schedule.tool } });
+    items.push({ id: `schedule-${at}-${schedule.tool}`, title: schedule.reason ? `A schedule for ${tool} is paused` : `A schedule for ${tool} waits for you`, body: schedule.reason ? PAUSED[schedule.fix ?? "run"] : "Runs once you turn it on", level: "Waiting", icon: "clock", act: schedule.reason ? "Fix" : "Review", to: harness ? { open: "agents", detail: harness } : { open: "built", detail: schedule.tool } });
   }
   return items;
 };

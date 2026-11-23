@@ -152,6 +152,7 @@
 .page-body > .panel section > .line { font-size: 12px; color: var(--ink2); margin: 0 0 10px 2px; max-width: 64ch; }
 .page-body > .panel section > .line + .list { margin-top: 2px; }
 .page-body > .panel section > .made { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; margin: 0 0 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--glass); }
+.page-body > .panel section > .made > .field { margin-bottom: 0; }
 .page-body > .panel.trust > .trust-foot { margin: 22px 0 0 2px; }
 
 .banner {

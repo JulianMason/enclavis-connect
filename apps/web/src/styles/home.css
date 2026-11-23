@@ -98,8 +98,9 @@
   font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--ink2); overflow-wrap: anywhere;
 }
-.attend > button.row.at-rest { width: 100%; text-align: left; color: var(--ink2); }
-.attend > button.row.at-rest:hover { background: var(--glass-on); color: var(--ink); }
+/* What needs you is read whole: the text is short, so it wraps and never trails off. */
+.attend .row .what :is(b, span) { white-space: normal; overflow: visible; text-overflow: clip; }
+.attend > .at-rest { display: flex; justify-content: flex-end; padding: 8px 14px; }
 
 /* Severity is carried on the mark, the way the canvas carries it: "the one
    mark that wants a human keeps its colour". Nothing here shouts, and nothing

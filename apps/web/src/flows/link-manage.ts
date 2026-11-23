@@ -253,7 +253,7 @@ export const signInAgainFlow = (thing: Thing): Flow => {
           "That is the same account this connection has always been, so nothing else changes.",
           "If it is not the account you meant, close this and sign out of the other one first.",
         ],
-        cta: "That is the right one",
+        cta: "Right account",
       });
     }
   }

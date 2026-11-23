@@ -33,14 +33,14 @@ export const scopeTargets = (control: AccessControl): readonly AccessTarget[] =>
    Trust page, a harness that went that long without using the connection has
    no access until one press gives it back. On a detail
    page a pick applies at once; in a sheet it waits in the draft for Save.
-   Change picks which connections, or harnesses, are in the list at all. */
+   Pick connections, or harnesses, chooses which are in the list at all. */
 export function ToolScopeRows({ control, title, onChange, draft, onDraft }: { control: AccessControl; title?: string; onChange?: () => void; draft?: ScopeDraft; onDraft?: (next: ScopeDraft) => void }) {
   const holds = useHolds();
   const targets = scopeTargets(control);
   if (!holds || targets.length === 0) return null;
   return (
     <section aria-label={title ?? "Which tools"}>
-      {title ? <h2>{title}<span className="grow"></span>{onChange ? <button type="button" className="btn sm" onClick={onChange}>Change</button> : null}</h2> : null}
+      {title ? <h2>{title}<span className="grow"></span>{onChange ? <button type="button" className="btn sm" onClick={onChange}>{control.kind === "agent" ? "Pick connections" : "Pick harnesses"}</button> : null}</h2> : null}
       <div className="list">{targets.map((target) => {
         const agentId = control.kind === "agent" ? control.ownerId : target.agentId;
         if (agentId === undefined) return null;

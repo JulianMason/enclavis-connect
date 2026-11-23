@@ -143,7 +143,7 @@ const reviewStep = (world: World, thing: Thing, agentSide: boolean): FlowStep =>
         .filter((m) => m.has)
         .map((m) => `${m.said} · ${LIMIT_WORD[m.to]}`)
       : []),
-    moreWord: "What stays as it is",
+    moreWord: "What stays",
     cta: (v) => (nothing(v) ? "Close" : "Apply it"),
   };
 };

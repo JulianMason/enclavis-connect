@@ -251,3 +251,12 @@
 .set .scope-tools { flex-basis: 100%; list-style: none; margin: 0; padding: 0 0 6px 14px; }
 .set .scope-tools li { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 36px; font-size: 13px; }
 .set .scope-tools li + li { border-top: 1px solid var(--line); }
+
+/* On a page the name, state and buttons sit in the window's header, so the lines under it start at the edge. */
+.head-slot { display: contents; }
+.page-head h1.thing-head { display: inline-flex; align-items: center; gap: 10px; }
+.page-head h1.thing-head .ava.solo { flex: none; width: 26px; height: 26px; }
+.page-head .head-acts { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.page-body > .panel:not(:has(> .body-top)) > :is(.thing-line, .thing-do, .thing-why, .thing-pane-note) { padding-left: 0; }
+.page-body > .panel:not(:has(> .body-top)) > .thing-line:first-child { margin-top: 0; }
+.thing-do:empty, .thing-line:empty { display: none; }

@@ -14,7 +14,7 @@ export const withBuiltToolEvents = (database: DatabaseSync, agents: AgentSnapsho
   const events = listBuiltToolEvents(database);
   const ran = new Map(events.flatMap((event) => event.kind === "ran" && event.invocation_id !== null ? [[event.invocation_id, event.version] as const] : []));
   const runs = calls.map((entry) => { const version = ran.get(entry.invocationId); return version === undefined ? entry : { ...entry, builtTool: { event: "ran" as const, version } }; });
-  if (query.failed === true) return runs;
+  if (query.failed === true || query.waiting === true) return runs;
   const wanted = query.tool?.trim().toLowerCase() ?? "";
   const changes = events.filter((event) => event.kind !== "ran" && (wanted.length === 0 || event.name.includes(wanted) || toolWords(event.name).toLowerCase().includes(wanted))).map((event): ToolCallLogEntryV1 => ({
     invocationId: `built-tool-${event.seq}`,

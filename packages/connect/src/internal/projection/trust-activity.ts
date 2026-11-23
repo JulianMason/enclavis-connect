@@ -20,7 +20,7 @@ export const trustWords = (key: TrustKey, value: TrustValue): string => {
 
 /** Each change to a trust setting is a row in Activity: who changed it, at which level, and to what. */
 export const trustActivity = (database: DatabaseSync, agents: AgentSnapshotV1, query: ToolCallLogQueryV1): readonly ToolCallLogEntryV1[] => {
-  if (query.failed === true) return [];
+  if (query.failed === true || query.waiting === true) return [];
   const wanted = query.tool?.trim().toLowerCase() ?? "";
   const connections = new Map((database.prepare("SELECT connection_id, label FROM tool_connections").all() as { connection_id: string; label: string }[]).map((row) => [row.connection_id, row.label] as const));
   return listTrustChanges(database).filter((change) => Object.hasOwn(TRUST, change.key)).flatMap((change): ToolCallLogEntryV1[] => {

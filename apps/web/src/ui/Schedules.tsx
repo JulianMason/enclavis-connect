@@ -259,7 +259,7 @@ function Row({ schedule, schema, events, onChange, onTrust, onAdd }: { schedule:
         <div className="sched-line">
           <Switch id={`ask-${schedule.scheduleId}`} checked={schedule.asksEachRun} onCheckedChange={(on) => void onTrust({ scope: `schedule:${schedule.scheduleId}`, key: "ask_scheduled_runs", value: on }).then(() => toast(on ? "Each run asks before it changes something" : "Runs go ahead without asking"), (error: unknown) => setRefused(said(error)))} />
           <label className="k-said" htmlFor={`ask-${schedule.scheduleId}`}>Ask before a run changes something</label>
-          <button type="button" className="a-more" onClick={() => openTrust()}>Trust settings</button>
+          <button type="button" className="a-more" onClick={() => openTrust()}>Edit trust</button>
         </div>
       ) : null}
       {schedule.pauseReason ? <WarnNote role="status">{schedule.pauseReason}</WarnNote> : null}

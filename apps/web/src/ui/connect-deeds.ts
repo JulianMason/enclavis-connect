@@ -31,7 +31,7 @@ export const deedsOnLink = (h: DeedHands, name: string): Deed[] | null => {
   return [
     { name: "Manage", run: () => h.openSheet(name) },
     {
-      name: leaveWord(h.world, "connections", held), danger: true,
+      name: leaveWord("connections"), danger: true,
       run: () => { h.holdSheet(); h.start(dropLinkFlow(h.world, held)); },
     },
   ];
