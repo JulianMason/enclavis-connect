@@ -341,8 +341,11 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     const deed = agentDeed(thing, stage.agent, (t) => installAgentFlow(world, t, stage.agent), (t) => attachHeldFlow(world, t, stage.agent), !!stage.limited);
     if (deed) start(deed.flow);
   };
+  /* An installed package's program connects as a tool source in place; its sheet opens only if Connect then asks something. */
+  const useAsTool = (thing: Thing) => { const source = thing.packageControl?.toolSource; if (source) onProductIntent?.({ kind: "add_tool_source", protocol: "executable", source, label: thing.name, inPlace: true }); };
   const commands = commandsFor({
     world, wants, actions, tokens: readOnly, onAttend, runAction, onAct: actOn, onHarness: harnessDeed, openThing,
+    ...(readOnly ? { useAsTool } : {}),
     openList: (key) => key === null ? go({ open: null, detail: null, spot: null }) : openList(key),
     makeToken: (thing) => { openThing("agents", thing.name); seekRow("token-make"); },
     ...(builtTools ? { sendEvents: () => { openList("activity"); seekRow("send-events", true); } } : {}),
@@ -596,6 +599,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
                   else if (deed.kind === "update") start(packUpdateFlow(world, row));
                   else openThing("packages", row.name);
                 }}
+                {...(readOnly ? { onTool: useAsTool } : {})}
                 onAdd={(name) => start(installPackageFlow(world, name))}
                 onCatalogue={(item) => {
                   if (!readOnly || item.install === undefined) return;

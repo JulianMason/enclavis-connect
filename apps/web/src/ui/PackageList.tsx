@@ -37,10 +37,12 @@ const DEED_CLASS: Record<string, string> = {
 const waitWord = (t: Thing): string | null =>
   t.fields.find((x) => x[0] === "Waiting on")?.[1] ?? null;
 
-export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalogue, catalogueFailure, allowLocalSources = true, onLink, onFile }: {
+export function PackageList({ world, onPack, onDeed, onTool, onAdd, onCatalogue, catalogue, catalogueFailure, allowLocalSources = true, onLink, onFile }: {
   world: World;
   onPack: (name: string) => void;
   onDeed: (thing: Thing) => void;
+  /** Connects the program an installed package runs as a tool source. */
+  onTool?: (thing: Thing) => void;
   /** One from the catalogue, chosen by name. */
   onAdd: (name: string) => void;
   onCatalogue?: (item: PackageCatalogueItem) => void;
@@ -98,6 +100,8 @@ export function PackageList({ world, onPack, onDeed, onAdd, onCatalogue, catalog
                     type="button" className={`get${DEED_CLASS[row.state] ?? ""}`}
                     onClick={() => onDeed(row)}
                   >{deed.word}</button>
+                ) : onTool && row.packageControl?.toolSource ? (
+                  <button type="button" className="get" onClick={() => onTool(row)}>Use as tool</button>
                 ) : null}
               </div>
             </li>

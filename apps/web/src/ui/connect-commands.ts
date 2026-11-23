@@ -1,5 +1,6 @@
 import type { Attend, SectionKey, Thing, World } from "../data/types";
 import type { Action } from "../flows/lifecycle";
+import { listOf } from "../data/world";
 import type { Found } from "./search-index";
 import { LOW_PAGES, PAGES } from "./Sidebar";
 
@@ -20,6 +21,8 @@ export interface CommandHands {
   openList: (key: string | null) => void;
   /** Opens a harness's page at its open Make token form. */
   makeToken: (thing: Thing) => void;
+  /** The Use as tool button on a package row. */
+  useAsTool?: (thing: Thing) => void;
   /** Opens Activity and presses its Send events button. */
   sendEvents?: () => void;
 }
@@ -48,6 +51,7 @@ export const commandsFor = (hands: CommandHands): { wants: Found[]; actions: Fou
       id: `menu:${action.label}`, name: action.label, ...(action.off ? { say: action.off, off: action.off } : {}), icon: action.icon,
       also: action.update ? "update version new" : "connect service", run: true, open: () => hands.runAction(action),
     })),
+    ...(hands.useAsTool ? listOf(hands.world, "packages").filter((thing) => thing.packageControl?.toolSource).map((thing): Found => ({ id: `use-as-tool:${thing.name}`, name: `Use ${thing.name} as a tool`, say: "Connects the program this package runs, from Packages", icon: "packages", also: "package tool source connect program", run: true, open: () => hands.useAsTool?.(thing) })) : []),
     ...(hands.sendEvents ? [{ id: "send-events", name: "Send events to an address", say: "Webhooks, from Activity", icon: "activity", also: "webhook hook", run: true as const, open: hands.sendEvents }] : []),
   ];
   const account = hands.actions.find((action) => action.go === "account");

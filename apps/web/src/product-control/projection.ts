@@ -384,14 +384,16 @@ const harnessesOf = (item: PackageItem, agents: readonly AgentItem[]): PackageHa
   const mending = agent.needsRepair === true && agent.readsSkills === true;
   return copy !== "none" || agent.attached || mending || kept.length ? [{ agentId: agent.agentId, name: agent.displayName, generation: agent.generation, attached: agent.attached, ...(agent.needsRepair === true ? { needsRepair: true as const } : {}), copy, ...(mine.some((projection) => projection.managedCopyState === "edited") ? { edited: true as const } : {}), ...(agent.readsSkills === undefined ? {} : { readsSkills: agent.readsSkills }), ...(agent.skillRoot === undefined ? {} : { skillRoot: agent.skillRoot }), ...(also.length ? { alsoSeenBy: also } : {}), ...(kept.length ? { kept } : {}) }] : [];
 });
-const packageControlOf = (item: PackageItem, agents: readonly AgentItem[], trouble: string | undefined): NonNullable<Thing["packageControl"]> => ({ packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label, ...(trouble === undefined ? {} : { trouble }), harnesses: harnessesOf(item, agents) });
+/** The program an enabled package runs that Connect can use as a tool, when no tool source uses it yet. */
+const toolSourceOf = (item: PackageItem, used: ReadonlySet<string>): string | undefined => item.lifecycleState === "enabled" ? item.contributions?.find((entry) => entry.kind === "executable_integration" && !used.has(entry.label))?.label : undefined;
+const packageControlOf = (item: PackageItem, agents: readonly AgentItem[], trouble: string | undefined, used: ReadonlySet<string> = new Set()): NonNullable<Thing["packageControl"]> => ({ packageId: item.packageId, revision: item.revision, lifecycleState: item.lifecycleState, desiredState: item.desiredState, ...(item.source === undefined ? {} : { source: { kind: item.source.kind, locator: item.source.locator } }), ...(item.license === undefined ? {} : { license: item.license }), label: item.label, ...(trouble === undefined ? {} : { trouble }), harnesses: harnessesOf(item, agents), ...(toolSourceOf(item, used) === undefined ? {} : { toolSource: toolSourceOf(item, used) }) });
 /** The harnesses whose folder holds a copy from this package now, by receipt. */
 const copiesIn = (item: PackageItem, agents: readonly AgentItem[], states: readonly string[], contributionId?: string): string[] => agents.filter((agent) => (agent.skillProjections ?? []).some((projection) => projection.packageId === item.packageId && (contributionId === undefined || projection.contributionId === contributionId) && states.includes(projection.managedCopyState))).map((agent) => agent.displayName);
 const holdersOf = (item: PackageItem, agents: readonly AgentItem[], contributionId?: string): string[] => copiesIn(item, agents, ["present", "edited"], contributionId);
 /** The harnesses whose copy a stopped change left unsettled, so it may or may not be there. */
 const unsettledOf = (item: PackageItem, agents: readonly AgentItem[], contributionId?: string): string[] => copiesIn(item, agents, ["pending", "failed"], contributionId);
 
-const packageRow = (item: PackageItem, agents: readonly AgentItem[]): Thing => {
+const packageRow = (item: PackageItem, agents: readonly AgentItem[], used: ReadonlySet<string>): Thing => {
   const holders = holdersOf(item, agents);
   const on = packageOn(item.lifecycleState, holders);
   const trouble = packageTrouble(item.lifecycleState, item.desiredState, holders, unsettledOf(item, agents));
@@ -404,7 +406,7 @@ const packageRow = (item: PackageItem, agents: readonly AgentItem[]): Thing => {
   on,
   idle: state === "Off",
   warn: trouble !== undefined || item.lifecycleState === "updating",
-  packageControl: packageControlOf(item, agents, trouble),
+  packageControl: packageControlOf(item, agents, trouble, used),
   fields: fields(
     ["Version", String(item.revision)],
     ...(item.publisher ? [["Publisher", item.publisher] as Field] : []),
@@ -604,7 +606,8 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
   const paneRefusals = new Map<string, { readonly cause: string; readonly fix: string; readonly startsInTerminal?: true }>(workbench.status === "ready" ? workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : workbench.status === "unavailable" ? product.agentAccess.agents.map((item) => [item.agentId, { cause: plain(workbench.reason), fix: "" }] as const) : []);
   world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId), status.approvalRules?.filter((rule) => rule.agentId === item.agentId)));
   world.agents.marks = world.agents.rows.filter(onThisMac);
-  world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map((item) => packageRow(item, product.agentAccess.agents));
+  const usedPrograms = new Set(tools.filter((source) => source.protocol === "executable").flatMap((source) => source.detail?.source ?? []));
+  world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map((item) => packageRow(item, product.agentAccess.agents, usedPrograms));
   world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));
 
   const attend = attention(status, staleForMs);
