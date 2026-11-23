@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { ChildProcess } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { isSea } from "node:sea";
 import { dirname, join, relative, resolve } from "node:path";
 import {
   decodeExecutableIntegrationEnvelope,
@@ -208,7 +209,8 @@ const startRunningChild = async (
     const entryPoint = resolve(root, manifest.entry_point);
     if (!inRoot(root, entryPoint)) throw new Error("executable Package entry point escapes host directory");
     const executable = manifest.runtime.kind === "node" ? process.execPath : entryPoint;
-    const args = manifest.runtime.kind === "node" ? [entryPoint] : [];
+    // Inside the packaged app process.execPath is connectd, which runs a Package entry point only in its node-package mode.
+    const args = manifest.runtime.kind === "node" ? (isSea() ? ["node-package", entryPoint] : [entryPoint]) : [];
     const hostSessionId = randomUUID();
     const childProcessIdentityDigest = digest([candidate.packageId, String(candidate.packageRevision), manifest.package_revision_digest, manifest.integration_id, hostSessionId].join("\u0000"));
     const source = sourceKey(candidate, manifest.integration_id);

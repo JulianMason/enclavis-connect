@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { runMain } from "node:module";
 // The daemon is imported only once this handler is installed, so failing to resolve, link, parse or evaluate it is caught too: Node's
 // default report quotes the whole bundled source line, tens of kilobytes on every respawn.
 let serving = false;
@@ -7,5 +8,11 @@ const fail = (error: Error): void => {
   // A daemon that has not served yet fails the same way on every respawn: a successful exit keeps launchd's crash-only KeepAlive from looping.
   process.exit(serving || process.argv[2] !== undefined ? 1 : 0);
 };
-process.on("uncaughtException", fail);
-import("./main.js").then((daemon) => daemon.startDaemon(() => { serving = true; })).catch(fail);
+// The packaged connectd is the Node runtime a node kind Package was admitted for, so it runs that entry point as `node entry` would.
+if (process.argv[2] === "node-package") {
+  process.argv.splice(1, 2);
+  runMain(process.argv[1]);
+} else {
+  process.on("uncaughtException", fail);
+  import("./main.js").then((daemon) => daemon.startDaemon(() => { serving = true; })).catch(fail);
+}
