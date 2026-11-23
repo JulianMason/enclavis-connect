@@ -18,7 +18,7 @@ export function Attention({ list, onGo, onAll, still, all = false }: {
   list: Attend[];
   onGo: (item: Attend) => void;
   still: boolean;
-  /* Home carries two. A wall of six problems is not a calm home screen, and
+  /* Home carries three. A wall of problems is not a calm home screen, and
      the rest are one click away on a page that has room for them. */
   onAll?: () => void;
   all?: boolean;
@@ -27,52 +27,36 @@ export function Attention({ list, onGo, onAll, still, all = false }: {
      and a log is what this band exists to keep off the screen. */
   const [shown, setShown] = useState<string | null>(null);
   if (!list.length) return null;
-  /* Home carries one. Five nodes and a queue of problems do not both fit on a
-     screen that is meant to be calm, and the rest are one click away on a page
-     with room for them. */
-  const SHOW = 1;
-  const seen = all ? list : list.slice(0, SHOW);
+  const seen = all ? list : list.slice(0, 3);
   const rest = list.length - seen.length;
   return (
-    <section className={`attend${still ? " still" : ""}`} aria-label="Needs attention">
-      {all ? null : <h2>{list.length === 1 ? "Needs attention" : `${list.length} need attention`}</h2>}
-      <ul>
-        {seen.map((item) => (
-          /* The same three parts every row in this app has: whose it is, what
-             is going on, and the one thing you would do about it. It used to
-             be a tinted block with a coloured bar down the side, which is the
-             shape every website uses for an error and no other row here uses
-             for anything. */
-          <li key={item.id} className={`at at-${item.level.toLowerCase()}`}>
-            <div className="at-top">
-              <div className="row-face">
-                <span className="ava solo">{markIn(item)}</span>
-                <div className="at-say">
-                  <h3>{item.title}</h3>
-                  <p>{item.body}</p>
-                </div>
-              </div>
-              <div className="at-acts">
-                <button className="get" aria-label={`${item.act}: ${item.title}`} onClick={() => onGo(item)}>{item.act}</button>
-                {item.detail ? (
-                  <button
-                    className={`dot at-more${shown === item.id ? " on" : ""}`}
-                    aria-expanded={shown === item.id}
-                    title={shown === item.id ? "Hide the technical detail" : "Technical detail"}
-                    onClick={() => setShown(shown === item.id ? null : item.id)}
-                  >{ICONS["down"]}</button>
-                ) : <span className="at-seat" aria-hidden={true} />}
-              </div>
-            </div>
-            {shown === item.id && item.detail ? <p className="at-tech">{item.detail}</p> : null}
-          </li>
-        ))}
-      </ul>
+    <div className={`list attend${still ? " still" : ""}`} role="list" aria-label="Needs attention">
+      {seen.map((item) => (
+        /* The same three parts every row in this app has: whose it is, what
+           is going on, and the one thing you would do about it. */
+        <div key={item.id} role="listitem" className={`at at-${item.level.toLowerCase()}`}>
+          <div className="row">
+            <span className="ava">{markIn(item)}</span>
+            <span className="what"><b>{item.title}</b><span>{item.body}</span></span>
+            {item.detail ? (
+              <button
+                type="button" className={`btn round sm at-more${shown === item.id ? " on" : ""}`}
+                aria-expanded={shown === item.id}
+                aria-label={shown === item.id ? "Hide the technical detail" : "Technical detail"}
+                title={shown === item.id ? "Hide the technical detail" : "Technical detail"}
+                onClick={() => setShown(shown === item.id ? null : item.id)}
+              >{ICONS["down"]}</button>
+            ) : null}
+            <button type="button" className="btn sm" aria-label={`${item.act}: ${item.title}`} onClick={() => onGo(item)}>{item.act}</button>
+          </div>
+          {shown === item.id && item.detail ? <p className="at-tech">{item.detail}</p> : null}
+        </div>
+      ))}
       {rest > 0 ? (
-        <button className="at-rest" onClick={onAll}>
-          {rest === 1 ? "One more thing needs you" : `${rest} more things need you`}
+        <button type="button" className="row at-rest" onClick={onAll}>
+          <span className="what"><b>{rest === 1 ? "One more thing needs you" : `${rest} more things need you`}</b></span>
         </button>
       ) : null}
-    </section>
+    </div>
   );
 }

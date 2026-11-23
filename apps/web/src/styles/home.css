@@ -85,54 +85,21 @@
 /* ---------------- the things that need you ---------------- */
 
 /* This band is absent when there is nothing in it. A section that says
-   "nothing needs you" every day teaches people to stop reading it. */
-.attend { width: 100%; max-width: 620px; display: flex; flex-direction: column; align-items: center; }
-.attend > ul { width: 100%; }
-.attend h2 {
-  margin: 0 0 7px; font-size: 11px; letter-spacing: 0.11em;
-  text-transform: uppercase; color: var(--ink3); text-align: center;
-}
-.attend ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
-
-/* A thing that needs you is a row like every other row in this app: a mark, a
-   name, a line about it, and the one thing you would do. On Home it stands on
-   paper, the way every floating list here does; on its own page it stands in a
-   column under a hairline, the way every list here does. What it is not is a
-   tinted block with a coloured bar down its edge, which is the shape the whole
-   web uses for an error and nothing else in this window uses at all. */
-.at {
-  display: flex; flex-direction: column;
-  padding: 10px 13px; border-radius: 12px;
-  border: 1px solid var(--line); background: var(--bg);
-}
-.at-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.at .row-face { align-items: center; }
-.at .ava.solo { width: 26px; height: 26px; cursor: default; }
-.at .ava .logo, .at .ava .icon { width: 15px; height: 15px; }
-.at .ava .mark { width: 17px; height: 17px; }
-.at-say { min-width: 0; }
-.at-say h3 { margin: 0; font-size: 13.5px; font-weight: 450; letter-spacing: -0.005em; color: var(--ink); }
-.at-say p { margin: 2px 0 0; font-size: 11.5px; line-height: 1.35; color: var(--ink3); }
-/* Home holds a card to two lines, as every row card does, so a long reason cannot push the page out of the window. The list of everything that needs attention shows it whole. */
-.home .at-say p { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; }
-/* The quiet pill the catalogue uses, brightened by the row it sits on rather
-   than by the row's own hover, because this row leads nowhere by itself. */
-.at:hover .get { color: var(--ink); border-color: var(--ink3); }
-/* The one place on Home where a port or a path may appear, and only after it
-   has been asked for. */
+   "nothing needs you" every day teaches people to stop reading it. Each thing
+   is a row like every other row: a mark, a name, a line, the one thing to do. */
+.attend .row { min-height: 52px; }
+.attend .row .btn.sm { flex: none; }
+.attend .at-more .icon { width: 14px; height: 14px; transition: transform 0.22s var(--ease); }
+.attend .at-more.on .icon { transform: rotate(180deg); }
+.attend.still .at-more .icon { transition: none; }
+/* The one place where a port or a path may appear, and only after it has been asked for. */
 .at-tech {
-  margin-top: 7px !important;
+  margin: 0; padding: 0 14px 12px 56px;
   font: 11px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--ink3);
+  color: var(--ink2); overflow-wrap: anywhere;
 }
-.at-acts { display: flex; align-items: center; gap: 4px; flex: none; }
-/* A row with nothing technical to show still keeps the seat, so six rows have
-   one right edge instead of two. */
-.at-seat { width: 26px; flex: none; }
-.at-more { transition: transform 0.22s var(--ease), color 0.2s linear; }
-.at-more .icon { width: 14px; height: 14px; }
-.at-more.on { transform: rotate(180deg); color: var(--ink); }
-.attend.still .at-more { transition: color 0.2s linear; }
+.attend > button.row.at-rest { width: 100%; text-align: left; color: var(--ink2); }
+.attend > button.row.at-rest:hover { background: var(--glass-on); color: var(--ink); }
 
 /* Severity is carried on the mark, the way the canvas carries it: "the one
    mark that wants a human keeps its colour". Nothing here shouts, and nothing
@@ -180,25 +147,6 @@
   .home, .node-act, .at-more { transition-duration: 0.01ms !important; }
 }
 
-/* The rest of them. Home carries two, because a home screen that opens onto a
-   list of six problems is a queue, not a home. */
-.at-rest {
-  margin-top: 7px; font-size: 11.5px; color: var(--ink3);
-  text-decoration: underline; text-underline-offset: 3px;
-}
-.at-rest:hover { color: var(--ink); }
-
-/* On its own page the band is a document, not a strip on a canvas, so the
-   paper falls away and the rows stand in one column under a hairline, which is
-   what every other list in this app does with its rows. */
-.panel .attend { max-width: none; }
-.panel .attend h2 { display: none; }
-.panel .attend ul { gap: 0; }
-.panel .at {
-  border: 0; border-bottom: 1px solid var(--line); border-radius: 0;
-  padding: 12px 0; background: none;
-}
-.panel .attend li:last-child .at, .panel .at:last-child { border-bottom: 0; }
 
 /* ---------------- the sets with no circle ---------------- */
 

@@ -137,6 +137,17 @@
 .set > .icon { width: 16px; height: 16px; flex: none; color: var(--ink2); }
 .set > span { flex: 1; min-width: 0; font-size: 13px; }
 .set small { display: block; font-size: 12px; color: var(--ink2); }
+.set.wrap { flex-wrap: wrap; }
+.set .changed { display: flex; align-items: center; gap: 10px; flex-basis: 100%; margin: -2px 0 4px; font-size: 12px; color: var(--accent); }
+.set .changed.quiet { color: var(--ink2); }
+.page-body .seg button[aria-checked="true"] { background: var(--glass-on); border-color: var(--ink); color: var(--ink); }
+.page-body > .panel.trust > .tabs { flex-wrap: wrap; gap: 6px; margin: 0 0 22px; }
+.page-body > .panel.trust > .banner { margin: 0 0 22px; }
+.page-body > .panel.trust .preset-says { margin: 10px 0 0 2px; font-size: 12px; color: var(--ink2); }
+.page-body > .panel section > .line { font-size: 12px; color: var(--ink2); margin: 0 0 10px 2px; max-width: 64ch; }
+.page-body > .panel section > .line + .list { margin-top: 2px; }
+.page-body > .panel section > .made { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; margin: 0 0 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--glass); }
+.page-body > .panel.trust > .trust-foot { margin: 22px 0 0 2px; }
 
 .banner {
   display: flex; align-items: center; gap: 12px; margin: 0 0 18px; padding: 12px 14px; border-radius: 14px; font-size: 12.5px;

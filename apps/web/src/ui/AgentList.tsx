@@ -1,7 +1,7 @@
 import { type ReactNode, useMemo, useState } from "react";
 
 import { agentSaid, factsFor } from "../data/agents";
-import { agentHurt, agentWord, detachNeed, onThisMac } from "../data/agent-state";
+import { agentAttached, agentHurt, agentWord, detachNeed, onThisMac } from "../data/agent-state";
 import type { Thing, World } from "../data/types";
 import { listOf } from "../data/world";
 import { agentHasDeed } from "../flows/agent-manage";
@@ -67,6 +67,9 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
      still installed and still yours to attach again, and it used to fall
      through to the catalogue below, where a starter had no row at all. */
   const mine = rows.filter((r) => onThisMac(r) && met(r.name, saidOf(r.name, r.meta)));
+  /* The ones Connect drives come first, apart from the ones that are only installed. */
+  const driven = mine.filter((r) => agentAttached(r) || r.agentControl?.needsDetach === true);
+  const idle = mine.filter((r) => !driven.includes(r));
   const more: Array<Thing | Option> = [
     ...rows.filter((r) => !onThisMac(r) && met(r.name, saidOf(r.name, r.meta))),
     ...stock.filter((o) => met(o.name, String(o.said ?? ""))),
@@ -137,14 +140,14 @@ export function AgentList({ world, onAgent, onGet, onDeed, onImport }: AgentList
         {onImport ? <button type="button" className="add" onClick={onImport}>Import from your harnesses</button> : null}
       </div>
       <div className="shelves agents">
-        {mine.length ? (
-          <section className="shelf">
+        {([["Attached", driven], ["On this Mac", idle]] as const).map(([title, list]) => list.length ? (
+          <section key={title} className="shelf">
             <div className="shelf-top">
-              <h4>On this Mac<span className="count num">{mine.length}</span></h4>
+              <h4>{title}<span className="count num">{list.length}</span></h4>
             </div>
-            <ul className="rows wide open">{mine.map(held)}</ul>
+            <ul className="rows wide open">{list.map(held)}</ul>
           </section>
-        ) : null}
+        ) : null)}
         {more.length ? (
           <section className="shelf">
             <div className="shelf-top">

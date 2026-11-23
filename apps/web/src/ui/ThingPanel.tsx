@@ -41,7 +41,7 @@ import { usageFacesOf } from "./usage-faces";
 import { SignIns } from "./SignIns";
 import { ConnectionCheck } from "./ConnectionCheck";
 import { useHolds } from "../product-control/Holds";
-import { ToolScopeRows } from "./ToolScope";
+import { scopeTargets, ToolScopeRows } from "./ToolScope";
 import type { UsageSnapshotV1 } from "../../../../packages/connect/src/contracts/usage-types";
 import { SkillCopies } from "./SkillCopies";
 import { StartInTerminal } from "./StartInTerminal";
@@ -228,6 +228,8 @@ export function ThingPanel({
   const deepKey = (label: string) => `${thing.name} · ${label}`;
   /* A skill whose package brought others with it cannot turn on, off or go
      alone, so those words name the package and how many skills move. */
+  /* Where a pick per connection can be made on this page, the access line is the list of those picks. */
+  const scoped = useHolds() !== null && thing.accessControl !== undefined && scopeTargets(thing.accessControl).length > 0;
   const kin = section.key === "skills" && thing.packageControl ? packageKin(world, thing).length : 1;
   const pack = thing.packageControl?.label ?? thing.name;
   /* What the daemon accepts from the lifecycle it settled in, never from the
@@ -332,7 +334,7 @@ export function ThingPanel({
           {thing.control.signsInAgain ? <button className="say-do" type="button" onClick={() => onConnectionIntent("reauthorize", thing)}>
             {ICONS["who"]}<span>Sign in again</span>
           </button> : null}
-          {thing.control.fixed ? null : <button className="quiet" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Remove</button>}
+          {thing.control.fixed ? null : <button className="danger" type="button" onClick={() => onConnectionIntent("disconnect", thing)}>Remove</button>}
         </div>
       ) : null}
       {section.key === "connections" && thing.control?.authorityId === "local" && !thing.control.fixed ? <RenameRow connectionId={thing.control.connectionId} name={thing.name} /> : null}
@@ -343,11 +345,11 @@ export function ThingPanel({
           {thing.agentControl.attached && thing.agentControl.toolsCapable && !thing.agentControl.toolsAttached && world.connections.marks.length > 0 ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>Add tools</span></button> : null}
           {thing.agentControl.needsDetach ? <button className="say-do" type="button" onClick={() => onAgentAction(thing, "detach")}>{ICONS["agents"]}<span>Detach</span></button> : null}
           {thing.agentControl.needsDetach || (thing.agentControl.attached && !thing.agentControl.needsRepair) ? null : <button className="say-do" type="button" onClick={() => onAgentAction(thing, "attach")}>{ICONS["agents"]}<span>{thing.agentControl.needsRepair ? "Repair" : "Attach"}</span></button>}
-          {/* A setup that is still pending or needs repair is still Connect's to take out. */}
-          {!thing.agentControl.needsDetach && (thing.agentControl.attached || thing.agentControl.attachmentId !== undefined) ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : null}
           {thing.agentControl.updateAvailable && !thing.agentControl.attached && !thing.agentControl.needsDetach ? <button className="quiet" type="button" onClick={() => onAgentAction(thing, "update")}>Update</button> : null}
           {thing.agentControl.attached ? <button className="quiet" type="button" onClick={() => openTrust(thing.agentControl!.agentId)}>Trust settings</button> : null}
           {thing.agentControl.workbenchEligible && thing.agentControl.attached && onWorkbench ? <button className="quiet" type="button" onClick={() => onWorkbench(thing)}>Open in the Harness Orchestration Pane</button> : null}
+          {/* A setup that is still pending or needs repair is still Connect's to take out. It takes something away, so it is red and last. */}
+          {!thing.agentControl.needsDetach && (thing.agentControl.attached || thing.agentControl.attachmentId !== undefined) ? <button className="danger" type="button" onClick={() => onAgentAction(thing, "detach")}>Detach</button> : null}
         </div>
       ) : null}
       {section.key === "agents" && thing.agentControl?.attached && thing.agentControl.paneRefusal ? (
@@ -355,12 +357,11 @@ export function ThingPanel({
           ? <StartInTerminal agentId={thing.agentControl.agentId} name={thing.name} cause={thing.agentControl.paneRefusal.cause} />
           : <p className="thing-pane-note">Not in the Harness Orchestration Pane. {thing.agentControl.paneRefusal.cause} {thing.agentControl.paneRefusal.fix}</p>
       ) : null}
-      {section.key === "agents" && thing.agentControl?.alwaysAllowed ? <AlwaysAllowed rules={thing.agentControl.alwaysAllowed} /> : null}
       {section.key === "agents" && thing.agentControl && onPackageIntent ? <KeptCopies rows={listOf(world, "skills")} agentId={thing.agentControl.agentId} onIntent={onPackageIntent} /> : null}
       {section.key === "models" && onSwitch ? <ModelSwitchRow thing={thing} onSwitch={onSwitch} /> : null}
       <div className="scroll">
         <dl className="fields">
-          {(thing.fields || []).map(([label, value, action]) => {
+          {(thing.fields || []).filter(([label]) => !(scoped && (label === "Harness access" || label === "Tool access"))).map(([label, value, action]) => {
             /* Three fields are doors rather than lines: they hold a list, and
                the list opens where it is counted. */
             const opens = label === "Keys" || label === "Permissions" || label === "Actions"
@@ -392,7 +393,6 @@ export function ThingPanel({
                       : <button className="field-act" onClick={act}>{action}</button>)
                     : <span></span>}
                 </div>
-                {(label === "Harness access" || label === "Tool access") && thing.accessControl ? <ToolScopeRows control={thing.accessControl} /> : null}
 
                 {/* What came off this place, under the line that counts it.
                     The models used to open the whole flat list of every model
@@ -436,9 +436,12 @@ export function ThingPanel({
           {(section.key === "connections" || section.key === "models") && thing.control?.authorityId === "local"
             ? <ConnectionCheck key={thing.control.connectionId} connectionId={thing.control.connectionId} label={thing.name} lastChecked={thing.control.lastChecked} failed={thing.control.lastCheckFailed} />
             : null}
-          {section.key === "agents" && thing.agentControl?.attached ? <HarnessTokens agentId={thing.agentControl.agentId} name={thing.name} /> : null}
           {section.key === "models" ? <SignIns thing={thing} onRemove={onConnectionIntent ? (one, keeps) => onConnectionIntent("disconnect", one, keeps) : undefined} /> : null}
         </dl>
+        {/* Who may use which tools, what always runs, and the tokens: each a list of its own under the facts. */}
+        {scoped && thing.accessControl ? <ToolScopeRows control={thing.accessControl} title={section.key === "agents" ? "Tool access" : "Harness access"} onChange={onAccessIntent ? () => onAccessIntent(thing.accessControl!) : undefined} /> : null}
+        {section.key === "agents" && thing.agentControl?.alwaysAllowed ? <AlwaysAllowed rules={thing.agentControl.alwaysAllowed} /> : null}
+        {section.key === "agents" && thing.agentControl?.attached ? <HarnessTokens agentId={thing.agentControl.agentId} name={thing.name} /> : null}
         {/* The failure in the service's own words, folded away. It is the only
             thing on this page a support desk can act on, and it is the one
             thing nobody reading it casually should have to. */}

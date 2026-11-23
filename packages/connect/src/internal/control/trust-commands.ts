@@ -56,6 +56,7 @@ export const handleTrust = async (path: string, raw: string, database: DatabaseS
       schema: "TrustReadV1",
       settings: Object.entries(TRUST).map(([key, item]) => ({ key, ...item })),
       presets: Object.keys(TRUST_PRESETS),
+      presetValues: TRUST_PRESETS,
       home: Object.fromEntries(Object.keys(TRUST).map((key) => [key, trustValue(database, key as TrustKey)])),
       rows: listTrustRows(database),
       harnesses: attached.map((agentId) => ({ agentId, label: agentLabelFor(snapshot, agentId) })),

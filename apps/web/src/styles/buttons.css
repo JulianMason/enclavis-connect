@@ -3,14 +3,14 @@
    something away. Older class names keep their place in the layout and take
    the shape from here, so no control is bare text or a bare icon. */
 
-.app-shell :is(button.see-all, button.at-rest, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why, button.danger:not(.btn)) {
+.app-shell :is(button.see-all, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why, button.danger:not(.btn)) {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: fit-content;
   min-height: 26px; padding: 0 11px; border: 1px solid var(--edge); border-radius: 999px;
   background: transparent; color: var(--ink); font-size: 12px; line-height: 1.2;
   text-decoration: none; white-space: nowrap; cursor: pointer;
   transition: border-color 0.16s var(--ease), background 0.16s var(--ease), color 0.16s var(--ease);
 }
-.app-shell :is(button.see-all, button.at-rest, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why):hover:not(:disabled) {
+.app-shell :is(button.see-all, button.a-more, button.add, button.field-act, button.quiet, .pages > button, button.side-why):hover:not(:disabled) {
   border-color: var(--ink2); background: var(--tile); color: var(--ink);
 }
 .app-shell button.add.lead { background: var(--ink); border-color: var(--ink); color: var(--bg); }
@@ -20,7 +20,6 @@
 .app-shell :is(button.field-act, button.quiet, button.add, button.a-more):disabled { opacity: 0.5; cursor: default; }
 .app-shell .ways-out { margin-top: 18px; gap: 8px; flex-wrap: wrap; }
 .app-shell .side-why { min-height: 20px; margin-top: 3px; padding: 0 8px; font-size: 11px; color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
-.app-shell .at-rest { margin-top: 10px; }
 .app-shell .a-note .pages { gap: 8px; }
 
 /* Tabs are pills: outlined at rest, a raised tint with an ink edge when chosen. */
@@ -94,5 +93,5 @@
 .page-body .rows li.go:hover h4 { color: var(--ink); }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-shell :is(.see-all, .at-rest, .a-more, .add, .field-act, .quiet, .tab, .shelf-name, .mdl-fold, .mdl-name, .go-btn, .row-face) { transition: none; }
+  .app-shell :is(.see-all, .a-more, .add, .field-act, .quiet, .tab, .shelf-name, .mdl-fold, .mdl-name, .go-btn, .row-face) { transition: none; }
 }

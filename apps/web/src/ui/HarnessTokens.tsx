@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import type { HarnessTokensV1, HarnessTokenV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import type { TrustSettingV1, TrustValueV1 } from "../../../../packages/connect/src/contracts/trust-types";
 import { useHolds } from "../product-control/Holds";
+import { Confirm } from "./AccountSheets";
+import { ICONS } from "./icons";
 import { CopyName } from "./Note";
 import { ago } from "./RoomWakeRows";
 import { Amount } from "./Trust";
@@ -11,13 +13,15 @@ import { Amount } from "./Trust";
 const MONTH = 30 * 24 * 3_600_000;
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 const line = (token: HarnessTokenV1): string =>
-  `Made ${ago(token.createdAt)}. ${token.expiresAt === null ? "Lasts until you revoke it" : `Ends ${ago(token.expiresAt)}`}. ${token.lastUsedAt === null ? "Not used yet" : `Used ${ago(token.lastUsedAt)}`}.`;
+  `Made ${ago(token.createdAt)}, ${token.lastUsedAt === null ? "not used yet" : `used ${ago(token.lastUsedAt)}`}${token.expiresAt === null ? "" : `, ends ${ago(token.expiresAt)}`}`;
 
 /**
- * A line in a harness's fields: named tokens for the connect command and for a
+ * A section of a harness's page: named tokens for the connect command and for a
  * harness that reaches Connect's tools from a shell. A token acts as this
  * harness with its Toolkit and Trust settings, never more. It shows once, and
  * ends when you revoke it, when its time runs out, or when you detach the harness.
+ * Revoke asks first and has no Undo: a revoke that waited would leave a token
+ * someone may have taken working for that time.
  */
 export function HarnessTokens({ agentId, name }: { readonly agentId: string; readonly name: string }) {
   const holds = useHolds();
@@ -25,6 +29,7 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
   const [making, setMaking] = useState(false);
   const [label, setLabel] = useState("");
   const [made, setMade] = useState<string>();
+  const [ending, setEnding] = useState<HarnessTokenV1>();
   const reread = useCallback(() => { void holds?.tokens(agentId).then(setRead, () => setRead(undefined)); }, [holds, agentId]);
   useEffect(reread, [reread]);
   if (holds === null || read === undefined) return null;
@@ -37,28 +42,22 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
   const link = () => {
     void holds.changeTokens({ op: "link_command", agentId }).then(() => { toast("connect is in ~/.local/bin. Open a new shell to use it."); reread(); }, (error: unknown) => toast(said(error)));
   };
-  const revoke = (token: HarnessTokenV1) => {
-    void holds.changeTokens({ op: "revoke", agentId, tokenId: token.tokenId }).then(() => { toast(`${token.name} is revoked`); reread(); }, (error: unknown) => toast(said(error)));
-  };
-  return <>
-    <div>
-      <dt>Tokens</dt>
-      <dd>{read.tokens.length === 0 ? "None" : read.tokens.length}</dd>
-      {made === undefined ? <button className="field-act" type="button" data-find="token-make" aria-expanded={making} onClick={() => setMaking(!making)}>{making ? "Cancel" : "Make"}</button> : <span></span>}
-    </div>
-    <div className="keys tool-scope" role="group" aria-label={`${name} tokens`}>
-      <p className="k-said">A token lets the connect command, or {name} from a shell, use Connect's tools as {name}, with its Toolkit and Trust settings.</p>
-      <p className="k-said">In a shell: <span className="acct-mono">ENCLAVIS_CONNECT_TOKEN=token connect tools</span></p>
-      {read.command === "not_linked" ? <div className="note-acts"><button type="button" className="pill" onClick={link}>Put connect on PATH</button></div> : null}
-      {read.command === "linked" ? <p className="k-said">connect is in ~/.local/bin. If a shell cannot find it, add ~/.local/bin to PATH.</p> : null}
+  const revoke = (token: HarnessTokenV1) => holds.changeTokens({ op: "revoke", agentId, tokenId: token.tokenId })
+    .then(() => { setEnding(undefined); toast(`${token.name} is revoked`); reread(); }, (error: unknown) => toast(said(error)));
+  return (
+    <section aria-label={`${name} tokens`}>
+      <h2>Tokens<span className="grow"></span>{made === undefined ? <button className="btn sm" type="button" data-find="token-make" aria-expanded={making} onClick={() => setMaking(!making)}>{making ? "Cancel" : <>{ICONS.key}Make token</>}</button> : null}</h2>
+      <p className="line">A token lets the connect command, or {name} from a shell, use Connect's tools as {name}, with its Toolkit and Trust settings. In a shell: <span className="acct-mono">ENCLAVIS_CONNECT_TOKEN=token connect tools</span></p>
+      {read.command === "linked" ? <p className="line">connect is in ~/.local/bin. If a shell cannot find it, add ~/.local/bin to PATH.</p> : null}
+      {read.command === "not_linked" ? <p className="line"><button type="button" className="btn sm" onClick={link}>Put connect on PATH</button></p> : null}
       {made !== undefined ? (
-        <div className="sched-form" role="status">
+        <div className="made" role="status">
           <p className="k-said">Copy the token now. Connect keeps only a fingerprint and cannot show it again.</p>
-          <div className="note-acts"><CopyName name={made} label="Copy token" className="cta" /><button type="button" className="pill" onClick={() => setMade(undefined)}>Done</button></div>
+          <div className="note-acts"><CopyName name={made} label="Copy token" className="cta" /><button type="button" className="btn sm" onClick={() => setMade(undefined)}>Done</button></div>
         </div>
       ) : null}
       {making ? (
-        <div className="sched-form">
+        <div className="made">
           <div className="field">
             <label htmlFor={`token-name-${agentId}`}>Name</label>
             <input id={`token-name-${agentId}`} placeholder="Such as Build server" value={label} maxLength={80} autoFocus spellCheck={false} autoComplete="off" onChange={(event) => setLabel(event.target.value)} />
@@ -66,15 +65,15 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
           <Amount setting={setting} value={read.cap === null ? MONTH : Math.min(read.cap, MONTH)} label="How long the token lasts" said={read.cap === null ? "Pick how long the token lasts." : "Trust caps how long this harness's tokens last."} act="Make token" onSave={make} />
         </div>
       ) : null}
-      <ul>{read.tokens.map((token) => (
-        <li key={token.tokenId} data-find={`token:${token.tokenId}`}>
-          <div className="k">
-            <span className="k-name">{token.name}</span>
-            <button className="field-act" type="button" aria-label={`Revoke ${token.name}`} onClick={() => revoke(token)}>Revoke</button>
+      {read.tokens.length === 0 ? (making ? null : <p className="line">No tokens yet.</p>) : (
+        <div className="list">{read.tokens.map((token) => (
+          <div key={token.tokenId} className="set" data-find={`token:${token.tokenId}`}>
+            <span>{token.name}<small>{line(token)}</small></span>
+            <button className="btn sm danger" type="button" aria-label={`Revoke ${token.name}`} onClick={() => setEnding(token)}>Revoke</button>
           </div>
-          <p className="k-said">{line(token)}</p>
-        </li>
-      ))}</ul>
-    </div>
-  </>;
+        ))}</div>
+      )}
+      {ending ? <Confirm title={`Revoke ${ending.name}?`} say={`Anything that uses ${ending.name} stops at once. A revoke cannot be undone; make a new token to give access again.`} act="Revoke" onConfirm={() => revoke(ending)} onClose={() => setEnding(undefined)} /> : null}
+    </section>
+  );
 }

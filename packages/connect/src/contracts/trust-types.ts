@@ -22,6 +22,8 @@ export interface TrustReadV1 {
   readonly schema: "TrustReadV1";
   readonly settings: readonly TrustSettingV1[];
   readonly presets: readonly string[];
+  /** What each preset sets for every harness, so the page can show which one is in force. */
+  readonly presetValues?: Readonly<Record<string, Readonly<Record<string, TrustValueV1>>>>;
   /** What is in force for every harness. */
   readonly home: Readonly<Record<string, TrustValueV1>>;
   readonly rows: readonly TrustRowV1[];
