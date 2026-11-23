@@ -28,6 +28,7 @@ const minimumBudgetMs = 1_000;
 const maximumOpen = 16;
 const maximumResultBytes = 192 * 1024;
 const tickMs = 5_000;
+const lookupDeadlineMs = 4_000;
 const off = "Enclavis chat is turned off on this Mac. The owner can turn it on in Connect, under Trust.";
 const object = (value: unknown): value is Readonly<Record<string, unknown>> => value !== null && typeof value === "object" && !Array.isArray(value);
 const text = (value: unknown, maximum = 256): value is string => typeof value === "string" && value.length > 0 && value.length <= maximum;
@@ -47,6 +48,10 @@ const inline = (body: string, mediaType: string): InvocationOutputV1 => {
     mediaType, text: bytes.subarray(0, maximumResultBytes - 32 * 1024).toString("utf8").replace(/�$/, ""),
   });
   return { kind: "inline_json", canonicalJson, sha256: sha256(canonicalJson), mediaType: "application/json", size: Buffer.byteLength(canonicalJson) };
+};
+const budgetOf = (payload: JsonV1): number => {
+  const given = object(payload) ? payload.budgetMs : undefined;
+  return Math.min(maximumBudgetMs, Math.max(minimumBudgetMs, typeof given === "number" && Number.isFinite(given) ? Math.floor(given) : defaultBudgetMs));
 };
 const readable = (mediaType: string): boolean => mediaType === "application/json" || mediaType.startsWith("text/") || mediaType.endsWith("+json") || mediaType.endsWith("+xml");
 
@@ -88,8 +93,7 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
     const attachmentId = caller();
     if (attachmentId === undefined) return failed(asked, "permission_denied", off);
     if (signal.aborted) return failed(asked, "cancelled", "Enclavis stopped asking before the call started.");
-    const given = payload.budgetMs;
-    const budgetMs = Math.min(maximumBudgetMs, Math.max(minimumBudgetMs, typeof given === "number" && Number.isFinite(given) ? Math.floor(given) : defaultBudgetMs));
+    const budgetMs = budgetOf(payload);
     // Only the fields of the call itself go on; the caller is always this Mac's own Enclavis chat row.
     const request: InvocationRequestV1 = { schema: "InvocationRequestV1", clientRequestId: asked, address: payload.address, attachmentId, catalogueRevision: payload.catalogueRevision, input: payload.input };
     const outcome = await catalogue.invoke(request, budgetMs);
@@ -125,7 +129,11 @@ export const startCatalogueServe = (options: CatalogueServeOptions): { serve: Ca
     if (open >= maximumOpen) return catalogueServeBusy(kind, payload, "This Mac is busy with other calls from Enclavis chat. Try again shortly.");
     open += 1;
     try {
-      const result = await answer(kind, payload, signal);
+      // Enclavis stops waiting soon after it asks, and an answer after that ends the channel. So a
+      // search or description answers within four seconds, and a call within its budget and one more.
+      let timer: NodeJS.Timeout | undefined;
+      const late = new Promise<JsonV1>((resolve) => { timer = setTimeout(() => resolve(catalogueServeBusy(kind, payload, "This Mac took too long to answer. Try again.")), kind === "invocation.start" ? budgetOf(payload) + 1_000 : lookupDeadlineMs); });
+      const result = await Promise.race([answer(kind, payload, signal), late]).finally(() => clearTimeout(timer));
       console.error(JSON.stringify({ event: "enclavis_chat_served", kind, status: object(result) ? result.status : "unknown" }));
       return result;
     } catch (error) {
