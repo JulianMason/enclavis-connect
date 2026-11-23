@@ -18,7 +18,7 @@ export const openTrust = (agentId?: string): void => { window.dispatchEvent(new 
 type Tab = "home" | "harness" | "connection";
 type Choice = { value: TrustValueV1; said: string; mine: boolean; follows?: string };
 
-const PRESETS: Record<string, string> = { free: "Free", ask_on_changes: "Ask on changes", strict: "Strict" };
+export const PRESETS: Record<string, string> = { free: "Free", ask_on_changes: "Ask on changes", strict: "Strict" };
 const MINUTE = 60_000;
 const QUICK: Record<TrustSettingV1["kind"], readonly number[]> = {
   switch: [],
@@ -33,7 +33,7 @@ const UNITS = { seconds: 1000, minutes: MINUTE, hours: 60 * MINUTE, days: 24 * 6
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 /* Never or no limit, said so it reads after the label: "Always allow lasts: Until you end it", "Tool access ends: Never". */
 const ENDLESS: Partial<Record<string, string>> = { always_allow_lifetime: "Until you end it", approval_expiry: "Until you answer", webhook_secret_lifetime: "Until you make a new one", token_lifetime: "Until you revoke it" };
-const words = (setting: TrustSettingV1, value: TrustValueV1): string =>
+export const words = (setting: TrustSettingV1, value: TrustValueV1): string =>
   setting.kind === "switch" ? (value ? "On" : "Off") : value === null ? (ENDLESS[setting.key] ?? (setting.kind === "duration" ? "Never" : "No limit")) : setting.kind === "duration" ? durationWords(value) : counted(setting.key, value as number);
 /* What a value means in plain words, like "Access ends after 9 hours without use.", or, while it waits for Save, "Access will end after 9 hours without use." */
 const SENTENCE: Partial<Record<string, (time: string, never: boolean, will: boolean) => string>> = {
@@ -62,7 +62,7 @@ const fits = (setting: TrustSettingV1, value: number): boolean => { const [low, 
 const codeOf = (value: TrustValueV1): string => value === null ? "never" : String(value);
 
 /* The value in force at one level, read in the order Connect reads it: your choice there, then the harness's own setting, then every harness. */
-const choiceAt = (read: TrustReadV1, setting: TrustSettingV1, scope: string, label: string): Choice => {
+export const choiceAt = (read: TrustReadV1, setting: TrustSettingV1, scope: string, label: string): Choice => {
   const row = (origin: "person" | "harness") => read.rows.find((item) => item.scope === scope && item.key === setting.key && item.origin === origin);
   const mine = scope === "home" ? undefined : row("person");
   const follows = scope.startsWith("harness:") ? row("harness") : undefined;
@@ -125,6 +125,8 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
   const [touchId, flipTouchId] = useTouchId();
   const reread = useCallback(() => { void control?.read().then(setRead, (error: unknown) => toast(said(error))); }, [control]);
   useEffect(reread, [reread]);
+  /* A search can open this page again on another tab or harness while it is open. */
+  useEffect(() => { setTab(opens === undefined ? "home" : "harness"); if (opens !== undefined) setHarness(opens); }, [opens]);
   const change = (next: TrustChangeV1, done: string) => { void control?.change(next).then(() => { toast(done); reread(); }, (error: unknown) => toast(said(error))); };
   if (control === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Trust</h3></div><p className="a-none">Trust settings show when Connect is running.</p></div>;
   if (read === undefined) return <div className="panel" key="trust"><div className="body-top"><h3>Trust</h3></div><p className="a-none" role="status">Reading trust settings.</p></div>;
@@ -136,7 +138,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
   const shown = read.settings.filter((setting) => (setting.levels as readonly string[]).includes(level) && (setting.window === undefined || tab === "home"));
   const row = (setting: TrustSettingV1) => {
     if (setting.window !== undefined) return (
-      <li key={setting.key} className="sched">
+      <li key={setting.key} className="sched" data-find={`trust:${setting.key}`}>
         <div className="k"><span className="k-name">{setting.label}</span>{touchId === undefined ? null : <Switch checked={touchId} aria-label={setting.label} onCheckedChange={flipTouchId} />}</div>
         <span className="k-said">{touchId === undefined ? "Set in the Connect app on this Mac." : "Kept by the Connect app on this Mac. Turning it off asks for Touch ID."}</span>
       </li>
@@ -144,7 +146,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
     const choice = choiceAt(read, setting, scope!, label);
     const set = (value: TrustValueV1 | "inherit") => change({ scope: scope!, key: setting.key, value }, value === "inherit" ? `${setting.label}: back to ${label}'s own setting.` : `${setting.label}: ${words(setting, value)}.`);
     return (
-      <li key={setting.key} className="sched">
+      <li key={setting.key} className="sched" data-find={`trust:${setting.key}`}>
         <div className="k">
           <span className="k-name">{setting.label}</span>
           {setting.kind === "switch" ? <Switch checked={choice.value === true} aria-label={`${setting.label} for ${label}`} onCheckedChange={set} /> : null}

@@ -160,8 +160,8 @@
   animation: scrim-in 0.28s var(--ease) both;
 }
 .cmd {
-  position: fixed; z-index: 71; top: 12vh; left: 50%; translate: -50% 0;
-  width: min(560px, calc(100vw - 48px)); overflow: hidden;
+  position: fixed; z-index: 71; top: 11vh; left: 50%; translate: -50% 0;
+  width: min(580px, calc(100vw - 48px)); overflow: hidden;
   border-radius: 18px; border: 1px solid var(--line);
   background: color-mix(in srgb, var(--liquid) 88%, transparent);
   backdrop-filter: blur(28px) saturate(1.5);
@@ -172,20 +172,45 @@
   position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0;
   overflow: hidden; clip-path: inset(50%); white-space: nowrap;
 }
+/* cmdk names its field with a label of its own; the field points at it, so it is never drawn. */
+.cmd [cmdk-label] { display: none; }
+.cmd-field { position: relative; display: flex; align-items: center; }
+.cmd-field > .icon { position: absolute; left: 18px; width: 18px; height: 18px; color: var(--ink2); pointer-events: none; }
 .cmd-input {
-  width: 100%; height: 50px; padding: 0 20px; border: 0; border-bottom: 1px solid var(--line);
-  background: none; color: var(--ink); font: inherit; font-size: 14px; outline: none;
+  width: 100%; height: 52px; padding: 0 20px 0 46px; border: 0; border-bottom: 1px solid var(--line);
+  background: var(--tile); color: var(--ink); font: inherit; font-size: 15px; outline: none;
 }
 .cmd-input::placeholder { color: var(--ink3); }
-.cmd-list { max-height: min(400px, 60vh); overflow-y: auto; overscroll-behavior: contain; padding: 6px; }
-.cmd-group [cmdk-group-heading] { padding: 10px 12px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.02em; color: var(--ink2); }
+.cmd-list { max-height: min(470px, 62vh); overflow-y: auto; overscroll-behavior: contain; padding: 6px 8px 8px; }
+.cmd-group [cmdk-group-heading] { margin: 8px 6px 4px; font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink2); }
 .cmd-item {
-  display: flex; align-items: baseline; gap: 10px; padding: 8px 12px; border-radius: 10px;
-  font-size: 13px; color: var(--ink); cursor: pointer;
+  display: flex; align-items: center; gap: 11px; min-height: 42px; padding: 6px 10px; margin-top: 2px;
+  border-radius: 10px; background: var(--tile); color: var(--ink); cursor: pointer;
 }
-.cmd-item[data-selected="true"] { background: color-mix(in srgb, var(--ink) 8%, transparent); }
-.cmd-name { flex: none; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cmd-say { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink2); }
+.cmd-item[data-selected="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, var(--glass));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+.cmd-item[aria-disabled="true"] { color: var(--ink2); }
+.cmd-ava { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px; background: var(--chip); color: var(--ink); }
+.cmd-ava .icon { width: 15px; height: 15px; }
+.cmd-what { flex: 1; min-width: 0; }
+.cmd-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 500; }
+.cmd-say { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--ink2); }
+.cmd-key, .cmd-foot kbd { font: 11px -apple-system, sans-serif; color: var(--ink2); padding: 1px 6px; border-radius: 5px; border: 1px solid var(--line); }
+.cmd-key { visibility: hidden; }
+.cmd-item[data-selected="true"] .cmd-key { visibility: visible; }
+.cmd-foot { display: flex; gap: 16px; padding: 9px 18px; border-top: 1px solid var(--line); font-size: 11.5px; color: var(--ink2); }
+.cmd-foot kbd { margin-right: 4px; padding: 0 5px; }
+/* The row a search landed on, marked for a moment. */
+[data-found] { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 10px; animation: found 2.4s var(--ease) both; }
+@keyframes found {
+  0%, 55% { outline-color: var(--accent); background-color: color-mix(in srgb, var(--accent) 10%, transparent); }
+  100% { outline-color: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-found] { animation: none; background-color: color-mix(in srgb, var(--accent) 10%, transparent); }
+}
 .cmd-empty { padding: 22px 14px; font-size: 13px; color: var(--ink2); text-align: center; }
 
 /* ---------------- undo toasts ---------------- */

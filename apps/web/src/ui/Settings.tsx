@@ -44,24 +44,24 @@ export function Settings({ actions, health, onAction }: {
       <section>
         <h2>Account</h2>
         <div className="list">
-          <div className="set">{ICONS.who}<span>{account?.label ?? "Enclavis account"}</span>{button(account, "Open")}</div>
+          <div className="set" data-find="set-account">{ICONS.who}<span>{account?.label ?? "Enclavis account"}</span>{button(account, "Open")}</div>
         </div>
       </section>
       <section>
         <h2>Connect service</h2>
         <div className="list">
-          <div className="set">{ICONS.power}<span>{SERVICE[health]}</span>
+          <div className="set" data-find="set-service">{ICONS.power}<span>{SERVICE[health]}</span>
             {button(restart, "Restart")}
             {button(power, power?.start ? "Start" : "Stop", power?.start ? "main" : "danger")}
           </div>
-          <div className="set">{ICONS.fresh}<span>Updates</span>{button(update, "Check for updates")}</div>
-          {remove ? <div className="set">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
+          <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates</span>{button(update, "Check for updates")}</div>
+          {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
       </section>
       <section>
         <h2>Appearance</h2>
         <div className="list">
-          <div className="set">{ICONS.appearance}<span>Theme</span>
+          <div className="set" data-find="set-theme">{ICONS.appearance}<span>Theme</span>
             <div className="seg" role="radiogroup" aria-label="Appearance">
               {APPEARANCES.map((choice) => (
                 <button
@@ -76,7 +76,7 @@ export function Settings({ actions, health, onAction }: {
       <section>
         <h2>Approvals</h2>
         <div className="list">
-          <div className="set">{ICONS.touch}<span id="set-touch">Touch ID for approvals<small>{touch?.off ?? "Asks for Touch ID before a yes counts."}</small></span>
+          <div className="set" data-find="set-touch">{ICONS.touch}<span id="set-touch">Touch ID for approvals<small>{touch?.off ?? "Asks for Touch ID before a yes counts."}</small></span>
             <Switch aria-labelledby="set-touch" checked={touchId === true} disabled={!!touch?.off || touchId === undefined} onCheckedChange={() => flipTouchId()} />
           </div>
         </div>
@@ -84,7 +84,7 @@ export function Settings({ actions, health, onAction }: {
       <section>
         <h2>Diagnostics</h2>
         <div className="list">
-          <div className="set">{ICONS.doctor}<span>Health checks and the support file</span>{button(diagnostics, "Open diagnostics")}</div>
+          <div className="set" data-find="set-diagnostics">{ICONS.doctor}<span>Health checks and the support file</span>{button(diagnostics, "Open diagnostics")}</div>
         </div>
       </section>
     </div>

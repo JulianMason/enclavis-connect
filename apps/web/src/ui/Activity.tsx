@@ -75,7 +75,7 @@ export const Call = ({ entry, kid, onStop }: { entry: Entry; kid?: boolean; onSt
   const change = entry.trust ? "Changed" : entry.builtTool && entry.builtTool.event !== "ran" ? BUILT[entry.builtTool.event] : undefined;
   const outcome = change ? { word: change, tone: "" } : denied ? { word: "Not run", tone: " idle" } : harness || entry.failure?.message.startsWith(STOPPED_TEXT) ? { word: "Stopped", tone: " idle" } : OUTCOME[entry.outcome];
   return (
-    <li className={kid ? "kid" : undefined}>
+    <li className={kid ? "kid" : undefined} data-find={`call:${entry.invocationId}`}>
       <span className="row-face">
         {kid ? null : <AgentFace name={entry.agent.label} />}
         <span className="named">
@@ -169,7 +169,7 @@ export function Activity({ read, events, onStop }: { read?: ToolCallReader; even
           </p>
         ) : null}
         <p className="a-note">Connect keeps when a tool ran, which harness ran it and how it ended. It does not keep what was asked or what came back.</p>
-        {events ? <button type="button" className="a-more" onClick={() => setSending(true)}>Send events to an address</button> : null}
+        {events ? <button type="button" className="a-more" data-find="send-events" onClick={() => setSending(true)}>Send events to an address</button> : null}
       </div>
       {events && sending ? createPortal(<EventHooks control={events} onClose={() => setSending(false)} />, document.body) : null}
     </div>

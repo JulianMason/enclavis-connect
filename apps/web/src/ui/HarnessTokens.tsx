@@ -44,7 +44,7 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
     <div>
       <dt>Tokens</dt>
       <dd>{read.tokens.length === 0 ? "None" : read.tokens.length}</dd>
-      {made === undefined ? <button className="field-act" type="button" aria-expanded={making} onClick={() => setMaking(!making)}>{making ? "Cancel" : "Make"}</button> : <span></span>}
+      {made === undefined ? <button className="field-act" type="button" data-find="token-make" aria-expanded={making} onClick={() => setMaking(!making)}>{making ? "Cancel" : "Make"}</button> : <span></span>}
     </div>
     <div className="keys tool-scope" role="group" aria-label={`${name} tokens`}>
       <p className="k-said">A token lets the connect command, or {name} from a shell, use Connect's tools as {name}, with its Toolkit and Trust settings.</p>
@@ -67,7 +67,7 @@ export function HarnessTokens({ agentId, name }: { readonly agentId: string; rea
         </div>
       ) : null}
       <ul>{read.tokens.map((token) => (
-        <li key={token.tokenId}>
+        <li key={token.tokenId} data-find={`token:${token.tokenId}`}>
           <div className="k">
             <span className="k-name">{token.name}</span>
             <button className="field-act" type="button" aria-label={`Revoke ${token.name}`} onClick={() => revoke(token)}>Revoke</button>

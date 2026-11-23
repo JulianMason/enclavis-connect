@@ -47,7 +47,9 @@ import { HITS, type Place } from "./nav";
 import { Sheet } from "./Sheet";
 import { Sidebar } from "./Sidebar";
 import { Settings } from "./Settings";
-import { Search } from "./Search";
+import { Search, type SearchLands } from "./Search";
+import { commandsFor } from "./connect-commands";
+import { seek as seekRow } from "./seek";
 import { ThingPanel } from "./ThingPanel";
 import { Usage } from "./Usage";
 import { ProductionUsage } from "./ProductionUsage";
@@ -332,6 +334,27 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     if (action.start) { onStart(); return; }
     if (action.run) start(lifecycleFlow(action.run, { fails: stage.restartFails }));
   };
+  /* The search runs the window's own buttons: Home's Add, a harness row's Attach and Detach, the Settings rows. */
+  const actOn = (key: SectionKey) => { if (!readOnly) { start(addFlow(key)); return; } if (key === "connections") setTab("connections"); openList(key); };
+  const harnessDeed = (thing: Thing, command: "attach" | "detach") => {
+    if (readOnly) { agentControl?.(thing, command); return; }
+    if (command === "detach") { start(leaveFlow(world, "agents", thing)); return; }
+    const deed = agentDeed(thing, stage.agent, (t) => installAgentFlow(world, t, stage.agent), (t) => attachHeldFlow(world, t, stage.agent), !!stage.limited);
+    if (deed) start(deed.flow);
+  };
+  const commands = commandsFor({
+    world, wants, actions, tokens: readOnly, onAttend, runAction, onAct: actOn, onHarness: harnessDeed, openThing,
+    openList: (key) => key === null ? go({ open: null, detail: null, spot: null }) : openList(key),
+    makeToken: (thing) => { openThing("agents", thing.name); seekRow("token-make", true); },
+    ...(builtTools ? { sendEvents: () => { openList("activity"); seekRow("send-events", true); } } : {}),
+  });
+  const lands: SearchLands = {
+    trust: (agentId, key) => { go({ open: "trust", detail: agentId, spot: null }); if (key) seekRow(`trust:${key}`); },
+    built: (tool) => go({ open: "built", detail: tool, spot: null }),
+    token: (agentId, tokenId) => { const owner = (world.agents.rows ?? world.agents.marks).find((row) => row.agentControl?.agentId === agentId); if (owner) { openThing("agents", owner.name); seekRow(`token:${tokenId}`); } },
+    call: (invocationId) => { openList("activity"); seekRow(`call:${invocationId}`); },
+    settings: (find) => { openList("settings"); seekRow(find); },
+  };
   const quitFlow = (done: Running) => {
     if (done.becomes) onHealth(done.becomes);
     setFlow(null);
@@ -433,7 +456,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         onGo={(key) => { if (key === null) { setFlow(null); go({ open: null, detail: null, spot: null }); } else openList(key); }}
         onFind={() => setFinding(true)} onSeek={seek}
       />
-      <Search open={finding} onOpenChange={setFinding} world={world} packages={readOnly ? packageSources : undefined} onThing={openThing} onProvider={addPlace} onService={addService}
+      <Search open={finding} onOpenChange={setFinding} world={world} health={stage.health} packages={readOnly ? packageSources : undefined} commands={commands} trust={trust} builtTools={builtTools} calls={onToolCalls} lands={lands} onThing={openThing} onProvider={addPlace} onService={addService}
         onPackage={(item) => item.install && onProductIntent?.({ kind: "package_install", label: item.install.label, license: item.install.license, source: item.install.source, desiredState: "enabled" })} />
       <main className="page">
         <header className="page-head">
@@ -450,11 +473,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
         ) : open === null ? (
           <Home
             world={world} stage={stage} wants={wants} still={still} onList={openList}
-            onAct={(key) => {
-              if (!readOnly) { start(addFlow(key)); return; }
-              if (key === "connections") setTab("connections");
-              openList(key);
-            }}
+            onAct={actOn}
             onAttend={onAttend}
             onStart={onStart}
             onUpdate={() => start(updateFlow(stage))}

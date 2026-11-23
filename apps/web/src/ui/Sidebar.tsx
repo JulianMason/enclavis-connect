@@ -67,7 +67,7 @@ export function Sidebar({ world, open, health, offline, still, onGo, onFind, onS
         {ICONS.find}<span>Search</span><kbd>⌘K</kbd>
       </button>
       {LOW_PAGES.map((page) => item(page.key, page.label, page.icon))}
-      <div className="side-foot">
+      <div className="side-foot" data-find="pause">
         <span className={`side-dot ${state.dot}`} aria-hidden="true" />
         <span className="side-lab" id="side-pause">Pause Connect
           {state.dot === "warn" && health === "Needs attention"
