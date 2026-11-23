@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ConductorRunRequestV1, InvocationFailedV1, InvocationOutcomeV1, InvocationRequestV1, ResourceAddressV1, ResourceSummaryV1 } from "../contracts/types.js";
 import { canonicalJson } from "../internal/canonical-json.js";
 import { heldLabel } from "../internal/persistence/connect-hold-store.js";
+import type { ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import { endedWithoutAnswer } from "../internal/persistence/invocation-store.js";
 import { toolPath } from "./tool-path.js";
 
@@ -51,6 +52,12 @@ export const removedUnder = (database: DatabaseSync, connection: { readonly conn
   heldLabel(database, ["provider", "connection"], connection.connectionId) ?? (connection.packageId === undefined ? undefined : heldLabel(database, ["skill", "package"], connection.packageId));
 export const failed = (invocationId: string, reason: InvocationFailedV1["reason"], message: string): InvocationFailedV1 =>
   ({ schema: "InvocationResultV1", status: "failed", invocationId, reason, message });
+/** Why a call to a source that is not ready did not run, and what to do, in plain words. */
+export const notReady = (source: Pick<ToolConnectionRow, "label" | "lifecycleState" | "revision"> | undefined, searchedAt: number): string => {
+  if (source?.lifecycleState === "verification_required") return `${source.label} is not answering, so Connect did not run this tool. Start its server or check its address, then call the tool again. Connect keeps checking it, and its tools work again once it answers.`;
+  if (source?.lifecycleState === "connected" && source.revision > searchedAt) return `The tools of ${source.label} changed since this search. Search again, then call the tool from the new result.`;
+  return "This tool source is no longer connected, so Connect did not run this tool. Search again for a tool that is connected.";
+};
 
 export type StoredInlineOutput = { readonly status: "valid"; readonly value: unknown } | { readonly status: "not_inline" } | { readonly status: "invalid" };
 export const storedInlineOutput = (database: DatabaseSync, outcome: InvocationOutcomeV1): StoredInlineOutput => {

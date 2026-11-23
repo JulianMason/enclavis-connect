@@ -336,11 +336,14 @@ export const startControlServer = async ({
     // endpoint checks that bearer exactly as it checks a harness's own call.
     if (req.method === "POST" && req.url === "/v1/control/mcp") {
       const authorization = req.headers.authorization;
+      // A command that leaves stops its call here too, so a call waiting for the person ends as the endpoint ends a harness that left.
+      const left = new AbortController();
+      res.once("close", () => { if (!res.writableFinished) left.abort(); });
       void readCommandBody(req, 1_048_576).then(async (raw) => {
-        const answer = await sendLoopback(`${agent.origin}/mcp`, { "content-type": "application/json", accept: "application/json", "mcp-protocol-version": "2025-06-18", ...(authorization === undefined ? {} : { authorization }) }, raw);
+        const answer = await sendLoopback(`${agent.origin}/mcp`, { "content-type": "application/json", accept: "application/json", "mcp-protocol-version": "2025-06-18", ...(authorization === undefined ? {} : { authorization }) }, raw, left.signal);
         res.writeHead(answer.status, { "content-type": "application/json", "cache-control": "no-store", "content-length": Buffer.byteLength(answer.body) }); res.end(answer.body);
       }).catch((error: unknown) => {
-        if (res.headersSent) return;
+        if (res.headersSent || left.signal.aborted) return;
         const cause = error instanceof Error && error.message ? error.message.slice(0, 300) : "no cause given";
         res.writeHead(502, { "content-type": "application/json" }); res.end(JSON.stringify({ error: "mcp_unreachable", message: `connectd could not pass this to its own tool address: ${cause}.` }));
       });

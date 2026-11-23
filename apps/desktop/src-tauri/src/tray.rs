@@ -30,7 +30,7 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::with_items(app, &[&item])?;
     let clicked = item.clone();
     let hovered = item.clone();
-    let mut tray = TrayIconBuilder::with_id("connect")
+    let tray = TrayIconBuilder::with_id("connect")
         .menu(&menu)
         .show_menu_on_left_click(true)
         .tooltip("Enclavis Connect")
@@ -48,8 +48,8 @@ pub(crate) fn install(app: &AppHandle) -> tauri::Result<()> {
                 std::thread::spawn(move || show(&item, paused()));
             }
         });
-    if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
-    tray.build(app)?;
+    // The mark's small form, as a template so macOS inks it for a light or dark menu bar.
+    tray.icon(tauri::include_image!("icons/tray.png")).icon_as_template(true).build(app)?;
     let item = item.clone();
     std::thread::spawn(move || show(&item, paused()));
     Ok(())

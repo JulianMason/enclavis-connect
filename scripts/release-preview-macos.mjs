@@ -118,11 +118,21 @@ const signWithStableIdentity = () => {
 /** The DMG holds the app and a link to Applications, so a person can drag one onto the other. */
 const rebuildDmg = () => {
   const staging = mkdtempSync(join(tmpdir(), "enclavis-connect-dmg-"));
+  const folder = join(staging, "folder");
+  const writable = join(staging, "writable.dmg");
+  const mount = join(staging, "mount");
   try {
-    run("ditto", [app, join(staging, "Enclavis Connect.app")]);
-    symlinkSync("/Applications", join(staging, "Applications"));
+    run("ditto", [app, join(folder, "Enclavis Connect.app")]);
+    symlinkSync("/Applications", join(folder, "Applications"));
+    // The volume wears the app icon: the icon file at its root, and the custom icon flag set on the mounted volume, since -srcfolder does not carry it.
+    copyFileSync(join(root, "apps/desktop/src-tauri/icons/icon.icns"), join(folder, ".VolumeIcon.icns"));
     rmSync(dmg, { force: true });
-    run("hdiutil", ["create", "-volname", "Enclavis Connect", "-srcfolder", staging, "-ov", "-format", "UDZO", dmg]);
+    run("hdiutil", ["create", "-volname", "Enclavis Connect", "-srcfolder", folder, "-format", "UDRW", writable]);
+    mkdirSync(mount);
+    run("hdiutil", ["attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, writable]);
+    try { run("xattr", ["-wx", "com.apple.FinderInfo", "0000000000000000040000000000000000000000000000000000000000000000", mount]); }
+    finally { run("hdiutil", ["detach", mount]); }
+    run("hdiutil", ["convert", writable, "-format", "UDZO", "-o", dmg]);
   } finally { rmSync(staging, { recursive: true, force: true }); }
 };
 if (production) assertProductionInputs();

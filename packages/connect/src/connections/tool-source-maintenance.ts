@@ -18,7 +18,12 @@ import { isBuiltToolsConnection } from "../internal/persistence/built-tool-store
  */
 export interface ToolSourceMaintenance {
   run(): Promise<void>;
+  /** Asks again each source that did not answer, once its wait is over. */
+  retry(): Promise<void>;
 }
+
+/** The first wait before Connect asks a source that did not answer again. Each miss doubles it, up to the regular pass. */
+const RETRY_FIRST_MS = 5_000;
 
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 const appDigest = (tool: { readonly appResource?: { readonly bytes: Buffer }; readonly appArtifactId?: string }, artifacts: ArtifactStore | undefined): string => {
@@ -92,9 +97,29 @@ export const checkToolSource = async ({ database, credentials, protocols, artifa
     return "answered";
 };
 
-export const createToolSourceMaintenance = (parts: ToolCheckParts): ToolSourceMaintenance => {
+export const createToolSourceMaintenance = (parts: ToolCheckParts, longestWaitMs = 5 * 60_000): ToolSourceMaintenance => {
   let running = false;
+  let retrying = false;
+  const waits = new Map<string, { readonly at: number; readonly wait: number }>();
   return {
+    retry: async () => {
+      if (retrying) return;
+      retrying = true;
+      let recorded = false;
+      try {
+        const unanswered = listToolConnections(parts.database).filter((source) => source.enabled && source.lifecycleState === "verification_required");
+        for (const id of waits.keys()) if (!unanswered.some((source) => source.connectionId === id)) waits.delete(id);
+        for (const source of unanswered) {
+          const waited = waits.get(source.connectionId);
+          if (waited === undefined) { waits.set(source.connectionId, { at: Date.now() + RETRY_FIRST_MS, wait: RETRY_FIRST_MS }); continue; }
+          if (Date.now() < waited.at || checkRunning(parts.database, source.connectionId)) continue;
+          const outcome = await checkAlone(parts.database, source.connectionId, () => checkToolSource(parts, source));
+          if (outcome !== "not_checked") recorded = true;
+          const wait = Math.min(waited.wait * 2, longestWaitMs);
+          if (outcome === "answered") waits.delete(source.connectionId); else waits.set(source.connectionId, { at: Date.now() + wait, wait });
+        }
+      } finally { retrying = false; if (recorded) projectionChanged(parts.database); }
+    },
     run: async () => {
       if (running) return;
       running = true;
@@ -111,7 +136,7 @@ export const createToolSourceMaintenance = (parts: ToolCheckParts): ToolSourceMa
 };
 
 export const startToolSourceMaintenance = (options: Parameters<typeof createToolSourceMaintenance>[0], intervalMs: number): void => {
-  const maintenance = createToolSourceMaintenance(options);
+  const maintenance = createToolSourceMaintenance(options, intervalMs);
   // Restart is a fresh opportunity to discover that an upstream changed or is
   // unavailable.  Waiting a whole cadence leaves an honest but stale
   // projection in front of the owner when the daemon already has everything
@@ -120,4 +145,6 @@ export const startToolSourceMaintenance = (options: Parameters<typeof createTool
   void maintenance.run().catch(() => undefined);
   const timer = setInterval(() => { void maintenance.run().catch(() => undefined); }, intervalMs);
   timer.unref();
+  // A source that stopped answering is asked again soon, and less often each time it still does not answer.
+  setInterval(() => { void maintenance.retry().catch(() => undefined); }, Math.min(RETRY_FIRST_MS, intervalMs)).unref();
 };

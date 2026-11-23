@@ -304,10 +304,10 @@ export const mayCarryCredential = (url: string): boolean => {
  * an answer in the shipped daemon. It waits as long as the answer takes,
  * because a tool call may wait for the person.
  */
-export const sendLoopback = (url: string, headers: Readonly<Record<string, string>>, body: string): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
+export const sendLoopback = (url: string, headers: Readonly<Record<string, string>>, body: string, signal?: AbortSignal): Promise<{ readonly status: number; readonly body: string }> => new Promise((resolve, reject) => {
   const target = new URL(url);
   if (target.protocol !== "http:" || !["127.0.0.1", "[::1]", "localhost"].includes(target.hostname)) { reject(new OutboundTransportError("only an address on this Mac can be called here", "not_sent")); return; }
-  const request = insecureRequest(target, { method: "POST", agent: false, headers: { ...headers, "content-length": String(Buffer.byteLength(body)) } }, (response) => {
+  const request = insecureRequest(target, { method: "POST", agent: false, signal, headers: { ...headers, "content-length": String(Buffer.byteLength(body)) } }, (response) => {
     const decoder = new StringDecoder("utf8");
     let text = "";
     response.on("data", (chunk: Buffer) => { text += decoder.write(chunk); });

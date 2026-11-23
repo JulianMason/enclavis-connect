@@ -51,7 +51,7 @@ pub(crate) fn admit(envelope: &serde_json::Value, press: Option<Press>, at: Opti
 }
 
 /// Whether a yes needs the person's own press. They can turn it off in Trust; a setting Connect cannot read keeps it.
-pub(crate) fn press_needed() -> bool {
+fn press_needed() -> bool {
     crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) != Some(false)
 }
 

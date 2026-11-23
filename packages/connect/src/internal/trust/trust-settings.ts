@@ -34,6 +34,7 @@ export const TRUST = {
   ask_deletes: { label: "Ask before a tool deletes something", kind: "switch", value: true, levels: ["home", "harness"], looser: "off" },
   touch_id: { label: "Touch ID for approvals", kind: "switch", value: false, levels: ["home"], looser: "off", window: true },
   press_for_yes: { label: "A yes needs your own click or key", kind: "switch", value: true, levels: ["home"], looser: "off" },
+  approve_from_notification: { label: "Approve from the notification", kind: "switch", value: true, levels: ["home"], looser: "on" },
   window_for_power: { label: "Turning on schedules, webhooks and events needs this window", kind: "switch", value: false, levels: ["home"], looser: "off" },
   hold_sends: { label: "Hold before sending", kind: "switch", value: false, levels: ["home", "harness", "connection"], looser: "off" },
   hold_time: { label: "A held send waits for", kind: "duration", value: 8_000, levels: ["home"], looser: "shorter" },

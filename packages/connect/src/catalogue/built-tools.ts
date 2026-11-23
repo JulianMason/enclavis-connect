@@ -147,11 +147,12 @@ export const sendsHeld = (database: DatabaseSync, connection: ToolConnectionRow,
  * step is saved, so a run Connect stopped goes on after it, and a change
  * that may have gone out is never sent again.
  */
-export const runBuiltTool = async ({ database, credentials, egress, gate, attachmentId, invocationId, recipe, input, budgetMs }: {
+export const runBuiltTool = async ({ database, credentials, egress, gate, recheck, attachmentId, invocationId, recipe, input, budgetMs }: {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly egress: CredentialEgress | undefined;
   readonly gate: HttpGate;
+  readonly recheck?: (connection: ToolConnectionRow) => Promise<void>;
   readonly attachmentId: string;
   readonly invocationId: string;
   readonly recipe: string | undefined;
@@ -178,7 +179,7 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, attach
   const runTime = trustAmount(database, "run_time", trustPlaceFor(database, attachmentId)) ?? TRUST.run_time.value;
   const timeoutMs = stepped ? STEP_RUN_MS : Math.max(100, Math.min(budgetMs ?? runTime, runTime));
   const http = codeModeEgress({
-    database, credentials, egress, runId: invocationId, deadlineAtMs: Date.now() + timeoutMs,
+    database, credentials, egress, runId: invocationId, deadlineAtMs: Date.now() + timeoutMs, ...(recheck === undefined ? {} : { recheck }),
     gate: (connection) => uses.has(connection.connectionId) ? gate(attachmentId, reads)(connection) : "this tool did not declare this connection, so it cannot use it",
     limit: (connection, hosts) => ({ hosts: hosts.filter((host) => allowed.has(host)), placements: [uses.get(connection.connectionId)!.placement], readOnly: reads, readOnlyReason: "This is a read tool, so Connect sends only GET or HEAD for it. A tool that changes something must be proposed as write." }),
   });

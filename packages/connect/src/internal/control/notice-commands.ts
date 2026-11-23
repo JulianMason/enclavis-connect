@@ -28,7 +28,7 @@ export const readNotices = (db: DatabaseSync, authorizations: readonly PendingCo
     const card = approval.card;
     const reaches = card?.connection ?? card?.sendsTo;
     const actions: readonly NoticeActionV1[] = card ? ["allow", ...(card.remember && approval.authorityId !== "enclavis" ? ["always" as const] : []), "deny"] : ["open"];
-    notices.push({ id: `approval-${approval.invocationId}`, title: card ? `${card.harness} wants to use ${card.tool}` : "A harness is waiting for your approval", body: `The call waits until you answer. Allow it, or deny it${reaches ? ` before it reaches ${reaches}` : ""}.`, actions });
+    notices.push({ id: `approval-${approval.invocationId}`, title: card ? `${card.harness} wants to use ${card.tool}` : "A harness is waiting for your approval", body: card ? `The call waits until you answer. Allow it, or deny it${reaches ? ` before it reaches ${reaches}` : ""}.` : "The call waits until you answer. Open Connect to allow it or deny it.", actions });
   }
   if (!trustOn(db, "notify_needs")) return { schema: "NoticesReadV1", notices };
   for (const { connectionId, label, state } of authorizations) notices.push(state === "authorized"

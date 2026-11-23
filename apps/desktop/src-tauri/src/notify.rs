@@ -7,12 +7,12 @@
 //!
 //! An approval's notice carries the answers its card has: Allow once, Always allow where the card
 //! offers it, and Deny. The Mac app sends the answer to connectd itself, with the window's seat, so
-//! it works with the window closed and when the press started Connect. Deny always answers. A yes
-//! answers from the notice only where the window would take it without the person's own press:
-//! when Touch ID for approvals asks for this call, Touch ID runs first; otherwise, while "A yes
-//! needs your own click or key" is on, the notice opens the card instead, since a program could
-//! press a notice's button for the person. An approval with no card to name the call carries
-//! Open only. A press on one already answered says so and changes nothing.
+//! it works with the window closed and when the press started Connect. Deny always answers. A
+//! press on a notice's button is the person's own press, so Allow once and Always allow answer
+//! from the notice too; when Touch ID for approvals asks for this call, Touch ID runs first. A
+//! person who turns off "Approve from the notification" in Trust gets the card instead of a yes.
+//! An approval with no card to name the call carries Open only. A press on one already answered
+//! says so and changes nothing.
 //!
 //! macOS asks for permission the first time Connect posts one, never at start. Each item is posted
 //! once while it waits, again only when it changes or the post failed; while the person has
@@ -74,6 +74,11 @@ fn open<R: Runtime>(app: &AppHandle<R>, id: String) {
     if let Some(view) = app.get_webview_window("main") { let _ = view.eval("window.dispatchEvent(new Event('connect-notification'))"); }
 }
 
+/// Tells the window that what waits changed, so the bell reads again in the same pass that posts or takes a notice away.
+fn changed<R: Runtime>(app: &AppHandle<R>) {
+    if let Some(view) = app.get_webview_window("main") { let _ = view.eval("window.dispatchEvent(new Event('connect-notices'))"); }
+}
+
 fn pressed<R: Runtime>(app: &AppHandle<R>, id: String, press: Pressed) {
     if !fits(&id) { return; }
     log(&format!("pressed {id}: {press:?}"));
@@ -122,8 +127,8 @@ fn answer<R: Runtime>(app: &AppHandle<R>, id: String, press: Pressed) {
         if let Some(reason) = crate::presence::reason_for(&envelope) {
             log(&format!("touch id for {id}: {reason}"));
             if !crate::presence::confirm(&reason) { return again(&id, "Touch ID did not pass"); }
-        } else if crate::input_gate::press_needed() {
-            log(&format!("{id}: a yes needs your own press in the window, so the card opens"));
+        } else if !yes_from_notice() {
+            log(&format!("{id}: approve from the notification is off, so the card opens"));
             return open(app, id);
         }
     }
@@ -131,12 +136,17 @@ fn answer<R: Runtime>(app: &AppHandle<R>, id: String, press: Pressed) {
     let sent = crate::control_client::post_request("/v1/control/action", &envelope.to_string())
         .and_then(|request| crate::control_client::request_within(&request, ANSWER_TIMEOUT));
     match sent {
-        Ok(_) => { log(&format!("answered {id} from the notification: {press:?}")); mac::remove(&id); }
+        Ok(_) => { log(&format!("answered {id} from the notification: {press:?}")); mac::remove(&id); changed(app); }
         Err(error) => match waiting_approval(invocation) {
             Some(None) => answered_already(&id),
             _ => again(&id, &error),
         },
     }
+}
+
+/// Whether Allow answers from the notice. It is on unless the person turned it off in Trust.
+fn yes_from_notice() -> bool {
+    crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("approve_from_notification")?.as_bool()) != Some(false)
 }
 
 /// One line in notify.log, so a notice that never showed can be traced. The log starts again past its limit.
@@ -155,7 +165,8 @@ pub fn listen<R: Runtime>(app: &AppHandle<R>) {
     app.manage(PendingNotice::default());
     let handle = app.clone();
     mac::listen(Box::new(move |id, press| pressed(&handle, id, press)));
-    let _ = std::thread::Builder::new().name("connect-notices".into()).spawn(watch);
+    let handle = app.clone();
+    let _ = std::thread::Builder::new().name("connect-notices".into()).spawn(move || watch(&handle));
 }
 
 /// What waits now. None when connectd does not answer.
@@ -168,12 +179,13 @@ fn waiting() -> Option<Vec<Notice>> {
 
 /// Posts each item once while it waits and takes its notice away once it stops. A connectd
 /// that does not answer leaves the notices as they are.
-fn watch() {
+fn watch<R: Runtime>(app: &AppHandle<R>) {
     let mut posted: HashMap<String, String> = HashMap::new();
     let mut started = false;
     loop {
         mac::check_allowed();
         if let Ok(mut lost) = LOST.lock() { for id in lost.drain(..) { posted.remove(&id); } }
+        let count = posted.len();
         if let Some(now) = waiting() {
             let said = |notice: &Notice| format!("{}\n{}\n{}", notice.title, notice.body, notice.actions.join(" "));
             // A notice left from before this start: the one whose item still waits counts as posted, the rest go.
@@ -183,11 +195,12 @@ fn watch() {
                 }
             }
             posted.retain(|id, _| { let keep = now.iter().any(|notice| notice.id == *id); if !keep { log(&format!("removed {id}: it no longer waits")); mac::remove(id); } keep });
+            if posted.len() != count { changed(app); }
             if mac::refused() { std::thread::sleep(Duration::from_secs(2)); continue; }
             for notice in now {
                 let text = said(&notice);
                 let actions: Vec<&str> = notice.actions.iter().map(String::as_str).collect();
-                if posted.get(&notice.id) != Some(&text) && mac::post(&notice.id, &notice.title, &notice.body, &actions) { posted.insert(notice.id, text); }
+                if posted.get(&notice.id) != Some(&text) && mac::post(&notice.id, &notice.title, &notice.body, &actions) { posted.insert(notice.id, text); changed(app); }
             }
         }
         std::thread::sleep(Duration::from_secs(2));

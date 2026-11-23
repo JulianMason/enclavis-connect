@@ -28,6 +28,8 @@ export const toolCallName = (tool: { readonly kind: "tool" | "code"; readonly op
 export const STOPPED_TEXT = "The person stopped this run in Connect.";
 /** What Activity and the harness read when the harness cancelled its own request. */
 export const HARNESS_STOPPED_TEXT = "Stopped by the harness, so the call did not run.";
+/** What Activity and the harness read when the harness left while its approval waited, as when its own time ran out. */
+export const HARNESS_LEFT_TEXT = "The harness stopped waiting for this approval, so the call did not run.";
 
 /** Where the person fixes a run that could not happen: the harness's Tool access, Give access back, the schedule's Edit, or Run now. */
 export type RunFixV1 = "scope" | "access_ended" | "edit" | "run";

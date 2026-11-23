@@ -3,6 +3,7 @@ import type { CredentialStore } from "../internal/credentials/os-credential-stor
 import { needsConnectionSecret, readConnectionSecret } from "../internal/credentials/connection-secret.js";
 import { connectionSecretField, listCatalogueToolsForConnection, listToolConnections, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import type { CredentialEgress, EgressScope } from "../internal/upstream/credential-egress.js";
+import { notReady } from "./local-owner-parts.js";
 
 const refusal = (message: string): Error => Object.assign(new Error(message), { name: "ConnectRefusal" });
 const asRecord = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
@@ -25,7 +26,7 @@ export const declaredHosts = (database: DatabaseSync, connection: ToolConnection
  * egress owner bound to this run. `gate` is the caller's harness, Toolkit and
  * removal check for the connection, asked again at send time.
  */
-export const codeModeEgress = ({ database, credentials, egress, runId, deadlineAtMs, gate, limit }: {
+export const codeModeEgress = ({ database, credentials, egress, runId, deadlineAtMs, gate, limit, recheck }: {
   readonly database: DatabaseSync;
   readonly credentials: CredentialStore;
   readonly egress: CredentialEgress;
@@ -34,18 +35,23 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
   readonly gate: (connection: ToolConnectionRow) => string | undefined;
   /** Narrows hosts, key placements and methods for one connection; code mode itself reads only, on every declared host. */
   readonly limit?: (connection: ToolConnectionRow, hosts: readonly string[]) => Pick<EgressScope, "hosts" | "placements" | "readOnly" | "readOnlyReason">;
+  /** Checks a source that stopped answering once, so a send to one that is back goes through. */
+  readonly recheck?: (connection: ToolConnectionRow) => Promise<void>;
 }) => {
-  const current = (connectionId: unknown): ToolConnectionRow => {
+  const current = async (connectionId: unknown): Promise<ToolConnectionRow> => {
     if (typeof connectionId !== "string" || connectionId.length === 0) throw new Error("credentials and fetch need a connectionId");
-    const connection = listToolConnections(database).find((row) => row.connectionId === connectionId && row.lifecycleState === "connected");
-    if (connection === undefined) throw refusal("This connection is not connected.");
+    const live = () => listToolConnections(database).find((row) => row.connectionId === connectionId && row.lifecycleState === "connected");
+    let connection = live();
+    const quiet = connection === undefined ? listToolConnections(database).find((row) => row.connectionId === connectionId && row.enabled && row.lifecycleState === "verification_required") : undefined;
+    if (quiet !== undefined && recheck !== undefined) { await recheck(quiet); connection = live(); }
+    if (connection === undefined) throw refusal(quiet === undefined ? "This connection is not connected." : notReady(quiet, quiet.revision));
     const refused = gate(connection);
     if (refused !== undefined) throw refusal(refused);
     return connection;
   };
   return {
     credentials: async (input: unknown): Promise<unknown> => {
-      const connection = current(asRecord(input)?.connectionId);
+      const connection = await current(asRecord(input)?.connectionId);
       if (!needsConnectionSecret(connection)) return { connectionId: connection.connectionId, fields: [] };
       const name = connectionSecretField(connection);
       const read = async (): Promise<string | undefined> => {
@@ -57,7 +63,7 @@ export const codeModeEgress = ({ database, credentials, egress, runId, deadlineA
     },
     fetch: async (input: unknown): Promise<unknown> => {
       const record = asRecord(input);
-      const connection = current(record?.connectionId);
+      const connection = await current(record?.connectionId);
       const headers = asRecord(record?.headers) ?? {};
       if (typeof record?.url !== "string" || (record.method !== undefined && typeof record.method !== "string") || (record.body !== undefined && typeof record.body !== "string") || !Object.values(headers).every((value) => typeof value === "string")) {
         throw new Error("fetch needs { connectionId, url, method?, headers?: { name: text }, body?: text }");

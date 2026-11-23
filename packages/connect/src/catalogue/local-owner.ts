@@ -19,7 +19,7 @@ import type {
 } from "../contracts/types.js";
 import { catalogueModelSummary, listCatalogueModels } from "../internal/persistence/model-connection-store.js";
 import { findAttachedById, findLiveAttachment } from "../internal/persistence/attachment-store.js";
-import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow } from "../internal/persistence/tool-connection-store.js";
+import { catalogueToolSummary, listCatalogueTools, listToolConnections, type CatalogueToolRow, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { heldLabel } from "../internal/persistence/connect-hold-store.js";
 import { heldCallOutcome, holdThenRun, runHeldAfterRestart, SEND_HOLD_MS } from "./held-calls.js";
@@ -37,7 +37,7 @@ import type { ToolCallChannel } from "../internal/upstream/mcp-client.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import { codeModeEgress } from "./code-mode-egress.js";
 import { locateTool, missingText, toolPath } from "./tool-path.js";
-import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, nextAttempt, ordered, removedUnder, storedInlineOutput } from "./local-owner-parts.js";
+import { addressText, asRecord, compactSearchSummary, conductorAddress, conductorInvocationName, digest, failed, notReady, nextAttempt, ordered, removedUnder, storedInlineOutput } from "./local-owner-parts.js";
 import { builtToolUnavailable, proposalFrom, proposeBuiltTool, runBuiltTool, saveBuiltTool, sendsHeld, withTrial, type HttpGate } from "./built-tools.js";
 import { toolFiles } from "./built-tool-folder.js";
 import { markTrial, trialFor } from "../internal/persistence/trial-store.js";
@@ -52,6 +52,7 @@ import { currentToolkit } from "../toolkits/local-owner.js";
 import { isMoreRestrictive, resolveToolkitPolicy } from "../toolkits/policy.js";
 import { loadConductorRuntime } from "../internal/conductor/conductor-runtime-loader.js";
 import { hostedProviderSettlement } from "../connections/hosted-provider-effect.js";
+import { checkAlone, checkToolSource } from "../connections/tool-source-maintenance.js";
 import type { PolicyExplanationFailureReasonV1, PolicyExplanationQueryV1, PolicyExplanationV1 } from "./policy-explanation.js";
 import { cursorPayload, cursorSignature, decodeConductorResourceAddress, decodeConductorSearchQuery, parseCursor, parsedSchema, prepareInput, type MutableSearchQueryV1 } from "./catalogue-input.js";
 import { hostedProjection, hostedProjectionReceipt, isHostedProjectionReceipt, parseHostedProjectionReceipt, type ConductorHostedProjectionReceiptV1, type HostedProjectionV1 } from "./hosted-projection.js";
@@ -117,6 +118,8 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
     const resolved = resolveToolkitPolicy(toolkit, address, source, requiredCapability);
     return { action: resolved.action, context: policyContext({ schema: "InvocationPolicyContextV1", version: "toolkit", action: resolved.action, sourceMinimum: source, toolkitId: resolved.toolkitId, toolkitGeneration: resolved.toolkitGeneration, ...(resolved.matchedRuleId === undefined ? {} : { matchedRuleId: resolved.matchedRuleId }) }) };
   };
+  // A source that stopped answering may be back: a call to it checks it once before the call is refused.
+  const checkOnce = (source: ToolConnectionRow): Promise<void> => checkAlone(database, source.connectionId, () => checkToolSource({ database, credentials, protocols, artifacts }, source)).then(() => undefined, () => undefined);
   // Direct HTTP through a connection counts as one of its tools named "http", for scope and Toolkit rules; a built tool that changes something counts as a send.
   const httpGate: HttpGate = (attachmentId, reads) => (connection) => {
     if (!connection.enabled) return "the owner has turned this tool source off";
@@ -329,10 +332,12 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       // The source is resolved before the tool, because a source that is off
       // publishes no tools at all, and "no such tool" would be the wrong answer
       // to give an owner who simply switched it off.
-      const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
+      const sourceOf = () => listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
+      let connection = sourceOf();
       const notBuilt = trial === undefined ? builtToolUnavailable(database, address.connectionId, address.operationKey) : undefined;
       if (notBuilt !== undefined) return finish(failed(invocationId, "permission_denied", notBuilt));
-      if (connection === undefined || connection.lifecycleState !== "connected" || connection.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
+      if (connection?.enabled && connection.lifecycleState === "verification_required") { await checkOnce(connection); connection = sourceOf(); }
+      if (connection === undefined || connection.lifecycleState !== "connected" || connection.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", notReady(connection, request.catalogueRevision)));
       if (!connection.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const removed = removedUnder(database, connection);
       if (removed !== undefined) return finish(failed(invocationId, "permission_denied", `${removed} was removed.`));
@@ -381,7 +386,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       // may have turned the source off while it did, and a call sent after that
       // is a call they did not allow.
       const still = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
-      if (still === undefined || still.lifecycleState !== "connected" || still.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", "this tool source is not connected at that revision"));
+      if (still === undefined || still.lifecycleState !== "connected" || still.revision > request.catalogueRevision) return finish(failed(invocationId, "stale_address", notReady(still, request.catalogueRevision)));
       if (!still.enabled) return finish(failed(invocationId, "permission_denied", "the owner has turned this tool source off"));
       const removedSince = removedUnder(database, still);
       if (removedSince !== undefined) return finish(failed(invocationId, "permission_denied", `${removedSince} was removed.`));
@@ -391,7 +396,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
       const contractInput = JSON.parse(JSON.stringify(input)) as ContractJsonObjectV1;
       const full = runningLimitRefusal(database, place, request.attachmentId);
       if (full !== undefined) return finish(failed(invocationId, "permission_denied", full));
-      const delivered = await counted(place, request.attachmentId, async () => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs }));
+      const delivered = await counted(place, request.attachmentId, async () => isBuiltToolsConnection(connection) ? await runBuiltTool({ database, credentials, egress, gate: httpGate, recheck: checkOnce, attachmentId: request.attachmentId, invocationId, recipe: offered.deliveryRecipe, input: contractInput, budgetMs }) : await protocols.invoke(connection.protocol, connection.source, secret, address.operationKey, offered.deliveryRecipe, contractInput, budgetMs, oauthDeliveryAudience(connection.accountLabel), { invocationId, connectionId: address.connectionId, connectionGeneration: address.connectionGeneration, deadlineAtMs: budgetMs === undefined ? undefined : Date.now() + budgetMs }));
       const providerEffect = delivered.outcome === "trusted_hosted" ? delivered.effect : undefined;
       const answer = delivered.outcome === "trusted_hosted" ? delivered.answer : delivered;
       if (providerEffect !== undefined && hostedProviderSettlement(providerEffect) === "failed") return settleInvocation(database, failed(invocationId, "dispatch_failed", "the hosted provider reported this effect failed"), new Date().toISOString(), providerEffect);
@@ -557,7 +562,7 @@ const allItems = (kind: SearchQueryV1["resourceKind"], availableTools = listCata
         return { address: found.address, catalogueRevision: found.catalogueRevision, identity: { target: path ?? digest(canonicalJson(found.address) ?? "") } };
       };
       const { runConductor } = await loadConductor();
-      const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true) });
+      const http = egress === undefined ? {} : codeModeEgress({ database, credentials, egress, runId: invocationId, deadlineAtMs: deadline, gate: httpGate(request.attachmentId, true), recheck: checkOnce });
       const result = await runConductor({ code, timeoutMs: allowedBudgetMs, maxToolCalls: maximumConductorToolCalls, maxOutputBytes: maximumConductorOutputBytes }, {
         ...http,
         propose: async (input) => proposeBuiltTool(database, proposalFrom(request.attachmentId, input), httpGate),

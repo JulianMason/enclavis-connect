@@ -269,8 +269,10 @@ export function App() {
     const poll = waiting ? undefined : window.setInterval(() => { beat += 1; if (!reading && (document.visibilityState === "visible" || beat % 4 === 0)) { reading = true; void refresh().finally(() => { reading = false; }); } }, authorizing ? 3_000 : 5_000);
     window.addEventListener("focus", look);
     window.addEventListener("connect-shown", shown);
+    // The Mac app says when a notice came or went, so the bell drops in the same pass that takes the notice away.
+    window.addEventListener("connect-notices", shown);
     document.addEventListener("visibilitychange", look);
-    return () => { if (poll !== undefined) window.clearInterval(poll); window.removeEventListener("focus", look); window.removeEventListener("connect-shown", shown); document.removeEventListener("visibilitychange", look); };
+    return () => { if (poll !== undefined) window.clearInterval(poll); window.removeEventListener("focus", look); window.removeEventListener("connect-shown", shown); window.removeEventListener("connect-notices", shown); document.removeEventListener("visibilitychange", look); };
   }, [refresh, authorizing, waiting]);
   /* A plan sign in that the browser finished, with no sheet left to finish it,
      opens one that does. Once per sign in, so a refusal is not shown again and
