@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ThemedToken } from "shiki/core";
 import { toast } from "sonner";
 
 import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolFilesV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
@@ -59,9 +60,10 @@ export const useFiles = (control: BuiltToolControl, name: string, version: numbe
   return got?.base === base ? got.value : null;
 };
 
-/** Code, or a diff of it, one line at a time with its mark. */
-export function Code({ lines }: { lines: readonly Line[] }) {
-  return <pre>{lines.map((line, at) => <span key={at} className={`acct-line is-${line.kind}`} style={hang(line.text)}><span className="acct-sign">{MARK[line.kind]}</span>{line.text || " "}{"\n"}</span>)}</pre>;
+/** Code, or a diff of it, one line at a time with its mark, in colour when its tokens are given. */
+export function Code({ lines, tokens }: { lines: readonly Line[]; tokens?: ThemedToken[][] | null }) {
+  const paint = tokens?.length === lines.length ? tokens : null;
+  return <pre>{lines.map((line, at) => <span key={at} className={`acct-line is-${line.kind}`} style={hang(line.text)}><span className="acct-sign">{MARK[line.kind]}</span>{paint && line.text ? paint[at]!.map((token, n) => <span key={n} style={{ color: token.color }}>{token.content}</span>) : line.text || " "}{"\n"}</span>)}</pre>;
 }
 export const plain = (text: string): Line[] => text.split("\n").map((line): Line => ({ kind: "same", text: line }));
 

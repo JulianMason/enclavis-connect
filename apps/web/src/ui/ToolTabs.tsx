@@ -8,6 +8,7 @@ import type { BuiltToolControl } from "./BuiltTools";
 import { CopyName, WarnNote } from "./Note";
 import { ago, plural } from "./RoomWakeRows";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
+import { useTokens } from "./highlight";
 import { Code, STATE, lineDiff, plain, reachChanges, said, useFiles, type Line, type Version } from "./ToolParts";
 
 const kib = (bytes: number): string => `${(bytes / 1024).toFixed(1)} KiB`;
@@ -20,6 +21,7 @@ const unlistedWords = (folder: BuiltToolFilesV1): string => folder.unlisted === 
 export function FilesTab({ version, control }: { version: Version; control: BuiltToolControl }) {
   const [picked, setPicked] = useState("main.js");
   const got = useFiles(control, version.name, version.version, [picked]);
+  const tokens = useTokens(got !== null && typeof got !== "string" ? got.texts[picked] ?? "" : "", picked);
   // The list stays while the next file picked reads.
   const last = useRef(got);
   if (got !== null) last.current = got;
@@ -45,7 +47,7 @@ export function FilesTab({ version, control }: { version: Version; control: Buil
         {text === undefined ? <p className="k-said">{got !== null ? `${kib(sizes.get(picked) ?? 0)} is too big to show here. The harness that calls the tool reads it whole.` : "Reading the file."}</p> : (
           <>
             <CopyName name={text} label="Copy file" />
-            <Code lines={plain(text)} />
+            <Code lines={plain(text)} tokens={tokens} />
           </>
         )}
       </section>

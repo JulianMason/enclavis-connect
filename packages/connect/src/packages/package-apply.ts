@@ -4,7 +4,7 @@ import { canonicalJson } from "../internal/canonical-json.js";
 import { validateOwnerConfirmation } from "../contracts/validation.js";
 import type { OwnerConfirmationV1, PackageExecutableIntegrationContributionV1, PackageManifestV1, PackageProjectionTargetV1, PackageResultV1 } from "../contracts/types.js";
 import type { PackageInstallationRowV1, PackageProjectionIntentV1 } from "../internal/persistence/package-store.js";
-import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
+import { bindPackageInstallationTrust, canonicalPackageTrustDocument, deleteDisabledPackage, findPackageInstallationTrust, forgetRefusedInstall, findPackageRevision, insertPackageRevision, insertPackageRevisionFiles, listPackageInstallations, listPackageRevisionFiles, markPackageInstallationUpdating, nextPackageInstallationGeneration, settlePackageInstallationRollback, stagePackageInstallation, stagePackageInstallationTransition, setPackageInstallationState, updatePackageProjectionIntentInspection, upsertPackageProjectionIntent } from "../internal/persistence/package-store.js";
 import { hasBoundExecutableToolConnection } from "../internal/persistence/tool-connection-store.js";
 import { PackageProjectionRefusal, releaseManagedCopy, sealPackageAuthorization, sealPackageProjectionCommand, type PackageProjectionReceiptV1, type PackageProjectionSnapshotFileV1 } from "../internal/agents/package-projection.js";
 import { deletePackageProjectionTarget, findPackageTargetChoice, recordPackageTargetChoice, restorePackageTargetChoice, listPackageProjectionIntents, listPackageProjectionReceipts, settlePackageProjectionReceipt, stagePackageProjectionReceipt } from "../internal/persistence/package-store.js";
@@ -289,7 +289,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
           const predecessorState = existing.desiredState === "enabled" ? "enabled" : "disabled";
           settlePackageInstallationRollback(options.database, installationId, predecessorState, clock(), generation, existing.desiredState);
         } else if (existing === undefined) {
-          setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
+          if (!forgetRefusedInstall(options.database, installationId, manifest.packageId, clock())) setPackageInstallationState(options.database, installationId, "failed", undefined, clock());
         } else {
           restorePredecessor();
         }
@@ -298,7 +298,7 @@ export const createPackageApply = (ctx: PackageOwnerContext) => {
     };
     /** Puts the row back as it was before this change: its state, its wish and its trust. A first install has nothing before it. */
     const restorePredecessor = (): void => {
-      if (existing === undefined) { setPackageInstallationState(options.database, installationId, "failed", revision, clock()); return; }
+      if (existing === undefined) { if (!forgetRefusedInstall(options.database, installationId, manifest.packageId, clock())) setPackageInstallationState(options.database, installationId, "failed", revision, clock()); return; }
       if (isUpdatingTransition) { settlePackageInstallationRollback(options.database, installationId, existing.desiredState === "enabled" ? "enabled" : "disabled", clock(), generation, existing.desiredState, restoredChoice()); return; }
       options.database.exec("BEGIN IMMEDIATE");
       try {

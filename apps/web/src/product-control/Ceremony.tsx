@@ -45,7 +45,7 @@ export type WorkspaceHarness = { readonly agentId: string; readonly label: strin
 /** The only four connection changes the recovered web journeys can ask of ProductControl. */
 export type ProductIntent =
   | { readonly kind: "add_model"; readonly provider?: string; readonly endpoint?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly wireProfile?: "anthropic_api"; readonly signIn?: { readonly profile: keyof typeof OAUTH_SUBSCRIPTIONS; readonly plan: string }; readonly needsKey?: true; readonly unavailableReason?: string }
-  | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string }
+  | { readonly kind: "add_tool_source"; readonly protocol?: ToolProtocolV1; readonly source?: string; readonly domain?: string; readonly label?: string; readonly authorityId?: AuthorityId; readonly unavailableReason?: string; readonly inPlace?: true }
   | { readonly kind: "reauthorize"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string }
   | { readonly kind: "finish_sign_in"; readonly planId: string; readonly planDigest: string; readonly connectionId: string; readonly label: string }
   | { readonly kind: "disconnect"; readonly connectionId: string; readonly authorityId: AuthorityId; readonly label: string; readonly keeps?: string; readonly browser?: true }
@@ -196,6 +196,8 @@ const AGENT_TESTING: Partial<Record<keyof typeof AGENT_WORKING, string>> = {
   attach_model: "Connect is adding its settings, then testing that the harness reaches your models. This can take up to a minute.",
   repair: "Connect is putting its settings back, then testing that the harness still reaches them. This can take up to a minute.",
 };
+/* A change pressed on a row keeps one toast while it runs in place. */
+const inPlaceId = (intent: ProductIntent): string => `in-place-${intent.kind === "agent_action" ? intent.agentId : intent.kind === "add_tool_source" ? intent.source ?? intent.label : intent.kind}`;
 const workingLabel = (intent: ProductIntent): string => {
   switch (intent.kind) {
     case "agent_action": return AGENT_WORKING[intent.command];
@@ -300,11 +302,12 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   const waited = useRef<Pending | null>(null);
   /* An attach pressed on a row runs in place: no sheet unless Connect asks something, takes Skills away, or fails. */
   const [quiet, setQuiet] = useState(false);
+  const tried = useRef(false);
   /* The kind follows the address until the person picks one. */
   const kindSet = useRef(false);
 
   useEffect(() => {
-    setQuiet(intent.kind === "agent_action" && intent.inPlace === true && !intent.unavailableReason);
+    setQuiet((intent.kind === "agent_action" || intent.kind === "add_tool_source") && intent.inPlace === true && !intent.unavailableReason); tried.current = false;
     setPending(null); setRaised(null); setWaiting(waitingOf(intent)); setMessage(null); setContinuation(null); setBusy(false); setAuthorityId(authorityOf(intent)); setInTerminal(false); setDone(null); setReplan(false);
     setProvider(intent.kind === "add_model" ? intent.provider ?? "" : "");
     setEndpoint(intent.kind === "add_model" ? intent.endpoint ?? "" : "");
@@ -411,7 +414,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       const restart = restartWords(intent.label, result);
       if (skills.length || restart !== undefined) { setDone({ say: ["Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
     }
-    if (outcome.kind === "success") { if (quiet && intent.kind === "agent_action") toast(`${intent.label} is attached`, { id: `in-place-${intent.agentId}` }); await close(); return; }
+    if (outcome.kind === "success") { if (quiet && (intent.kind === "agent_action" || intent.kind === "add_tool_source")) toast(intent.kind === "agent_action" ? `${intent.label} is attached` : `${label.trim() || source} is connected`, { id: inPlaceId(intent) }); await close(); return; }
     const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && REPLAN.includes(String(record(result)?.reason));
     setReplan(again ? String(record(result)?.reason) : false);
     if (outcome.kind === "failure" && intent.kind === "package_action" && !again) setSpent(true);
@@ -583,11 +586,14 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
   };
   const leave = () => { if (!running()) void close(); };
   useEffect(() => {
-    if (!quiet || intent.kind !== "agent_action") return;
-    if (message !== null || unlisted || lostLines.length) { toast.dismiss(`in-place-${intent.agentId}`); setQuiet(false); return; }
-    if (done !== null) { toast(`${intent.label} is attached`, { id: `in-place-${intent.agentId}`, description: [done.say, ...done.lines].join(" ") }); void close(); return; }
-    if (planned !== null && !going) { toast(AGENT_WORKING[intent.command], { id: `in-place-${intent.agentId}` }); once(go); }
-  }, [quiet, planned, message, done]);
+    if (!quiet) return;
+    /* A service that needs a key, a sign in or a choice opens its sheet; one that needs none just connects. */
+    if (message !== null || waiting !== null || blocked || unlisted || lostLines.length) { toast.dismiss(inPlaceId(intent)); setQuiet(false); return; }
+    if (intent.kind === "add_tool_source") { if (!tried.current) { tried.current = true; toast(workingLabel(intent), { id: inPlaceId(intent) }); once(go); } return; }
+    if (intent.kind !== "agent_action") return;
+    if (done !== null) { toast(`${intent.label} is attached`, { id: inPlaceId(intent), description: [done.say, ...done.lines].join(" ") }); void close(); return; }
+    if (planned !== null && !going) { toast(AGENT_WORKING[intent.command], { id: inPlaceId(intent) }); once(go); }
+  }, [quiet, planned, message, done, waiting, blocked]);
   const submit = (event: FormEvent) => { event.preventDefault(); if (!busy && !going && valid && !blocked && !spent) once(primary); };
   const pressed = (label: string) => working ? <><span className="spin" aria-hidden="true" />{workingLabel(intent)}</> : label;
   const say = (text: string) => <p className="ask">{text}</p>;

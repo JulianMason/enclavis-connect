@@ -497,6 +497,18 @@ export const deleteDisabledPackage = (db: DatabaseSync, installationId: string, 
   return true;
 };
 
+/** A first install that did not land leaves no row, revision or file behind, unless a copy of it is still in place. False when it stays. */
+export const forgetRefusedInstall = (db: DatabaseSync, installationId: string, packageId: string, at: string): boolean => {
+  if (listPackageProjectionInPlace(db, installationId).length > 0) return false;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    setPackageInstallationState(db, installationId, "disabled", undefined, at);
+    if (!deleteDisabledPackage(db, installationId, packageId)) throw new Error("Package refused install could not be removed");
+    db.exec("COMMIT");
+    return true;
+  } catch { db.exec("ROLLBACK"); return false; }
+};
+
 /** Keep the old revision while native targets switch to a staged new revision. */
 export const markPackageInstallationUpdating = (db: DatabaseSync, installationId: string, at: string): void => {
   db.prepare("UPDATE package_installations SET lifecycle_state = 'updating', updated_at = ? WHERE installation_id = ?").run(at, installationId);

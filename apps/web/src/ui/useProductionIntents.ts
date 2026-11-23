@@ -38,7 +38,8 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     if (option.manual === true) return { kind: "add_tool_source", ...(typeof option.address === "string" ? { source: option.address } : {}) };
     const { kind, address, protocol } = toolDoorOf(option);
     const { dom: domain, reaches } = option as Option & Pick<Row, "dom" | "reaches">;
-    if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, ...(domain ? { domain } : {}) } : {}), label: reaches ?? option.name };
+    /* A listed service with its address connects as Add is pressed; its sheet opens only if Connect then needs a key, a sign in or a choice. */
+    if (protocol) return { kind: "add_tool_source", protocol, ...(address ? { source: address, inPlace: true as const, ...(domain ? { domain } : {}) } : {}), label: reaches ?? option.name };
     /* With no address on record the row is added by hand, its name already filled in. */
     if (kind !== "Command line") return { kind: "add_tool_source", label: option.name };
     return { kind: "add_tool_source", label: option.name, unavailableReason: "Connect cannot add a command line tool from this list yet. Add it to one of your harnesses first, then bring it in with Import from your harnesses." };

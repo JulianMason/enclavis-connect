@@ -85,6 +85,12 @@
   margin: 0; padding: 6px 0; overflow-x: auto;
   border: 1px solid var(--line); border-radius: 10px;
   font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11.5px; line-height: 1.6;
+  /* Code colours come from the app's own inks, so light and dark follow the page. */
+  --code-foreground: var(--ink); --code-token-function: var(--ink);
+  --code-token-keyword: var(--accent); --code-token-link: var(--accent); --code-token-inserted: var(--accent);
+  --code-token-string: var(--warn); --code-token-string-expression: var(--warn); --code-token-changed: var(--warn);
+  --code-token-constant: var(--bad); --code-token-deleted: var(--bad);
+  --code-token-comment: var(--ink3); --code-token-parameter: var(--ink2); --code-token-punctuation: var(--ink2);
 }
 .acct-line { display: block; width: max-content; min-width: 100%; padding-right: 14px; }
 .acct-sign { display: inline-block; width: 28px; text-align: center; color: var(--ink3); user-select: none; }

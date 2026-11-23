@@ -49,7 +49,7 @@ export const parseConnectionCredential = (value: unknown): ConnectionCredentialI
   return undefined;
 };
 
-const toolProtocols: readonly ToolProtocolV1[] = ["mcp", "openapi", "graphql", "discovery", "website", "custom"];
+const toolProtocols: readonly ToolProtocolV1[] = ["mcp", "openapi", "graphql", "discovery", "website", "custom", "executable"];
 const routeStrategies = ["direct", "round_robin", "weighted_round_robin", "fill_first"] as const;
 const safeInteger = (value: unknown): value is number => Object.prototype.toString.call(value) === "[object Number]" && Number.isSafeInteger(value);
 const routeStrategy = (value: unknown): ModelRoutePolicyV1["strategy"] | undefined => routeStrategies.includes(value as typeof routeStrategies[number]) ? value as ModelRoutePolicyV1["strategy"] : undefined;
