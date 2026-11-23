@@ -189,7 +189,7 @@ export function Trust({ control, opens }: { control?: TrustControl; opens?: stri
           )) : null}
           {shown.map(row)}
         </ul></div>}
-        <p className="a-note">Turning a protection off needs a press in this window, and Touch ID when that is on. Turning one on never does. A harness cannot change these. Each change shows in Activity.</p>
+        <p className="a-note">Only this window can turn a protection off. With “A yes needs your own click or key” or Touch ID on, it also needs your click or Touch ID. Turning one on never does. A harness cannot change these. Each change shows in Activity.</p>
       </div>
     </div>
   );

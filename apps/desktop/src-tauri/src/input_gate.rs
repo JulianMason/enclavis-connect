@@ -1,33 +1,32 @@
-//! Allow on an approval counts only when a person pressed it on this Mac.
+//! "A yes needs your own click or key": off until the person turns it on in Trust.
 //!
-//! macOS stamps every event another process posts with that process's id, and
-//! the poster cannot clear it; a press from the mouse or keyboard carries 0.
-//! An accessibility press makes no event at all. So the window watches its own
-//! clicks and Return, Enter and Space keys, keeps the last hardware one, and a
-//! yes answer goes to connectd only when that press is fresh. A click must land
-//! on the button that sent it. A key counts only when Touch ID follows the
-//! answer: another program can move focus onto Allow without any event, and a
-//! hardware key would then press it, so with no Touch ID after it only a click
-//! counts. A no answer needs nothing.
+//! While it is on, a yes from the window (Allow, a built tool going live, a trust change that gives
+//! protection away) goes to connectd at once only when a fresh press from the mouse sent it: macOS
+//! stamps every event another process posts with that process's id, and the window watches its own
+//! clicks and Return, Enter and Space keys. A click must land on the control that sent the yes. A
+//! key, a click another program posted and a press the window did not see cannot show that, so
+//! macOS asks the owner instead, with Touch ID or the login password, and the yes goes on when they
+//! confirm. A no and a change that tightens never ask. Each check goes to press-gate.log beside
+//! notify.log with what the window saw, so a refusal can be traced.
 
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy)]
-pub(crate) enum Press {
-    Click { when: Instant, x: f64, y: f64 },
-    Key { when: Instant },
-}
+struct Press { when: Instant, pid: i64, click: Option<(f64, f64)> }
+
+/// The last press, as the yes it sent found it.
+pub(crate) struct Seen { age: Duration, pid: i64, click: Option<(f64, f64)> }
 
 static LAST: Mutex<Option<Press>> = Mutex::new(None);
 const FRESH: Duration = Duration::from_millis(1500);
 const SLACK: f64 = 2.0;
 
-/// The pressed button, in the web view's own coordinates.
+/// The pressed control, in the web view's own coordinates.
 #[derive(serde::Deserialize, Clone, Copy)]
 pub(crate) struct At { x: f64, y: f64, width: f64, height: f64 }
 
-/// Whether this envelope says yes to a waiting approval, puts a tool a harness built live, runs one as a trial or by hand, or gives a schedule power.
+/// Whether this envelope may say yes to a waiting approval, put a tool a harness built live, run one as a trial or by hand, give a schedule power or change trust.
 pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
     let decision = envelope.get("input").and_then(|input| input.get("decision")).and_then(serde_json::Value::as_str);
     match envelope.get("actionId").and_then(serde_json::Value::as_str) {
@@ -39,31 +38,50 @@ pub(crate) fn says_yes(envelope: &serde_json::Value) -> bool {
     }
 }
 
-/// The last hardware press, taken so one press answers once.
-pub(crate) fn take() -> Option<Press> { LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take() }
+/// The last press, taken so one press answers once. Its age is read now, before any wait on connectd.
+pub(crate) fn take() -> Option<Seen> {
+    LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take().map(|press| Seen { age: press.when.elapsed(), pid: press.pid, click: press.click })
+}
 
-/// Lets a yes through only when a person's own press sent it and, where Touch ID is on, they confirmed it.
-pub(crate) fn admit(envelope: &serde_json::Value, press: Option<Press>, at: Option<At>) -> Result<(), String> {
-    let reason = crate::presence::reason_for(envelope);
-    if let Some(refusal) = refused(press, at, reason.is_some()).filter(|_| press_needed()) { return Err(refusal.to_string()); }
-    if reason.is_some_and(|reason| !crate::presence::confirm(&reason)) { return Err("approval_needs_touch_id".to_string()); }
+/// Lets a yes through when the person's own click sent it, or when macOS confirms the owner.
+pub(crate) fn admit(envelope: &serde_json::Value, seen: Option<Seen>, at: Option<At>) -> Result<(), String> {
+    let needed = press_needed();
+    let touch_id = crate::presence::on();
+    if !needed && !touch_id { return Ok(()); }
+    let yes = crate::presence::yes_of(envelope);
+    let refusal = if needed && yes.is_some() { refused(seen.as_ref(), at) } else { None };
+    let ask = yes.as_ref().is_some_and(|(_, matters)| refusal.is_some() || (touch_id && *matters));
+    let gives = yes.is_some();
+    let what = yes.map_or_else(|| "a change that gives nothing away".to_string(), |(what, _)| what);
+    let confirmed = ask && crate::presence::confirm(&what);
+    let why = refusal.unwrap_or(if !needed { "press rule off" } else if !gives { "nothing to check" } else { "click on the control" });
+    let outcome = if !ask { "let through" } else if confirmed { "owner confirmed" } else { "owner did not confirm" };
+    let press = seen.as_ref().map_or_else(|| "press=none".to_string(), |seen| format!("press={} by_hand={} pid={} point={} age_ms={}",
+        if seen.click.is_some() { "click" } else { "key" }, seen.pid == 0, seen.pid,
+        seen.click.map_or_else(|| "none".to_string(), |(x, y)| format!("{x:.1},{y:.1}")), seen.age.as_millis()));
+    let rect = at.map_or_else(|| "none".to_string(), |at| format!("{:.1},{:.1},{:.1}x{:.1}", at.x, at.y, at.width, at.height));
+    let action = envelope.get("actionId").and_then(serde_json::Value::as_str).unwrap_or("unknown");
+    crate::notify::log_to("press-gate.log", &format!("{action} \"{what}\": {press} rect={rect} gate={needed} touch_id={touch_id} why={why} -> {outcome}"));
+    if ask && !confirmed { return Err("approval_needs_touch_id".to_string()); }
     Ok(())
 }
 
-/// Whether a yes needs the person's own press. They can turn it off in Trust; a setting Connect cannot read keeps it.
+/// Whether a yes needs the person's own press. Only when they turned it on in Trust.
 fn press_needed() -> bool {
-    crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) != Some(false)
+    crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("press_for_yes")?.as_bool()) == Some(true)
 }
 
-/// Why this press cannot send the yes, or nothing when a person's own press sent it.
-fn refused(press: Option<Press>, at: Option<At>, touch_id_follows: bool) -> Option<&'static str> {
+/// Why this press does not show the person's own click on the control, or nothing when it does.
+fn refused(seen: Option<&Seen>, at: Option<At>) -> Option<&'static str> {
     #[cfg(feature = "presence-stub")]
     if std::env::var_os("ENCLAVIS_CONNECT_PRESS_STUB").is_some() { return None; }
-    match press {
-        Some(Press::Click { when, x, y }) if when.elapsed() <= FRESH && at.is_some_and(|at| x >= at.x - SLACK && x <= at.x + at.width + SLACK && y >= at.y - SLACK && y <= at.y + at.height + SLACK) => None,
-        Some(Press::Key { when }) if when.elapsed() <= FRESH => if touch_id_follows { None } else { Some("approval_key_needs_click") },
-        _ => Some("approval_needs_your_press"),
-    }
+    let Some(seen) = seen else { return Some("no press seen") };
+    if seen.pid != 0 { return Some("posted by another program") }
+    if seen.age > FRESH { return Some("press too old") }
+    let Some((x, y)) = seen.click else { return Some("a key, not a click") };
+    let Some(at) = at else { return Some("no control rect") };
+    if x < at.x - SLACK || x > at.x + at.width + SLACK || y < at.y - SLACK || y > at.y + at.height + SLACK { return Some("click outside the control") }
+    None
 }
 
 #[cfg(target_os = "macos")]
@@ -78,19 +96,21 @@ pub(crate) fn watch(window: &tauri::WebviewWindow) {
     let window = window.clone();
     let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
         let seen = unsafe { event.as_ref() };
-        let by_hand = seen.CGEvent().is_some_and(|cg| CGEvent::integer_value_field(Some(&cg), CGEventField::EventSourceUnixProcessID) == 0);
         if seen.windowNumber() == own {
-            let press = match seen.r#type() {
+            // A press with no Quartz event behind it counts as one another program made.
+            let pid = seen.CGEvent().map_or(-1, |cg| CGEvent::integer_value_field(Some(&cg), CGEventField::EventSourceUnixProcessID));
+            let click = match seen.r#type() {
+                // The content view fills the window below its title bar; the web view counts down from its top.
                 NSEventType::LeftMouseUp => window.inner_size().ok().zip(window.scale_factor().ok()).map(|(size, scale)| {
                     let point = seen.locationInWindow();
-                    Press::Click { when: Instant::now(), x: point.x, y: f64::from(size.height) / scale - point.y }
+                    Some((point.x, f64::from(size.height) / scale - point.y))
                 }),
-                // Return, Space and keypad Enter, the keys that press a focused button.
-                NSEventType::KeyDown if matches!(seen.keyCode(), 36 | 49 | 76) => Some(Press::Key { when: Instant::now() }),
+                // Return, Space and keypad Enter, the keys that press a focused control.
+                NSEventType::KeyDown if matches!(seen.keyCode(), 36 | 49 | 76) => Some(None),
                 _ => None,
             };
-            if let Some(press) = press {
-                *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = by_hand.then_some(press);
+            if let Some(click) = click {
+                *LAST.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(Press { when: Instant::now(), pid, click });
             }
         }
         event.as_ptr()

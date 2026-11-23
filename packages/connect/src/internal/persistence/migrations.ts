@@ -613,6 +613,8 @@ export const MIGRATION_CHAIN: readonly MigrationStep[] = [
   // Events a built tool sends, harness subscriptions to signed events, and named tokens for one harness.
   { version: 88, statements: [toolEventsTable, toolEventsByTool, eventHooksAgentColumn, eventHooksExpiresColumn, eventDeliveriesTableV88, copyEventDeliveries, dropEventDeliveries, renameEventDeliveries, harnessTokensTable] },
   { version: 89, statements: [approvalAnswersTable] },
+  // "A yes needs your own click or key" is off unless the person turns it on; a yes kept from when it was on by default goes.
+  { version: 90, statements: ["DELETE FROM trust_settings WHERE scope = 'home' AND key = 'press_for_yes' AND value_json = 'true'"] },
 ];
 export const latestSchemaVersion: number = MIGRATION_CHAIN[MIGRATION_CHAIN.length - 1].version;
 

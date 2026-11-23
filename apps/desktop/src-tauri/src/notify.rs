@@ -149,10 +149,13 @@ fn yes_from_notice() -> bool {
     crate::presence::ask_connect("trust.read", serde_json::json!({})).and_then(|read| read.get("home")?.get("approve_from_notification")?.as_bool()) != Some(false)
 }
 
-/// One line in notify.log, so a notice that never showed can be traced. The log starts again past its limit.
-fn log(line: &str) {
+/// One line in notify.log, so a notice that never showed can be traced.
+fn log(line: &str) { log_to("notify.log", line); }
+
+/// One line in a log beside connectd's own. The log starts again past its limit.
+pub(crate) fn log_to(name: &str, line: &str) {
     use std::io::Write;
-    let Ok(path) = crate::data_dir().map(|dir| dir.join("notify.log")) else { return };
+    let Ok(path) = crate::data_dir().map(|dir| dir.join(name)) else { return };
     let fresh = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > LOG_LIMIT);
     let file = std::fs::OpenOptions::new().create(true).write(true).append(!fresh).truncate(fresh).open(&path);
     if let Ok(mut file) = file { let _ = writeln!(file, "{} {line}", unix_seconds()); }

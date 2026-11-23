@@ -75,9 +75,7 @@ const SAID: Record<string, string> = {
   packages_unavailable: "Packages are not ready in Connect yet, so this was not imported. Restart Connect, then import it again.",
   import_failed: "Connect could not import it. Try again. If it fails again, restart Connect first.",
   unsupported_host: "Only the Connect app can do that, not a browser. Open the Connect app on this Mac and do it there.",
-  approval_needs_your_press: "Click Allow yourself. Connect takes a yes only from your own press on this Mac.",
-  approval_key_needs_click: "Click Allow with your mouse or trackpad. A key cannot say yes to this call.",
-  approval_needs_touch_id: "Touch ID did not confirm it. Nothing changed.",
+  approval_needs_touch_id: "Nothing changed: press it again, then confirm it is you with Touch ID or your password.",
   connect_window_required: "Answer this in the Connect app on this Mac. Only you can answer it there.",
   local_user_required: "Connect only lets the person using this Mac do this. Open Connect on this Mac, then try again.",
   catalogue_unavailable: "The list Connect reads from is not answering, so Connect cannot show it now. Try again in a moment.",
@@ -107,6 +105,9 @@ export const rolledBack = (reason: string | undefined, stop: { readonly model?: 
 export const inApp = (why: string): string => `${why} Open the Connect app on this Mac and do it there.`;
 
 /** A request the service turned down, said plainly even when the code is new. */
+/** macOS did not confirm the owner for a yes: name the control that sent it. */
+export const confirmAgain = (name: string | undefined): string => name ? `Nothing changed: press “${name}” again, then confirm it is you with Touch ID or your password.` : refused("approval_needs_touch_id");
+
 export const refused = (code: string): string => SAID[code] ?? "Connect could not complete that request and did not say why. Try again. If it happens again, restart Connect.";
 
 /** A reason code from the service, said as a person would say it. */

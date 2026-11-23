@@ -251,6 +251,7 @@ const v86Expectation: SchemaExpectation = { ...v85Expectation, version: 86, tabl
 const v87Expectation: SchemaExpectation = { ...v86Expectation, version: 87 };
 const v88Expectation: SchemaExpectation = { ...v87Expectation, version: 88, tables: [...v87Expectation.tables.map((table) => table.name === "event_hooks" ? { name: table.name, columns: [...eventHooksColumnsV88] } : table), { name: "tool_events", columns: [...toolEventsColumns] }, { name: "harness_tokens", columns: [...harnessTokensColumns] }], indexes: [...v87Expectation.indexes, { ...toolEventsIndexExpectation, columns: [...toolEventsIndexExpectation.columns] }] };
 const v89Expectation: SchemaExpectation = { ...v88Expectation, version: 89, tables: [...v88Expectation.tables, { name: "approval_answers", columns: [...approvalAnswersColumns] }] };
+const v90Expectation: SchemaExpectation = { ...v89Expectation, version: 90 };
 const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   { version: 1, tables: [], indexes: [] },
   {
@@ -536,6 +537,7 @@ const SCHEMA_EXPECTATIONS: readonly SchemaExpectation[] = [
   v87Expectation,
   v88Expectation,
   v89Expectation,
+  v90Expectation,
 ];
 export const verifyOwnerSchema = (db: DatabaseSync, version: number): void => {
   const standardExpectation = SCHEMA_EXPECTATIONS.find((candidate) => candidate.version === version);

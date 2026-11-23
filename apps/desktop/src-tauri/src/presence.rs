@@ -17,49 +17,56 @@ const PRESENCE_STUB_MUST_NEVER_REACH_A_RELEASE_BUILD: () = "the presence stub mu
 /// Present while the owner has turned Touch ID for approvals on.
 fn on_marker() -> Result<PathBuf, String> { Ok(crate::data_dir()?.join("touch-id-on")) }
 
-fn on() -> bool { on_marker().is_ok_and(|path| path.is_file()) }
+pub(crate) fn on() -> bool { on_marker().is_ok_and(|path| path.is_file()) }
 
 /// What macOS shows after "Enclavis Connect is trying to", when this yes needs Touch ID.
 pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
     if !on() { return None; }
+    yes_of(envelope).filter(|(_, matters)| *matters).map(|(reason, _)| reason)
+}
+
+/// What this yes does, in the words macOS shows after "Enclavis Connect is trying to", and whether
+/// it matters enough for Touch ID: it sends or changes something outside, or it lasts. Nothing for
+/// a trust change that gives no protection away.
+pub(crate) fn yes_of(envelope: &serde_json::Value) -> Option<(String, bool)> {
     let input = envelope.get("input")?;
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.decide") {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
-        return Some(format!("make {name} live"));
+        return Some((format!("make {name} live"), true));
     }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.trial") {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
-        return Some(format!("try {name} once"));
+        return Some((format!("try {name} once"), true));
     }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.run") {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
-        return Some(format!("run {name}"));
+        return Some((format!("run {name}"), true));
     }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.restore") {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
-        return Some(format!("put an older version of {name} back live"));
+        return Some((format!("put an older version of {name} back live"), true));
     }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.skill") {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
-        return Some(format!("change a skill of {name}"));
+        return Some((format!("change a skill of {name}"), true));
     }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("built_tools.screen") {
         let name = input.get("name").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
-        return Some(format!("open the screen of {name}"));
+        return Some((format!("open the screen of {name}"), true));
     }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("schedules.change") {
         let name = input.get("tool").and_then(serde_json::Value::as_str).unwrap_or("a built tool").replace('_', " ");
         if input.get("op").and_then(serde_json::Value::as_str) == Some("new_secret") {
-            return Some(format!("show a new webhook secret for {name}"));
+            return Some((format!("show a new webhook secret for {name}"), true));
         }
-        return Some(format!("run {name} on a schedule"));
+        return Some((format!("run {name} on a schedule"), true));
     }
     if envelope.get("actionId").and_then(serde_json::Value::as_str) == Some("trust.change") {
         // Connect says whether this change gives less protection. An answer it cannot read counts as one that does.
         let preview = ask_connect("trust.preview", input.clone());
         if preview.as_ref().and_then(|preview| preview.get("loosens")?.as_bool()) == Some(false) { return None; }
         let label = preview.as_ref().and_then(|preview| preview.get("label")?.as_str().map(str::to_string)).unwrap_or_else(|| "a trust setting".to_string());
-        return Some(format!("change {label}"));
+        return Some((format!("change {label}"), true));
     }
     let always = input.get("remember").and_then(serde_json::Value::as_bool) == Some(true);
     let invocation = input.get("invocationId").and_then(serde_json::Value::as_str);
@@ -67,10 +74,9 @@ pub(crate) fn reason_for(envelope: &serde_json::Value) -> Option<String> {
         .and_then(|status| status.get("pendingApprovals")?.as_array()?.iter().find(|approval| approval.get("invocationId").and_then(serde_json::Value::as_str) == invocation)?.get("card").cloned());
     // A call Connect cannot name counts as one that sends.
     let sends = card.as_ref().and_then(|card| card.get("sends")?.as_bool()).unwrap_or(true);
-    if !always && !sends { return None; }
     let named = card.as_ref().and_then(|card| Some((card.get("harness")?.as_str()?.to_string(), card.get("tool")?.as_str()?.to_string())));
     let use_of = named.map_or_else(|| "a waiting call".to_string(), |(harness, tool)| format!("{harness} to use {tool}"));
-    Some(if always { format!("always allow {use_of}") } else { format!("allow {use_of}") })
+    Some((if always { format!("always allow {use_of}") } else { format!("allow {use_of}") }, always || sends))
 }
 
 /// One query to connectd, or nothing when it cannot answer within ten seconds.

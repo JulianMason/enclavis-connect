@@ -1,4 +1,4 @@
-import { refused } from "./plain";
+import { confirmAgain, refused } from "./plain";
 import type { ControlSession, ControlTransport, ProductControlEnvelope, ProductControlError, ProductControlOperation, ProductStatus } from "./types";
 
 const MAX_RESPONSE_BYTES = 512 * 1024;
@@ -201,20 +201,28 @@ export const tauriInvoke = (): TauriInvoke | undefined => {
   return typeof candidate === "function" ? candidate : undefined;
 };
 
-/* The last button pressed; the desktop shell checks a yes to an approval against a real press there. */
-let pressed: { x: number; y: number; width: number; height: number } | undefined;
-if (typeof document !== "undefined") document.addEventListener("click", (event) => { const box = (event.target instanceof Element ? event.target.closest("button") : null)?.getBoundingClientRect(); pressed = box && { x: box.x, y: box.y, width: box.width, height: box.height }; }, true);
+/* The last control pressed, whatever its kind; the desktop shell checks a yes against a real press there, and names it when macOS did not confirm.
+   A mouse press counts at pointerup, the moment the shell sees it and before a select or menu acts on it; a key press counts at its click. */
+let pressed: { at: { x: number; y: number; width: number; height: number }; name: string } | undefined;
+const press = (event: Event) => {
+  if (event.type === "click" && (event as MouseEvent).detail > 0) return;
+  const control = event.target instanceof Element ? event.target.closest("button, a, input, select, label, summary, [role]") ?? event.target : undefined;
+  const box = control?.getBoundingClientRect();
+  pressed = control && box && { at: { x: box.x, y: box.y, width: box.width, height: box.height }, name: (control.getAttribute("aria-label") ?? control.textContent ?? "").trim().slice(0, 80) };
+};
+if (typeof document !== "undefined") { document.addEventListener("pointerup", press, true); document.addEventListener("click", press, true); }
 
 const tauriTransport = (): ControlTransport => {
   const invoke = tauriInvoke();
   if (!invoke) throw new ControlTransportFailure("unsupported_host", "The desktop control bridge is unavailable.");
   const answer = async <T>(envelope: ProductControlEnvelope): Promise<T> => {
     let timer: number | undefined;
-    try { return await Promise.race([invoke("connect_control", { envelope, ...((envelope.actionId === "invocations.resume" || envelope.actionId === "built_tools.decide" || envelope.actionId === "built_tools.trial" || envelope.actionId === "built_tools.run" || envelope.actionId === "built_tools.restore" || envelope.actionId === "built_tools.skill" || envelope.actionId === "built_tools.screen" || envelope.actionId === "schedules.change" || envelope.actionId === "trust.change") && pressed ? { at: pressed } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
+    try { return await Promise.race([invoke("connect_control", { envelope, ...((envelope.actionId === "invocations.resume" || envelope.actionId === "built_tools.decide" || envelope.actionId === "built_tools.trial" || envelope.actionId === "built_tools.run" || envelope.actionId === "built_tools.restore" || envelope.actionId === "built_tools.skill" || envelope.actionId === "built_tools.screen" || envelope.actionId === "schedules.change" || envelope.actionId === "trust.change") && pressed ? { at: pressed.at } : {}) }), new Promise<never>((_, reject) => { timer = window.setTimeout(() => reject(unanswered("timeout", envelope.operation, true)), envelope.operation === "query" ? REQUEST_TIMEOUT_MS : LONG_REQUEST_TIMEOUT_MS); })]) as T; }
     catch (error) {
       if (error instanceof ControlTransportFailure) throw error;
       if (typeof error === "string" && SAYS_WHY.test(error)) { const [code, ...said] = error.split(": "); throw new ControlTransportFailure(code!, said.join(": ")); }
       /* Connect answered with a refusal code, such as an action this build does not know; only a call that got no answer is "not answering". */
+      if (error === "approval_needs_touch_id") throw new ControlTransportFailure(error, confirmAgain(pressed?.name));
       if (typeof error === "string" && DAEMON_CODE.test(error)) throw new ControlTransportFailure(error, refused(error));
       if (error === "connectd refused that request") throw new ControlTransportFailure("refused", refused(error));
       if (error === "connectd command exceeded 1 MiB") throw new ControlTransportFailure("command_too_large", "This is more than Connect takes in one change, which is 1 MiB. Make it smaller, then try again.");

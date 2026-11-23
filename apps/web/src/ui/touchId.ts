@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
-import { refused } from "../product-control/plain";
+import { confirmAgain } from "../product-control/plain";
 import { tauriInvoke } from "../product-control/transport";
 
 /** Touch ID for approvals lives in the Mac app, which asks for Touch ID before it turns off. */
@@ -11,7 +11,7 @@ export function useTouchId(): readonly [boolean | undefined, () => void] {
   const flip = () => {
     const invoke = tauriInvoke();
     if (!invoke || on === undefined) return;
-    void invoke("connect_set_touch_id", { on: !on }).then((value) => setOn(value === true), () => toast(refused("approval_needs_touch_id")));
+    void invoke("connect_set_touch_id", { on: !on }).then((value) => setOn(value === true), () => toast(confirmAgain("Touch ID for approvals")));
   };
   return [on, flip];
 }
