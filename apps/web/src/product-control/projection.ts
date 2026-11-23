@@ -294,7 +294,7 @@ const providerModels = (connections: readonly ModelConnection[]): Thing[] => {
 
 /** The catalogue row a connection's address stands for, read from the
  *  catalogue once it has loaded (data/registry.ts rowAt). */
-export type CatalogueRowAt = (address: string) => { name: string; dom?: string | undefined; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined } | undefined;
+export type CatalogueRowAt = (address: string) => { name: string; address?: string | null | undefined; dom?: string | undefined; reaches?: string | undefined; mark?: string | undefined; logo?: string | undefined } | undefined;
 const catalogueFace = (row: ReturnType<CatalogueRowAt>): Pick<Thing, "mark" | "logo"> =>
   row?.mark ? { mark: row.mark } : row?.logo ? { logo: row.logo } : {};
 
@@ -319,6 +319,7 @@ const toolSource = (source: ToolSourceStatus, access?: AccessControl, row?: Retu
   control: { authorityId: source.authorityId, connectionId: source.connectionId, ...(builtTools(source) ? { fixed: true } : {}), signsInAgain: source.authorityId === "enclavis" && (source.detail?.credentialMethod === "oauth" || source.detail?.credentialMethod === "agentcard_user_token"), ...(factValue(source.detail?.identity.lastChecked) ? { lastChecked: factValue(source.detail?.identity.lastChecked) } : {}) },
   usageControl: { kind: "connection", connectionId: source.connectionId },
   what: row?.reaches ?? row?.name ?? source.label,
+  ...(row?.address !== undefined && row.address === source.detail?.source ? { listed: row.name } : {}),
   accessControl: access && access.kind === "connection" ? access : undefined,
   ...(source.detail?.operations.every((operation) => operation.sourceMinimum === "allow" || operation.sourceMinimum === "require_approval") ? { acts: [{ name: source.label, acts: source.detail.operations.map((operation) => ({ name: operation.label, rule: operation.sourceMinimum === "allow" ? "Runs" as const : "Asks you first" as const })) }] } : {}),
   fields: fields(

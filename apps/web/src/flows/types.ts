@@ -32,6 +32,8 @@ export interface Option {
   icon?: string | undefined;
   /** Already on. Wears the same green pulse the rest of the window uses. */
   on?: boolean;
+  /** The connection a catalogue row was added as, so it reads Connected and opens that connection rather than adding it again. */
+  connected?: string;
   /** Starts unticked in a multi step. */
   off?: boolean;
   /** Cannot be ticked at all, and says why in its note. A connection nobody

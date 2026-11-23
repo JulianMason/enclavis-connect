@@ -150,6 +150,8 @@ export function Browse({ options, shelves, seat, tail, page: size, wide, act, me
         <div className="row-end">
           {list && list.length ? (
             <Deeds of={o.name} list={list} />
+          ) : o.connected ? (
+            <span className="note held">{ICONS.done}Connected</span>
           ) : o.on ? (
             <span className="beat" role="img" aria-label="Connected" />
           ) : word ? (

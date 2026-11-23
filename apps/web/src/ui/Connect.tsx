@@ -165,7 +165,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const openUsage = (goes: Spot) => go({ open: "usage", detail: null, spot: goes });
   const wantsShop = open === "add-connection" && (!detail || sheet);
   const wantsPlaces = open === "add-provider" && (!detail || sheet);
-  const held = listOf(world, "connections").map((r) => `${r.name}${r.idle ? "?" : ""}`).join("|");
+  const held = listOf(world, "connections").map((r) => `${r.name}${r.idle ? "?" : ""}${r.listed ? `@${r.listed}` : ""}`).join("|");
   const stocked = useRef<string | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -190,7 +190,8 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
   const { stock, byHandCount } = useMemo(() => {
     if (!shop) return { stock: [], byHandCount: 0 };
     const got = new Set(mine.map((r) => r.name));
-    const rows = shop.options.filter((o) => !got.has(o.name));
+    const listedAs = new Map(mine.flatMap((r) => (r.listed ? [[r.listed, r.name] as const] : [])));
+    const rows = shop.options.filter((o) => !got.has(o.name)).map((o) => (listedAs.has(o.name) ? { ...o, connected: listedAs.get(o.name) } : o));
     if (!readOnly) return { stock: rows, byHandCount: 0 };
     /* A service Connect has no address for is added by hand, and its row says
        so before it is pressed. Those rows wait behind one control, so the list
@@ -569,7 +570,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
                 page={100} wide={true}
                 act="Add"
                 menuFor={deedsFor}
-                onPick={(o) => (o.got ? openSheet(o.name) : addService(o))}
+                onPick={(o) => (o.got ? openSheet(o.name) : o.connected ? openSheet(o.connected) : addService(o))}
                 foot={byHandCount ? (
                   <button type="button" className="see-all by-hand" aria-pressed={showByHand} onClick={() => setShowByHand(!showByHand)}>
                     {showByHand ? "Hide" : "Show"} {commas(byHandCount)} without address

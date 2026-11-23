@@ -164,6 +164,8 @@ export interface Thing {
    *  revoked apart, so the name carries the account and the screen reads
    *  this. */
   what?: string;
+  /** The catalogue row this connection was added from, read off its address. */
+  listed?: string;
   plan?: string;
   /** An app you registered yourself rather than one Connect ships. */
   own?: boolean;

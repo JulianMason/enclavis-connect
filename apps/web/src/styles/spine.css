@@ -94,6 +94,8 @@ button.row-face {
 /* The note on an option is the reason to choose it, so it reads on the right
    in the same place a status would. */
 .rows .note { font-size: 11.5px; color: var(--ink3); white-space: nowrap; }
+.rows .note.held { display: inline-flex; align-items: center; gap: 5px; color: var(--ink2); }
+.rows .note.held .icon { width: 14px; height: 14px; color: var(--accent); }
 /* A row that is ticked keeps its one fact beside the tick, at the far end,
    so the eye reads name, fact, tick across every row alike. */
 .rows .row-end { display: flex; align-items: center; gap: 14px; }
