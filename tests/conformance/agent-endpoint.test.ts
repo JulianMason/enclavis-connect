@@ -150,10 +150,12 @@ const ask = { model: "small", messages: [{ role: "user", content: "hello" }] };
 
 describe("the endpoint an agent talks to", () => {
   it("passes a streamed answer on while it is still being written", async () => {
+    // The upstream holds the rest until the agent has the first piece, so no slow machine can make the answer whole first.
+    let firstRead!: () => void; const holding = new Promise<void>((resolve) => { firstRead = resolve; });
     const server = await upstream((response) => {
       response.writeHead(200, { "content-type": "text/event-stream" });
       response.write('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
-      setTimeout(() => { response.write('data: {"type":"response.output_text.delta","delta":"two"}\n\n'); response.end("data: [DONE]\n\n"); }, 60);
+      void holding.then(() => { response.write('data: {"type":"response.output_text.delta","delta":"two"}\n\n'); response.end("data: [DONE]\n\n"); });
     });
     cleanup.push(() => server.close());
     const connect = await daemon(server.origin);
@@ -165,7 +167,9 @@ describe("the endpoint an agent talks to", () => {
       body: JSON.stringify({ ...ask, stream: true }),
     });
     const reader = (streamed.body as ReadableStream<Uint8Array>).getReader();
-    const first = new TextDecoder().decode((await reader.read()).value);
+    let first = "";
+    for (let piece = await reader.read(); !piece.done; piece = await reader.read()) { first += new TextDecoder().decode(piece.value); if (first.endsWith("\n\n")) break; }
+    firstRead();
     let rest = "";
     for (;;) {
       const piece = await reader.read();
@@ -174,7 +178,7 @@ describe("the endpoint an agent talks to", () => {
     }
 
     expect(streamed.headers.get("content-type")).toBe("text/event-stream");
-    // The first piece arrived before the upstream had written the rest.
+    // The first piece arrived while the upstream was still holding the rest back.
     expect(first).toBe('data: {"type":"response.output_text.delta","delta":"one"}\n\n');
     expect(rest).toBe('data: {"type":"response.output_text.delta","delta":"two"}\n\ndata: [DONE]\n\n');
   });
