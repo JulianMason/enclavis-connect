@@ -1,3 +1,4 @@
+import { request, type IncomingMessage } from "node:http";
 import { createInterface } from "node:readline";
 import { AGENT_METADATA } from "../agents/agent-adapter.js";
 import { requestGrant, type AgentGrantV1 } from "../control/control-client.js";
@@ -30,11 +31,18 @@ export const runMcpCommand = async (args: readonly string[]): Promise<number> =>
     const id = idOf(message);
     try {
       const { model_origin: origin, token } = await pass();
-      const response = await fetch(`${origin}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(protocolVersion === undefined ? {} : { "mcp-protocol-version": protocolVersion }), ...(session === undefined ? {} : { "mcp-session-id": session }) }, body: JSON.stringify(message) });
-      if (methodOf(message) === "initialize") session = response.headers.get("mcp-session-id") ?? undefined;
-      if (response.status === 202) return;
-      if (!(response.headers.get("content-type") ?? "").includes("text/event-stream")) {
-        const answer = await response.json() as { id?: unknown; result?: { protocolVersion?: unknown } };
+      // The core client, not fetch: the app's connectd runs without a JIT, and fetch needs WebAssembly.
+      const response = await new Promise<IncomingMessage>((resolve, reject) => {
+        const sent = request(`${origin}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json", accept: "application/json, text/event-stream", ...(protocolVersion === undefined ? {} : { "mcp-protocol-version": protocolVersion }), ...(session === undefined ? {} : { "mcp-session-id": session }) } }, resolve);
+        sent.once("error", reject).end(JSON.stringify(message));
+      });
+      response.setEncoding("utf8");
+      if (methodOf(message) === "initialize") session = response.headers["mcp-session-id"]?.toString();
+      if (response.statusCode === 202) { response.resume(); return; }
+      if (!(response.headers["content-type"] ?? "").includes("text/event-stream")) {
+        let text = "";
+        for await (const chunk of response) text += chunk as string;
+        const answer = JSON.parse(text) as { id?: unknown; result?: { protocolVersion?: unknown } };
         // An answer Connect gave before it could read the message names no id; it answers this request.
         if (answer.id === null && id !== undefined) answer.id = id;
         if (methodOf(message) === "initialize" && typeof answer.result?.protocolVersion === "string") protocolVersion = answer.result.protocolVersion;
@@ -42,8 +50,8 @@ export const runMcpCommand = async (args: readonly string[]): Promise<number> =>
         return;
       }
       let buffered = "";
-      for await (const chunk of response.body!.pipeThrough(new TextDecoderStream())) {
-        buffered += chunk;
+      for await (const chunk of response) {
+        buffered += chunk as string;
         let end: number;
         while ((end = buffered.indexOf("\n\n")) >= 0) {
           const data = buffered.slice(0, end).split("\n").filter((line) => line.startsWith("data:")).map((line) => line.slice(5).trim()).join("\n");
