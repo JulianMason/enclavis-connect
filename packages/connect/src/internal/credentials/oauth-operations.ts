@@ -410,7 +410,11 @@ export const createOAuthOperations = ({ database, credentials, exchange, now = (
 
     statusForConnection: async (connectionId) => {
       const raw = database.prepare("SELECT operation_id FROM oauth_operations WHERE connection_id = ? AND operation_kind = 'authorize' ORDER BY created_at DESC LIMIT 1").get(connectionId) as { operation_id?: unknown } | undefined;
-      return typeof raw?.operation_id === "string" ? await status(raw.operation_id) : { status: "rejected", reason: "unknown_operation" };
+      if (typeof raw?.operation_id !== "string") return { status: "rejected", reason: "unknown_operation" };
+      // A sign in page past its time ends here, so Sign in again starts a fresh one rather than handing back the stale address.
+      const operationId = raw.operation_id;
+      await withOperationLease(operationId, () => expireAuthorization(operationId)).catch(() => undefined);
+      return await status(operationId);
     },
 
     cancelAuthorization,
