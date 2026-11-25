@@ -27,8 +27,8 @@ export const parseAgentCommand = (value: unknown): AgentCommandV1 | undefined =>
   switch (value.kind) {
     case "attach":
     case "repair":
-      if (value.toolkitId !== undefined && !toolkitId(value.toolkitId)) return undefined;
-      return value.toolkitId === undefined ? { kind: value.kind, agentId: value.agentId } : { kind: value.kind, agentId: value.agentId, toolkitId: value.toolkitId };
+      if (value.toolkitId !== undefined && !toolkitId(value.toolkitId) || value.newPass !== undefined && (value.kind !== "repair" || value.newPass !== true)) return undefined;
+      return { kind: value.kind, agentId: value.agentId, ...(value.toolkitId === undefined ? {} : { toolkitId: value.toolkitId }), ...(value.newPass === true ? { newPass: true as const } : {}) };
     case "acquire":
     case "update":
     case "attach_model":

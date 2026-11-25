@@ -221,7 +221,7 @@ export function ThingPanel({
   onUsage: (spot: Spot) => void;
   start: (flow: Flow | Promise<Flow>) => void;
   onConnectionIntent?: (intent: "reauthorize" | "disconnect" | "edit", thing: Thing, keeps?: string) => void;
-  onAgentAction?: (thing: Thing, command?: "attach" | "detach" | "update") => void;
+  onAgentAction?: (thing: Thing, command?: "attach" | "detach" | "update" | "new_pass") => void;
   onAccessIntent?: (access: AccessControl) => void;
   onWorkbench?: (thing: Thing) => void;
   onPackageAction?: (thing: Thing, command: "enable" | "disable" | "update" | "recover" | "uninstall") => void;
@@ -321,6 +321,7 @@ export function ThingPanel({
       {addTools ? <button className={look("main")} type="button" onClick={addTools}>{ICONS.plus}<span>Add tools</span></button> : null}
       {harness.updateAvailable && !harness.needsDetach ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "update")}>Update</button> : null}
       {harness.attached ? <button className={look("quiet")} type="button" onClick={() => openTrust(harness.agentId)}>Edit trust</button> : null}
+      {harness.attached && !harness.needsRepair && !harness.needsDetach ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "new_pass")}>New pass</button> : null}
       {harness.workbenchEligible && harness.attached && onWorkbench ? <button className={look("quiet")} type="button" onClick={() => onWorkbench(thing)}>Open pane</button> : null}
       {/* A setup that is still pending or needs repair is still Connect's to take out. It takes something away, so it is red and last. */}
       {!harness.needsDetach && (harness.attached || harness.attachmentId !== undefined) ? <button className={look("danger")} type="button" onClick={() => onAgentAction!(thing, "detach")}>Detach</button> : null}

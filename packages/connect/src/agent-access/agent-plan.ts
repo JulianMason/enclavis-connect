@@ -245,7 +245,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
     // helper's arguments it read at start, and they then stay true. A harness
     // that needs repair gets a new generation, so only full checks clear it.
     // So does a harness put back after a later generation failed: that number is spent.
-    const keepsPass = command.kind === "repair" && live?.lifecycleState === "attached" && adapter.attachmentCredentialLeaf !== undefined && credentials !== undefined && live.verifierDigest !== undefined
+    const keepsPass = command.kind === "repair" && command.newPass !== true && live?.lifecycleState === "attached" && adapter.attachmentCredentialLeaf !== undefined && credentials !== undefined && live.verifierDigest !== undefined
       && lastAttachmentGeneration(database, command.agentId) === live.generation
       && !attachmentRepairRequired(database, live.attachmentId, live.generation)
       && selectedToolkitId === live.toolkitId && surface.modelKey === live.credentialModelKey && surface.toolKey === live.credentialToolKey
@@ -270,14 +270,14 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
       const current = adapter.compileManagedFragment(installation, kept.bytes, { ...surface, credentialLeaf: credentialLeafFor(live!.generation) }, live!.generation);
       // Lines that already match still need writing again when the agent keeps a sign in that Repair must clear,
       // or when an earlier repair ended with lines nothing checked.
-      if (current === undefined || (sourceDigest(current.bytes) === expectedSourceDigest && !attachmentRepairRequired(database, live!.attachmentId, live!.generation) && await adapter.heldToolLogin?.(installation, source) === undefined)) return { reason: "conflict" };
+      if (current === undefined || (command.kind !== "repair" || command.newPass !== true) && (sourceDigest(current.bytes) === expectedSourceDigest && !attachmentRepairRequired(database, live!.attachmentId, live!.generation) && await adapter.heldToolLogin?.(installation, source) === undefined)) return { reason: "conflict" };
       repairBaseline = kept;
       restoreAfterApply = kept;
       fragment = adapter.compileManagedFragment(installation, kept.bytes, plannedSurface, live!.generation);
       if (fragment === undefined) return { reason: "unsupported_in_c0", detail: `Connect cannot rebuild its lines in ${shownPath(installation.configPath)} from the copy of your file it kept. Detach ${installation.displayName}, then attach it again.` };
     }
     const clearsLogin = await adapter.clearsEarlierLogin?.(fragment.bytes);
-    const completedPlan = { ...shared, nextGeneration: generation, ...(backups === undefined ? {} : { backups }), bytes: fragment.bytes, changes: [...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges, ...(clearsLogin === undefined ? [] : [clearsLogin]), ...(keepsPass ? [`Keeps the pass ${installation.displayName} already has, so a ${installation.displayName} that is running keeps working.`] : [])], surface: plannedSurface };
+    const completedPlan = { ...shared, nextGeneration: generation, ...(backups === undefined ? {} : { backups }), bytes: fragment.bytes, changes: [...(command.kind === "repair" && command.newPass === true ? ["Makes a new pass for it. The old pass stops working at once."] : []), ...leftoverChanges, ...(toolkitLabel === undefined || plannedSurface.toolUrl === undefined ? [] : [selectedToolkitId === defaultToolkitId ? "Uses the tools you connected to Connect." : `Uses only the tools in ${toolkitLabel}.`]), ...fragment.redactedChanges, ...(clearsLogin === undefined ? [] : [clearsLogin]), ...(keepsPass ? [`Keeps the pass ${installation.displayName} already has, so a ${installation.displayName} that is running keeps working.`] : [])], surface: plannedSurface };
     return restoreAfterApply === undefined ? completedPlan : { ...completedPlan, restoreAfterApply };
   };
   return planned;

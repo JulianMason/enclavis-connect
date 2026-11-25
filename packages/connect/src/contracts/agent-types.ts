@@ -14,7 +14,8 @@ export type AgentCommandV1 =
   | { readonly kind: "update"; readonly agentId: string }
   /** Configure and prove only the connected model surface. */
   | { readonly kind: "attach_model"; readonly agentId: string }
-  | { readonly kind: "repair"; readonly agentId: string; readonly toolkitId?: string }
+  /** A repair with newPass gives the harness a new pass even when its pass still opens; the old one stops working. */
+  | { readonly kind: "repair"; readonly agentId: string; readonly toolkitId?: string; readonly newPass?: true }
   | { readonly kind: "detach"; readonly agentId: string };
 
 export interface AgentSummaryV1 {

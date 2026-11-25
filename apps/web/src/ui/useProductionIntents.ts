@@ -45,10 +45,11 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     return { kind: "add_tool_source", label: option.name, unavailableReason: "Connect cannot add a command line tool from this list yet. Add it to one of your harnesses first, then bring it in with Import from your harnesses." };
   };
   const connectionControl = readOnly && onProductIntent ? (kind: "reauthorize" | "disconnect" | "edit", thing: Thing, keeps?: string) => { if (thing.control?.edits && kind === "edit") onProductIntent({ kind: "edit_connection", authorityId: thing.control.authorityId, connectionId: thing.control.connectionId, label: thing.typed ?? thing.name, ...thing.control.edits }); else if (thing.control && kind !== "edit") onProductIntent({ kind, authorityId: thing.control.authorityId, connectionId: thing.control.connectionId, label: thing.typed ?? thing.name, ...(kind === "disconnect" && keeps ? { keeps } : {}) }); } : undefined;
-  const agentIntent = (thing: Thing, requested?: "attach" | "detach" | "update"): ProductIntent => {
+  const agentIntent = (thing: Thing, requested?: "attach" | "detach" | "update" | "new_pass"): ProductIntent => {
     const control = thing.agentControl;
     if (!control) return { kind: "agent_action", command: "attach", agentId: "", label: thing.name, unavailableReason: `Connect does not know how to set up ${thing.name} yet, so it cannot attach it. Check for a Connect update, then try again.` };
     if (!control.supported) return { kind: "agent_action", command: "attach", agentId: control.agentId, label: thing.name, unavailableReason: `This version of ${thing.name} does not work with Connect. Update ${thing.name} to its newest version, then try again.` };
+    if (requested === "new_pass") return { kind: "agent_action", command: "repair", agentId: control.agentId, label: thing.name, newPass: true };
     /* Connect refuses every change but Detach while an unfinished one is open. */
     const requestedCommand = control.needsDetach ? "detach" : control.needsRepair && requested !== "detach" && requested !== "update" ? "repair" : requested ?? (!control.attached ? "attach" : control.updateAvailable ? "update" : "detach");
     const command = requestedCommand === "attach" && !control.attached && control.modelCapable && (world.models.rows ?? []).some((model) => model.modelControl?.enabled === true) && (!control.toolsCapable || world.connections.marks.length === 0)
@@ -57,7 +58,7 @@ export function useProductionIntents({ world, readOnly, desktop, onProductIntent
     return (command === "attach" || command === "attach_model") && !control.installed ? { kind: "agent_action", command, agentId: control.agentId, label: thing.name, unavailableReason: `Install ${thing.name} on this Mac first. Then Connect can attach it.` } : { kind: "agent_action", command, agentId: control.agentId, label: thing.name, ...(command === "repair" && control.repair ? { repairWhy: `${control.repair.cause} ${control.repair.fix}` } : {}) };
   };
   /* An attach pressed on a row runs in place; the sheet opens only when it has something to ask. */
-  const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update", inPlace?: true) => {
+  const agentControl = readOnly && onProductIntent ? (thing: Thing, command?: "attach" | "detach" | "update" | "new_pass", inPlace?: true) => {
     const intent = agentIntent(thing, command);
     onProductIntent(inPlace && intent.kind === "agent_action" && (intent.command === "attach" || intent.command === "attach_model") ? { ...intent, inPlace } : intent);
   } : undefined;
