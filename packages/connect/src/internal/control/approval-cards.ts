@@ -3,6 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ApprovalCardV1, ApprovalRuleV1, PendingInvocationApprovalV1 } from "../../contracts/types.js";
 import { agentDisplayName } from "../agents/agent-adapter.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../agents/external-mcp-client.js";
+import { signedInAppName } from "../persistence/oauth-client-store.js";
 import { isDestructiveToolRecipe, policyForToolRecipe } from "../catalogue/tool-policy.js";
 import { forgetApprovalRule, listApprovalRules } from "../persistence/approval-rule-store.js";
 import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection } from "../persistence/built-tool-store.js";
@@ -62,7 +63,7 @@ const namer = (database: DatabaseSync) => {
 const harnessOf = (database: DatabaseSync, attachmentId: string): string => {
   const agent = database.prepare("SELECT agent_id FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agent_id: string } | undefined;
   if (agent?.agent_id === externalMcpAgentId) return externalMcpDisplayName;
-  return (agent === undefined ? undefined : agentDisplayName(agent.agent_id)) ?? "A harness";
+  return (agent === undefined ? undefined : agentDisplayName(agent.agent_id) ?? signedInAppName(database, agent.agent_id)) ?? "A harness";
 };
 
 /** Builds the card for each local approval from the frozen call: who asks, which tool, and each argument as label and value. */

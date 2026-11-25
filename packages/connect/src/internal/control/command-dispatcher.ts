@@ -6,7 +6,7 @@ import type { Packages } from "../../packages/index.js";
 import type { Toolkits } from "../../toolkits/index.js";
 import type { ChannelDelivery } from "../../channels/index.js";
 import { handleChannelApply, handleChannelPrepare } from "./channel-commands.js";
-import { handleAgentApply, handleAgentPrepare } from "./agent-commands.js";
+import { handleAgentApply, handleAgentPrepare, handleSignInDecision } from "./agent-commands.js";
 import { handleConnectionApply, handleConnectionPrepare, type CommandResponse } from "./connection-commands.js";
 import { handleMcpAppOpen, handleMcpAppRead, type McpAppBridge } from "./mcp-app-commands.js";
 import { handlePackageApply, handlePackagePrepare, handlePackageSourceSearch } from "./package-commands.js";
@@ -111,7 +111,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
   const attachSkills = packages === undefined || database === undefined ? undefined : createAttachSkills(agents, packages, database);
   const held = database === undefined ? undefined : createHeldRemovals(database, (envelope) => executeEnvelope(JSON.stringify({ schema: "connect.control.v1", ...envelope }), "desktop-window"));
   const execute = async (path: string, raw: string, source: CommandSource, internal: boolean, session: string | undefined): Promise<CommandResponse | undefined> => {
-    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
+    if (!internal && ["/connections/prepare", "/connections/apply", "/connections/recheck", "/packages/inspect-copies", "/package-recipes/prepare", "/agents/prepare", "/agents/apply", "/agents/sign-in", "/toolkits/prepare", "/toolkits/apply", "/packages/prepare", "/packages/apply", "/channels/prepare", "/channels/apply", "/agent-imports/preview", "/agent-imports/apply", "/browser/status", "/browser/setup", "/browser/store", "/browser/remove", "/network/apply", "/command-line/apply", "/models/switch", "/update/prepare", "/update/apply", "/pause", "/removals/hold", "/removals/undo", "/calls/undo", "/connections/tool-scope", "/connections/rename", "/approvals/remember", "/approvals/via"].includes(path)) return undefined;
     if (path === "/approvals/via") { if (database === undefined) return unavailable("approvals_unavailable"); noteAnsweredFromNotification(database, (JSON.parse(raw) as { invocationId: string }).invocationId, new Date().toISOString()); return { status: 200, body: "{}" }; }
     if (path === "/approvals/remember") { if (database === undefined) return unavailable("approvals_unavailable"); const asked = JSON.parse(raw) as { invocationId: string; session?: true }; rememberApproval(database, asked.invocationId, new Date().toISOString(), asked.session === true); return { status: 200, body: "{}" }; }
     if (path === "/paused") return database === undefined ? unavailable("pause_unavailable") : { status: 200, body: JSON.stringify({ schema: "ConnectPauseV1", paused: connectPaused(database) }) };
@@ -133,6 +133,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
     if (path === "/connections/apply") return handleConnectionApply(connections, raw, source);
     if (path === "/package-recipes/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackageRecipePrepare(packages, connections, raw, session);
     if (path === "/agents/prepare") return handleAgentPrepare(agents, raw, session, attachSkills?.plan);
+    if (path === "/agents/sign-in") { const result = await handleSignInDecision(agents, raw, source); await registrationsChanged?.(); return result; }
     if (path === "/agents/apply") { const result = await handleAgentApply(agents, raw, source, attachSkills?.approve); await registrationsChanged?.(); return result; }
     if (path === "/packages/prepare") return packages === undefined ? unavailable("packages_unavailable") : handlePackagePrepare(packages, raw, session);
     if (path === "/packages/apply") return packages === undefined ? unavailable("packages_unavailable") : handlePackageApply(packages, raw, source);

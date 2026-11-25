@@ -10,7 +10,7 @@ const SURFACE_KEY = "enclavis-connect-surface";
 /** The shape of a refusal code connectd answers with, which the desktop bridge passes on as is. Bridge faults are sentences. */
 const DAEMON_CODE = /^[a-z][a-z0-9_]*$/;
 /* Refusals whose message Connect wrote for the person, passed through as they are. */
-const SAYS_WHY = /^(room_wake_refused|built_tool_changed|schedule_changed|event_hook_changed|connection_changed|trial_refused|run_refused|built_tool_data_refused|screen_refused|token_refused|command_link_refused): /;
+const SAYS_WHY = /^(room_wake_refused|built_tool_changed|schedule_changed|event_hook_changed|connection_changed|trial_refused|run_refused|built_tool_data_refused|screen_refused|token_refused|command_link_refused|sign_in_ended|sign_in_refused): /;
 /* The desktop bridge could not open the socket (no such file, connection refused), so the request never left this window. */
 const NOT_SENT = /\(os error (2|61)\)$|^invalid Product Control envelope$|^unsupported connectd command path$|^Connect could not reach its window\.$/;
 const CHANGES: readonly ProductControlOperation[] = ["commit", "resume"];

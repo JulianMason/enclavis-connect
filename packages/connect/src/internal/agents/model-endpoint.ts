@@ -7,6 +7,7 @@ import { readDefaultModelRoute } from "../persistence/model-route-store.js"; imp
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { findLiveAttachment, liveAttachments } from "../persistence/attachment-store.js";
 import { resolveHarnessToken, touchHarnessToken } from "../persistence/harness-token-store.js";
+import { signedInAppName } from "../persistence/oauth-client-store.js";
 import { attachmentRepairRequired } from "../persistence/attachment-repair-store.js";
 import { agentDisplayName } from "./agent-adapter.js";
 import { resolveCurrentAttachmentCredential } from "./attachment-credentials.js";
@@ -260,7 +261,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         return;
       }
 
-      if (await answerSignIn(request, response, path, origin, database)) return;
+      if (await answerSignIn(request, response, askedUrl, origin, database)) return;
       // A webhook trigger: a signed call from a program on this Mac starts a built tool run, under the rules of a schedule.
       const webhook = /^\/webhooks\/([0-9a-f-]{36})$/.exec(path);
       if (webhook !== null) { const body = request.method === "POST" ? await readBody(request).catch(() => undefined) : undefined; const answer = body === undefined ? { status: request.method === "POST" ? 413 : 405, message: request.method === "POST" ? "Send a JSON body of at most 64 KiB." : "Send a POST." } : await receiveWebhook(database, credentials, webhook[1]!, request.headers, body); send(response, answer.status, { message: answer.message }); return; }
@@ -331,7 +332,7 @@ export const startModelEndpoint = async ({ database, credentials, oauth, grants,
         // whoami reads and runs nothing, so it answers while paused too: the pause is part of its answer. ask_to_connect only hands back a link.
         if (asks(message, "tools/call") && (toolNamed(message) === "whoami" || toolNamed(message) === "ask_to_connect")) {
           const asked = toolNamed(message) === "ask_to_connect" ? askToConnect(database, principal.agentId, (message as { params?: { arguments?: { service?: unknown } } }).params?.arguments?.service) : undefined;
-          const answer = asked === undefined ? harnessWhoami(database, principal.agentId, (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId)) ?? externalMcpDisplayName) : asked.ok ? { link: asked.link, next: asked.text } : undefined;
+          const answer = asked === undefined ? harnessWhoami(database, principal.agentId, (principal.agentId === undefined ? undefined : agentDisplayName(principal.agentId) ?? signedInAppName(database, principal.agentId)) ?? externalMcpDisplayName) : asked.ok ? { link: asked.link, next: asked.text } : undefined;
           send(response, 200, { jsonrpc: "2.0", id: (message as { id?: unknown }).id ?? null, result: { content: [{ type: "text", text: answer === undefined ? asked!.text : JSON.stringify(answer) }], ...(answer === undefined ? {} : { structuredContent: answer }), isError: answer === undefined } });
           return;
         }

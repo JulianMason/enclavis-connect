@@ -3,7 +3,7 @@ import type { AgentCommandV1, PlanRejectReasonV1 } from "../contracts/types.js";
 import { defaultToolkitId } from "../contracts/types.js";
 import type { AgentInstallationV1, ConnectLeftoversV1 } from "../internal/agents/agent-adapter.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
-import { externalMcpAgentId, externalMcpDisplayName, externalMcpMarker, isExternalMcpAttachment } from "../internal/agents/external-mcp-client.js";
+import { externalMcpAgentId, externalMcpDisplayName, externalMcpMarker, isExternalMcpAttachment, signedInAppClientId } from "../internal/agents/external-mcp-client.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
 import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
@@ -13,6 +13,7 @@ import type { Toolkits } from "../toolkits/index.js";
 import type { createAgentDiscoveryOwner } from "./agent-discovery-owner.js";
 import type { createAgentSurfaceResolver } from "./agent-surface-resolver.js";
 import { binaryIdentity, longestRestorableSource, sourceDigest, type PreparedPlan } from "./agent-access-primitives.js";
+import { planSignedInApp } from "./signed-in-app-access.js";
 
 type AgentDiscoveryOwner = ReturnType<typeof createAgentDiscoveryOwner>;
 
@@ -60,6 +61,7 @@ export const createAgentPlanner = ({ database, modelOrigin, credentials, toolkit
   * plan that can actually be applied.
   */
   const planned = async (command: AgentCommandV1): Promise<PreparedPlan | { readonly reason: PlanRejectReasonV1; readonly detail?: string }> => {
+    if (signedInAppClientId(command.agentId) !== undefined) return planSignedInApp(database, command);
     if (command.agentId === externalMcpAgentId) {
       if (command.kind !== "attach" && command.kind !== "repair" && command.kind !== "detach") return { reason: "invalid_command" };
       if (credentials === undefined || modelOrigin().length === 0) return { reason: "conflict" };

@@ -23,6 +23,8 @@ export interface ProductControlProjection {
   readonly world: World;
   readonly account: EnclavisAccountSnapshotV1;
   readonly self: Self;
+  /** MCP apps that wait for the person to allow their sign in, with what a new harness can use. */
+  readonly signIns: readonly { readonly requestId: string; readonly agentId: string; readonly name: string; readonly uses: string }[];
 }
 
 const fields = (...items: Field[]): Field[] => items;
@@ -648,5 +650,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     limited: true,
     still: true,
   };
-  return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status, staleForMs) };
+  const fresh = toolkitFor(product.toolkits.toolkits, undefined);
+  const uses = fresh === undefined ? "no tools yet" : accessWords({ kind: "agent", ownerId: "", ownerLabel: "", toolkit: accessToolkit(fresh), targets: tools.map((source) => targetFor(source, accessToolkit(fresh))) }, "no tools yet");
+  return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status, staleForMs), signIns: (status.signIns ?? []).map((ask) => ({ ...ask, uses })) };
 };

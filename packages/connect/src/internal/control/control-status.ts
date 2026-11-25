@@ -9,6 +9,7 @@ import { listToolScopes } from "../persistence/tool-scope-store.js";
 import { connectionNotes } from "../persistence/tool-connection-store.js";
 import { waitingBuiltTools } from "../persistence/built-tool-store.js";
 import { schedulesNeedingYou } from "../persistence/schedule-store.js";
+import { waitingSignIns } from "../agents/oauth-server.js";
 import type { ProductProjection } from "../projection/product-projection.js";
 import type { Catalogue } from "../../catalogue/index.js";
 import { approvalRulesShown, withApprovalCards } from "./approval-cards.js";
@@ -56,5 +57,6 @@ export const createControlStatus = async (
     connectionNotes: connectionNotes(database.database),
     builtToolsWaiting: waitingBuiltTools(database.database),
     schedulesNeedingYou: schedulesNeedingYou(database.database),
+    signIns: waitingSignIns(),
   };
 };

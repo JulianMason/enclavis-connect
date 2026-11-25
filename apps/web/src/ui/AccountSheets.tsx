@@ -22,7 +22,7 @@ const usePrimary = <T extends HTMLElement>(ready = true) => {
 };
 
 /** Asks once before something is taken away. Enter confirms, Escape keeps it. */
-export function Confirm({ title, say, act, onConfirm, onClose }: { title: string; say: string; act: string; onConfirm: () => unknown; onClose: () => void }) {
+export function Confirm({ title, say, act, keep = "Keep it", onConfirm, onClose }: { title: string; say: string; act: string; keep?: string; onConfirm: () => unknown; onClose: () => void }) {
   const primary = usePrimary<HTMLButtonElement>();
   const { working, once } = useOnce();
   return (
@@ -32,7 +32,7 @@ export function Confirm({ title, say, act, onConfirm, onClose }: { title: string
         <p className="acct-say">{say}</p>
         <div className="note-acts">
           <button type="button" className="cta hot" ref={primary} disabled={working} onClick={() => once(onConfirm)}>{act}</button>
-          <button type="button" className="pill" disabled={working} onClick={onClose}>Keep it</button>
+          <button type="button" className="pill" disabled={working} onClick={onClose}>{keep}</button>
         </div>
       </div>
     </Sheet>

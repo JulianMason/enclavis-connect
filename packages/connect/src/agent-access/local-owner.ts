@@ -53,7 +53,8 @@ import { createAgentSummaries } from "./agent-summaries.js";
 import { createAgentPlanner } from "./agent-plan.js";
 import { wakeCurrentCertifiedAgent } from "./channel-wake.js";
 import { controlSocketPath } from "../internal/control/control-client.js";
-import { externalMcpAgentId } from "../internal/agents/external-mcp-client.js";
+import { externalMcpAgentId, signedInAppClientId } from "../internal/agents/external-mcp-client.js";
+import { applySignedInApp } from "./signed-in-app-access.js";
 /**
  * The one attachment transition.
  * Every supported agent goes through exactly this path: find the binary and the
@@ -352,7 +353,7 @@ export const createLocalAgentAccess = ({
       };
       return command.kind === "attach_model"
         ? { ...readyPlan, attachmentMode: "model_only" as const }
-        : command.kind === "attach" && (command.agentId === externalMcpAgentId || byId.get(command.agentId)?.capabilities?.model === false)
+        : command.kind === "attach" && (command.agentId === externalMcpAgentId || signedInAppClientId(command.agentId) !== undefined || byId.get(command.agentId)?.capabilities?.model === false)
           ? { ...readyPlan, attachmentMode: "mcp_only" as const }
           : readyPlan;
     }) as AgentAccess["prepare"],
@@ -397,12 +398,13 @@ export const createLocalAgentAccess = ({
           const confirmedAtMs = Date.parse(confirmation.confirmedAt);
           const adapter = byId.get(plan.command.agentId);
           const matches = (): boolean => confirmation.planDigest === plan.planDigest && Number.isFinite(confirmedAtMs) && confirmedAtMs >= plan.issuedAtMs - confirmationSkewMs && confirmedAtMs <= plan.expiresAtMs + confirmationSkewMs
-            && (plan.command.agentId === externalMcpAgentId || adapter !== undefined);
+            && (plan.command.agentId === externalMcpAgentId || signedInAppClientId(plan.command.agentId) !== undefined || adapter !== undefined);
           // From here every answer is the plan's last and is kept, so the same confirmation is told it again.
           return await plans.take(planId, matches, async (): Promise<AgentResultV1> => {
             if (confirmation.decision === "deny") return rejectedResult(planId, "owner_denied");
 
             if (plan.command.agentId === externalMcpAgentId) return await externalMcp.apply(plan, planId, at);
+            if (signedInAppClientId(plan.command.agentId) !== undefined) return applySignedInApp(database, plan, planId, at, newId());
 
             if (adapter === undefined) return rejectedResult(planId, "invalid_confirmation");
             // The world is read again, after the approval. An agent that has been

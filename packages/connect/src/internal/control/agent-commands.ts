@@ -2,6 +2,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { AgentCommandV1, AgentPlanV1, AgentResultV1 } from "../../contracts/types.js";
 import { createOwnerConfirmation } from "../../contracts/validation.js";
 import type { CommandResponse } from "./connection-commands.js";
+import { answerSignInRequest, isWaitingSignIn } from "../agents/oauth-server.js";
 
 /**
  * The one request-to-command boundary for agents.
@@ -71,4 +72,27 @@ export const handleAgentApply = async (agents: AgentAccess, raw: string, confirm
   }));
   // A plan the control layer added to is confirmed under its own digest first, and only then under the attach plan's.
   return json(200, await (approve === undefined ? apply(value.planDigest) : approve(planId, value.planDigest, decision, confirmationContext, apply)));
+};
+
+/**
+ * The person's answer to an MCP app that asked to sign in. Allow attaches the
+ * app as its own harness through AgentAccess, confirmed from the window, and
+ * only then lets the app's waiting page carry a code back to it.
+ */
+export const handleSignInDecision = async (agents: AgentAccess, raw: string, confirmationContext: string): Promise<CommandResponse> => {
+  const value = parsed(raw);
+  if (!record(value) || !text(value.requestId) || !text(value.agentId) || (value.op !== "allow_sign_in" && value.op !== "deny_sign_in")) return invalid("invalid_sign_in");
+  const ended = json(409, { error: "sign_in_ended", message: "This sign in ended. Ask the app to sign in again." });
+  if (!isWaitingSignIn(value.requestId, value.agentId)) return ended;
+  if (value.op === "allow_sign_in") {
+    const refused = json(409, { error: "sign_in_refused", message: "Connect could not let this app in. Ask the app to sign in again." });
+    const plan = await agents.prepare({ kind: "attach", agentId: value.agentId }, undefined);
+    // An app that is attached already plans a conflict: its new sign in needs no second attach.
+    if (plan.status !== "ready" && !(plan.status === "rejected" && plan.reason === "conflict")) return refused;
+    if (plan.status === "ready") {
+      const result = await agents.apply(plan.planId, createOwnerConfirmation({ planId: plan.planId, planDigest: plan.planDigest, decision: "approve", confirmationContext, confirmedAt: new Date().toISOString() }));
+      if (result.status !== "applied") return refused;
+    }
+  }
+  return answerSignInRequest(value.requestId, value.agentId, value.op === "allow_sign_in") ? json(200, { schema: "SignInAnsweredV1", allowed: value.op === "allow_sign_in" }) : ended;
 };

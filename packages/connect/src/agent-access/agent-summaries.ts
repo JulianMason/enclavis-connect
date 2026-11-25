@@ -5,6 +5,7 @@ import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
 import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../internal/agents/external-mcp-client.js";
+import { signedInAppName } from "../internal/persistence/oauth-client-store.js";
 import { nativeSkillsLeaves } from "../internal/agents/native-skills.js";
 import { canonicalTargetPath } from "../internal/agents/package-projection.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
@@ -214,6 +215,12 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       ...(externalNeedsRepair ? { needsRepair: true } : {}),
     };
     agents.push(externalSummary);
+    // Each MCP app that signed in by itself and that the person allowed is its own row, until it is detached.
+    for (const row of live.values()) {
+      const name = signedInAppName(database, row.agentId);
+      if (name === undefined || row.lifecycleState !== "attached") continue;
+      agents.push({ agentId: row.agentId, displayName: name, attachmentId: row.attachmentId, attachmentKind: "external_mcp_client", binaryVersion: "MCP sign in", supported: true, certified: true, installed: true, attached: true, modelCapable: false, toolsCapable: true, generation: row.generation, lastGeneration: row.generation, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only", readsSkills: false, toolkitId: row.toolkitId });
+    }
     return { agents, degraded, stale };
   };
   return summaries;
