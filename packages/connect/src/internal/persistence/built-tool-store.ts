@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { pauseSchedulesForTool } from "./schedule-store.js";
 import { trustOn } from "../trust/trust-settings.js";
-import type { BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
+import type { BuiltToolActionV1, BuiltToolDecisionV1, BuiltToolEventKindV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
 import { toolWords } from "../../contracts/operation-label.js";
 import { endApprovalRules } from "./approval-rule-store.js";
 import { nextAuthorityRevision } from "./authority-revision.js";
@@ -14,13 +14,54 @@ export const BUILT_TOOLS_LABEL = "Built tools";
 export const isBuiltToolsConnection = (connection: Pick<ToolConnectionRow, "protocol" | "source">): boolean =>
   connection.protocol === "custom" && connection.source === BUILT_TOOLS_SOURCE;
 
-/** What a built tool's catalogue row carries: which version runs and whether it only reads. */
-export interface BuiltToolRecipeV1 { readonly schema: "BuiltToolDeliveryRecipeV1"; readonly name: string; readonly version: number; readonly readOnly: boolean }
+/** What a built tool's catalogue row carries: which version runs, which of its actions, and whether that only reads. */
+export interface BuiltToolRecipeV1 { readonly schema: "BuiltToolDeliveryRecipeV1"; readonly name: string; readonly version: number; readonly readOnly: boolean; readonly action?: string }
 export const builtToolRecipe = (text: string | undefined): BuiltToolRecipeV1 | undefined => {
   try {
     const value = JSON.parse(text ?? "null") as Partial<BuiltToolRecipeV1> | null;
-    return value?.schema === "BuiltToolDeliveryRecipeV1" && typeof value.name === "string" && Number.isSafeInteger(value.version) && typeof value.readOnly === "boolean" ? value as BuiltToolRecipeV1 : undefined;
+    return value?.schema === "BuiltToolDeliveryRecipeV1" && typeof value.name === "string" && Number.isSafeInteger(value.version) && typeof value.readOnly === "boolean" && (value.action === undefined || typeof value.action === "string") ? value as BuiltToolRecipeV1 : undefined;
   } catch { return undefined; }
+};
+
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
+/** A catalogue key that belongs to this tool: its name, or one of its actions as name.action. */
+export const ownsKey = (name: string, key: string): boolean => key === name || key.startsWith(`${name}.`);
+/** The tool a catalogue key belongs to. */
+export const toolNameOf = (key: string): string => key.split(".")[0]!;
+
+/**
+ * The actions operations.json names, or why it is wrong; undefined when the
+ * folder has none. Each is { description, inputSchema, class } under its name.
+ */
+export const toolActions = (files: Readonly<Record<string, string>>): readonly BuiltToolActionV1[] | string | undefined => {
+  const text = files["operations.json"];
+  if (text === undefined) return undefined;
+  const shape = "operations.json must be an object of 1 to 32 actions, such as { \"list\": { \"description\": \"...\", \"inputSchema\": { \"type\": \"object\" }, \"class\": \"read\" } }.";
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return shape; }
+  if (!isObject(value) || Object.keys(value).length === 0 || Object.keys(value).length > 32 || text.length > 65_536) return `${shape} It may hold 64 KiB.`;
+  const actions: BuiltToolActionV1[] = [];
+  for (const [name, action] of Object.entries(value)) {
+    if (!/^[a-z][a-z0-9_]{0,62}$/.test(name)) return `${name}: an action name starts with a small letter and has only small letters, digits and underscores.`;
+    if (!isObject(action) || typeof action.description !== "string" || action.description.trim() === "" || action.description.length > 200 || /[\r\n]/.test(action.description)) return `${name}: description must be one line of at most 200 characters.`;
+    const schema = action.inputSchema ?? { type: "object" };
+    if (!isObject(schema) || (schema.type !== undefined && schema.type !== "object")) return `${name}: inputSchema must be a JSON schema for an object.`;
+    if (action.class !== "read" && action.class !== "write") return `${name}: class must be read or write. A read action may only send GET or HEAD.`;
+    actions.push({ name, description: action.description, class: action.class, inputSchema: JSON.stringify(schema) });
+  }
+  return actions;
+};
+
+/** A tool's catalogue rows: one per action, each by its own path, or the tool itself when it names none. */
+export const builtToolRows = (tool: BuiltToolV1): readonly { readonly operationKey: string; readonly label: string; readonly description: string; readonly inputSchema: string; readonly deliveryRecipe: string }[] => {
+  const actions = toolActions(tool.files);
+  if (actions === undefined || typeof actions === "string") {
+    return [{ operationKey: tool.name, label: toolWords(tool.name), description: tool.description, inputSchema: tool.inputSchema, deliveryRecipe: JSON.stringify({ schema: "BuiltToolDeliveryRecipeV1", name: tool.name, version: tool.version, readOnly: tool.class === "read" } satisfies BuiltToolRecipeV1) }];
+  }
+  return actions.map((action) => ({
+    operationKey: `${tool.name}.${action.name}`, label: toolWords(`${tool.name}_${action.name}`), description: action.description, inputSchema: action.inputSchema,
+    deliveryRecipe: JSON.stringify({ schema: "BuiltToolDeliveryRecipeV1", name: tool.name, version: tool.version, readOnly: action.class === "read", action: action.name } satisfies BuiltToolRecipeV1),
+  }));
 };
 
 type Raw = {
@@ -96,7 +137,8 @@ export const decideBuiltTool = (db: DatabaseSync, name: string, version: number,
     if (decision === "retire") pauseSchedulesForTool(db, name, "The tool is retired, so this schedule cannot run.", at);
     /* A new version is a new program, so when the person wants it, an Always allow given to the old one does not carry over. */
     const built = goesLive && trustOn(db, "end_allow_on_change") ? listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected") : undefined;
-    for (const agent of built === undefined ? [] : endApprovalRules(db, built.connectionId, name)) recordBuiltToolEvent(db, "allow_ended", name, version, agent, at);
+    const keys = built === undefined ? [] : (db.prepare("SELECT DISTINCT operation_key FROM approval_rules WHERE connection_id = ?").all(built.connectionId) as { operation_key: string }[]).map((row) => row.operation_key).filter((key) => ownsKey(name, key));
+    for (const agent of new Set(keys.flatMap((key) => endApprovalRules(db, built!.connectionId, key)))) recordBuiltToolEvent(db, "allow_ended", name, version, agent, at);
     db.exec("COMMIT");
   } catch (error) { db.exec("ROLLBACK"); throw error; }
   if (decision !== "decline") publishBuiltTools(db, at);
@@ -121,10 +163,10 @@ export const renameBuiltTool = (db: DatabaseSync, name: string, to: string, at: 
     db.prepare("UPDATE trial_runs SET tool_name = ? WHERE tool_name = ?").run(to, name);
     const built = listToolConnections(db).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
     if (built !== undefined) {
-      db.prepare("UPDATE approval_rules SET operation_key = ? WHERE connection_id = ? AND operation_key = ?").run(to, built.connectionId, name);
+      db.prepare("UPDATE approval_rules SET operation_key = ? || substr(operation_key, ?) WHERE connection_id = ? AND (operation_key = ? OR substr(operation_key, 1, ?) = ?)").run(to, name.length + 1, built.connectionId, name, name.length + 1, `${name}.`);
       for (const row of db.prepare("SELECT agent_id, names_json FROM tool_scopes WHERE connection_id = ? AND kind = 'selected'").all(built.connectionId) as { agent_id: string; names_json: string }[]) {
         const names = JSON.parse(row.names_json) as string[];
-        if (names.includes(name)) db.prepare("UPDATE tool_scopes SET names_json = ? WHERE agent_id = ? AND connection_id = ?").run(JSON.stringify(names.map((item) => item === name ? to : item)), row.agent_id, built.connectionId);
+        if (names.some((item) => ownsKey(name, item))) db.prepare("UPDATE tool_scopes SET names_json = ? WHERE agent_id = ? AND connection_id = ?").run(JSON.stringify(names.map((item) => ownsKey(name, item) ? `${to}${item.slice(name.length)}` : item)), row.agent_id, built.connectionId);
       }
     }
     db.exec("COMMIT");
@@ -155,13 +197,7 @@ export const builtToolsConnection = (db: DatabaseSync, at: string): ToolConnecti
 export const publishBuiltTools = (db: DatabaseSync, at: string): void => {
   const connection = builtToolsConnection(db, at);
   const live = listBuiltTools(db).filter((tool) => tool.status === "live");
-  publishRefreshedToolSource(db, connection, live.map((tool) => ({
-    operationKey: tool.name,
-    label: toolWords(tool.name),
-    description: tool.description,
-    inputSchema: tool.inputSchema,
-    deliveryRecipe: JSON.stringify({ schema: "BuiltToolDeliveryRecipeV1", name: tool.name, version: tool.version, readOnly: tool.class === "read" } satisfies BuiltToolRecipeV1),
-  })), at);
+  publishRefreshedToolSource(db, connection, live.flatMap(builtToolRows), at);
 };
 
 type EventRaw = { seq: number; kind: BuiltToolEventKindV1; name: string; version: number; actor: string; invocation_id: string | null; at: string };

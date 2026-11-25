@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { toast } from "sonner";
 
-import type { BuiltToolDecisionV1, BuiltToolRunV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import type { BuiltToolDecisionV1, BuiltToolFilesV1, BuiltToolRunV1, BuiltToolsReadV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
 import { toolWords } from "../../../../packages/connect/src/contracts/operation-label";
 import type { ToolCallReader } from "./Activity";
 import type { BuiltToolControl } from "./BuiltTools";
@@ -10,7 +10,7 @@ import { Rename } from "./Rename";
 import { ago } from "./RoomWakeRows";
 import { ToolSchedules, useInputForm } from "./Schedules";
 import { Sheet } from "./Sheet";
-import { CLASS, Code, DONE, STATE, Trial, fieldsOf, fileOf, keysOf, limitWords, plain, reachChanges, said, slugOf, useFiles, type Version } from "./ToolParts";
+import { CLASS, Code, DONE, STATE, Trial, fieldsOf, useAction, fileOf, keysOf, limitWords, plain, reachChanges, said, slugOf, useFiles, type Version } from "./ToolParts";
 import { DataTab } from "./ToolData";
 import { ScreenTab } from "./ToolScreen";
 import { FilesTab, FolderDiff, HistoryTab, RunsTab, SkillsTab } from "./ToolTabs";
@@ -26,7 +26,8 @@ const asJson = "Write the input as a JSON object, such as {}.";
 const spread = (text: string): string => { try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; } };
 
 /* One run of the live version by hand, from a form built from its input, or as JSON. It runs as the harness that proposed it and asks as any call does. */
-function RunByHand({ tool, schema, control, onClose }: { tool: Version; schema: string; control: BuiltToolControl; onClose: () => void }) {
+function RunByHand({ tool, schema: toolSchema, actions, control, onClose }: { tool: Version; schema: string; actions: BuiltToolFilesV1["actions"]; control: BuiltToolControl; onClose: () => void }) {
+  const { action, schema, pick } = useAction(actions, toolSchema);
   const { fields, read, formed } = useInputForm(schema);
   const [mode, setMode] = useState<"form" | "json">("form");
   const [json, setJson] = useState("{}");
@@ -43,7 +44,7 @@ function RunByHand({ tool, schema, control, onClose }: { tool: Version; schema: 
     if (typeof input === "string") { setRefused(input); return; }
     setBusy(true);
     setRefused(null);
-    try { setRan(await control.run(tool.name, input)); }
+    try { setRan(await control.run(tool.name, input, action)); }
     catch (error) { setRefused(said(error)); }
     finally { setBusy(false); }
   };
@@ -53,6 +54,7 @@ function RunByHand({ tool, schema, control, onClose }: { tool: Version; schema: 
         <h4>Run</h4>
         <div className="sched-form">
           {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
+          {pick}
           {formed ? (
             <div className="seg" role="group" aria-label="Input as">
               <button type="button" aria-pressed={mode === "form"} onClick={() => setMode("form")}>Form</button>
@@ -103,6 +105,8 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   const otherLive = useFiles(control, version.name, against?.version);
   const liveFiles = against ? otherLive : shown;
   const schemaOf = (got: typeof shown): string | undefined => got !== null && typeof got !== "string" ? got.inputSchema : undefined;
+  const actionsOf = (got: typeof shown): BuiltToolFilesV1["actions"] => got !== null && typeof got !== "string" ? got.actions : undefined;
+  const actions = actionsOf(shown);
   const copy = async () => {
     try {
       const folder = await control.files(version.name, version.version, "all");
@@ -134,7 +138,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
       {form === "copy" ? <Rename name={`${title} copy`} hint={`A copy of version ${version.version}, for ${version.proposerLabel}. It waits for you to make it live. Schedules and Always allow stay with ${title}.`}
         onSave={async (words) => { try { const added = await control.add({ name: version.name, version: version.version, to: slugOf(words) }); toast(`Made ${toolWords(added.name)}. It waits for you to make it live.`); onRenamed(added.name); return undefined; } catch (error) { return said(error); } }}
         onCancel={() => setForm(null)} /> : null}
-      {running && live && schemaOf(liveFiles) !== undefined ? <RunByHand tool={live} schema={schemaOf(liveFiles)!} control={control} onClose={() => setRunning(false)} /> : null}
+      {running && live && schemaOf(liveFiles) !== undefined ? <RunByHand tool={live} schema={schemaOf(liveFiles)!} actions={actionsOf(liveFiles)} control={control} onClose={() => setRunning(false)} /> : null}
       <dl className="fields">
         <div><dt>State</dt><dd>Version {version.version} · {STATE[version.status]}{against ? `. Version ${against.version} is live` : ""}</dd></div>
         <div><dt>Saved by</dt><dd>{version.savedByLabel}, {ago(version.proposedAt)}</dd></div>
@@ -143,10 +147,15 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
         <div><dt>Does</dt><dd>{CLASS[version.class]}</dd></div>
         <div><dt>Can reach</dt><dd className="said-value">{version.hosts.join("\n")}</dd></div>
         {version.connections.length === 0 ? null : <div><dt>Gets keys for</dt><dd className="said-value">{keysOf(version).join("\n")}</dd></div>}
-        <div><dt>Input</dt><dd className="said-value">{schemaOf(shown) === undefined ? typeof shown === "string" ? shown : "Reading" : fieldsOf(schemaOf(shown)!)}</dd></div>
+        {actions ? <>
+          <div><dt>Actions</dt><dd>{actions.length}</dd></div>
+          <div className="keys"><ul>{actions.map((each) => <li key={each.name} className={`k${each.class === "write" ? " out" : ""}`}>
+            <span className="k-said">{toolWords(each.name)}</span><span className="k-tail">{each.description}</span><span className="k-word">{each.class === "write" ? "Changes things" : "Reads only"}</span>
+          </li>)}</ul></div>
+        </> : <div><dt>Input</dt><dd className="said-value">{schemaOf(shown) === undefined ? typeof shown === "string" ? shown : "Reading" : fieldsOf(schemaOf(shown)!)}</dd></div>}
         <div><dt>Each run</dt><dd>{limitWords(version)}</dd></div>
       </dl>
-      {version.status === "proposed" && schemaOf(shown) !== undefined ? <Trial key={version.version} version={version} schema={schemaOf(shown)!} control={control} /> : null}
+      {version.status === "proposed" && schemaOf(shown) !== undefined ? <Trial key={version.version} version={version} schema={schemaOf(shown)!} actions={actions} control={control} /> : null}
       {version.status === "proposed" ? (
         <section className="acct-diff wraps" aria-label="What changed">
           <h4>{against ? `What changed from version ${against.version}` : "Program"}</h4>

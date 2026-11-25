@@ -66,8 +66,8 @@ export const CONNECT_JS = `(() => {
     return answer;
   };
   window.connect = {
-    call: async (input = {}) => {
-      const ran = await post("call", { input });
+    call: async (input = {}, action) => {
+      const ran = await post("call", action === undefined ? { input } : { input, action });
       if (ran.status !== "completed") throw new Error(ran.message || "The run did not finish.");
       if (ran.result === undefined) return undefined;
       try { return JSON.parse(ran.result); } catch { return ran.result; }

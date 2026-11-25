@@ -3,12 +3,11 @@ import type { BuiltToolConnectionV1, BuiltToolPlacementV1, BuiltToolProposalRequ
 import type { ContractJsonObjectV1 } from "../contracts/types.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { TRUST, trustAmount, trustOn, trustPlaceFor } from "../internal/trust/trust-settings.js";
-import { builtToolRecipe, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, type BuiltToolRecipeV1, isBuiltToolsConnection, listBuiltTools, recordBuiltToolEvent, saveBuiltToolProposal } from "../internal/persistence/built-tool-store.js";
+import { builtToolRecipe, builtToolRows, decideBuiltTool, findBuiltTool, NO_REVIEW_ACTOR, isBuiltToolsConnection, listBuiltTools, ownsKey, recordBuiltToolEvent, saveBuiltToolProposal, toolActions, toolNameOf } from "../internal/persistence/built-tool-store.js";
 import { holdsSends } from "../internal/persistence/held-call-store.js";
 import { clearSteps, markStepSending } from "../internal/persistence/built-tool-step-store.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { listToolConnections, type CatalogueToolRow, type ToolConnectionRow } from "../internal/persistence/tool-connection-store.js";
-import { toolWords } from "../contracts/operation-label.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
 import type { CredentialEgress } from "../internal/upstream/credential-egress.js";
 import type { ToolCallResult } from "../internal/upstream/mcp-client.js";
@@ -58,6 +57,9 @@ export const proposeBuiltTool = (database: DatabaseSync, request: BuiltToolPropo
   if (typeof source !== "string" || source.trim().length === 0) return refused("source must be the program, main.js of the tool's folder.");
   const files = checkedFolder(database, attachment.agentId, source, request.files);
   if (typeof files === "string") return refused(files);
+  const actions = toolActions(files);
+  if (typeof actions === "string") return refused(actions);
+  if (request.class === "read" && actions?.some((action) => action.class === "write")) return refused("A read tool cannot hold a write action. Propose the tool as write.");
   const message = checkedMessage(request.message);
   if (typeof message === "object") return refused(message.refused);
   const schema = typeof request.inputSchema === "string" ? parsed(request.inputSchema) : request.inputSchema;
@@ -112,10 +114,11 @@ const notLive: Record<string, string> = {
   declined: "The person declined this tool. Propose a new version if you still need it.",
   retired: "The person retired this tool. It does not run now.",
 };
-/** Why a built tool cannot run, in words a harness can act on, when its name has no live version. */
-export const builtToolUnavailable = (database: DatabaseSync, connectionId: string, name: string): string | undefined => {
+/** Why a built tool cannot run, in words a harness can act on, when its name has no live version. The key may name one of its actions. */
+export const builtToolUnavailable = (database: DatabaseSync, connectionId: string, key: string): string | undefined => {
   const connection = listToolConnections(database).find((row) => row.connectionId === connectionId);
   if (connection === undefined || !isBuiltToolsConnection(connection)) return undefined;
+  const name = toolNameOf(key);
   const versions = listBuiltTools(database).filter((tool) => tool.name === name);
   if (versions.some((tool) => tool.status === "live")) return undefined;
   return versions.length === 0 ? "No built tool has this name. Search again for the tools you can use." : notLive[versions[0]!.status];
@@ -126,9 +129,8 @@ export const withTrial = (database: DatabaseSync, tools: readonly CatalogueToolR
   const tool = trial === undefined ? undefined : findBuiltTool(database, trial.tool, trial.version);
   const connection = listToolConnections(database).find((row) => row.connectionId === address.connectionId && row.generation === address.connectionGeneration);
   if (tool === undefined || connection === undefined || !isBuiltToolsConnection(connection)) return tools;
-  const recipe: BuiltToolRecipeV1 = { schema: "BuiltToolDeliveryRecipeV1", name: tool.name, version: tool.version, readOnly: tool.class === "read" };
-  return [...tools.filter((row) => !(row.connectionId === connection.connectionId && row.operationKey === tool.name)),
-    { connectionId: connection.connectionId, connectionGeneration: connection.generation, operationKey: tool.name, label: toolWords(tool.name), sourceLabel: connection.label, description: tool.description, inputSchema: tool.inputSchema, deliveryRecipe: JSON.stringify(recipe) }];
+  return [...tools.filter((row) => !(row.connectionId === connection.connectionId && ownsKey(tool.name, row.operationKey))),
+    ...builtToolRows(tool).map((row) => ({ connectionId: connection.connectionId, connectionGeneration: connection.generation, sourceLabel: connection.label, ...row }))];
 };
 
 /** A send by a built tool waits for Undo when Built tools holds sends, or when any connection it sends through does. */
@@ -161,8 +163,10 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
 }): Promise<ToolCallResult> => {
   const pinned = builtToolRecipe(recipe);
   const tool = pinned === undefined ? undefined : findBuiltTool(database, pinned.name, pinned.version);
-  if (pinned === undefined || tool === undefined || egress === undefined || pinned.readOnly !== (tool.class === "read")) return { outcome: "refused", message: "This built tool version is not available." };
-  const reads = tool.class === "read";
+  const actions = tool === undefined ? undefined : toolActions(tool.files);
+  const action = pinned?.action === undefined || typeof actions !== "object" ? undefined : actions.find((each) => each.name === pinned.action);
+  const reads = (action?.class ?? tool?.class) === "read";
+  if (pinned === undefined || tool === undefined || egress === undefined || pinned.readOnly !== reads || (pinned.action !== undefined) !== (action !== undefined)) return { outcome: "refused", message: "This built tool version is not available." };
   const uses = new Map(tool.connections.map((use) => [use.connectionId, use]));
   const aliases = new Map(tool.connections.map((use) => [use.alias, use]));
   /* The program names a connection only by an alias it declared. Anything else, an id included, is refused before it reaches the egress owner. */
@@ -174,7 +178,8 @@ export const runBuiltTool = async ({ database, credentials, egress, gate, rechec
   };
   const allowed = new Set(tool.hosts.map((origin) => new URL(origin).host));
   // A tool with steps runs as long as its steps allow; each try of a step has its own time limit. Any other run takes as long as the Trust page allows.
-  const code = bundled(tool);
+  /* A tool with actions runs main.js for each; it reads which one from action. */
+  const code = `${action === undefined ? "" : `const action = ${JSON.stringify(action.name)};\n`}${bundled(tool)}`;
   const stepped = usesSteps(code);
   const runTime = trustAmount(database, "run_time", trustPlaceFor(database, attachmentId)) ?? TRUST.run_time.value;
   const timeoutMs = stepped ? STEP_RUN_MS : Math.max(100, Math.min(budgetMs ?? runTime, runTime));

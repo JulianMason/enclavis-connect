@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { BuiltToolFilesV1, BuiltToolSummaryV1, BuiltToolV1 } from "../../contracts/built-tool-types.js";
+import { toolActions } from "../persistence/built-tool-store.js";
 
 /* The Connect window takes an answer of at most 1 MiB. Each answer here stays under that with room for its envelope. */
 const ANSWER = 960_000;
@@ -73,7 +74,9 @@ export const toolFiles = (tool: BuiltToolV1, asked: "all" | "skills" | readonly 
   // Against another version, the files that differ; else the ones named, every skill, or the whole folder.
   const wanted = theirs !== undefined ? Object.keys(folder).filter((path) => folder[path] !== theirs[path])
     : asked === "all" ? Object.keys(folder) : asked === "skills" ? Object.keys(folder).filter((path) => /^skills\/[^/]+\.md$/.test(path)) : asked ?? [];
-  let room = ANSWER - listed - bytesOf(JSON.stringify(tool.inputSchema)) - 1024;
+  const actions = toolActions(tool.files);
+  const named = typeof actions === "object" ? { actions } : {};
+  let room = ANSWER - listed - bytesOf(JSON.stringify(tool.inputSchema)) - bytesOf(JSON.stringify(named)) - 1024;
   const texts: Record<string, string> = {};
   let left = 0;
   for (const path of wanted) {
@@ -84,5 +87,5 @@ export const toolFiles = (tool: BuiltToolV1, asked: "all" | "skills" | readonly 
     room -= size;
     texts[path] = text;
   }
-  return { schema: "BuiltToolFilesV1", name: tool.name, version: tool.version, inputSchema: tool.inputSchema, files, unlisted, texts, left };
+  return { schema: "BuiltToolFilesV1", name: tool.name, version: tool.version, inputSchema: tool.inputSchema, ...named, files, unlisted, texts, left };
 };

@@ -1,12 +1,15 @@
+import { stripTypeScriptTypes } from "node:module";
 import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolProposalRequestV1, BuiltToolV1 } from "../contracts/built-tool-types.js";
 import { TRUST, trustAmount } from "../internal/trust/trust-settings.js";
-import { listBuiltTools } from "../internal/persistence/built-tool-store.js";
+import { listBuiltTools, toolActions } from "../internal/persistence/built-tool-store.js";
 
 /**
  * A built tool is a folder. main.js is its source and runs as the tool; any
- * other .js file is a module the source loads with use("lib/x.js"); any other
- * file is data that use returns as text, or parsed for .json; skills/*.md
+ * other .js or .ts file is a module the source loads with use("lib/x.js"),
+ * TypeScript with its types taken out; operations.json names its actions,
+ * each called by its own path; any other file is data that use returns as
+ * text, or parsed for .json; skills/*.md
  * are guidance for harnesses; migrations/*.sql shape the tool's own data and
  * ui/ is its screen. Neither is part of the program. How many files and how much text it may hold
  * is the Trust page's choice, for the harness that saves it.
@@ -24,6 +27,10 @@ export const folderOf = (tool: Pick<BuiltToolV1, "source" | "files">): Readonly<
 /** The skills a tool carries, by name: skills/reply.md is reply. */
 export const skillsOf = (tool: Pick<BuiltToolV1, "files">): readonly { readonly name: string; readonly path: string; readonly text: string }[] =>
   Object.entries(tool.files).filter(([path]) => /^skills\/[^/]+\.md$/.test(path)).map(([path, text]) => ({ name: path.slice(7, -3), path, text }));
+
+/** Whether a version names actions in operations.json. */
+export const hasActions = (tool: Pick<BuiltToolV1, "files">): boolean => tool.files["operations.json"] !== undefined;
+export const ACTIONS_UNSCHEDULED = "A tool with actions cannot run on a schedule yet. Call each action by its path.";
 
 /** The files beside main.js, checked against the Trust page's limits for this harness, or why not. */
 export const checkedFolder = (database: DatabaseSync, agentId: string, source: string, files: unknown): Readonly<Record<string, string>> | string => {
@@ -59,8 +66,10 @@ export const bundled = (tool: Pick<BuiltToolV1, "source" | "files">): string => 
   const entries = Object.entries(tool.files).filter(([path]) => !/^(skills|ui|migrations)\//.test(path));
   if (entries.length === 0) return tool.source;
   const parsed = (text: string): unknown => { try { return JSON.parse(text) as unknown; } catch { return text; } };
-  const data = Object.fromEntries(entries.filter(([path]) => !path.endsWith(".js")).map(([path, text]) => [path, path.endsWith(".json") ? parsed(text) : text]));
-  const code = entries.filter(([path]) => path.endsWith(".js"));
+  const isCode = (path: string): boolean => path.endsWith(".js") || path.endsWith(".ts");
+  const data = Object.fromEntries(entries.filter(([path]) => !isCode(path)).map(([path, text]) => [path, path.endsWith(".json") ? parsed(text) : text]));
+  /* Node takes the types out of a .ts module, so one runtime runs both. */
+  const code = entries.filter(([path]) => isCode(path)).map(([path, text]) => [path, path.endsWith(".ts") ? stripTypeScriptTypes(text) : text] as const);
   const modules = code.map(([path, text]) => `${JSON.stringify(path)}: (module, exports, use) => {\n${text}\n}`).join(",\n");
   /* The interpreter refuses `in` on an object that holds functions, so loaded paths are kept as plain lists. */
   return `const __data = ${JSON.stringify(data)};
@@ -87,9 +96,11 @@ export const toolFiles = (database: DatabaseSync, input: unknown): Readonly<Reco
   const versions = listBuiltTools(database).filter((tool) => tool.name === record.name);
   const tool = record.version === undefined ? versions.find((item) => item.status === "live") ?? versions[0] : versions.find((item) => item.version === record.version);
   if (tool === undefined) return { schema: "BuiltToolFilesV1", status: "refused", message: versions.length === 0 ? "No built tool has this name. Search for built tools, or propose one with propose_tool." : `This tool has versions ${versions.map((item) => item.version).join(", ")}.` };
+  const actions = toolActions(tool.files);
   return {
     schema: "BuiltToolFilesV1", status: "found", name: tool.name, version: tool.version, newest: versions[0]!.version, state: tool.status, ...(tool.message === undefined ? {} : { message: tool.message }),
     description: tool.description, inputSchema: JSON.parse(tool.inputSchema) as unknown, class: tool.class, hosts: tool.hosts,
+    ...(typeof actions === "object" ? { actions: actions.map((action) => ({ path: `${tool.name}.${action.name}`, class: action.class })) } : {}),
     connections: tool.connections.map((use) => ({ alias: use.alias, connection: use.connectionId, placement: use.placement })),
     ...(typeof record.path === "string" ? { files: Object.fromEntries(Object.entries(folderOf(tool)).filter(([path]) => path === record.path)), paths: Object.keys(folderOf(tool)) } : { files: folderOf(tool) }),
     skills: skillsOf(tool).map((skill) => skill.name),

@@ -28,6 +28,15 @@ export interface BuiltToolV1 {
   readonly message?: string;
 }
 
+/** One action a tool's operations.json names. A harness calls it by its own path, tool.action, with its own input and its own read or write mark. */
+export interface BuiltToolActionV1 {
+  readonly name: string;
+  readonly description: string;
+  readonly class: "read" | "write";
+  /** The JSON input schema, as text. */
+  readonly inputSchema: string;
+}
+
 export type BuiltToolDecisionV1 = "make_live" | "decline" | "rollback" | "retire";
 export type BuiltToolEventKindV1 = "proposed" | "made_live" | "declined" | "rolled_back" | "retired" | "ran" | "allow_ended";
 
@@ -40,6 +49,8 @@ export interface BuiltToolFilesV1 {
   readonly name: string;
   readonly version: number;
   readonly inputSchema: string;
+  /** The actions operations.json names, when it names any. */
+  readonly actions?: readonly BuiltToolActionV1[];
   /** main.js first, then every other file: its path, its size in bytes and a short digest, so two versions compare without their text. */
   readonly files: readonly (readonly [path: string, bytes: number, digest: string])[];
   /** Files left off the list for room. */

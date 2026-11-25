@@ -21,7 +21,7 @@ import { CONNECT_CSS, CONNECT_JS, withKit } from "./built-tool-screen-kit.js";
 export const screenParents = new Set(["tauri://localhost", "http://tauri.localhost"]);
 const IDLE_MS = 10 * 60_000;
 const MAX_BODY = 1024 * 1024;
-type Run = (input: unknown) => Promise<BuiltToolRunV1 | string>;
+type Run = (input: unknown, action?: string) => Promise<BuiltToolRunV1 | string>;
 type Screen = { readonly server: Server; readonly origin: string; readonly sessions: Map<string, number>; readonly clients: Map<ServerResponse, string>; run: Run };
 const screens = new Map<string, Promise<Screen>>();
 const TYPES: Readonly<Record<string, string>> = { html: "text/html", js: "text/javascript", mjs: "text/javascript", css: "text/css", json: "application/json", svg: "image/svg+xml", txt: "text/plain", md: "text/markdown" };
@@ -74,7 +74,7 @@ const serve = async (screen: Screen, database: DatabaseSync, name: string, reque
   let asked: Record<string, unknown>;
   try { const value = await read(request); asked = typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {}; } catch { refuse(response, 400, "Send JSON of at most 1 MiB."); return; }
   try {
-    if (path === "_connect/call") { const ran = await screen.run(asked.input ?? {}); if (typeof ran === "string") refuse(response, 409, ran); else send(response, 200, JSON.stringify(ran)); return; }
+    if (path === "_connect/call") { const ran = await screen.run(asked.input ?? {}, typeof asked.action === "string" ? asked.action : undefined); if (typeof ran === "string") refuse(response, 409, ran); else send(response, 200, JSON.stringify(ran)); return; }
     if (path === "_connect/query") { send(response, 200, JSON.stringify(queryToolData(name, asked.sql, asked.params))); return; }
     if (path === "_connect/kv") {
       if (typeof asked.key !== "string") { refuse(response, 400, "kv needs a key."); return; }

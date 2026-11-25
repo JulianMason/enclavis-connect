@@ -7,6 +7,7 @@ import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { BUILT_TOOLS_LABEL, isBuiltToolsConnection, listBuiltTools } from "../internal/persistence/built-tool-store.js";
+import { ACTIONS_UNSCHEDULED, hasActions } from "./built-tool-folder.js";
 import { connectPaused } from "../internal/persistence/connect-hold-store.js";
 import { UNDONE_TEXT } from "../internal/persistence/held-call-store.js";
 import { approvalLifetimeMs, cancelInvocationApproval, expireApprovals } from "../internal/persistence/invocation-store.js";
@@ -46,6 +47,7 @@ export const proposeSchedule = (database: DatabaseSync, attachmentId: string, re
   const record = isObject(request) ? request : {};
   const versions = listBuiltTools(database).filter((tool) => tool.name === record.tool);
   if (typeof record.tool !== "string" || !versions.some((tool) => tool.status === "live" || tool.status === "proposed")) return refused("tool must name a built tool that is live or waiting for review. Propose the tool first with propose_tool.");
+  if (hasActions(versions[0]!)) return refused(ACTIONS_UNSCHEDULED);
   const input = scheduleInput(record.input ?? {});
   if (typeof input !== "string") return refused(input.refused);
   const when = parseTimetable(record.when);
@@ -201,6 +203,7 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
   if (change.op === "create") {
     const version = change.tool === undefined ? undefined : liveVersion(change.tool);
     if (change.tool === undefined || version === undefined) return "Only a live tool can run on a schedule.";
+    if (listBuiltTools(database).some((item) => item.name === change.tool && item.version === version && hasActions(item))) return ACTIONS_UNSCHEDULED;
     const input = scheduleInput(change.input ?? {});
     if (typeof input !== "string") return input.refused;
     const when = parseTimetable(change.when);

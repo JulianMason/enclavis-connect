@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 import type { ThemedToken } from "shiki/core";
 import { toast } from "sonner";
 
@@ -9,6 +9,7 @@ import type { BuiltToolControl } from "./BuiltTools";
 import { WarnNote } from "./Note";
 import { plural } from "./RoomWakeRows";
 import { useInputForm } from "./Schedules";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 
 export type Version = BuiltToolsReadV1["tools"][number];
 export type Line = { kind: "add" | "del" | "same"; text: string };
@@ -107,8 +108,26 @@ export const reachChanges = (live: Version, next: Version): string[] => {
   ].filter(Boolean);
 };
 
+/** For a tool with actions, which one a run calls and that action's input; for one without, the tool's own input. */
+export const useAction = (actions: BuiltToolFilesV1["actions"], schema: string): { action?: string; schema: string; pick: ReactNode } => {
+  const id = useId();
+  const [name, setName] = useState(actions?.[0]?.name);
+  const chosen = actions?.find((each) => each.name === name);
+  const pick = actions === undefined ? null : (
+    <div className="field">
+      <label htmlFor={id}>Action</label>
+      <Select value={name} onValueChange={setName}>
+        <SelectTrigger id={id}><SelectValue /></SelectTrigger>
+        <SelectContent>{actions.map((each) => <SelectItem key={each.name} value={each.name}>{toolWords(each.name)}</SelectItem>)}</SelectContent>
+      </Select>
+    </div>
+  );
+  return { ...(chosen === undefined ? {} : { action: chosen.name }), schema: chosen?.inputSchema ?? schema, pick };
+};
+
 /* One run of a version that waits for review, with input from its own schema. Approval and Hold apply as for any call, and Activity marks it Trial. */
-export function Trial({ version, schema, control }: { version: Version; schema: string; control: BuiltToolControl }) {
+export function Trial({ version, schema: toolSchema, actions, control }: { version: Version; schema: string; actions: BuiltToolFilesV1["actions"]; control: BuiltToolControl }) {
+  const { action, schema, pick } = useAction(actions, toolSchema);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
@@ -118,7 +137,7 @@ export function Trial({ version, schema, control }: { version: Version; schema: 
     if (typeof input === "string") { setRefused(input); return; }
     setBusy(true);
     setRefused(null);
-    try { await control.trial(version.name, version.version, input); toast(`${toolWords(version.name)} is running as a trial. See it in Activity.`); setOpen(false); }
+    try { await control.trial(version.name, version.version, input, action); toast(`${toolWords(version.name)} is running as a trial. See it in Activity.`); setOpen(false); }
     catch (error) { setRefused(said(error)); }
     finally { setBusy(false); }
   };
@@ -129,6 +148,7 @@ export function Trial({ version, schema, control }: { version: Version; schema: 
       {open ? (
         <div className="sched-form">
           {refused ? <WarnNote role="alert">{refused}</WarnNote> : null}
+          {pick}
           {fields}
           <div className="note-acts">
             <button type="button" className="cta" disabled={busy} onClick={() => void run()}>{busy ? "Working" : "Run once"}</button>

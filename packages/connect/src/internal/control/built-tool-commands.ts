@@ -3,7 +3,8 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { changeSchedule } from "../../catalogue/schedules.js";
-import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, renameBuiltTool, savedByAll, waitingBuiltTools } from "../persistence/built-tool-store.js";
+import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, renameBuiltTool, savedByAll, toolActions, waitingBuiltTools } from "../persistence/built-tool-store.js";
+import type { BuiltToolV1 } from "../../contracts/built-tool-types.js";
 import { randomUUID } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
 import { scheduleInput } from "../../catalogue/schedules.js";
@@ -83,14 +84,14 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     return { status: 200, body: JSON.stringify({ schema: path === "/built-tools/restore" ? "BuiltToolRestoredV1" : "BuiltToolSkillChangedV1", name: saved.name, version: saved.version }) };
   }
   if (path === "/built-tools/run") {
-    const ran = await runByHand(database, catalogue, JSON.parse(raw) as { readonly name: string; readonly input?: unknown });
+    const ran = await runByHand(database, catalogue, JSON.parse(raw) as { readonly name: string; readonly action?: string; readonly input?: unknown });
     if (typeof ran === "string") return { status: 409, body: JSON.stringify({ error: "run_refused", message: ran }) };
     projectionChanged(database);
     return { status: 200, body: JSON.stringify(ran) };
   }
   if (path === "/built-tools/screen") {
     const name = (JSON.parse(raw) as { readonly name: string }).name;
-    const opened = await openScreen(database, name, (input) => runByHand(database, catalogue, { name, input }, "screen"));
+    const opened = await openScreen(database, name, (input, action) => runByHand(database, catalogue, { name, input, ...(action === undefined ? {} : { action }) }, "screen"));
     if (typeof opened !== "string") return { status: 409, body: JSON.stringify({ error: "screen_refused", message: opened.refused }) };
     return { status: 200, body: JSON.stringify({ schema: "BuiltToolScreenV1", url: opened }) };
   }
@@ -165,7 +166,7 @@ export const handleBuiltTools = async (path: string, raw: string, database: Data
     return { status: 200, body: JSON.stringify({ schema: "ScheduleChangedV1", op: change.op, ...webhook }) };
   }
   if (path === "/built-tools/trial") {
-    const refused = startTrial(database, catalogue, JSON.parse(raw) as { readonly name: string; readonly version: number; readonly input?: unknown });
+    const refused = startTrial(database, catalogue, JSON.parse(raw) as { readonly name: string; readonly version: number; readonly action?: string; readonly input?: unknown });
     if (refused !== undefined) return { status: 409, body: JSON.stringify({ error: "trial_refused", message: refused }) };
     projectionChanged(database);
     return { status: 200, body: JSON.stringify({ schema: "BuiltToolTrialStartedV1" }) };
@@ -255,9 +256,18 @@ const fromFile = (database: DatabaseSync, asked: { readonly text: string; readon
  * through the same invoke, so scope, approval and hold apply. It never
  * makes the version live.
  */
-const startTrial = (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly version: number; readonly input?: unknown }): string | undefined => {
+/* The catalogue key one run calls: the tool, or the action it names when the tool has actions. */
+const keyFor = (tool: BuiltToolV1, action: unknown): { readonly key: string } | string => {
+  const actions = toolActions(tool.files);
+  if (typeof actions !== "object") return action === undefined ? { key: tool.name } : "This tool has no actions.";
+  return actions.some((each) => each.name === action) ? { key: `${tool.name}.${String(action)}` } : `Choose an action: ${actions.map((each) => each.name).join(", ")}.`;
+};
+
+const startTrial = (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly version: number; readonly action?: string; readonly input?: unknown }): string | undefined => {
   const tool = typeof asked.name === "string" && Number.isSafeInteger(asked.version) ? findBuiltTool(database, asked.name, asked.version) : undefined;
   if (catalogue === undefined || tool === undefined || tool.status !== "proposed") return "Only a version that waits for review can run as a trial.";
+  const called = keyFor(tool, asked.action);
+  if (typeof called === "string") return called;
   const input = scheduleInput(asked.input ?? {});
   if (typeof input !== "string") return input.refused;
   const attachmentId = attachedAs(database, tool.proposerAgent);
@@ -268,7 +278,7 @@ const startTrial = (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" 
   addTrial(database, { clientRequestId, attachmentId, tool: tool.name, version: tool.version }, at);
   void catalogue.invoke({
     schema: "InvocationRequestV1", clientRequestId, attachmentId, catalogueRevision: currentAuthorityRevision(database), input: JSON.parse(input) as never,
-    address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: tool.name },
+    address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: called.key },
   }).then((outcome) => { projectionChanged(database); if (outcome.status === "failed") console.error(JSON.stringify({ event: "trial_run_failed", reason: outcome.reason })); }, (error: unknown) => console.error(JSON.stringify({ event: "trial_run_failed", message: error instanceof Error ? error.message : String(error) })));
   return undefined;
 };
@@ -289,9 +299,11 @@ const runOf = (outcome: InvocationOutcomeV1): BuiltToolRunV1 => {
  * or that the tool's own screen did.
  * A long run keeps going after a minute, and Activity shows how it ends.
  */
-const runByHand = async (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly input?: unknown }, kind: "hand" | "screen" = "hand"): Promise<BuiltToolRunV1 | string> => {
+const runByHand = async (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly action?: string; readonly input?: unknown }, kind: "hand" | "screen" = "hand"): Promise<BuiltToolRunV1 | string> => {
   const tool = typeof asked.name === "string" ? listBuiltTools(database).find((item) => item.name === asked.name && item.status === "live") : undefined;
   if (catalogue === undefined || tool === undefined) return "Only a live tool runs by hand. Make a version live first.";
+  const called = keyFor(tool, asked.action);
+  if (typeof called === "string") return called;
   const input = scheduleInput(asked.input ?? {});
   if (typeof input !== "string") return input.refused;
   const attachmentId = attachedAs(database, tool.proposerAgent);
@@ -302,7 +314,7 @@ const runByHand = async (database: DatabaseSync, catalogue: Pick<Catalogue, "inv
   addTrial(database, { clientRequestId, attachmentId, tool: tool.name, version: tool.version, kind }, at);
   const outcome = catalogue.invoke({
     schema: "InvocationRequestV1", clientRequestId, attachmentId, catalogueRevision: currentAuthorityRevision(database), input: JSON.parse(input) as never,
-    address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: tool.name },
+    address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: called.key },
   }).then(runOf, (error: unknown): BuiltToolRunV1 => ({ schema: "BuiltToolRunV1", status: "failed", message: error instanceof Error ? error.message : String(error) }));
   let timer: number | undefined;
   const later = new Promise<undefined>((resolve) => { timer = Number(setTimeout(resolve, 60_000)); });

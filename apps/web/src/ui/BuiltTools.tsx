@@ -27,9 +27,9 @@ export interface BuiltToolControl {
   rename(name: string, to: string): Promise<void>;
   schedule(change: ScheduleChangeV1): Promise<ScheduleChangedV1>;
   /** Runs a version that waits for review once, as the harness that proposed it. It never makes the version live. */
-  trial(name: string, version: number, input: Record<string, unknown>): Promise<void>;
+  trial(name: string, version: number, input: Record<string, unknown>, action?: string): Promise<void>;
   /** Runs the live version by hand, as the harness that proposed it, through the same rules as any call. */
-  run(name: string, input: Record<string, unknown>): Promise<BuiltToolRunV1>;
+  run(name: string, input: Record<string, unknown>, action?: string): Promise<BuiltToolRunV1>;
   /** Saves an older version's whole folder as the newest and makes it live. */
   restore(name: string, version: number): Promise<void>;
   /** Adds, changes or, with no text, removes one skill of the newest version. It saves a new version, live at once when that one was. */

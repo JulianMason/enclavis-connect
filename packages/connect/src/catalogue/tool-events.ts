@@ -3,7 +3,7 @@ import type { DatabaseSync } from "node:sqlite";
 import type { BuiltToolV1 } from "../contracts/built-tool-types.js";
 import { toolWords } from "../contracts/operation-label.js";
 import { agentDisplayName } from "../internal/agents/agent-adapter.js";
-import { isBuiltToolsConnection, listBuiltTools } from "../internal/persistence/built-tool-store.js";
+import { builtToolRecipe, builtToolRows, isBuiltToolsConnection, listBuiltTools, toolNameOf } from "../internal/persistence/built-tool-store.js";
 import { dataChanges } from "../internal/persistence/built-tool-data.js";
 import { projectionChanged } from "../internal/persistence/projection-changes.js";
 import { listToolConnections } from "../internal/persistence/tool-connection-store.js";
@@ -73,7 +73,7 @@ const noteConnectEvents = (database: DatabaseSync, since: string): void => {
     for (const row of database.prepare("SELECT i.invocation_id, i.updated_at, i.lifecycle_state, json_extract(i.resource_address, '$.operationKey') AS tool, a.agent_id FROM invocations i LEFT JOIN attachments a ON a.attachment_id = i.attachment_id WHERE i.lifecycle_state IN ('succeeded', 'failed') AND i.updated_at > ? AND json_extract(i.resource_address, '$.connectionId') = ? ORDER BY i.updated_at LIMIT 200").all(since, connection.connectionId) as Array<{ invocation_id: string; updated_at: string; lifecycle_state: string; tool: string | null; agent_id: string | null }>) {
       if (row.tool === null) continue;
       const finished = row.lifecycle_state === "succeeded";
-      insert(database, { event_id: `connect:${keyOf("run", row.invocation_id)}`, tool_name: "connect", name: finished ? "connect.run.finished" : "connect.run.failed", data_json: JSON.stringify({ tool: row.tool, title: `${toolWords(row.tool)} ${finished ? "finished" : "failed"}`, harness: harness(row.agent_id) }), agent_id: row.agent_id, occurred_at: row.updated_at });
+      insert(database, { event_id: `connect:${keyOf("run", row.invocation_id)}`, tool_name: "connect", name: finished ? "connect.run.finished" : "connect.run.failed", data_json: JSON.stringify({ tool: row.tool, title: `${toolWords(row.tool.replace(".", "_"))} ${finished ? "finished" : "failed"}`, harness: harness(row.agent_id) }), agent_id: row.agent_id, occurred_at: row.updated_at });
     }
   }
   for (const row of database.prepare("SELECT i.invocation_id, i.created_at, json_extract(i.resource_address, '$.operationKey') AS tool, a.agent_id FROM invocations i LEFT JOIN attachments a ON a.attachment_id = i.attachment_id WHERE i.lifecycle_state = 'approval_pending' AND i.created_at > ? ORDER BY i.created_at LIMIT 100").all(since) as Array<{ invocation_id: string; created_at: string; tool: string | null; agent_id: string | null }>) {
@@ -88,9 +88,10 @@ export const mayHear = (database: DatabaseSync, agentId: string, row: Pick<ToolE
   if (row.tool_name === "connect" && row.name !== "connect.data.changed") return row.agent_id === agentId;
   const tool = row.tool_name === "connect" ? String((JSON.parse(row.data_json) as { tool?: unknown }).tool ?? "") : row.tool_name;
   const connection = builtToolsConnection(database);
-  const live = listBuiltTools(database).find((item) => item.name === tool && item.status === "live");
+  const live = listBuiltTools(database).find((item) => item.name === toolNameOf(tool) && item.status === "live");
   if (connection === undefined || live === undefined) return false;
-  return toolScopeRefusal(database, attachment.attachment_id, { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: tool }, live.class === "read") === undefined;
+  /* A tool with actions is heard while any of its actions is in scope. */
+  return builtToolRows(live).some((each) => toolScopeRefusal(database, attachment.attachment_id, { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: each.operationKey }, builtToolRecipe(each.deliveryRecipe)?.readOnly === true) === undefined);
 };
 
 /** Whether an event selector a harness or a schedule names takes in this event: a whole name, every event of one tool (tool.*) or every event (*). */
