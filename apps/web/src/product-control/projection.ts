@@ -24,7 +24,7 @@ export interface ProductControlProjection {
   readonly account: EnclavisAccountSnapshotV1;
   readonly self: Self;
   /** MCP apps that wait for the person to allow their sign in, with what a new harness can use. */
-  readonly signIns: readonly { readonly requestId: string; readonly agentId: string; readonly name: string; readonly uses: string }[];
+  readonly signIns: readonly { readonly requestId: string; readonly agentId: string; readonly name: string; readonly uses: readonly { readonly label: string; readonly access: string }[] }[];
 }
 
 const fields = (...items: Field[]): Field[] => items;
@@ -492,6 +492,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   const add = (id: string, title: string, body: string, level: Attend["level"], open: string, detail?: string): void => {
     items.push({ id, title, body, level, act: "Open", to: detail ? { open, detail } : { open }, icon: open === "diagnostics" ? "doctor" : open === "account" ? "who" : open });
   };
+  for (const ask of status.signIns ?? []) items.push({ id: `sign-in:${ask.requestId}`, title: `${ask.name} asks to sign in`, body: "It waits until you allow or deny it.", level: "Waiting", act: "Open", signInRequestId: ask.requestId, icon: "agents" });
   if (stuck(product, staleForMs)) items.push({ id: "daemon", title: "Connect needs attention", body: daemonSays(product, staleForMs) ?? "", level: "Blocked", act: "Restart", controlAction: "restart_connect" });
   else if (product.daemon.status === "degraded" && connectionsSay(product) === undefined) add("daemon", "Connect needs attention", plain(product.daemon.reason), "Blocked", "diagnostics");
   const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
@@ -651,6 +652,7 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     still: true,
   };
   const fresh = toolkitFor(product.toolkits.toolkits, undefined);
-  const uses = fresh === undefined ? "no tools yet" : accessWords({ kind: "agent", ownerId: "", ownerLabel: "", toolkit: accessToolkit(fresh), targets: tools.map((source) => targetFor(source, accessToolkit(fresh))) }, "no tools yet");
+  /* What a new harness gets, so a sign in request says what Allow gives. */
+  const uses = fresh === undefined ? [] : tools.map((source) => targetFor(source, accessToolkit(fresh))).filter((target) => target.selected).map((target) => ({ label: target.label, access: target.mixed ? "Differs by tool" : target.limit === "read" ? "Reads only" : target.limit === "ask" ? "Asks first" : "Can make changes" }));
   return { stage, world, account: product.enclavisAccount, self: selfFromStatus(status, staleForMs), signIns: (status.signIns ?? []).map((ask) => ({ ...ask, uses })) };
 };

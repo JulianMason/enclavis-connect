@@ -1,4 +1,4 @@
-import { type FormEvent, type RefObject, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, type RefObject, useEffect, useMemo, useRef, useState } from "react";
 import type { EnclavisRoomWakeSnapshotV1 } from "../../../../packages/connect/src/contracts/types";
 import { ago, lastPart, plural, proposalTitle, type RoomWakeProposal } from "./RoomWakeRows";
 import { Face } from "./Cluster";
@@ -22,7 +22,8 @@ const usePrimary = <T extends HTMLElement>(ready = true) => {
 };
 
 /** Asks once before something is taken away. Enter confirms, Escape keeps it. */
-export function Confirm({ title, say, act, keep = "Keep it", onConfirm, onClose }: { title: string; say: string; act: string; keep?: string; onConfirm: () => unknown; onClose: () => void }) {
+/** The keep button closes the sheet unless onKeep says what it does instead. */
+export function Confirm({ title, say, act, keep = "Keep it", onConfirm, onClose, onKeep, children }: { title: string; say: string; act: string; keep?: string; onConfirm: () => unknown; onClose: () => void; onKeep?: () => void; children?: ReactNode }) {
   const primary = usePrimary<HTMLButtonElement>();
   const { working, once } = useOnce();
   return (
@@ -30,9 +31,10 @@ export function Confirm({ title, say, act, keep = "Keep it", onConfirm, onClose 
       <div className="panel acct-confirm">
         <div className="body-top"><h3>{title}</h3></div>
         <p className="acct-say">{say}</p>
+        {children}
         <div className="note-acts">
           <button type="button" className="cta hot" ref={primary} disabled={working} onClick={() => once(onConfirm)}>{act}</button>
-          <button type="button" className="pill" disabled={working} onClick={onClose}>{keep}</button>
+          <button type="button" className="pill" disabled={working} onClick={onKeep ?? onClose}>{keep}</button>
         </div>
       </div>
     </Sheet>

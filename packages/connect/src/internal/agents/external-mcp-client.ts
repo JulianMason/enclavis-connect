@@ -3,10 +3,11 @@ import type { AttachmentRow } from "../persistence/attachment-store.js";
 /**
  * The one configurable MCP client slot owned by AgentAccess.
  *
- * It is deliberately a fixed attachment identity, not a client registry. The
- * attachment row already owns generation, Toolkit selection and credential
- * revocation, so another table or bearer namespace would only duplicate that
- * authority.
+ * The pasted pass app is one fixed attachment identity. Apps that sign in by
+ * themselves (OAuth) each get their own agent, mcp-app-<client id>; their
+ * oauth_clients row holds only what the app said about itself and its refresh
+ * hash. In both cases the attachment row owns generation, Toolkit selection
+ * and credential revocation, and harness tokens own the passes.
  */
 export const externalMcpAgentId = "external-mcp-client";
 export const externalMcpDisplayName = "Other MCP app";

@@ -471,6 +471,8 @@ export interface Attend {
   /** Opaque invocation continuation supplied by ProductControl. */
   controlApproval?: { authorityId?: "local" | "enclavis"; invocationId: string; continuationId: string; prompt: string; card?: import("../../../../packages/connect/src/contracts/types").ApprovalCardV1 };
   controlAction?: "workbench_update" | "restart_connect" | "check_keychain" | "agent_detach";
+  /** A waiting MCP app sign in whose request sheet Open shows again. */
+  signInRequestId?: string;
   /** The harness a Detach from Needs you takes out. */
   controlAgentId?: string;
   /** A plan sign in on this Mac that Connect can finish or cancel. */

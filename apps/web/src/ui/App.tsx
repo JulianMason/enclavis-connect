@@ -162,13 +162,19 @@ export function App() {
     try { for (const change of changes) await transport.action({ schema: "connect.control.v1", actionId: "models.set_enabled", operation: "commit", input: { ...change } }); }
     finally { await refresh(); }
   }, [refresh, transport]);
-  /* An MCP app that asked to sign in waits for this answer. Closing the sheet is a Deny, so the app hears it at once. */
+  /* An MCP app that asked to sign in waits for this answer. Closing the sheet only hides it; Needs you on Home opens it again. */
   const answerSignIn = useCallback(async (ask: ProductControlProjection["signIns"][number], allowed: boolean) => {
     try { await transport.action({ schema: "connect.control.v1", actionId: "tokens.change", operation: "commit", input: { op: allowed ? "allow_sign_in" : "deny_sign_in", agentId: ask.agentId, requestId: ask.requestId } }); }
     catch (error) { toast(error instanceof Error && error.message ? error.message : "Connect did not answer. Try again."); }
     finally { await refresh(); }
   }, [refresh, transport]);
-  const signIn = SCENARIOS ? undefined : projection?.signIns[0];
+  const [hiddenSignIns, setHiddenSignIns] = useState<readonly string[]>([]);
+  useEffect(() => {
+    const show = (event: Event) => setHiddenSignIns((hidden) => hidden.filter((id) => id !== (event as CustomEvent<string>).detail));
+    window.addEventListener("connect-sign-in", show);
+    return () => window.removeEventListener("connect-sign-in", show);
+  }, []);
+  const signIn = SCENARIOS ? undefined : projection?.signIns.find((ask) => !hiddenSignIns.includes(ask.requestId));
   /* A removal applies at once and waits in Connect for its Undo, in place of a confirm. One Connect refuses opens its sheet, which says why. */
   const holds = useHoldControl(transport, status, refresh);
   const browser = useBrowser(!SCENARIOS);
@@ -386,7 +392,12 @@ export function App() {
     <div className="shell">
       <div className={`stage app-stage${still ? " still" : ""}`}>
         <Connect shadow={shadow} stage={stage} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS ? undefined : trust} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} onWatch={SCENARIOS ? undefined : setWatching} />
-        {signIn ? <Confirm key={signIn.requestId} title="Sign in request" say={`${signIn.name} asks to use your tools. If you allow it, it can use ${signIn.uses}.`} act="Allow" keep="Deny" onConfirm={() => answerSignIn(signIn, true)} onClose={() => void answerSignIn(signIn, false)} /> : null}
+        {signIn ? (
+          <Confirm key={signIn.requestId} title="Sign in request" say={`${signIn.name} asks to use your tools.${signIn.uses.length ? "" : " It can use no tools yet."}`} act="Allow" keep="Deny" onConfirm={() => answerSignIn(signIn, true)} onKeep={() => void answerSignIn(signIn, false)} onClose={() => setHiddenSignIns((hidden) => [...hidden, signIn.requestId])}>
+            {signIn.uses.length ? <div className="list sign-in-uses">{signIn.uses.map((use) => <div key={use.label} className="set"><span>{use.label}</span><small>{use.access}</small></div>)}</div> : null}
+            <p className="acct-say">You can change this later under Harnesses.</p>
+          </Confirm>
+        ) : null}
         {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} account={status != null && status.product.enclavisAccount.state !== "signed_out"} heldCalls={status?.heldCalls?.map((call) => call.invocationId)} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={productIntent.kind === "disconnect" && productIntent.browser ? async () => { await askBrowser("browser.status"); await refresh(); } : refresh} onClose={() => { setProductIntent(null); afterIntent.current?.(); afterIntent.current = null; }} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
         {starting ? (
           <p className="lifting">

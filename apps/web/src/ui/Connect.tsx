@@ -250,6 +250,7 @@ export function Connect({ shadow, stage, still, onHealth, onStart, projectionWor
     ? menuActions.map((action) => action.host ? { ...action, off: "Open the Connect app to use this." } : action)
     : limitTo(menuActions, !readOnly && !!stage.limited);
   const onAttend = (item: Attend) => {
+    if (item.signInRequestId) { window.dispatchEvent(new CustomEvent("connect-sign-in", { detail: item.signInRequestId })); return; }
     if (readOnly && item.controlApproval) { onProductIntent?.({ kind: "resume_approval", ...item.controlApproval }); return; }
     if (readOnly && item.controlSignIn) { onProductIntent?.({ kind: "finish_sign_in", ...item.controlSignIn }); return; }
     if (readOnly && item.controlAction === "restart_connect") { onProductIntent?.({ kind: "lifecycle", action: "restart", ...(!desktop ? { unavailableReason: inApp("This page cannot restart Connect, because the page itself runs through Connect.") } : {}) }); return; }

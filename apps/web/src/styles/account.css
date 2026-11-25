@@ -69,6 +69,7 @@
 
 /* The sheets. A question is narrow; a change is as wide as the sheet allows. */
 .sheet:has(.acct-confirm) { width: min(440px, 100%); }
+.acct-confirm .sign-in-uses { max-height: 40vh; overflow-y: auto; margin: -6px 0 12px; }
 .acct-sheet .scroll { flex: 0 1 auto; }
 .acct-sheet form .cta { margin-top: 0; }
 .acct-mono { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 12px; letter-spacing: 0; }
