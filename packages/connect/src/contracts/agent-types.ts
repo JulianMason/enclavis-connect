@@ -52,6 +52,8 @@ export interface AgentSummaryV1 {
   readonly toolsCapable?: boolean;
   /** The one-time external credential was issued and activation awaits initialize + tools/list. */
   readonly configurationPending?: true;
+  /** An app that signs in by itself: it signs in again rather than taking a new pass. `at` is when it last signed in, absent while it holds no sign in. */
+  readonly signsIn?: { readonly at?: string };
   /** The durable row exists, but its current configuration no longer reaches Connect. */
   readonly needsRepair?: boolean;
   /** An attempt Connect could not put back is still open and its lines may still be in the file; only Detach ends it. */

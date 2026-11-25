@@ -6,7 +6,7 @@ import { readAttachmentCredential } from "../internal/agents/attachment-credenti
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
 import { enclavisChatAgentId, enclavisChatDisplayName } from "../internal/agents/enclavis-chat-caller.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../internal/agents/external-mcp-client.js";
-import { signedInAppName } from "../internal/persistence/oauth-client-store.js";
+import { lastSignIn, signedInAppName } from "../internal/persistence/oauth-client-store.js";
 import { nativeSkillsLeaves } from "../internal/agents/native-skills.js";
 import { canonicalTargetPath } from "../internal/agents/package-projection.js";
 import type { CredentialStore } from "../internal/credentials/os-credential-store.js";
@@ -220,7 +220,8 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
     for (const row of live.values()) {
       const name = signedInAppName(database, row.agentId);
       if (name === undefined || row.lifecycleState !== "attached") continue;
-      agents.push({ agentId: row.agentId, displayName: name, attachmentId: row.attachmentId, attachmentKind: "external_mcp_client", binaryVersion: "MCP sign in", supported: true, certified: true, installed: true, attached: true, modelCapable: false, toolsCapable: true, generation: row.generation, lastGeneration: row.generation, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only", readsSkills: false, toolkitId: row.toolkitId });
+      const at = lastSignIn(database, row.agentId);
+      agents.push({ agentId: row.agentId, displayName: name, attachmentId: row.attachmentId, attachmentKind: "external_mcp_client", binaryVersion: "MCP sign in", supported: true, certified: true, installed: true, attached: true, modelCapable: false, toolsCapable: true, generation: row.generation, lastGeneration: row.generation, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only", readsSkills: false, toolkitId: row.toolkitId, signsIn: at === undefined ? {} : { at } });
     }
     // Enclavis chat is no harness on this Mac, but the person sets which tools it may use the same way, so it is a row while it can call.
     const chat = live.get(enclavisChatAgentId);

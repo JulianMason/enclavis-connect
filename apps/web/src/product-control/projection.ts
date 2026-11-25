@@ -9,7 +9,7 @@ import { operationName, plainToolNames, policyFor } from "./tool-words";
 import { toolWords, type RunFixV1 } from "../../../../packages/connect/src/contracts/operation-label";
 import { BROWSE_BINARY_SHA256 } from "../../../../packages/connect/src/contracts/browser-setup";
 import { PLACES } from "../data/places";
-import { dayName } from "../data/say";
+import { clock, dayName } from "../data/say";
 import { homeForm } from "../ui/FolderPath";
 import { SECTIONS } from "../data/sections";
 import type { AccountMood } from "../data/enclavis";
@@ -160,6 +160,11 @@ const addedOn = (model: ModelConnection): string | undefined => {
    added last is marked. */
 const newest = (list: readonly ModelConnection[]): ModelConnection | undefined =>
   list.filter((item) => !Number.isNaN(addedTime(item))).reduce<ModelConnection | undefined>((best, item) => (best === undefined || addedTime(item) > addedTime(best) ? item : best), undefined);
+/** When an app that signs in by itself last did, or Not now while it holds no sign in. */
+const signedInWhen = (iso: string | undefined): string => {
+  const at = iso === undefined ? Number.NaN : Date.parse(iso);
+  return Number.isNaN(at) ? "Not now" : `${dayName(at)} at ${clock(at)}`;
+};
 const addedAtTime = (model: ModelConnection): string | undefined => {
   const at = addedTime(model);
   return Number.isNaN(at) ? undefined : `${dayName(at)} at ${new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
@@ -379,10 +384,11 @@ const agent = (item: ControlStatusV1["product"]["agentAccess"]["agents"][number]
     drift: item.needsRepair,
     idle: !item.attached,
     warn: agentHurt(status),
-    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, ...(item.needsDetach === true ? { needsDetach: true as const } : {}), supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }), ...(alwaysAllowed.length ? { alwaysAllowed } : {}) },
+    agentControl: { agentId: item.agentId, ...(item.attachmentId === undefined ? {} : { attachmentId: item.attachmentId }), installed: item.installed, attached: item.attached, modelCapable: item.modelCapable !== false, toolsCapable: item.toolsCapable !== false, toolsAttached: item.toolsAttached === true, updateAvailable: item.updateAvailable === true, needsRepair: item.needsRepair === true, ...(item.needsDetach === true ? { needsDetach: true as const } : {}), ...(item.signsIn ? { signsIn: true as const } : {}), supported: item.supported !== false, workbenchEligible, ...(paneRefusal === undefined ? {} : { paneRefusal: { cause: paneRefusal.cause, fix: paneRefusal.fix, ...(paneRefusal.startsInTerminal === true ? { startsInTerminal: true as const } : {}) } }), ...(item.repair === undefined ? {} : { repair: { cause: item.repair.cause, fix: item.repair.fix } }), ...(alwaysAllowed.length ? { alwaysAllowed } : {}) },
     usageControl: { kind: "agent" as const, agentId: item.agentId },
     accessControl: access && access.kind === "agent" ? access : undefined,
     fields: fields(
+      ...(item.signsIn ? [["Signed in", signedInWhen(item.signsIn.at)] as Field] : []),
       ...(access ? [["Tool access", accessWords(access, "No connection yet"), "Change"] as Field] : []),
     ),
   };

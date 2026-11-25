@@ -98,6 +98,10 @@ export const forgetSignedInApp = (database: DatabaseSync, clientId: string): voi
   database.prepare("UPDATE oauth_clients SET refresh_sha256 = NULL, access_token_id = NULL WHERE client_id = ?").run(clientId);
 };
 
+/** When the app last signed in or refreshed: its current pass was made then. */
+export const lastSignIn = (database: DatabaseSync, agentId: string): string | undefined =>
+  (database.prepare("SELECT t.created_at FROM oauth_clients o JOIN harness_tokens t ON t.token_id = o.access_token_id WHERE o.client_id = ? AND t.revoked_at IS NULL").get(signedInAppClientId(agentId) ?? "") as { created_at: string } | undefined)?.created_at;
+
 export const signedInAppName = (database: DatabaseSync, agentId: string): string | undefined => {
   const clientId = signedInAppClientId(agentId);
   return clientId === undefined ? undefined : findOAuthClient(database, clientId)?.name;

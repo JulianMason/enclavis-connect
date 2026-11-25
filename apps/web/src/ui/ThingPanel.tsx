@@ -321,7 +321,8 @@ export function ThingPanel({
       {addTools ? <button className={look("main")} type="button" onClick={addTools}>{ICONS.plus}<span>Add tools</span></button> : null}
       {harness.updateAvailable && !harness.needsDetach ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "update")}>Update</button> : null}
       {harness.attached ? <button className={look("quiet")} type="button" onClick={() => openTrust(harness.agentId)}>Edit permissions</button> : null}
-      {harness.attached && !harness.needsRepair && !harness.needsDetach ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "new_pass")}>New pass</button> : null}
+      {/* An app that signs in by itself gets its pass by signing in again, so it is offered no New pass. */}
+      {harness.attached && !harness.needsRepair && !harness.needsDetach && !harness.signsIn ? <button className={look("quiet")} type="button" onClick={() => onAgentAction!(thing, "new_pass")}>New pass</button> : null}
       {harness.workbenchEligible && harness.attached && onWorkbench ? <button className={look("quiet")} type="button" onClick={() => onWorkbench(thing)}>Open pane</button> : null}
       {/* A setup that is still pending or needs repair is still Connect's to take out. It takes something away, so it is red and last. */}
       {!harness.needsDetach && (harness.attached || harness.attachmentId !== undefined) ? <button className={look("danger")} type="button" onClick={() => onAgentAction!(thing, "detach")}>Detach</button> : null}
