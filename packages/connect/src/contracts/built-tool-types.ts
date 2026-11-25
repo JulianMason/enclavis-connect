@@ -127,6 +127,8 @@ export interface ScheduleRunV1 { readonly slotAt: string; readonly startedAt: st
 export interface ScheduleV1 {
   readonly scheduleId: string;
   readonly tool: string;
+  /** The action a run calls, for a tool with actions. */
+  readonly action?: string;
   readonly input: Readonly<Record<string, unknown>>;
   readonly when: ScheduleTimetableV1;
   /** A cron timetable in plain words. */
@@ -148,6 +150,7 @@ export interface ScheduleChangeV1 {
   readonly op: "create" | "make_live" | "decline" | "edit" | "resume" | "pause" | "remove" | "run_now" | "stop" | "new_secret";
   readonly scheduleId?: string;
   readonly tool?: string;
+  readonly action?: string;
   readonly input?: Readonly<Record<string, unknown>>;
   readonly when?: ScheduleTimetableV1;
   readonly agentId?: string;

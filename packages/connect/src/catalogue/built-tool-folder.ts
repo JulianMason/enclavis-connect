@@ -38,8 +38,12 @@ export const toolSkills = (database: DatabaseSync, attachmentId: string, name?: 
   })));
 
 /** Whether a version names actions in operations.json. */
-export const hasActions = (tool: Pick<BuiltToolV1, "files">): boolean => tool.files["operations.json"] !== undefined;
-export const ACTIONS_UNSCHEDULED = "A tool with actions cannot run on a schedule yet. Call each action by its path.";
+/** The operation key one call of a tool runs: the tool itself, or one of its actions, which a tool with actions must name. */
+export const actionKey = (tool: Pick<BuiltToolV1, "name" | "files">, action: unknown): { readonly key: string } | string => {
+  const actions = toolActions(tool.files);
+  if (typeof actions !== "object") return action === undefined ? { key: tool.name } : "This tool has no actions.";
+  return actions.some((each) => each.name === action) ? { key: `${tool.name}.${String(action)}` } : `Choose an action: ${actions.map((each) => each.name).join(", ")}.`;
+};
 
 /** The files beside main.js, checked against the Trust page's limits for this harness, or why not. */
 export const checkedFolder = (database: DatabaseSync, agentId: string, source: string, files: unknown): Readonly<Record<string, string>> | string => {

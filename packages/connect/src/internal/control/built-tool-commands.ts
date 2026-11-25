@@ -3,8 +3,7 @@ import type { AgentAccess } from "../../agent-access/index.js";
 import type { BuiltToolDecisionV1, BuiltToolFileV1, BuiltToolProposalRequestV1, BuiltToolRunV1, BuiltToolsReadV1, EventHookChangeV1, ScheduleChangeV1 } from "../../contracts/built-tool-types.js";
 import type { InvocationOutcomeV1 } from "../../contracts/types.js";
 import { changeSchedule } from "../../catalogue/schedules.js";
-import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, needsOf, renameBuiltTool, savedByAll, toolActions, waitingBuiltTools } from "../persistence/built-tool-store.js";
-import type { BuiltToolV1 } from "../../contracts/built-tool-types.js";
+import { builtToolsConnection, decideBuiltTool, findBuiltTool, isBuiltToolsConnection, listBuiltTools, needsOf, renameBuiltTool, savedByAll, waitingBuiltTools } from "../persistence/built-tool-store.js";
 import { randomUUID } from "node:crypto";
 import type { Catalogue } from "../../catalogue/index.js";
 import { scheduleInput } from "../../catalogue/schedules.js";
@@ -25,6 +24,7 @@ import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 import { TRUST, trustAmount, trustOn } from "../trust/trust-settings.js";
 import { listToolConnections } from "../persistence/tool-connection-store.js";
 import { STEP_RUN_MS, usesSteps } from "../../catalogue/built-tool-steps.js";
+import { actionKey } from "../../catalogue/built-tool-folder.js";
 import type { CommandResponse } from "./connection-commands.js";
 import { handleToolData } from "./built-tool-data-commands.js";
 import { moveToolData } from "../persistence/built-tool-data.js";
@@ -257,16 +257,10 @@ const fromFile = (database: DatabaseSync, asked: { readonly text: string; readon
  * makes the version live.
  */
 /* The catalogue key one run calls: the tool, or the action it names when the tool has actions. */
-const keyFor = (tool: BuiltToolV1, action: unknown): { readonly key: string } | string => {
-  const actions = toolActions(tool.files);
-  if (typeof actions !== "object") return action === undefined ? { key: tool.name } : "This tool has no actions.";
-  return actions.some((each) => each.name === action) ? { key: `${tool.name}.${String(action)}` } : `Choose an action: ${actions.map((each) => each.name).join(", ")}.`;
-};
-
 const startTrial = (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly version: number; readonly action?: string; readonly input?: unknown }): string | undefined => {
   const tool = typeof asked.name === "string" && Number.isSafeInteger(asked.version) ? findBuiltTool(database, asked.name, asked.version) : undefined;
   if (catalogue === undefined || tool === undefined || tool.status !== "proposed") return "Only a version that waits for review can run as a trial.";
-  const called = keyFor(tool, asked.action);
+  const called = actionKey(tool, asked.action);
   if (typeof called === "string") return called;
   const input = scheduleInput(asked.input ?? {});
   if (typeof input !== "string") return input.refused;
@@ -302,7 +296,7 @@ const runOf = (outcome: InvocationOutcomeV1): BuiltToolRunV1 => {
 const runByHand = async (database: DatabaseSync, catalogue: Pick<Catalogue, "invoke" | "propose"> | undefined, asked: { readonly name: string; readonly action?: string; readonly input?: unknown }, kind: "hand" | "screen" = "hand"): Promise<BuiltToolRunV1 | string> => {
   const tool = typeof asked.name === "string" ? listBuiltTools(database).find((item) => item.name === asked.name && item.status === "live") : undefined;
   if (catalogue === undefined || tool === undefined) return "Only a live tool runs by hand. Make a version live first.";
-  const called = keyFor(tool, asked.action);
+  const called = actionKey(tool, asked.action);
   if (typeof called === "string") return called;
   const input = scheduleInput(asked.input ?? {});
   if (typeof input !== "string") return input.refused;

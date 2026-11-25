@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import type { ThemedToken } from "shiki/core";
 import { toast } from "sonner";
 
@@ -8,8 +8,7 @@ import { durationWords } from "../../../../packages/connect/src/contracts/trust-
 import type { BuiltToolControl } from "./BuiltTools";
 import { WarnNote } from "./Note";
 import { plural } from "./RoomWakeRows";
-import { useInputForm } from "./Schedules";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
+import { useAction, useInputForm } from "./Schedules";
 
 export type Version = BuiltToolsReadV1["tools"][number];
 export type Line = { kind: "add" | "del" | "same"; text: string };
@@ -106,23 +105,6 @@ export const reachChanges = (live: Version, next: Version): string[] => {
     live.description === next.description ? "" : "Has a new description",
     live.inputSha256 === next.inputSha256 ? "" : "Takes different input",
   ].filter(Boolean);
-};
-
-/** For a tool with actions, which one a run calls and that action's input; for one without, the tool's own input. */
-export const useAction = (actions: BuiltToolFilesV1["actions"], schema: string): { action?: string; schema: string; pick: ReactNode } => {
-  const id = useId();
-  const [name, setName] = useState(actions?.[0]?.name);
-  const chosen = actions?.find((each) => each.name === name);
-  const pick = actions === undefined ? null : (
-    <div className="field">
-      <label htmlFor={id}>Action</label>
-      <Select value={name} onValueChange={setName}>
-        <SelectTrigger id={id}><SelectValue /></SelectTrigger>
-        <SelectContent>{actions.map((each) => <SelectItem key={each.name} value={each.name}>{toolWords(each.name)}</SelectItem>)}</SelectContent>
-      </Select>
-    </div>
-  );
-  return { ...(chosen === undefined ? {} : { action: chosen.name }), schema: chosen?.inputSchema ?? schema, pick };
 };
 
 /* One run of a version that waits for review, with input from its own schema. Approval and Hold apply as for any call, and Activity marks it Trial. */

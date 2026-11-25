@@ -1,13 +1,13 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ScheduleChangeV1, ScheduleTimetableV1 } from "../contracts/built-tool-types.js";
-import { refusalForPerson, toolWords, type RunFixV1 } from "../contracts/operation-label.js";
+import { actionWords, refusalForPerson, toolWords, type RunFixV1 } from "../contracts/operation-label.js";
 import { agentDisplayName } from "../internal/agents/agent-adapter.js";
 import type { Catalogue } from "./index.js";
 import { findAttachedById } from "../internal/persistence/attachment-store.js";
 import { enclavisChatAgentId } from "../internal/agents/enclavis-chat-caller.js";
 import { currentAuthorityRevision } from "../internal/persistence/authority-revision.js";
 import { BUILT_TOOLS_LABEL, isBuiltToolsConnection, listBuiltTools } from "../internal/persistence/built-tool-store.js";
-import { ACTIONS_UNSCHEDULED, hasActions } from "./built-tool-folder.js";
+import { actionKey } from "./built-tool-folder.js";
 import { connectPaused } from "../internal/persistence/connect-hold-store.js";
 import { UNDONE_TEXT } from "../internal/persistence/held-call-store.js";
 import { approvalLifetimeMs, cancelInvocationApproval, expireApprovals } from "../internal/persistence/invocation-store.js";
@@ -47,17 +47,19 @@ export const proposeSchedule = (database: DatabaseSync, attachmentId: string, re
   const record = isObject(request) ? request : {};
   const versions = listBuiltTools(database).filter((tool) => tool.name === record.tool);
   if (typeof record.tool !== "string" || !versions.some((tool) => tool.status === "live" || tool.status === "proposed")) return refused("tool must name a built tool that is live or waiting for review. Propose the tool first with propose_tool.");
-  if (hasActions(versions[0]!)) return refused(ACTIONS_UNSCHEDULED);
+  const called = actionKey(versions.find((tool) => tool.status === "live") ?? versions.find((tool) => tool.status === "proposed")!, record.action);
+  if (typeof called === "string") return refused(called);
+  const action = typeof record.action === "string" ? record.action : undefined;
   const input = scheduleInput(record.input ?? {});
   if (typeof input !== "string") return refused(input.refused);
   const when = parseTimetable(record.when);
   if (typeof when === "string") return refused(when);
   if (when.kind === "event" && when.event.startsWith(`${record.tool}.`)) return refused("A tool never runs on its own events. Name an event of another built tool or of Connect.");
-  const waiting = database.prepare("SELECT schedule_id, tool_name, input_json, timetable_json FROM schedules WHERE agent_id = ? AND status = 'proposed'").all(attachment.agentId) as Array<{ tool_name: string; input_json: string; timetable_json: string }>;
-  const again = waiting.some((row) => row.tool_name === record.tool && row.input_json === input && row.timetable_json === JSON.stringify(when));
+  const waiting = database.prepare("SELECT schedule_id, tool_name, action_name, input_json, timetable_json FROM schedules WHERE agent_id = ? AND status = 'proposed'").all(attachment.agentId) as Array<{ tool_name: string; action_name: string | null; input_json: string; timetable_json: string }>;
+  const again = waiting.some((row) => row.tool_name === record.tool && row.action_name === (action ?? null) && row.input_json === input && row.timetable_json === JSON.stringify(when));
   if (!again && waiting.length >= 20) return refused("Twenty schedules from this harness already wait for review. Ask the person to review them first.");
-  if (!again) { insertSchedule(database, { tool: record.tool, input, when, agentId: attachment.agentId, proposerAgent: attachment.agentId, status: "proposed" }, new Date().toISOString()); projectionChanged(database); }
-  return { status: "saved", message: `Saved a schedule to run ${record.tool} ${timetableWords(when)}. It waits for the person to turn it on in Enclavis Connect and does not run until then.` };
+  if (!again) { insertSchedule(database, { tool: record.tool, ...(action === undefined ? {} : { action }), input, when, agentId: attachment.agentId, proposerAgent: attachment.agentId, status: "proposed" }, new Date().toISOString()); projectionChanged(database); }
+  return { status: "saved", message: `Saved a schedule to run ${called.key} ${timetableWords(when)}. It waits for the person to turn it on in Enclavis Connect and does not run until then.` };
 };
 
 const plain = (text: string | null | undefined, otherwise: string): string => { const value = text?.replace(/^Uncaught:?\s*/i, "").replace(/^[a-z]+(_[a-z]+)+:\s*/, "").trim() ?? ""; return value.length === 0 ? otherwise : `${value[0]!.toUpperCase()}${value.slice(1)}${/[.!?]$/.test(value) ? "" : "."}`; };
@@ -91,7 +93,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
   /* A refused or failed run, said for the person: a harness reads the code, the person reads what they can change. */
   const refused = (scheduleId: string, runId: number, code: string | null | undefined, message: string | null | undefined, at: string): void => {
     const schedule = findSchedule(database, scheduleId);
-    const person = schedule === undefined ? undefined : refusalForPerson(message ?? "", { agent: agentDisplayName(schedule.agentId) ?? "The harness", account: BUILT_TOOLS_LABEL, tool: toolWords(schedule.tool) });
+    const person = schedule === undefined ? undefined : refusalForPerson(message ?? "", { agent: agentDisplayName(schedule.agentId) ?? "The harness", account: BUILT_TOOLS_LABEL, tool: schedule.action === undefined ? toolWords(schedule.tool) : actionWords(schedule.tool, schedule.action) });
     if (person !== undefined && person.fix !== "edit" && person.fix !== "run") return invalid(scheduleId, runId, person.text, at, person.fix);
     if (code === "invalid_request") return invalid(scheduleId, runId, plain(message, "The tool did not accept its input."), at);
     fail(scheduleId, runId, plain(message, "The run failed."), at);
@@ -137,6 +139,9 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     const live = listBuiltTools(database).find((tool) => tool.name === schedule.tool && tool.status === "live");
     if (live === undefined) return pause("The tool is not live, so this schedule cannot run.");
     if (live.version !== schedule.version) return pause(`Version ${live.version} is now live. Confirm it to run this schedule again.`);
+    // The live version may have dropped the action it calls, or gained actions it must pick from.
+    const called = actionKey(live, schedule.action);
+    if (typeof called === "string") return invalid(schedule.scheduleId, addRun(database, { scheduleId: schedule.scheduleId, slotAt: slot, result: "running", version: live.version }, at), called, at);
     const connection = listToolConnections(database).find((row) => isBuiltToolsConnection(row) && row.lifecycleState === "connected");
     const attachment = database.prepare("SELECT attachment_id FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached' ORDER BY created_at DESC LIMIT 1").get(schedule.agentId) as { attachment_id: string } | undefined;
     const runId = addRun(database, { scheduleId: schedule.scheduleId, slotAt: slot, result: "running", version: live.version }, at);
@@ -145,7 +150,7 @@ export const startScheduleRunner = (database: DatabaseSync, owner: Pick<Catalogu
     scheduledCalls.set(requestId(schedule.scheduleId, runId), schedule.scheduleId);
     void owner.invoke({
       schema: "InvocationRequestV1", clientRequestId: requestId(schedule.scheduleId, runId), attachmentId: attachment.attachment_id, catalogueRevision: currentAuthorityRevision(database), input: (call === undefined ? schedule.input : { ...schedule.input, ...call.input }) as never,
-      address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: schedule.tool },
+      address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: connection.connectionId, connectionGeneration: connection.generation, resourceKind: "tool", operationKey: called.key },
     }).then((outcome) => {
       // A call refused before Connect wrote it down leaves no ledger row to read back, so its reason lands here.
       if (outcome.status !== "failed" || database.prepare("SELECT 1 FROM invocations WHERE client_request_id = ?").get(requestId(schedule.scheduleId, runId)) !== undefined) return;
@@ -203,7 +208,8 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
   if (change.op === "create") {
     const version = change.tool === undefined ? undefined : liveVersion(change.tool);
     if (change.tool === undefined || version === undefined) return "Only a live tool can run on a schedule.";
-    if (listBuiltTools(database).some((item) => item.name === change.tool && item.version === version && hasActions(item))) return ACTIONS_UNSCHEDULED;
+    const called = actionKey(listBuiltTools(database).find((item) => item.name === change.tool && item.version === version)!, change.action);
+    if (typeof called === "string") return called;
     const input = scheduleInput(change.input ?? {});
     if (typeof input !== "string") return input.refused;
     const when = parseTimetable(change.when);
@@ -212,7 +218,7 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
     if (database.prepare("SELECT 1 AS found FROM attachments WHERE agent_id = ? AND lifecycle_state = 'attached'").get(change.agentId ?? "") === undefined || change.agentId === enclavisChatAgentId) return "Choose an attached harness to run it as.";
     const first = next(when);
     if (first === null && when.kind !== "webhook" && when.kind !== "event") return "That timetable names no time to run.";
-    return { scheduleId: insertSchedule(database, { tool: change.tool, input, when, agentId: change.agentId!, status: "live", version, ...(first === null ? {} : { nextAt: first }) }, at) };
+    return { scheduleId: insertSchedule(database, { tool: change.tool, ...(change.action === undefined ? {} : { action: change.action }), input, when, agentId: change.agentId!, status: "live", version, ...(first === null ? {} : { nextAt: first }) }, at) };
   }
   if (change.op === "stop" && change.invocationId !== undefined) {
     // A built tool run a harness started stops the same way: it fails at its next step, wait or change.
@@ -235,7 +241,10 @@ export const changeSchedule = (database: DatabaseSync, change: ScheduleChangeV1)
       if (input !== undefined && typeof input !== "string") return input.refused;
       const when = change.when === undefined ? schedule.when : parseTimetable(change.when);
       if (typeof when === "string") return "Choose when it runs.";
-      return updateSchedule(database, id, ["proposed", "live", "paused"], { ...(input === undefined ? {} : { input }), when, ...(schedule.status === "live" ? { nextAt: next(when) } : {}) }, at) ? undefined : changed;
+      const tool = change.action === undefined ? undefined : listBuiltTools(database).filter((item) => item.name === schedule.tool).sort((one, two) => Number(two.status === "live") - Number(one.status === "live"))[0];
+      const called = tool === undefined ? undefined : actionKey(tool, change.action);
+      if (typeof called === "string") return called;
+      return updateSchedule(database, id, ["proposed", "live", "paused"], { ...(input === undefined ? {} : { input }), ...(called === undefined ? {} : { action: change.action }), when, ...(schedule.status === "live" ? { nextAt: next(when) } : {}) }, at) ? undefined : changed;
     }
     case "run_now":
       if (openScheduleRuns(database).some((run) => run.scheduleId === id)) return "A run is still going. Wait for it to finish.";

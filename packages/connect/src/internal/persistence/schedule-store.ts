@@ -60,7 +60,7 @@ export const nextAfterDue = (when: ScheduleTimetableV1, slot: number, now: numbe
   return slot + step * (Math.floor(Math.max(0, now - slot) / step) + 1);
 };
 
-type ScheduleRow = { schedule_id: string; tool_name: string; input_json: string; timetable_json: string; agent_id: string; proposer_agent: string | null; status: ScheduleV1["status"]; pause_reason: string | null; pause_fix: RunFixV1 | null; version: number | null; next_at: string | null; failures: number; created_at: string };
+type ScheduleRow = { schedule_id: string; tool_name: string; action_name: string | null; input_json: string; timetable_json: string; agent_id: string; proposer_agent: string | null; status: ScheduleV1["status"]; pause_reason: string | null; pause_fix: RunFixV1 | null; version: number | null; next_at: string | null; failures: number; created_at: string };
 type RunRow = { run_id: number; slot_at: string; started_at: string; finished_at: string | null; result: ScheduleRunResultV1; version: number | null; reason: string | null };
 const runOf = (row: RunRow): ScheduleRunV1 => ({ slotAt: row.slot_at, startedAt: row.started_at, ...(row.finished_at === null ? {} : { finishedAt: row.finished_at }), result: row.result, ...(row.version === null ? {} : { version: row.version }), ...(row.reason === null ? {} : { reason: row.reason }) });
 const cronText = (text: string): { readonly whenText?: string } => {
@@ -78,7 +78,7 @@ const pauseText = (db: DatabaseSync, agentId: string, reason: string, fix: RunFi
   return `This schedule cannot run, so it is paused. ${now} Choose Give access back for ${agent}, then turn it on.`;
 };
 const scheduleOf = (db: DatabaseSync, row: ScheduleRow, runs: number): ScheduleV1 => ({
-  scheduleId: row.schedule_id, tool: row.tool_name, input: JSON.parse(row.input_json) as Record<string, unknown>, when: JSON.parse(row.timetable_json) as ScheduleTimetableV1, ...cronText(row.timetable_json), agentId: row.agent_id,
+  scheduleId: row.schedule_id, tool: row.tool_name, ...(row.action_name === null ? {} : { action: row.action_name }), input: JSON.parse(row.input_json) as Record<string, unknown>, when: JSON.parse(row.timetable_json) as ScheduleTimetableV1, ...cronText(row.timetable_json), agentId: row.agent_id,
   ...(row.proposer_agent === null ? {} : { proposerAgent: row.proposer_agent }), status: row.status, ...(row.pause_reason === null ? {} : { pauseReason: pauseText(db, row.agent_id, row.pause_reason, row.pause_fix) }),
   ...(row.version === null ? {} : { version: row.version }), ...(row.next_at === null ? {} : { nextAt: row.next_at }), failures: row.failures, createdAt: row.created_at,
   runs: (db.prepare("SELECT run_id, slot_at, started_at, finished_at, result, version, reason FROM schedule_runs WHERE schedule_id = ? ORDER BY run_id DESC LIMIT ?").all(row.schedule_id, runs) as RunRow[]).map(runOf),
@@ -103,15 +103,15 @@ export const schedulesNeedingYou = (db: DatabaseSync): readonly { readonly tool:
     .map((row) => ({ tool: row.tool_name, agentId: row.agent_id, ...(row.pause_reason === null ? {} : { reason: pauseText(db, row.agent_id, row.pause_reason, row.pause_fix) }), ...(row.pause_fix === null ? {} : { fix: row.pause_fix }) }));
 export const findSchedule = (db: DatabaseSync, scheduleId: string): ScheduleV1 | undefined => { const row = db.prepare("SELECT * FROM schedules WHERE schedule_id = ?").get(scheduleId) as ScheduleRow | undefined; return row === undefined ? undefined : scheduleOf(db, row, 1); };
 
-export const insertSchedule = (db: DatabaseSync, schedule: { readonly tool: string; readonly input: string; readonly when: ScheduleTimetableV1; readonly agentId: string; readonly proposerAgent?: string; readonly status: "proposed" | "live"; readonly version?: number; readonly nextAt?: string }, at: string): string => {
+export const insertSchedule = (db: DatabaseSync, schedule: { readonly tool: string; readonly action?: string; readonly input: string; readonly when: ScheduleTimetableV1; readonly agentId: string; readonly proposerAgent?: string; readonly status: "proposed" | "live"; readonly version?: number; readonly nextAt?: string }, at: string): string => {
   const scheduleId = randomUUID();
-  db.prepare("INSERT INTO schedules (schedule_id, tool_name, input_json, timetable_json, agent_id, proposer_agent, status, pause_reason, version, next_at, failures, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?)")
-    .run(scheduleId, schedule.tool, schedule.input, JSON.stringify(schedule.when), schedule.agentId, schedule.proposerAgent ?? null, schedule.status, schedule.version ?? null, schedule.nextAt ?? null, at, at);
+  db.prepare("INSERT INTO schedules (schedule_id, tool_name, action_name, input_json, timetable_json, agent_id, proposer_agent, status, pause_reason, version, next_at, failures, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, 0, ?, ?)")
+    .run(scheduleId, schedule.tool, schedule.action ?? null, schedule.input, JSON.stringify(schedule.when), schedule.agentId, schedule.proposerAgent ?? null, schedule.status, schedule.version ?? null, schedule.nextAt ?? null, at, at);
   return scheduleId;
 };
 
-export type SchedulePatch = { readonly status?: ScheduleV1["status"]; readonly pauseReason?: string | null; readonly pauseFix?: RunFixV1 | null; readonly version?: number | null; readonly nextAt?: string | null; readonly failures?: number; readonly input?: string; readonly when?: ScheduleTimetableV1 };
-const patchColumns: Readonly<Record<keyof SchedulePatch, string>> = { status: "status", pauseReason: "pause_reason", pauseFix: "pause_fix", version: "version", nextAt: "next_at", failures: "failures", input: "input_json", when: "timetable_json" };
+export type SchedulePatch = { readonly status?: ScheduleV1["status"]; readonly pauseReason?: string | null; readonly pauseFix?: RunFixV1 | null; readonly version?: number | null; readonly nextAt?: string | null; readonly failures?: number; readonly input?: string; readonly action?: string; readonly when?: ScheduleTimetableV1 };
+const patchColumns: Readonly<Record<keyof SchedulePatch, string>> = { status: "status", pauseReason: "pause_reason", pauseFix: "pause_fix", version: "version", nextAt: "next_at", failures: "failures", input: "input_json", action: "action_name", when: "timetable_json" };
 /** Changes a schedule only while it is still in one of the states the change expects. A new pause reason clears the old fix unless it names its own. */
 export const updateSchedule = (db: DatabaseSync, scheduleId: string, from: readonly ScheduleV1["status"][], change: SchedulePatch, at: string): boolean => {
   const patch: SchedulePatch = change.pauseReason !== undefined && change.pauseFix === undefined ? { ...change, pauseFix: null } : change;
