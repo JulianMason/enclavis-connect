@@ -1,8 +1,8 @@
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createConnectClient } from "enclavis-connect/client";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -21,7 +21,20 @@ const stop = async (child: ChildProcess, signal: NodeJS.Signals = "SIGTERM") => 
   if (child.exitCode === null) await new Promise<void>((resolve) => child.once("exit", () => resolve()));
 };
 
+// The daemon is built once, into a folder of this file's own. Building it is
+// setup, not the behaviour under test, and the shared apps/daemon/dist is
+// deleted and rewritten by every build, so a test must not start from it.
+let daemonBuildRoot: string;
+let daemon: string;
+
 describe("production daemon process ownership", () => {
+  beforeAll(() => {
+    daemonBuildRoot = mkdtempSync(join(tmpdir(), "enclavis-connect-process-daemon-build-"));
+    execFileSync(process.execPath, [join(root, "scripts/build-daemon.mjs")], { cwd: root, env: { ...process.env, ENCLAVIS_CONNECT_DAEMON_OUTDIR: daemonBuildRoot }, stdio: "pipe" });
+    daemon = join(daemonBuildRoot, "main.js");
+  });
+  afterAll(() => { rmSync(daemonBuildRoot, { recursive: true, force: true }); });
+
   it("accepts every current macOS 14+ major without an upper cap and uses a monotonic millisecond clock", () => {
     const gate = 'os=$1; major=${os%%.*}; [[ "$major" == <-> && "$major" -ge 14 ]]';
     for (const [version, expected] of [["13.6", false], ["14.0", true], ["19.0", true], ["26.3", true]] as const) {
@@ -32,8 +45,9 @@ describe("production daemon process ownership", () => {
     expect(() => execFileSync("zsh", ["-fc", clock], { stdio: "ignore" })).not.toThrow();
   });
 
+  // Three real daemon starts, two of them waited for with waitFor's own
+  // deadline, cannot fit the five seconds an in-process test is given.
   it("allows one owner, rejects a concurrent start, and recovers once after kill", async () => {
-    execFileSync(process.execPath, [join(root, "scripts/build-daemon.mjs")], { cwd: root, stdio: "pipe" });
     const data = join(tmpdir(), `enclavis-connect-process-${process.pid}`);
     rmSync(data, { recursive: true, force: true });
     mkdirSync(data, { recursive: true });
@@ -42,7 +56,7 @@ describe("production daemon process ownership", () => {
     // it can never read or write the file the person running it works with,
     // and searches only the system folders, so it launches none of its agents.
     const env = { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: socket, CODEX_HOME: join(data, "codex-home"), ENCLAVIS_CONNECT_TEST_AGENT_PATH: "/usr/bin:/bin", PATH: "/usr/bin:/bin" };
-    const start = () => spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
+    const start = () => spawn(process.execPath, [daemon], { cwd: root, env, stdio: ["ignore", "pipe", "pipe"] });
     const first = start();
     await waitFor(async () => { try { return (await createConnectClient(socket).status()).database.owner === "connectd"; } catch { return false; } });
     // A refused start reports once and exits 0, so launchd's crash-only KeepAlive does not respawn it.
@@ -71,17 +85,16 @@ describe("production daemon process ownership", () => {
     expect(existsSync(lockPath)).toBe(true);
     expect(existsSync(socket)).toBe(false);
     rmSync(data, { recursive: true, force: true });
-  });
+  }, 15_000);
 
   it("fails closed for corrupt and symlinked owner databases", async () => {
-    execFileSync(process.execPath, [join(root, "scripts/build-daemon.mjs")], { cwd: root, stdio: "pipe" });
     for (const kind of ["corrupt", "symlink"]) {
       const data = join(tmpdir(), `enclavis-connect-owner-${kind}-${process.pid}`);
       rmSync(data, { recursive: true, force: true }); mkdirSync(data, { recursive: true });
       const lock = join(data, "connectd-owner.sqlite");
       if (kind === "corrupt") writeFileSync(lock, "not a sqlite database\n");
       else { writeFileSync(join(data, "other.sqlite"), "not a sqlite database\n"); symlinkSync(join(data, "other.sqlite"), lock); }
-      const child = spawn(process.execPath, [join(root, "apps/daemon/dist/main.js")], { cwd: root, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") }, stdio: ["ignore", "ignore", "pipe"] });
+      const child = spawn(process.execPath, [daemon], { cwd: root, env: { ...process.env, ENCLAVIS_CONNECT_DATA_DIR: data, ENCLAVIS_CONNECT_SOCKET: join(data, "connectd.sock") }, stdio: ["ignore", "ignore", "pipe"] });
       let stderr = "";
       child.stderr?.on("data", (chunk) => { stderr += chunk.toString(); });
       const code = await new Promise<number>((resolve) => child.once("close", (value) => resolve(value ?? 1)));

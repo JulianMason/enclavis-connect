@@ -39,9 +39,7 @@ describe("sole C0 composition path", () => {
   });
 
   it("projects identical empty snapshots through the daemon-owned owners", async () => {
-    const dataDirectory = `/tmp/enclavis-connect-test-${process.pid}`;
-    process.env.ENCLAVIS_CONNECT_DATA_DIR = dataDirectory;
-    process.env.ENCLAVIS_CONNECT_SOCKET = `${dataDirectory}/connectd.sock`;
+    const dataDirectory = isolatedDataDirectory();
     // Sends the Codex adapter at a directory of this test's own. A test must
     // not read or write the file the person running it works with.
     process.env.CODEX_HOME = mkdtempSync(join(tmpdir(), "enclavis-connect-codex-home-"));
@@ -69,6 +67,7 @@ describe("sole C0 composition path", () => {
       await expect(host.catalogue.invoke({ schema: "InvocationRequestV1", clientRequestId: "x", attachmentId: "agent-x", catalogueRevision: 0, address: { schema: "ResourceAddressV1", authorityId: "local", connectionId: "x", connectionGeneration: 1, resourceKind: "tool", operationKey: "x" }, input: {} })).resolves.toMatchObject({ schema: "InvocationResultV1", status: "failed", reason: "stale_address" });
     } finally {
       await host.close();
+      rmSync(dataDirectory, { recursive: true, force: true });
     }
   });
 
@@ -91,10 +90,8 @@ describe("sole C0 composition path", () => {
   });
 
   it("moves an issued browser ticket from pending to redeemed without returning tokens", async () => {
-    const dataDirectory = `/tmp/enclavis-connect-receipt-test-${process.pid}`;
-    const socketPath = `${dataDirectory}/connectd.sock`;
-    process.env.ENCLAVIS_CONNECT_DATA_DIR = dataDirectory;
-    process.env.ENCLAVIS_CONNECT_SOCKET = socketPath;
+    const dataDirectory = isolatedDataDirectory();
+    const socketPath = join(dataDirectory, "connectd.sock");
     const host = await composeProductionHost();
     try {
       const issued = await requestBrowserTicket(socketPath);
@@ -117,16 +114,15 @@ describe("sole C0 composition path", () => {
       expect((await requestBrowserReceipt("b".repeat(64), socketPath)).state).toBe("unknown");
     } finally {
       await host.close();
+      rmSync(dataDirectory, { recursive: true, force: true });
     }
   });
 
   it("rejects a raw ticket at the receipt operation", async () => {
-    const dataDirectory = `/tmp/enclavis-connect-receipt-raw-test-${process.pid}`;
-    const socketPath = `${dataDirectory}/connectd.sock`;
-    process.env.ENCLAVIS_CONNECT_DATA_DIR = dataDirectory;
-    process.env.ENCLAVIS_CONNECT_SOCKET = socketPath;
+    const dataDirectory = isolatedDataDirectory();
+    const socketPath = join(dataDirectory, "connectd.sock");
     const host = await composeProductionHost();
-    try { await expect(requestBrowserReceipt("raw-ticket", socketPath)).rejects.toThrow(/SHA-256 ticket identifier/); } finally { await host.close(); }
+    try { await expect(requestBrowserReceipt("raw-ticket", socketPath)).rejects.toThrow(/SHA-256 ticket identifier/); } finally { await host.close(); rmSync(dataDirectory, { recursive: true, force: true }); }
   });
 });
 
