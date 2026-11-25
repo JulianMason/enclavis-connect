@@ -70,11 +70,12 @@
 .side-dot.off { background: var(--ink3); }
 
 .page { position: relative; min-width: 0; overflow-y: auto; background: var(--page); }
+/* The build adds the -webkit- copy of backdrop-filter. Written by hand beside it, the minifier kept only that copy and other browsers lost the blur. */
 .page-head {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 8px;
   min-height: 56px; padding: 10px 24px 10px 28px;
-  background: color-mix(in srgb, var(--page) 78%, transparent);
-  backdrop-filter: blur(20px) saturate(1.4); -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  background: color-mix(in srgb, var(--page) 90%, transparent);
+  backdrop-filter: blur(28px) saturate(1.4);
   border-bottom: 1px solid var(--line);
 }
 .page-head h1 { margin: 0; font-size: 15px; font-weight: 600; letter-spacing: -0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -170,7 +171,7 @@
 .circle {
   position: relative; display: grid; place-items: center; align-content: center; gap: 2px; width: 118px; height: 118px; border-radius: 50%;
   background: var(--glass); border: 1px solid var(--line); color: var(--ink);
-  backdrop-filter: blur(20px) saturate(1.3); -webkit-backdrop-filter: blur(20px) saturate(1.3);
+  backdrop-filter: blur(20px) saturate(1.3);
   transition: transform 0.2s var(--ease), background 0.2s var(--ease);
 }
 .circle:hover { transform: translateY(-2px); background: var(--glass-on); }
@@ -190,8 +191,8 @@
   .mark.live .pupil, .panel, .back, .cmd-scrim, .side-why { animation: none; transition: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .page-head { background: var(--page); backdrop-filter: none; -webkit-backdrop-filter: none; }
-  .circle, .list > *, .side-find, .banner.quiet { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+  .page-head { background: var(--page); backdrop-filter: none; }
+  .circle, .list > *, .side-find, .banner.quiet { background: var(--bg); backdrop-filter: none; }
 }
 /* A tool's tabs hold several parts, each with its own list; the tab scrolls once, so a part inside it does not scroll on its own. */
 .scroll .scroll { flex: none; overflow: visible; mask-image: none; animation: none; margin: 0; padding: 0; }
