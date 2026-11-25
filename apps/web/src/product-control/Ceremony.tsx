@@ -420,6 +420,8 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
       if (skills.length || restart !== undefined) { setDone({ say: [intent.newPass ? `${intent.label} has a new pass.` : "Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
     }
     if (outcome.kind === "success") { if (quiet && (intent.kind === "agent_action" || intent.kind === "add_tool_source")) toast(intent.kind === "agent_action" ? `${intent.label} is attached` : `${label.trim() || source} is connected`, { id: inPlaceId(intent) }); await close(); return; }
+    /* An outside app is attached once it uses the details, so the sheet only shows them: asking again would change nothing. */
+    if (outcome.kind === "pending" && outcome.detail !== undefined) { setContinuation(outcome.detail); setDone({ say: outcome.message ?? "", lines: [] }); return; }
     const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && REPLAN.includes(String(record(result)?.reason));
     setReplan(again ? String(record(result)?.reason) : false);
     if (outcome.kind === "failure" && intent.kind === "package_action" && !again) setSpent(true);
