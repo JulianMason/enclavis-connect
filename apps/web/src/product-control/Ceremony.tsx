@@ -190,19 +190,22 @@ const actLabel = (intent: ProductIntent, plan: keyof typeof OAUTH_SUBSCRIPTIONS 
    takes a few seconds reads as work and not as a press that did nothing. */
 /* The kind an address reads as: a spec file is OpenAPI, an /mcp or /sse path is MCP, GraphQL and Google Discovery by their paths, anything else a website. */
 const kindOf = (address: string): ToolProtocolV1 => /googleapis\.com\/discovery|\$discovery/i.test(address) ? "discovery" : /\.(json|ya?ml)([?#]|$)|openapi|swagger/i.test(address) ? "openapi" : /\/(mcp|sse)(\/|[?#]|$)/i.test(address) ? "mcp" : /graphql/i.test(address) ? "graphql" : "website";
-const AGENT_WORKING = { attach: "Attaching…", attach_model: "Attaching…", detach: "Detaching…", update: "Updating…", repair: "Repairing…" } as const;
+const AGENT_WORKING = { attach: "Attaching…", attach_model: "Attaching…", detach: "Detaching…", update: "Updating…", repair: "Repairing…", new_pass: "Making a new pass…" } as const;
 /* An attach or repair ends with a test through the harness that can take a
    minute, so the sheet says what it waits on while the button spins. */
 const AGENT_TESTING: Partial<Record<keyof typeof AGENT_WORKING, string>> = {
   attach: "Connect is adding its settings, then testing that the harness reaches your models and tools. This can take up to a minute.",
   attach_model: "Connect is adding its settings, then testing that the harness reaches your models. This can take up to a minute.",
   repair: "Connect is putting its settings back, then testing that the harness still reaches them. This can take up to a minute.",
+  new_pass: "Connect is making a new pass, then testing that the harness reaches Connect with it. This can take up to a minute.",
 };
+/* A new pass runs as a repair, but it says what it does in its own words. */
+const agentStep = (intent: { readonly command: keyof typeof AGENT_WORKING; readonly newPass?: true }): keyof typeof AGENT_WORKING => intent.newPass ? "new_pass" : intent.command;
 /* A change pressed on a row keeps one toast while it runs in place. */
 const inPlaceId = (intent: ProductIntent): string => `in-place-${intent.kind === "agent_action" ? intent.agentId : intent.kind === "add_tool_source" ? intent.source ?? intent.label : intent.kind}`;
 const workingLabel = (intent: ProductIntent): string => {
   switch (intent.kind) {
-    case "agent_action": return AGENT_WORKING[intent.command];
+    case "agent_action": return AGENT_WORKING[agentStep(intent)];
     case "add_model": case "add_tool_source": return "Connecting…";
     case "reauthorize": return "Opening your browser…";
     case "disconnect": return "Removing…";
@@ -414,7 +417,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
     if (outcome.kind === "success" && intent.kind === "agent_action") {
       const skills = [...skillsGot(intent.label, intent.agentId, result), ...skillsLost(intent.label, intent.agentId, result)];
       const restart = restartWords(intent.label, result);
-      if (skills.length || restart !== undefined) { setDone({ say: ["Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
+      if (skills.length || restart !== undefined) { setDone({ say: [intent.newPass ? `${intent.label} has a new pass.` : "Done.", restart, skills.length ? "Its Skills:" : undefined].filter(Boolean).join(" "), lines: skills }); return; }
     }
     if (outcome.kind === "success") { if (quiet && (intent.kind === "agent_action" || intent.kind === "add_tool_source")) toast(intent.kind === "agent_action" ? `${intent.label} is attached` : `${label.trim() || source} is connected`, { id: inPlaceId(intent) }); await close(); return; }
     const again = outcome.kind === "failure" && intent.kind !== "resume_approval" && REPLAN.includes(String(record(result)?.reason));
@@ -674,7 +677,7 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
           {intent.keyed ? keyBox : null}
         </> : intent.kind === "reauthorize" ? say("Connect opens your browser so you can sign in to this service again.")
           : intent.kind === "disconnect" ? say(intent.browser ? "Harnesses stop using Browser. Chrome removes the Browse extension at its next start." : intent.keeps ? `Connect forgets this sign in. ${intent.keeps} You can add it again later.` : `Harnesses stop using ${intent.label}, and Connect forgets its key or sign in. You can add it again later.`)
-          : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[intent.command] ? <p className="ask" role="status">{AGENT_TESTING[intent.command]}</p> : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.newPass ? "Connect gives this harness a new pass." : intent.command === "repair" ? intent.repairWhy ?? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
+          : intent.kind === "agent_action" ? <>{working && AGENT_TESTING[agentStep(intent)] ? <p className="ask" role="status">{AGENT_TESTING[agentStep(intent)]}</p> : intent.newPass && !intent.unavailableReason ? null : note(intent.unavailableReason,intent.command === "attach_model" ? "Connect gives this harness your models now. You can add tools after you add a connection." : intent.command === "detach" ? "Connect takes its settings out of this harness. The harness stays on your Mac." : intent.command === "update" ? "Connect updates its settings in this harness." : intent.command === "repair" ? intent.repairWhy ?? "Connect puts its settings in this harness back the way it wrote them." : "Connect adds its settings to this harness so it can use your models and tools.")}
             {unlisted ? warn("Connect could not list what this change writes, so it cannot make it. Close this and try again.") : null}
             {changeLines}
             {skillLines.length ? <><p className="ask">Skills it gets:</p><ul className="lines">{skillLines.map((line) => <li key={line}>{line}</li>)}</ul></> : null}
