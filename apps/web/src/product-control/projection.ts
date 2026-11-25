@@ -30,6 +30,9 @@ export interface ProductControlProjection {
 const fields = (...items: Field[]): Field[] => items;
 
 const UNKNOWN = "Not known yet";
+/** Why a harness on other access rules than the first cannot be picked here. Its tool rows still show. */
+export const OWN_RULES = "This harness has a separate access policy. Change it from the harness page.";
+export const OWN_CHAT_RULES = "Enclavis chat has its own access rules. Set its tools in its row below.";
 type Fact = { readonly status: "available"; readonly value: unknown } | { readonly status: "unavailable" } | undefined;
 const factValue = (fact: { readonly status: string; readonly value?: string } | undefined): string | undefined => fact?.status === "available" ? fact.value : undefined;
 const factField = (label: string, fact: Fact): Field[] =>
@@ -620,8 +623,8 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
         agentId: item.agentId,
         label: item.displayName,
         toolkit: access.toolkit,
-        ...(first !== undefined && (access.toolkit.toolkitId !== first.toolkit.toolkitId || access.toolkit.generation !== first.toolkit.generation)
-          ? { disabledReason: "This harness has a separate access policy. Change it from the harness page." }
+        ...(target.disabledReason === undefined && first !== undefined && (access.toolkit.toolkitId !== first.toolkit.toolkitId || access.toolkit.generation !== first.toolkit.generation)
+          ? { disabledReason: item.attachmentKind === "enclavis_chat" ? OWN_CHAT_RULES : OWN_RULES }
           : {}),
       });
     }

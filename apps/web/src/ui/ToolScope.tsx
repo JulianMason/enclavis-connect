@@ -1,5 +1,6 @@
 import type { AccessControl, AccessTarget } from "../data/types";
 import { useHolds } from "../product-control/Holds";
+import { OWN_CHAT_RULES, OWN_RULES } from "../product-control/projection";
 import { endsIn } from "./RoomWakeRows";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 
@@ -31,7 +32,7 @@ export const openScope = (agentId: string, connection: string, caller?: string):
 
 /** The connections whose tools a pick on this page can scope. */
 export const scopeTargets = (control: AccessControl): readonly AccessTarget[] =>
-  control.targets.filter((target) => target.selected && target.disabledReason === undefined && target.authorityId === "local");
+  control.targets.filter((target) => target.selected && (target.disabledReason === undefined || target.disabledReason === OWN_RULES || target.disabledReason === OWN_CHAT_RULES) && target.authorityId === "local");
 
 /* Which tools of a connection a harness may use, set beside what it may do with them.
    One choice in the list makes it read only. When the person set a time on the
