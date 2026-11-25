@@ -18,6 +18,8 @@ export const ago = (iso: string): string => {
   for (const [unit, size] of SPANS) if (Math.abs(seconds) >= size) return relative.format(Math.round(seconds / size), unit);
   return "just now";
 };
+/** When something ends, as "in 5 minutes" or "in under a minute": an end is never "just now". */
+export const endsIn = (iso: string): string => { const when = ago(iso); return when === "just now" ? "in under a minute" : when; };
 export const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 export const lastPart = (path: string): string => path.replace(/\/+$/, "").split("/").pop() || path;
 export const AgentFace = ({ name }: { name?: string }) => <Face item={{ icon: "agents", ...(name ? agentFace(name) : {}) }} />;

@@ -39,9 +39,13 @@ export const noteAnsweredFromNotification = (db: DatabaseSync, invocationId: str
   db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, 'notification', ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(at, invocationId);
 };
 
-/** Whether the owner always allows this call from the harness behind this attachment. An Always allow older than `lifetimeMs` has ended. */
-export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string, lifetimeMs?: number): boolean =>
-  sessionRules.has(sessionKey(attachmentId, connectionId, operationKey)) || db.prepare(`SELECT 1 AS hit FROM approval_rules r JOIN attachments a ON a.agent_id = r.agent_id WHERE a.attachment_id = ? AND r.connection_id = ? AND r.operation_key = ? AND r.created_at >= ? AND ${live}`).get(attachmentId, connectionId, operationKey, lifetimeMs === undefined ? "" : new Date(Date.now() - lifetimeMs).toISOString()) !== undefined;
+/** Whether the owner always allows this call from the harness behind this attachment. An Always allow older than `lifetimeMs` has ended, and is removed here. */
+export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string, lifetimeMs?: number): boolean => {
+  if (sessionRules.has(sessionKey(attachmentId, connectionId, operationKey))) return true;
+  const since = lifetimeMs === undefined ? "" : new Date(Date.now() - lifetimeMs).toISOString();
+  db.prepare("DELETE FROM approval_rules WHERE agent_id = (SELECT agent_id FROM attachments WHERE attachment_id = ?) AND connection_id = ? AND operation_key = ? AND created_at < ?").run(attachmentId, connectionId, operationKey, since);
+  return db.prepare(`SELECT 1 AS hit FROM approval_rules r JOIN attachments a ON a.agent_id = r.agent_id WHERE a.attachment_id = ? AND r.connection_id = ? AND r.operation_key = ? AND ${live}`).get(attachmentId, connectionId, operationKey) !== undefined;
+};
 
 export const listApprovalRules = (db: DatabaseSync): readonly ApprovalRuleRow[] =>
   (db.prepare(`SELECT rule_id, agent_id, connection_id, operation_key, created_at FROM approval_rules r WHERE ${live} ORDER BY created_at, rule_id`).all() as Array<{ rule_id: string; agent_id: string; connection_id: string; operation_key: string; created_at: string }>)

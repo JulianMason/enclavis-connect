@@ -6,13 +6,13 @@ import type { TrustSettingV1, TrustValueV1 } from "../../../../packages/connect/
 import { useHolds } from "../product-control/Holds";
 import { Confirm } from "./AccountSheets";
 import { CopyName } from "./Note";
-import { ago } from "./RoomWakeRows";
+import { ago, endsIn } from "./RoomWakeRows";
 import { Amount } from "./Trust";
 
 const MONTH = 30 * 24 * 3_600_000;
 const said = (error: unknown): string => error instanceof Error && error.message ? error.message : "Connect did not answer. Try again.";
 const line = (token: HarnessTokenV1): string =>
-  `Made ${ago(token.createdAt)}, ${token.lastUsedAt === null ? "not used yet" : `used ${ago(token.lastUsedAt)}`}${token.expiresAt === null ? "" : `, ends ${ago(token.expiresAt)}`}`;
+  `Made ${ago(token.createdAt)}, ${token.lastUsedAt === null ? "not used yet" : `used ${ago(token.lastUsedAt)}`}${token.expiresAt === null ? "" : `, ends ${endsIn(token.expiresAt)}`}`;
 
 /**
  * A section of a harness's page: named tokens for the connect command and for a

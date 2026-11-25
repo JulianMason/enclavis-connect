@@ -4,7 +4,7 @@ import type { ApprovalCardV1, ApprovalRuleV1, PendingInvocationApprovalV1 } from
 import { agentDisplayName } from "../agents/agent-adapter.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../agents/external-mcp-client.js";
 import { isDestructiveToolRecipe, policyForToolRecipe } from "../catalogue/tool-policy.js";
-import { listApprovalRules } from "../persistence/approval-rule-store.js";
+import { forgetApprovalRule, listApprovalRules } from "../persistence/approval-rule-store.js";
 import { builtToolRecipe, findBuiltTool, isBuiltToolsConnection } from "../persistence/built-tool-store.js";
 import { frozenInvocation } from "../persistence/invocation-store.js";
 import { listCatalogueTools, listToolConnections } from "../persistence/tool-connection-store.js";
@@ -98,7 +98,8 @@ export const approvalRulesShown = (database: DatabaseSync): readonly ApprovalRul
     // The same sum a call checks, so a rule shown as Always allow is one a call honours.
     const lifetime = trustAmount(database, "always_allow_lifetime", { agentId: rule.agentId });
     const endsAt = lifetime === undefined ? undefined : new Date(Date.parse(rule.createdAt) + lifetime).toISOString();
-    if (endsAt !== undefined && endsAt <= new Date().toISOString()) return [];
+    // An Always allow that ended is gone, not kept out of sight.
+    if (endsAt !== undefined && endsAt <= new Date().toISOString()) { forgetApprovalRule(database, rule.ruleId); return []; }
     const connection = names.connection(rule.connectionId);
     return [{ ruleId: rule.ruleId, agentId: rule.agentId, connectionId: rule.connectionId, operationKey: rule.operationKey, tool: names.tool(rule.connectionId, rule.operationKey)?.label ?? humanised(rule.operationKey), ...(connection === undefined ? {} : { connection }), ...(endsAt === undefined ? {} : { endsAt }) }];
   });

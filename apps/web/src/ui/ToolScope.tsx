@@ -1,6 +1,6 @@
 import type { AccessControl, AccessTarget } from "../data/types";
 import { useHolds } from "../product-control/Holds";
-import { ago } from "./RoomWakeRows";
+import { endsIn } from "./RoomWakeRows";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "./Select";
 
 type Kind = "all" | "read" | "selected";
@@ -81,7 +81,7 @@ export function ToolScopeRows({ control, title, onChange, draft, onDraft }: { co
             // The same end a call checks, so the row and the rule never disagree. Saved rules only: a new one starts when it is saved.
             const ends = rule === "always" && !looks && drafted === undefined ? holds.alwaysAllowEnds(agentId, target.connectionId, op) : undefined;
             return <li key={op}>
-              <span>{action.label}{ends ? <small>{`Always allow ends ${ago(ends)}`}</small> : null}</span>
+              <span>{action.label}{ends ? <small>{`Always allow ends ${endsIn(ends)}`}</small> : null}</span>
               <Select value={rule} onValueChange={choose}>
                 <SelectTrigger className="scope-pick" aria-label={`${action.label} for ${who}`}><SelectValue /></SelectTrigger>
                 <SelectContent>{rules.map((each) => <SelectItem key={each} value={each}>{RULES[each]}</SelectItem>)}</SelectContent>
