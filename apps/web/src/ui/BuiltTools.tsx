@@ -45,8 +45,8 @@ export interface BuiltToolControl {
   changeEvents(change: EventHookChangeV1): Promise<EventHookChangedV1>;
   /** One trust change, such as whether one schedule asks before each run. */
   trust(change: TrustChangeV1): Promise<void>;
-  /** Opens the add connection sheet filled in for one thing a tool needs. */
-  connect(need: BuiltToolNeedV1): void;
+  /** Opens the add connection sheet filled in for one thing a tool needs, then calls back when it closes. */
+  connect(need: BuiltToolNeedV1, back: () => void): void;
 }
 /* A tool someone shared with Copy to share, brought in for one harness. Connect checks it as it checks any proposal, and it waits for the person. */
 function BringIn({ harnesses, control, onDone, onClose }: { harnesses: BuiltToolsReadV1["harnesses"]; control: BuiltToolControl; onDone: (name: string) => void; onClose: () => void }) {

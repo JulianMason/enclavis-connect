@@ -164,6 +164,8 @@ export function App() {
   const holds = useHoldControl(transport, status, refresh);
   const browser = useBrowser(!SCENARIOS);
   const world = useMemo(() => withBrowser(projection?.world, browser), [projection, browser]);
+  /* What reopens when the sheet a built tool opened closes. */
+  const afterIntent = useRef<(() => void) | null>(null);
   const askIntent = useCallback((intent: ProductIntent) => {
     /* Undo cannot put back what Browser takes off the browser, so its removal asks first. */
     if (intent.kind === "disconnect" && intent.connectionId === browser?.connectionId) { setProductIntent({ ...intent, browser: true }); return; }
@@ -190,7 +192,7 @@ export function App() {
     events: async () => transport.action<EventHooksReadV1>({ schema: "connect.control.v1", actionId: "events.read", operation: "query", input: {} }),
     changeEvents: async (change) => transport.action<EventHookChangedV1>({ schema: "connect.control.v1", actionId: "events.change", operation: "commit", input: { ...change } }),
     trust: async (change) => { await transport.action({ schema: "connect.control.v1", actionId: "trust.change", operation: "commit", input: { ...change } }); },
-    connect: (need) => askIntent({ kind: "add_tool_source", protocol: need.protocol, source: need.address, label: need.name }),
+    connect: (need, back) => { afterIntent.current = back; askIntent({ kind: "add_tool_source", protocol: need.protocol, source: need.address, label: need.name }); },
   }), [askIntent, refresh, transport]);
   const trust = useMemo<TrustControl>(() => ({
     read: async () => transport.action<TrustReadV1>({ schema: "connect.control.v1", actionId: "trust.read", operation: "query", input: {} }),
@@ -375,7 +377,7 @@ export function App() {
     <div className="shell">
       <div className={`stage app-stage${still ? " still" : ""}`}>
         <Connect shadow={shadow} stage={stage} still={still} onHealth={setLive} onStart={SCENARIOS ? startConnect : () => setProductIntent({ kind: "lifecycle", action: "start" })} projectionWorld={SCENARIOS ? undefined : world} readOnly={!SCENARIOS} accountWho={SCENARIOS ? undefined : null} accountSnapshot={SCENARIOS ? undefined : projection?.account} accountNote={accountNote} usageSnapshot={SCENARIOS ? undefined : status?.product.usage} onUsageQuery={SCENARIOS ? undefined : usageQuery} onUsageExport={SCENARIOS ? undefined : transport.exportUsage} onToolCalls={SCENARIOS ? undefined : toolCalls} builtTools={SCENARIOS ? undefined : builtTools} trust={SCENARIOS ? undefined : trust} packageSources={SCENARIOS ? undefined : packageSources} packageSourceFailure={SCENARIOS ? undefined : packageSourceFailure} onSignInAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_in")} onCancelAction={SCENARIOS ? undefined : () => void accountAction("enclavis.cancel_sign_in")} onSignOutAction={SCENARIOS ? undefined : () => void accountAction("enclavis.sign_out")} onRoomWakeAction={SCENARIOS ? undefined : roomWakeAction} onModelSwitch={SCENARIOS ? undefined : modelSwitch} onRefresh={SCENARIOS ? undefined : refresh} onProductIntent={SCENARIOS ? undefined : askIntent} productionSelf={SCENARIOS ? undefined : projection?.self} onDiagnosticsExport={SCENARIOS ? undefined : exportDiagnostics} desktop={transport.kind === "tauri"} onWatch={SCENARIOS ? undefined : setWatching} />
-        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} account={status != null && status.product.enclavisAccount.state !== "signed_out"} heldCalls={status?.heldCalls?.map((call) => call.invocationId)} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={productIntent.kind === "disconnect" && productIntent.browser ? async () => { await askBrowser("browser.status"); await refresh(); } : refresh} onClose={() => setProductIntent(null)} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
+        {!SCENARIOS && productIntent ? <Ceremony intent={productIntent} transport={transport} connections={status?.product.connections} account={status != null && status.product.enclavisAccount.state !== "signed_out"} heldCalls={status?.heldCalls?.map((call) => call.invocationId)} keychain={keychainSaid(status?.product.daemon.diagnostics.credentialStore)} refresh={productIntent.kind === "disconnect" && productIntent.browser ? async () => { await askBrowser("browser.status"); await refresh(); } : refresh} onClose={() => { setProductIntent(null); afterIntent.current?.(); afterIntent.current = null; }} onLifecycle={setLive} onSwitch={setProductIntent} /> : null}
         {starting ? (
           <p className="lifting">
             <span>Starting Connect…</span>

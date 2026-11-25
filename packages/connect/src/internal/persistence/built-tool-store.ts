@@ -79,13 +79,13 @@ export const toolNeeds = (files: Readonly<Record<string, string>>): readonly Nee
   return needs;
 };
 
-/** Each need of a version, with the connection that meets it: the one the tool names, else a connected one at the same address. */
+/** Each need of a version, with the connection that meets it: the connected one the tool names, else a connected one at the same address. */
 export const needsOf = (db: DatabaseSync, tool: Pick<BuiltToolV1, "files" | "connections">): readonly (BuiltToolNeedV1 & { readonly connectionId?: string })[] | undefined => {
   const needs = toolNeeds(tool.files);
   if (typeof needs !== "object") return undefined;
   const connected = listToolConnections(db).filter((row) => row.lifecycleState === "connected");
   return needs.map((need) => {
-    const named = tool.connections.find((use) => use.alias === need.alias);
+    const named = tool.connections.find((use) => use.alias === need.alias && connected.some((row) => row.connectionId === use.connectionId));
     if (named !== undefined) return { ...need, state: "named" as const, connectionId: named.connectionId };
     const there = connected.find((row) => sameAddress(row.source, need.address));
     return there === undefined ? { ...need, state: "missing" as const } : { ...need, state: "connected" as const, connectionId: there.connectionId };

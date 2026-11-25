@@ -105,12 +105,14 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   const [running, setRunning] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refused, setRefused] = useState<string | null>(null);
+  const [away, setAway] = useState(false);
   const live = versions.find((item) => item.status === "live");
   const version = versions.find((item) => item.status === "proposed") ?? live ?? versions[0]!;
   const against = live !== undefined && live.version !== version.version ? live : undefined;
   const changes = against ? reachChanges(against, version) : [];
   // The input and program of the version shown, and of the live one when another version waits, come from Connect when the sheet opens.
-  const shown = useFiles(control, version.name, version.version, version.status === "proposed" && !against ? ["main.js"] : undefined);
+  // The shown one is read again with the list, so a need reads Connected once its connection is added and checked.
+  const shown = useFiles(control, version.name, version.version, version.status === "proposed" && !against ? ["main.js"] : undefined, undefined, read);
   const otherLive = useFiles(control, version.name, against?.version);
   const liveFiles = against ? otherLive : shown;
   const schemaOf = (got: typeof shown): string | undefined => got !== null && typeof got !== "string" ? got.inputSchema : undefined;
@@ -167,7 +169,7 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
           <div><dt>Needs</dt><dd>{needs.length}</dd></div>
           <div className="keys"><ul>{needs.map((need) => <li key={need.alias}><div className="k sign-in">
             <span className="k-face"><span className="k-said">{need.name}</span><span className="k-tail">{NEED[need.state]}</span><span className={`k-word state${need.state === "missing" ? " warn" : ""}`}>{need.state === "missing" ? "Not connected" : "Connected"}</span></span>
-            {need.state === "missing" ? <button type="button" className="field-act" onClick={() => { onClose(); control.connect(need); }}>Connect {need.name}</button> : null}
+            {need.state === "missing" ? <button type="button" className="field-act" onClick={() => { setAway(true); control.connect(need, () => { setAway(false); onDone(); }); }}>Connect {need.name}</button> : null}
           </div></li>)}</ul></div>
         </> : null}
         <div><dt>Each run</dt><dd>{limitWords(version)}</dd></div>
@@ -201,6 +203,8 @@ export function ToolSheet({ versions, read, control, calls, onDone, onRenamed, o
   const main = version.status === "proposed" ? <button type="button" className="cta" disabled={busy} onClick={() => void decide("make_live")}>{busy ? "Working" : "Make live"}</button>
     : version.status === "live" && !running ? <button type="button" className="cta" onClick={() => setRunning(true)}>Run</button>
       : version.status === "retired" ? <button type="button" className="cta" disabled={busy} onClick={() => void decide("rollback")}>{busy ? "Working" : "Roll back"}</button> : null;
+  // The add sheet takes the screen while it is open, and this one comes back when it closes.
+  if (away) return null;
   return (
     <Sheet label={title} onClose={onClose}>
       <div className="panel acct-sheet">

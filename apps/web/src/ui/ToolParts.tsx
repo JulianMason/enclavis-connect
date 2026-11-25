@@ -47,8 +47,8 @@ export const fileOf = (version: Version, folder: BuiltToolFilesV1): string => {
   } satisfies BuiltToolFileV1);
 };
 
-/** One version's folder from Connect, read again when what is asked changes: null while it reads or with no version, words when it cannot. */
-export const useFiles = (control: BuiltToolControl, name: string, version: number | undefined, texts?: "all" | "skills" | readonly string[], against?: number): BuiltToolFilesV1 | string | null => {
+/** One version's folder from Connect, read again when what is asked or again changes: null while it reads or with no version, words when it cannot. */
+export const useFiles = (control: BuiltToolControl, name: string, version: number | undefined, texts?: "all" | "skills" | readonly string[], against?: number, again?: unknown): BuiltToolFilesV1 | string | null => {
   const [got, setGot] = useState<{ readonly base: string; readonly value: BuiltToolFilesV1 | string } | null>(null);
   const base = JSON.stringify([name, version, texts ?? null, against ?? null]);
   useEffect(() => {
@@ -56,7 +56,7 @@ export const useFiles = (control: BuiltToolControl, name: string, version: numbe
     if (version === undefined) return;
     control.files(name, version, texts, against).then((value) => { if (on) setGot({ base, value }); }, (error: unknown) => { if (on) setGot({ base, value: said(error) }); });
     return () => { on = false; };
-  }, [control, base]);
+  }, [control, base, again]);
   return got?.base === base ? got.value : null;
 };
 
