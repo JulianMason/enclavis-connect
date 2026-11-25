@@ -607,7 +607,9 @@ export function Ceremony({ intent, transport, connections, account, heldCalls, k
      name, so its sheet asks for the key alone and keeps the rest one press away. */
   const listed = (intent.kind === "add_model" && Boolean(intent.endpoint)) || (intent.kind === "add_tool_source" && Boolean(intent.source) && intent.protocol !== undefined);
   const unfolded = !listed || more;
-  const keyBox = <Box id="cer-key" label={intent.kind === "add_model" && intent.needsKey ? "API key" : "API key (optional)"} note="Saved in your Mac keychain. Harnesses never see it."><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>;
+  /* A key goes only to the address it was added with; each protocol refuses to send it anywhere else. */
+  const keyHost = hostOfAddress((intent.kind === "add_model" ? endpoint : source).trim()) || undefined;
+  const keyBox = <Box id="cer-key" label={intent.kind === "add_model" && intent.needsKey ? "API key" : "API key (optional)"} note={keyHost ? `Saved in your Mac keychain and sent only to ${keyHost}. Harnesses never see it.` : "Saved in your Mac keychain. Harnesses never see it."}><input id="cer-key" value={secret} onChange={(event) => setSecret(event.target.value)} type="password" autoComplete="off" /></Box>;
   const moreRow = <button type="button" className="a-more" aria-expanded={more} onClick={() => setMore(!more)}>{more ? "Fewer options" : "More options"}</button>;
   const keyFirst = listed ? <>{keyBox}{moreRow}</> : null;
 
