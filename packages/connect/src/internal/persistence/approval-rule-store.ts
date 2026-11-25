@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { enclavisChatAgentId } from "../agents/enclavis-chat-caller.js";
 
 /** One "Always allow": this harness may call this tool on this connection with no card. */
 export interface ApprovalRuleRow { readonly ruleId: string; readonly agentId: string; readonly connectionId: string; readonly operationKey: string; readonly createdAt: string }
@@ -40,9 +39,8 @@ export const noteAnsweredFromNotification = (db: DatabaseSync, invocationId: str
   db.prepare("INSERT INTO approval_answers (invocation_id, via, answered_at) SELECT invocation_id, 'notification', ? FROM invocations WHERE invocation_id = ? AND lifecycle_state = 'approval_pending' ON CONFLICT (invocation_id) DO NOTHING").run(at, invocationId);
 };
 
-/** Whether the owner always allows this call from the harness behind this attachment. An Always allow older than `lifetimeMs` has ended, and is removed here. Enclavis chat calls from the cloud, so it has none. */
+/** Whether the owner always allows this call from the harness behind this attachment. An Always allow older than `lifetimeMs` has ended, and is removed here. */
 export const approvalRemembered = (db: DatabaseSync, attachmentId: string, connectionId: string, operationKey: string, lifetimeMs?: number): boolean => {
-  if (db.prepare("SELECT 1 AS hit FROM attachments WHERE attachment_id = ? AND agent_id = ?").get(attachmentId, enclavisChatAgentId) !== undefined) return false;
   if (sessionRules.has(sessionKey(attachmentId, connectionId, operationKey))) return true;
   const since = lifetimeMs === undefined ? "" : new Date(Date.now() - lifetimeMs).toISOString();
   db.prepare("DELETE FROM approval_rules WHERE agent_id = (SELECT agent_id FROM attachments WHERE attachment_id = ?) AND connection_id = ? AND operation_key = ? AND created_at < ?").run(attachmentId, connectionId, operationKey, since);

@@ -4,6 +4,7 @@ import type { AgentKeptSkillCopyV1, AgentQueryV1, AgentRepairNeedV1, AgentSkillP
 import type { AgentAdapter } from "../internal/agents/agent-adapter.js";
 import { readAttachmentCredential } from "../internal/agents/attachment-credentials.js";
 import { shownPath } from "../internal/agents/adapters/owned-file.js";
+import { enclavisChatAgentId, enclavisChatDisplayName } from "../internal/agents/enclavis-chat-caller.js";
 import { externalMcpAgentId, externalMcpDisplayName } from "../internal/agents/external-mcp-client.js";
 import { signedInAppName } from "../internal/persistence/oauth-client-store.js";
 import { nativeSkillsLeaves } from "../internal/agents/native-skills.js";
@@ -221,6 +222,9 @@ export const createAgentSummaries = ({ database, adapters, modelOrigin, credenti
       if (name === undefined || row.lifecycleState !== "attached") continue;
       agents.push({ agentId: row.agentId, displayName: name, attachmentId: row.attachmentId, attachmentKind: "external_mcp_client", binaryVersion: "MCP sign in", supported: true, certified: true, installed: true, attached: true, modelCapable: false, toolsCapable: true, generation: row.generation, lastGeneration: row.generation, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only", readsSkills: false, toolkitId: row.toolkitId });
     }
+    // Enclavis chat is no harness on this Mac, but the person sets which tools it may use the same way, so it is a row while it can call.
+    const chat = live.get(enclavisChatAgentId);
+    if (chat?.lifecycleState === "attached") agents.push({ agentId: chat.agentId, displayName: enclavisChatDisplayName, attachmentId: chat.attachmentId, attachmentKind: "enclavis_chat", binaryVersion: "Enclavis", supported: true, certified: true, installed: true, attached: true, modelCapable: false, toolsCapable: true, generation: chat.generation, lastGeneration: chat.generation, modelAttached: false, toolsAttached: true, attachmentMode: "mcp_only", readsSkills: false, toolkitId: chat.toolkitId });
     return { agents, degraded, stale };
   };
   return summaries;

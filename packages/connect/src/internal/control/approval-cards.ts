@@ -61,11 +61,8 @@ const namer = (database: DatabaseSync) => {
   };
 };
 
-const agentOf = (database: DatabaseSync, attachmentId: string): { agent_id: string } | undefined =>
-  database.prepare("SELECT agent_id FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agent_id: string } | undefined;
-
 const harnessOf = (database: DatabaseSync, attachmentId: string): string => {
-  const agent = agentOf(database, attachmentId);
+  const agent = database.prepare("SELECT agent_id FROM attachments WHERE attachment_id = ?").get(attachmentId) as { agent_id: string } | undefined;
   if (agent?.agent_id === externalMcpAgentId) return externalMcpDisplayName;
   if (agent?.agent_id === enclavisChatAgentId) return enclavisChatDisplayName;
   return (agent === undefined ? undefined : agentDisplayName(agent.agent_id) ?? signedInAppName(database, agent.agent_id)) ?? "A harness";
@@ -90,7 +87,7 @@ export const withApprovalCards = (database: DatabaseSync, approvals: readonly Pe
     const built = names.built(address.connectionId, tool?.deliveryRecipe);
     const connection = built === undefined ? names.connection(address.connectionId) : undefined;
     const label = tool?.label ?? humanised(address.operationKey);
-    const card: ApprovalCardV1 = { harness, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember: agentOf(database, frozen.attachment_id)?.agent_id !== enclavisChatAgentId, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
+    const card: ApprovalCardV1 = { harness, tool: built === undefined ? label : `${label}, built tool version ${built.version}`, ...(connection === undefined ? {} : { connection }), ...(built === undefined ? {} : { sendsTo: built.sendsTo }), fields, remember: true, sends: policyForToolRecipe(tool?.deliveryRecipe) !== "allow", ...(isDestructiveToolRecipe(tool?.deliveryRecipe) ? { destructive: true as const } : {}) };
     return { ...approval, card };
   });
 };

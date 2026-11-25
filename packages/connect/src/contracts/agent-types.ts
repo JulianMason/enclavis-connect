@@ -23,8 +23,8 @@ export interface AgentSummaryV1 {
   readonly displayName: string;
   /** Stable identity used by invocation-ledger usage rows while attached. */
   readonly attachmentId?: string;
-  /** Certified native agents and the one governed configurable MCP client are a closed union. */
-  readonly attachmentKind?: "certified_agent" | "external_mcp_client";
+  /** Certified native agents, the configurable MCP clients and Enclavis chat are a closed union. */
+  readonly attachmentKind?: "certified_agent" | "external_mcp_client" | "enclavis_chat";
   /** Version and adapter certification observed by the daemon's public discovery owner. */
   readonly binaryVersion?: string;
   readonly supported?: boolean;

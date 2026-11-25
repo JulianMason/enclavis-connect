@@ -512,7 +512,7 @@ const attention = (status: ControlStatusV1, staleForMs: number): Attend[] => {
   /* On a new install the first useful step comes before the pane: a model, then a harness already on this Mac. */
   const found = product.agentAccess.agents.filter((item) => item.installed && !item.attached);
   if (product.connections.models.length + product.enclavisConnections.models.length === 0) items.push({ id: "first-model", title: "Add a model", body: "Nothing can answer yet", level: "Waiting", act: "Add", to: { open: "models" }, icon: "models" });
-  else if (found.length > 0 && !product.agentAccess.agents.some((item) => item.attached)) items.push({ id: "first-harness", title: found.length === 1 ? `Attach ${found[0]!.displayName}` : "Attach a harness", body: found.length === 1 ? "On this Mac, not attached" : `${found.length} on this Mac, not attached`, level: "Waiting", act: "Attach", to: { open: "agents" }, ...(found.length === 1 ? { icon: "agents", ...agentFace(found[0]!.displayName) } : { icon: "agents" }) });
+  else if (found.length > 0 && !product.agentAccess.agents.some((item) => item.attached && item.attachmentKind !== "enclavis_chat")) items.push({ id: "first-harness", title: found.length === 1 ? `Attach ${found[0]!.displayName}` : "Attach a harness", body: found.length === 1 ? "On this Mac, not attached" : `${found.length} on this Mac, not attached`, level: "Waiting", act: "Attach", to: { open: "agents" }, ...(found.length === 1 ? { icon: "agents", ...agentFace(found[0]!.displayName) } : { icon: "agents" }) });
   if (product.workbench.status === "unavailable" && (product.workbench.reason === "herdr_not_installed" || product.workbench.reason === "herdr_update_available")) {
     const operation = product.workbench.reason === "herdr_not_installed" ? "install" as const : "update" as const;
     items.push({
@@ -606,6 +606,8 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
     } satisfies Thing;
   });
   const attachedAgents = product.agentAccess.agents.filter((item) => item.attached);
+  /* Enclavis chat is no harness on this Mac: it is only a row in each connection's Harness access. */
+  const harnesses = product.agentAccess.agents.filter((item) => item.attachmentKind !== "enclavis_chat");
   const accessByAgent = new Map(attachedAgents.flatMap((item) => { const access = accessForAgent(item, tools, product.toolkits.toolkits); return access === undefined ? [] : [[item.agentId, access] as const]; }));
   const accessByConnection = new Map(tools.map((source) => {
     const first = attachedAgents.map((item) => accessByAgent.get(item.agentId)).find((access) => access !== undefined);
@@ -630,11 +632,11 @@ export const projectControlStatus = (status: ControlStatusV1, staleForMs = 0, ro
   /* With no pane on this Mac, every harness is refused for the same reason. */
   const workbench = product.workbench;
   const paneRefusals = new Map<string, { readonly cause: string; readonly fix: string; readonly startsInTerminal?: true }>(workbench.status === "ready" ? workbench.refusedAgents.map((refusal) => [refusal.agentId, refusal] as const) : workbench.status === "unavailable" ? product.agentAccess.agents.map((item) => [item.agentId, { cause: plain(workbench.reason), fix: "" }] as const) : []);
-  world.agents.rows = product.agentAccess.agents.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId), status.approvalRules?.filter((rule) => rule.agentId === item.agentId)));
+  world.agents.rows = harnesses.map((item) => agent(item, workbenchAgents.has(item.agentId), accessByAgent.get(item.agentId), paneRefusals.get(item.agentId), status.approvalRules?.filter((rule) => rule.agentId === item.agentId)));
   world.agents.marks = world.agents.rows.filter(onThisMac);
   const usedPrograms = new Set(tools.filter((source) => source.protocol === "executable").flatMap((source) => source.detail?.source ?? []));
-  world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map((item) => packageRow(item, product.agentAccess.agents, usedPrograms));
-  world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, product.agentAccess.agents));
+  world.packages.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").map((item) => packageRow(item, harnesses, usedPrograms));
+  world.skills.marks = product.packages.packages.filter((item) => item.lifecycleState !== "uninstalled").flatMap((item) => packageSkillRows(item, harnesses));
 
   const attend = attention(status, staleForMs);
   const keychain = keychainSaid(product.daemon.diagnostics.credentialStore);
