@@ -96,7 +96,7 @@ type WorkbenchOpenV1 = { readonly kind: "workbench_open"; readonly agentKind: st
 type AgentTerminalStartRequestV1 = { readonly kind: "agent_terminal_start"; readonly agentId: string };
 type ConnectionRecheckRequestV1 = { readonly kind: "connection_recheck"; readonly connectionId: string } | { readonly kind: "skill_copies_inspect" };
 type WorkbenchUpdateV1 = { readonly kind: "workbench_update" };
-type ProductUpdateV1 = { readonly kind: "product_update" };
+type ProductUpdateV1 = { readonly kind: "product_update" } | { readonly kind: "product_update_kept" };
 type PolicyExplanationActionV1 = { readonly kind: "catalogue_explain_policy"; readonly query: PolicyExplanationQueryV1 };
 type CatalogueSearchActionV1 = { readonly kind: "catalogue_search"; readonly query: CatalogueSearchQueryV1 };
 type PackageSourceSearchActionV1 = { readonly kind: "package_source_search"; readonly query: PackageSourceSearchV1 };
@@ -192,7 +192,7 @@ const descriptors: readonly ProductControlDescriptorV1[] = ([
   { actionId: "models.set_enabled", version: 1, effect: "owner.command", owner: "Connections", legalOperations: ["commit"], inputContract: "ModelSwitchV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/models/switch" },
   { actionId: "product.network", version: 1, effect: "owner.command", owner: "Network", legalOperations: ["query", "commit"], inputContract: "OutboundProxySettingV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/network" },
   { actionId: "product.command_line", version: 1, effect: "owner.command", owner: "Lifecycle", legalOperations: ["query", "commit"], inputContract: "CommandLineChangeV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/command-line" },
-  { actionId: "product.update", version: 1, effect: "owner.command", owner: "Updater", legalOperations: ["prepare", "commit"], inputContract: "ProductUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/update" },
+  { actionId: "product.update", version: 1, effect: "owner.command", owner: "Updater", legalOperations: ["query", "prepare", "commit"], inputContract: "ProductUpdateV1|OwnerConfirmationV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/update" },
   { actionId: "product.status", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductStatusV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/status" },
   { actionId: "notices.read", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "NoticesQueryV1", privacy: "public", readiness: "optional", draftPersistence: noDraft, path: "/notices" },
   { actionId: "product.changes", version: 1, effect: "owner.query", owner: "ProductProjection", legalOperations: ["query"], inputContract: "ProductChangesQueryV1", privacy: "public", readiness: "required", draftPersistence: noDraft, path: "/changes" },
@@ -409,6 +409,7 @@ const action = (id: string, operation: ProductControlOperationV1, value: WireVal
   if (id === "agents.update") return parseAgentCommand({ ...(object(value) ?? {}), kind: "update" });
   if (id === "workbench.update" && operation === "prepare" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "workbench_update" };
   if (id === "product.update" && operation === "prepare" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "product_update" };
+  if (id === "product.update" && operation === "query" && object(value) !== undefined && Object.keys(object(value)!).length === 0) return { kind: "product_update_kept" };
   if (id === "toolkits.configure") return parseToolkitCommand(value);
   if (id === "packages.install") return parsePackageCommand(value);
   if (id === "packages.recipe") { const parsed = parsePackageRecipeReference(JSON.stringify(value)); if (parsed === undefined) return undefined; return { kind: "package_recipe", packageId: parsed.reference.packageId, revision: parsed.reference.revision, contributionId: parsed.reference.contributionId, credential: parsed.credential }; }
@@ -646,6 +647,7 @@ export const dispatchProductControl = async (raw: WireObject, execute: (path: st
   if (typed.kind === "mcp_app_read") return (await execute("/apps/read", JSON.stringify({ bridgeToken: typed.bridgeToken, artifactId: typed.artifactId }))) ?? error(404, "not_found");
   if (typed.kind === "lifecycle") return (await execute("/lifecycle", JSON.stringify({ action: typed.action }))) ?? error(404, "not_found");
   if (typed.kind === "network_proxy_status" || typed.kind === "network_proxy_set" || typed.kind === "network_port_set") return (await execute(typed.kind === "network_proxy_status" ? "/network/query" : "/network/apply", JSON.stringify(typed.kind === "network_proxy_set" ? { setting: typed.setting } : typed.kind === "network_port_set" ? { port: typed.port } : {}))) ?? error(404, "not_found");
+  if (typed.kind === "product_update_kept") return (await execute("/update/query", "{}")) ?? error(404, "not_found");
   if (typed.kind === "models_switch") return (await execute("/models/switch", JSON.stringify(typed.switch))) ?? error(404, "not_found");
   // Just the pause, read from the owner database, so the menu bar row never waits on a full status.
   if (typed.kind === "connect_paused") return (await execute("/paused", "{}")) ?? error(404, "not_found");

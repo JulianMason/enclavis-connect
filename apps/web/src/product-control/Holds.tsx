@@ -36,6 +36,8 @@ export interface Holds {
   harnessPort(): Promise<{ readonly now?: number; readonly next?: number }>;
   /** Sets the port for the next start; answers Connect's reason when it did not. */
   setHarnessPort(port: number): Promise<string | undefined>;
+  /** The versions Connect keeps from before its updates, newest first, with when each was set aside. */
+  keptVersions(): Promise<readonly { readonly version: string; readonly at: string }[]>;
   /** Whether connect and enclavis-connect are linked in ~/.local/bin, and whether the shell looks there. */
   commandLine(): Promise<CommandLineV1>;
   /** Links or removes them; answers Connect's reason when it did not. */
@@ -146,6 +148,7 @@ export function useHoldControl(transport: ControlTransport, status: ControlStatu
       try { await transport.action({ schema: "connect.control.v1", actionId: "product.network", operation: "commit", input: { port } }); return undefined; }
       catch (error) { return said(error); }
     },
+    keptVersions: async () => (await transport.action<{ kept: readonly { version: string; at: string }[] }>({ schema: "connect.control.v1", actionId: "product.update", operation: "query", input: {} })).kept,
     commandLine: async () => transport.action<CommandLineV1>({ schema: "connect.control.v1", actionId: "product.command_line", operation: "query", input: {} }),
     changeCommandLine: async (op) => {
       try { await transport.action({ schema: "connect.control.v1", actionId: "product.command_line", operation: "commit", input: { op } }); return undefined; }

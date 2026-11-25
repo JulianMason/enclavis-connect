@@ -29,7 +29,10 @@ export interface AppUpdater {
   /** `session` names the owner session asking. Its newer plan for the same subject withdraws its older open one. */
   prepare(session: string | undefined): Promise<AppUpdatePlanV1>;
   apply(confirmation: { readonly planId: string; readonly planDigest: string; readonly decision: "approve" | "deny" }): Promise<AppUpdateResultV1>;
+  /** The versions Connect keeps from before its updates, newest first, each with when it was set aside. Reads only this Mac. */
+  kept(): Promise<AppUpdateKeptV1>;
 }
+export type AppUpdateKeptV1 = { readonly schema: "ConnectUpdateKeptV1"; readonly kept: readonly { readonly version: string; readonly at: string }[] };
 
 class UpdateRefusal extends Error { constructor(message: string, readonly reasonCode?: AppUpdateReasonV1) { super(message); } }
 const refuse = (message: string, reasonCode?: AppUpdateReasonV1): never => { throw new UpdateRefusal(message, reasonCode); };
@@ -190,6 +193,15 @@ export const createAppUpdater = ({ database, dataDirectory }: { readonly databas
     } finally { busy = false; }
   };
   return {
+    kept: async () => {
+      const held = existsSync(root) ? readdirSync(root).map((name) => join(root, name)).filter((dir) => existsSync(join(dir, "connect.sqlite"))) : [];
+      const found = await Promise.all(held.map(async (dir) => {
+        const app = readdirSync(dir).find((name) => name.startsWith("previous-"));
+        const identity = app === undefined || isLink(join(dir, app)) ? undefined : await bundleIdentity(join(dir, app));
+        return identity === undefined ? undefined : { version: identity.version, at: statSync(join(dir, "connect.sqlite")).mtime.toISOString() };
+      }));
+      return { schema: "ConnectUpdateKeptV1", kept: found.filter((item) => item !== undefined).sort((a, b) => b.at.localeCompare(a.at)) };
+    },
     prepare: async (session) => {
       const holdNewest = supersede.claim();
       sweep();

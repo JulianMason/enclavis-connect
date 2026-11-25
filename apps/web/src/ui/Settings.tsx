@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { CommandLineV1 } from "../../../../packages/connect/src/contracts/built-tool-types";
+import { dayName } from "../data/say";
 import type { Health } from "../data/types";
 import { useHolds } from "../product-control/Holds";
 import type { Action } from "../flows/lifecycle";
@@ -83,6 +84,9 @@ export function Settings({ actions, health, onAction }: {
   const diagnostics = find((a) => a.go === "diagnostics");
   const remove = find((a) => a.run === "Remove Connect");
   const off = actions.find((a) => a.off)?.off;
+  const holds = useHolds();
+  const [kept, setKept] = useState<string>();
+  useEffect(() => { void holds?.keptVersions().then((list) => setKept(list.length === 0 ? undefined : `Kept from before updates: ${list.map((item) => `${item.version} from ${dayName(Date.parse(item.at))}`).join(", ")}`), () => undefined); }, [holds !== null]);
   const button = (action: Action | undefined, label: string, kind = "") => action ? (
     <button
       type="button" className={`btn${kind ? ` ${kind}` : ""}`}
@@ -132,7 +136,7 @@ export function Settings({ actions, health, onAction }: {
           </div>
           <HarnessPort />
           <CommandLine off={off} />
-          <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{update?.off ? <small>{update.off}</small> : null}</span>{button(update, "Check for updates")}</div>
+          <div className="set" data-find="set-updates">{ICONS.fresh}<span>Updates{update?.off ?? kept ? <small>{update?.off ?? kept}</small> : null}</span>{button(update, "Check for updates")}</div>
           {remove ? <div className="set" data-find="set-remove">{ICONS.bin}<span>Remove Connect from this Mac</span>{button(remove, "Remove Connect", "danger")}</div> : null}
         </div>
       </section>

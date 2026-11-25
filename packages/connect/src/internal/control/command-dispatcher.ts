@@ -202,6 +202,7 @@ export const createPostAuthenticationCommandDispatcher = ({ connections, agents,
       const done = op === "link" ? linkCommand() : op === "shell" ? addToShell() : unlinkCommand();
       return "refused" in done ? { status: 409, body: JSON.stringify({ error: "command_link_refused", message: done.refused }) } : { status: 200, body: JSON.stringify(commandLine()) };
     }
+    if (path === "/update/query") return updater === undefined ? unavailable("updater_unavailable") : { status: 200, body: JSON.stringify(await updater.kept()) };
     if (path === "/update/prepare") return updater === undefined ? unavailable("updater_unavailable") : { status: 200, body: JSON.stringify(await updater.prepare(session)) };
     if (path === "/update/apply") { if (updater === undefined) return unavailable("updater_unavailable"); const { planId, planDigest, decision } = JSON.parse(raw) as { planId: string; planDigest: string; decision: "approve" | "deny" }; return { status: 200, body: JSON.stringify(await updater.apply({ planId, planDigest, decision })) }; }
     if (path === "/lifecycle") return lifecycle === undefined ? unavailable("lifecycle_unavailable") : lifecycle(raw);
